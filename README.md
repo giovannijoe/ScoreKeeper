@@ -48,7 +48,7 @@ V04_JSON=tests/fixtures/v04-schema3.json \
 node scripts/browser-smoke.mjs      # expect "51/51 browser checks passed"; exit code 1 on any failure
 kill %1                             # stop the preview server
 ```
-Without the two fixture variables only 47 checks run, so always pass both. Screenshots and `results.json` go to `$SHOTS` (default `browser-evidence/`, git-ignored). `APP_URL`, `CHROMIUM` and `PLAYWRIGHT_MODULE` override the URL, browser binary and Playwright location.
+Pass both fixture variables: the older-database checks only run when they are set, so the full 51 need them. Screenshots and `results.json` go to `$SHOTS` (default `browser-evidence/`, git-ignored). `APP_URL`, `CHROMIUM` and `PLAYWRIGHT_MODULE` override the URL, browser binary and Playwright location.
 
 See [EVALUATE-v0.5.md](EVALUATE-v0.5.md) for the origin/port rule that keeps your older games visible (read-only), the optional browser smoke test, and the rule decisions still to confirm.
 
