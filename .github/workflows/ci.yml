@@ -23,3 +23,27 @@ jobs:
         with:
           name: production-app
           path: dist
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Browser regression walkthrough (production preview)
+        run: |
+          mkdir -p browser-evidence
+          npx vite preview --port 4173 --strictPort > browser-evidence/preview.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:4173/ >/dev/null && break; sleep 1; done
+          curl -sf http://127.0.0.1:4173/ >/dev/null
+          set -o pipefail
+          SHOTS=browser-evidence \
+          LEGACY_JSON=tests/fixtures/legacy-v03-schema2.json \
+          V04_JSON=tests/fixtures/v04-schema3.json \
+          node scripts/browser-smoke.mjs 2>&1 | tee browser-evidence/browser-smoke.log
+      - name: Confirm all 51 browser checks ran
+        run: |
+          node -e "const r=JSON.parse(require('fs').readFileSync('browser-evidence/results.json','utf8'));const bad=r.filter(x=>!x.ok);console.log(r.length+' checks, '+bad.length+' failed');if(r.length!==51||bad.length)process.exit(1)"
+      - name: Upload browser diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-regression-diagnostics
+          path: browser-evidence/
+          if-no-files-found: warn
+          retention-days: 14

@@ -35,6 +35,21 @@ npm run build
 npm run preview     # production build with offline shell
 ```
 
+### Browser regression suite (51 checks)
+Runs the real-browser walkthrough (phone viewport, Chromium) against the production preview. CI runs it on every push and pull request; if any check fails, the job fails and `browser-regression-diagnostics` (screenshots, `results.json`, logs) is attached to the run.
+```sh
+npm ci
+npx playwright install chromium     # once per machine (Linux CI uses --with-deps)
+npm run build
+npx vite preview --port 4173 --strictPort &
+SHOTS=browser-evidence \
+LEGACY_JSON=tests/fixtures/legacy-v03-schema2.json \
+V04_JSON=tests/fixtures/v04-schema3.json \
+node scripts/browser-smoke.mjs      # expect "51/51 browser checks passed"; exit code 1 on any failure
+kill %1                             # stop the preview server
+```
+Without the two fixture variables only 47 checks run, so always pass both. Screenshots and `results.json` go to `$SHOTS` (default `browser-evidence/`, git-ignored). `APP_URL`, `CHROMIUM` and `PLAYWRIGHT_MODULE` override the URL, browser binary and Playwright location.
+
 See [EVALUATE-v0.5.md](EVALUATE-v0.5.md) for the origin/port rule that keeps your older games visible (read-only), the optional browser smoke test, and the rule decisions still to confirm.
 
 ## Architecture

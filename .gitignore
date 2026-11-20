@@ -10,3 +10,5 @@ coverage/
 *.tsbuildinfo
 playwright-report/
 test-results/
+browser-evidence/
+shots-*/
