@@ -1,0 +1,21 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { defineConfig } from 'vite';
+import type { Plugin } from 'vite';
+import react from '@vitejs/plugin-react';
+
+function offlineShell(): Plugin {
+  return {
+    name: 'diamond-ledger-offline-shell', apply: 'build', enforce: 'post',
+    generateBundle(_options, bundle) {
+      const files = ['index.html', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png',
+        ...Object.keys(bundle).filter(name => /\.(js|css)$/.test(name))];
+      const source = readFileSync(new URL('./src/sw.template.js', import.meta.url), 'utf8');
+      const hash = createHash('sha256').update(source).update(JSON.stringify(files));
+      for (const item of Object.values(bundle)) hash.update(item.type === 'chunk' ? item.code : item.source);
+      for (const file of ['manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png']) hash.update(readFileSync(new URL(`./public/${file}`, import.meta.url)));
+      this.emitFile({ type: 'asset', fileName: 'sw.js', source: source.replace('__CACHE_NAME__', `diamond-ledger-shell-${hash.digest('hex').slice(0, 16)}`).replace('__SHELL_FILES__', JSON.stringify(files)) });
+    },
+  };
+}
+export default defineConfig({ plugins: [react(), offlineShell()], base: './' });

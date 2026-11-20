@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 2,
+  "config": {
+    "id": "v03-game",
+    "teamName": "Old Sluggers",
+    "opponent": "Old Owls",
+    "date": "2026-11-10",
+    "side": "away",
+    "roster": [
+      {
+        "id": "a",
+        "name": "Ava",
+        "number": "1"
+      },
+      {
+        "id": "b",
+        "name": "Ben",
+        "number": "2"
+      }
+    ],
+    "rules": {
+      "innings": 7,
+      "runCap": 5,
+      "openLastInning": false,
+      "outsPerHalf": 3
+    },
+    "policy": {
+      "rbi": "explicit",
+      "sacrifices": "official-v2",
+      "courtesyRunners": "deferred",
+      "historicalCorrections": "latest-event-undo"
+    }
+  },
+  "events": [
+    {
+      "id": "old-1B",
+      "at": "2026-11-10T20:00:00Z",
+      "action": {
+        "type": "play",
+        "outcome": "1B",
+        "batterId": "a",
+        "movements": [
+          {
+            "runnerId": "old-1B:b",
+            "to": 1,
+            "rbi": false
+          }
+        ],
+        "scoringOrder": [],
+        "outOrder": []
+      }
+    },
+    {
+      "id": "old-K",
+      "at": "2026-11-10T20:00:00Z",
+      "action": {
+        "type": "play",
+        "outcome": "K",
+        "batterId": "b",
+        "movements": [
+          {
+            "runnerId": "old-K:b",
+            "to": "out",
+            "outKind": "strikeout",
+            "outAt": 1,
+            "rbi": false
+          },
+          {
+            "runnerId": "old-1B:b",
+            "to": 1,
+            "rbi": false
+          }
+        ],
+        "scoringOrder": [],
+        "outOrder": [
+          "old-K:b"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,139 @@
+// Schema 3 / diamond-v3 domain contracts (v0.4). Frozen schema 1/2 contracts live in src/frozen/v03.
+export type Side = 'home' | 'away';
+export type Half = 'top' | 'bottom';
+export type Base = 1 | 2 | 3;
+export type Destination = Base | 'home' | 'out';
+/** HR = fence HR, HR(F), dead-ball award. HRI = inside-the-park, live ball. XFR = excess-fence / umpire ruling. */
+export type Outcome = '1B' | '2B' | '3B' | 'HR' | 'HRI' | 'BB' | 'airout' | 'groundout' | 'K' | 'SF' | 'GIDP' | 'LDP' | 'IFF' | 'FC' | 'ROE' | 'XFR';
+export type OutKind = 'force' | 'tag' | 'batter-before-first' | 'caught' | 'strikeout' | 'infield-fly' | 'appeal' | 'ruling';
+export type AdvanceCause = 'batted-ball' | 'tag-up' | 'throw' | 'error' | 'award';
+export type OutBase = Base | 'home';
+export interface Eligibility<T> { value: T; enabled: boolean; reason: string }
+export interface FielderChoiceAttempt { runnerId: string; explanation: string }
+/** League batting-rule category entered by the scorer. Never inferred. Only used when a coed profile is enabled. */
+export type RuleCategory = 'M' | 'F';
+export interface Player { id: string; name: string; number: string; category?: RuleCategory }
+export interface LineupSlot { slotId: string; playerId: string }
+export interface LeagueRules { innings: number; runCap: number; openLastInning: boolean; outsPerHalf: 3 }
+
+export type FieldStatus = 'confirmed' | 'proposed' | 'unconfirmed';
+export type FenceMode = 'none' | 'unlimited' | 'fixed' | 'match' | 'unconfirmed';
+export interface FenceRules {
+  mode: FenceMode; total: number | null; initial: number | null; lead: number | null; label: string;
+  scope: 'game' | 'half'; capException: boolean; walkoffException: boolean; penalty: 'unconfirmed' | 'dead-ball-out';
+}
+export interface AbsenceRules { policy: 'skip' | 'auto-out' | 'unresolved'; repeat: 'each-turn' | 'once'; stat: 'pending' | 'team-only' }
+export interface CoedRules { enabled: boolean; trigger: 'male-before-female' | 'any-male'; femaleOptionOuts: number[] }
+export interface TimeRules { minutes: number | null; expiry: 'finish-inning' | 'finish-pa' | 'hard-stop' }
+export interface MercyRules { enabled: boolean; threshold: number | null; afterInning: number | null; homeLeadAfterTop: boolean; homeBattingEnds: boolean }
+export interface GameplayRules {
+  innings: number; runCap: number; openLastInning: boolean; fence: FenceRules; roeEnabled: boolean;
+  absence: AbsenceRules; reentry: 'allowed' | 'not-allowed' | 'unconfirmed'; coed: CoedRules; time: TimeRules; mercy: MercyRules;
+  calledScore: 'actual' | 'revert' | 'unconfirmed';
+}
+export type RuleField = 'innings' | 'runCap' | 'openLastInning' | 'fence' | 'fenceCount' | 'fencePenalty' | 'roe' | 'extraErrorRbi' | 'absence' | 'reentry' | 'coed' | 'time' | 'mercy' | 'calledScore';
+export type ValueOrigin = 'profile' | 'global' | 'override';
+export interface RuleSnapshot {
+  profileId: string; profileVersion: number; profileName: string; provenance: string;
+  fieldStatus: Record<RuleField, FieldStatus>; valueOrigins: Record<RuleField, ValueOrigin>;
+  gameplay: GameplayRules; hash: string;
+}
+export interface StatSnapshot {
+  label: 'strict' | 'custom'; extraErrorRbi: boolean; extraErrorRbiSelection: 'inherit' | 'on' | 'off'; roeRbi: 'none'; hash: string;
+}
+export interface ScoringPolicy { rbi: 'explicit'; sacrifices: 'official-v3'; courtesyRunners: 'deferred'; historicalCorrections: 'lifo-unit-undo' }
+export interface GameConfig {
+  schema: 3; engine: 'diamond-v3';
+  id: string; teamName: string; opponent: string; date: string; side: Side;
+  roster: readonly Player[]; lineup: readonly LineupSlot[];
+  rules: LeagueRules; policy: ScoringPolicy; league: RuleSnapshot; stat: StatSnapshot;
+}
+
+export interface Runner { id: string; playerId: string }
+export interface Movement { runnerId: string; to: Destination; outKind?: OutKind; outAt?: OutBase; wouldBeOutAt?: OutBase; forceBaseReached?: boolean; advanceCause?: AdvanceCause; rbi: boolean }
+export interface ThirdOut { runnerId: string; countedRunIds: readonly string[] }
+export type EndReason = 'three-outs' | 'run-cap' | 'walkoff' | 'quick-score-completed' | 'early';
+export type CountEffect = 'none' | 'allowance' | 'contact' | 'unresolved';
+export interface FenceRuling { note: string; countEffect: CountEffect }
+export type GameEndReason = 'regulation' | 'called-last-inning' | 'time' | 'mercy' | 'umpire' | 'forfeit';
+export type CreditField = 'PA' | 'AB' | 'H' | 'TB' | 'RBI';
+export type PlayAction = {
+  type: 'play'; outcome: Outcome; batterId: string; movements: readonly Movement[]; scoringOrder: readonly string[]; outOrder?: readonly string[];
+  thirdOut?: ThirdOut; fcAttempt?: FielderChoiceAttempt; caughtKind?: 'fly' | 'line'; note?: string; observedBeforeThirdOutIds?: readonly string[];
+  /** BB only: dead-ball award size derived from the rule snapshot (2 = coed BB2). */
+  award?: 1 | 2;
+  /** BB only: the following female-rule batter accepted an authorized walk (consumes the entitlement). */
+  elected?: true;
+  /** HR(F) only: an umpire confirmed a legal fence HR when the automated budget could not adjudicate it. */
+  umpireOverride?: string;
+  /** XFR only: observed umpire ruling for an over-limit / uncertain fence ball. */
+  ruling?: FenceRuling;
+};
+export type ControlAction =
+  | { type: 'runnerOut'; runnerId: string }
+  | { type: 'opponentMode'; mode: 'live' }
+  | { type: 'opponentRun'; amount: number }
+  | { type: 'opponentOut' }
+  | { type: 'opponentFence' }
+  | { type: 'quickScore'; runs: number; fenceHR: number | null }
+  | { type: 'fenceReconcile'; side: 'us' | 'opponent'; inning: number; half: Half; count: number; note: string }
+  | { type: 'endHalf'; reason: EndReason; note?: string }
+  | { type: 'substitute'; slotId: string; playerId: string; note?: string }
+  | { type: 'availability'; slotId: string; available: boolean; reason?: string }
+  | { type: 'slotSkip'; slotId: string; note?: string }
+  | { type: 'absentOut'; slotId: string; note?: string }
+  | { type: 'coedChoice'; choice: 'bat' }
+  | { type: 'declareFinal'; inning: number; scope: 'current' | 'next'; open: boolean; reason: string }
+  | { type: 'timer'; op: 'start' | 'pause' | 'resume' | 'adjust'; minutes?: number; reason?: string }
+  | { type: 'statResolve'; targetId: string; playerId: string; values: Partial<Record<CreditField, number>>; basis: string }
+  | { type: 'endGame'; reason: GameEndReason; treatment: 'actual' | 'revert'; note?: string };
+export interface GroupChild { id: string; action: PlayAction | Extract<ControlAction, { type: 'coedChoice' }> }
+export type Action = PlayAction | ControlAction | { type: 'group'; label: string; children: readonly GroupChild[] } | { type: 'undo'; targetId: string };
+export type Command = Action & { eventId: string; expectedVersion: number; at: string };
+export interface GameEvent { id: string; at: string; action: Action }
+
+export interface PlayerStats {
+  PA: number; AB: number; H: number; BB: number; TB: number; R: number; RBI: number; SF: number; GIDP: number;
+  HR_F: number; HR_I: number; LDP: number; BB2: number;
+}
+export interface Activity { BB2: number; electedBB: number; skips: number; autoOuts: number; subsIn: number }
+export interface PendingCredit { unitId: string; playerId: string; fields: readonly CreditField[]; reason: string; maxRbi: number; inning: number; half: Half }
+export interface InningScore { us: number | null; opponent: number | null; usEnded: boolean; opponentEnded: boolean }
+export interface FenceHalf { inning: number; half: Half; side: 'us' | 'opponent'; credited: number | null; allowance: number | null; contacts: number }
+export interface CoedEntitlement { originId: string; slotId: string; playerId: string; outs: number; status: 'pending' | 'consumed' | 'expired'; detail: string }
+export interface TimerState { startedAt: string | null; pausedAt: string | null; pausedMs: number; adjustMs: number; minutes: number | null }
+export interface ControlState {
+  scheduledFinal: number; finalInning: number; finalOpen: boolean;
+  declared?: { inning: number; scope: 'current' | 'next'; open: boolean; reason: string; declaredIn: { inning: number; half: Half } };
+  timer: TimerState;
+  ended?: { reason: GameEndReason; treatment: 'actual' | 'revert'; note?: string; official: { us: number; opponent: number }; officialCutoff: number };
+}
+export interface UnitSummary {
+  id: string; kind: string; inning: number; half: Half; side: 'us' | 'opponent';
+  text: string; detail: string; outsAfter: number | null; halfRunsAfter: number; scoreAfter: { us: number; opponent: number };
+  credited: number; rbi: number; labels: readonly string[]; playerIds: readonly string[];
+}
+export interface ViewState {
+  inning: number; half: Half; status: 'active' | 'complete'; completionReason?: string;
+  score: { us: number; opponent: number }; innings: readonly InningScore[];
+  outs: number | null; bases: Readonly<Partial<Record<Base, Runner>>>;
+  cursor: number; membership: Readonly<Record<string, string>>; availability: Readonly<Record<string, { available: boolean; reason: string }>>;
+  autoOuts: Readonly<Record<string, number>>; everInLineup: readonly string[]; departed: readonly string[];
+  halfRuns: number; halfUnits: number; opponentMode: 'quick' | 'live'; quickScoreRecorded: boolean;
+  stopReason?: Exclude<EndReason, 'early'>; stats: Readonly<Record<string, PlayerStats>>; activity: Readonly<Record<string, Activity>>;
+  creditedRuns: Readonly<Record<string, readonly string[]>>; pending: readonly PendingCredit[];
+  fence: readonly FenceHalf[]; entitlement?: CoedEntitlement; lastEntitlement?: CoedEntitlement;
+  control: ControlState; officialStats?: Readonly<Record<string, PlayerStats>>;
+  statsAtInning: Readonly<Record<number, Readonly<Record<string, PlayerStats>>>>;
+  customLabels: readonly string[];
+}
+export interface GameState { config: GameConfig; events: readonly GameEvent[]; version: number; view: ViewState; units: Readonly<Record<string, UnitSummary>> }
+export interface EngineError { code: 'INVALID' | 'STALE' | 'DUPLICATE' | 'REPLAY_INVALID'; message: string }
+export type ReplayResult = { ok: true; state: GameState } | { ok: false; error: EngineError };
+export type TransitionResult = { ok: true; state: GameState } | { ok: false; state: GameState; error: EngineError };
+export interface Participant { runner: Runner; from: 0 | Base; label: string }
+export interface PlayProposal {
+  outcome: Outcome; batterId: string; participants: readonly Participant[];
+  movements: readonly Movement[]; scoringOrder: readonly string[]; outOrder?: readonly string[]; thirdOut?: ThirdOut; fcAttempt?: FielderChoiceAttempt;
+  caughtKind?: 'fly' | 'line'; award?: 1 | 2; elected?: true; umpireOverride?: string; ruling?: FenceRuling; requiresConfirmation: boolean;
+}

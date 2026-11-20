@@ -1,0 +1,114 @@
+// Schema-3 storage in a SEPARATE database. The original v0.1–v0.3 database `diamond-ledger` (version 1) is never opened for writing here.
+import { backupJson, importBackup } from '../domain/export.ts';
+import { fingerprint } from '../domain/profiles.ts';
+import type { GlobalDefaults, LeagueProfile } from '../domain/profiles.ts';
+import type { GameState } from '../domain/types.ts';
+
+export const DB_NAME = 'diamond-ledger-v3';
+const STORES = ['snapshots', 'profiles', 'archive', 'settings'] as const;
+interface Stored { revision: number; json: string }
+export interface ArchiveEntry { checksum: string; schema: number; capturedAt: string; json: string; source: string }
+export class StaleStorageError extends Error {
+  constructor() { super('Another tab saved a newer game. This session is read-only: export your unsaved backup, then reload.'); }
+}
+export class CorruptStorageError extends Error {}
+function validateStored(stored: Stored): GameState {
+  if (!stored || typeof stored !== 'object' || !Number.isSafeInteger(stored.revision) || stored.revision < 1 || typeof stored.json !== 'string') throw new CorruptStorageError('Invalid stored record. Local data has not been overwritten.');
+  const restored = importBackup(stored.json);
+  if (!restored.ok) throw new CorruptStorageError(`Saved history failed replay: ${restored.error.message}. Local data has not been overwritten.`);
+  return restored.state;
+}
+let dbPromise: Promise<IDBDatabase> | undefined;
+export function resetDatabaseHandle() { dbPromise = undefined; }
+function database(): Promise<IDBDatabase> {
+  if (!dbPromise) dbPromise = new Promise((resolve, reject) => {
+    if (!globalThis.indexedDB) { reject(new Error('IndexedDB is unavailable. Your game is NOT saved.')); return; }
+    const request = indexedDB.open(DB_NAME, 1);
+    request.onupgradeneeded = () => { for (const store of STORES) if (!request.result.objectStoreNames?.contains?.(store)) request.result.createObjectStore(store); };
+    request.onsuccess = () => { const db = request.result; db.onversionchange = () => { db.close(); dbPromise = undefined; }; resolve(db); };
+    request.onerror = () => { dbPromise = undefined; reject(request.error ?? new Error('Cannot open local game storage.')); };
+    request.onblocked = () => { dbPromise = undefined; reject(new Error('Local storage is blocked by another tab. Close other scorekeeper tabs.')); };
+  });
+  return dbPromise;
+}
+function read<T>(store: string, key: string): Promise<T | undefined> {
+  return database().then(db => new Promise((resolve, reject) => {
+    const tx = db.transaction(store, 'readonly'), request = tx.objectStore(store).get(key);
+    let value: T | undefined; request.onsuccess = () => { value = request.result as T | undefined; };
+    tx.oncomplete = () => resolve(value); tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('Unable to read local storage.'));
+  }));
+}
+function readAll<T>(store: string): Promise<T[]> {
+  return database().then(db => new Promise((resolve, reject) => {
+    const tx = db.transaction(store, 'readonly'), request = tx.objectStore(store).getAll();
+    let value: T[] = []; request.onsuccess = () => { value = (request.result ?? []) as T[]; };
+    tx.oncomplete = () => resolve(value); tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('Unable to read local storage.'));
+  }));
+}
+export async function loadGame(): Promise<{ state: GameState | null; revision: number }> {
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('snapshots', 'readonly'); const request = tx.objectStore('snapshots').get('active');
+    let result: { state: GameState | null; revision: number } = { state: null, revision: 0 };
+    request.onsuccess = () => {
+      const stored = request.result as Stored | undefined;
+      if (stored === undefined) return;
+      try { result = { state: validateStored(stored), revision: stored.revision }; } catch (error) { tx.abort(); reject(error); }
+    };
+    tx.oncomplete = () => resolve(result);
+    tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('Unable to read local game.'));
+  });
+}
+/** One durable transaction with revision compare-and-set. */
+export async function saveGame(state: GameState, expectedRevision: number): Promise<number> {
+  const db = await database(); const json = backupJson(state);
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('snapshots', 'readwrite'); const store = tx.objectStore('snapshots'); const request = store.get('active');
+    let failure: Error | undefined;
+    request.onsuccess = () => {
+      try {
+        const previous = request.result as Stored | undefined;
+        if (previous !== undefined) validateStored(previous);
+        if ((previous?.revision ?? 0) !== expectedRevision) throw new StaleStorageError();
+        store.put({ revision: expectedRevision + 1, json } satisfies Stored, 'active');
+      } catch (error) { failure = error instanceof Error ? error : new Error('Save failed.'); tx.abort(); }
+    };
+    tx.oncomplete = () => resolve(expectedRevision + 1);
+    tx.onabort = tx.onerror = () => reject(failure ?? tx.error ?? new Error('Save failed. Your latest game is NOT saved.'));
+  });
+}
+export async function listProfiles(): Promise<LeagueProfile[]> { return readAll<LeagueProfile>('profiles'); }
+/** Editing creates a new version; existing versions are never overwritten (games keep their own frozen snapshot anyway). */
+export async function saveProfileVersion(profile: LeagueProfile): Promise<LeagueProfile> {
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('profiles', 'readwrite'), store = tx.objectStore('profiles'), request = store.getAll();
+    let saved: LeagueProfile | undefined, failure: Error | undefined;
+    request.onsuccess = () => {
+      const existing = (request.result as LeagueProfile[]).filter(p => p.profileId === profile.profileId);
+      const version = Math.max(profile.version - 1, 0, ...existing.map(p => p.version)) + 1;
+      saved = { ...structuredClone(profile), version, savedAt: new Date().toISOString() };
+      try { store.add(saved, `${saved.profileId}@${version}`); } catch (error) { failure = error as Error; tx.abort(); }
+    };
+    tx.oncomplete = () => resolve(saved!); tx.onabort = tx.onerror = () => reject(failure ?? tx.error ?? new Error('Profile not saved.'));
+  });
+}
+export async function loadGlobals(defaults: GlobalDefaults): Promise<GlobalDefaults> { return { ...defaults, ...(await read<GlobalDefaults>('settings', 'globals')) }; }
+export async function saveGlobals(globals: GlobalDefaults): Promise<void> {
+  const db = await database();
+  await new Promise<void>((resolve, reject) => { const tx = db.transaction('settings', 'readwrite'); tx.objectStore('settings').put(globals, 'globals'); tx.oncomplete = () => resolve(); tx.onabort = tx.onerror = () => reject(tx.error); });
+}
+/** Frozen capture of a prior-version slot, inside the NEW database only. Idempotent by content checksum (stable token). */
+export async function captureArchive(json: string, schema: number, source: string): Promise<ArchiveEntry> {
+  const db = await database(), checksum = fingerprint(json) + '-' + json.length;
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('archive', 'readwrite'), store = tx.objectStore('archive'), request = store.get(checksum);
+    let entry: ArchiveEntry | undefined;
+    request.onsuccess = () => {
+      entry = request.result as ArchiveEntry | undefined;
+      if (!entry) { entry = { checksum, schema, capturedAt: new Date().toISOString(), json, source }; store.put(entry, checksum); }
+    };
+    tx.oncomplete = () => resolve(entry!); tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('Archive capture failed; the original database is untouched.'));
+  });
+}
+export async function listArchive(): Promise<ArchiveEntry[]> { return readAll<ArchiveEntry>('archive'); }

@@ -1,0 +1,350 @@
+{
+  "schemaVersion": 3,
+  "engine": "diamond-v3",
+  "exportVersion": "diamond-ledger-v0.4-export-1",
+  "config": {
+    "schema": 3,
+    "engine": "diamond-v3",
+    "id": "g",
+    "teamName": "Us",
+    "opponent": "Them",
+    "date": "2026-11-18",
+    "side": "away",
+    "roster": [
+      {
+        "id": "p0",
+        "name": "P0",
+        "number": "0"
+      },
+      {
+        "id": "p1",
+        "name": "P1",
+        "number": "1"
+      },
+      {
+        "id": "p2",
+        "name": "P2",
+        "number": "2"
+      },
+      {
+        "id": "p3",
+        "name": "P3",
+        "number": "3"
+      },
+      {
+        "id": "p4",
+        "name": "P4",
+        "number": "4"
+      },
+      {
+        "id": "p5",
+        "name": "P5",
+        "number": "5"
+      },
+      {
+        "id": "p6",
+        "name": "P6",
+        "number": "6"
+      },
+      {
+        "id": "p7",
+        "name": "P7",
+        "number": "7"
+      },
+      {
+        "id": "p8",
+        "name": "P8",
+        "number": "8"
+      },
+      {
+        "id": "p9",
+        "name": "P9",
+        "number": "9"
+      },
+      {
+        "id": "p10",
+        "name": "P10",
+        "number": "10"
+      },
+      {
+        "id": "p11",
+        "name": "P11",
+        "number": "11"
+      }
+    ],
+    "lineup": [
+      {
+        "slotId": "s0",
+        "playerId": "p0"
+      },
+      {
+        "slotId": "s1",
+        "playerId": "p1"
+      },
+      {
+        "slotId": "s2",
+        "playerId": "p2"
+      },
+      {
+        "slotId": "s3",
+        "playerId": "p3"
+      },
+      {
+        "slotId": "s4",
+        "playerId": "p4"
+      },
+      {
+        "slotId": "s5",
+        "playerId": "p5"
+      },
+      {
+        "slotId": "s6",
+        "playerId": "p6"
+      },
+      {
+        "slotId": "s7",
+        "playerId": "p7"
+      },
+      {
+        "slotId": "s8",
+        "playerId": "p8"
+      },
+      {
+        "slotId": "s9",
+        "playerId": "p9"
+      }
+    ],
+    "rules": {
+      "innings": 7,
+      "runCap": 99,
+      "openLastInning": false,
+      "outsPerHalf": 3
+    },
+    "policy": {
+      "rbi": "explicit",
+      "sacrifices": "official-v3",
+      "courtesyRunners": "deferred",
+      "historicalCorrections": "lifo-unit-undo"
+    },
+    "league": {
+      "profileId": "seed-mls",
+      "profileVersion": 1,
+      "profileName": "MLS Scarb Sat",
+      "provenance": "User-supplied draft seed (v0.4 design plan §3.3). Fence matching 2+1; mercy 12 runs after 5.",
+      "fieldStatus": {
+        "innings": "unconfirmed",
+        "runCap": "unconfirmed",
+        "openLastInning": "unconfirmed",
+        "fence": "confirmed",
+        "fenceCount": "proposed",
+        "fencePenalty": "unconfirmed",
+        "roe": "proposed",
+        "extraErrorRbi": "proposed",
+        "absence": "unconfirmed",
+        "reentry": "unconfirmed",
+        "coed": "unconfirmed",
+        "time": "unconfirmed",
+        "mercy": "confirmed",
+        "calledScore": "unconfirmed"
+      },
+      "valueOrigins": {
+        "innings": "override",
+        "runCap": "override",
+        "openLastInning": "override",
+        "fence": "profile",
+        "fenceCount": "profile",
+        "fencePenalty": "profile",
+        "roe": "profile",
+        "extraErrorRbi": "global",
+        "absence": "profile",
+        "reentry": "profile",
+        "coed": "profile",
+        "time": "profile",
+        "mercy": "profile",
+        "calledScore": "profile"
+      },
+      "gameplay": {
+        "innings": 7,
+        "runCap": 99,
+        "openLastInning": false,
+        "fence": {
+          "mode": "match",
+          "total": null,
+          "initial": 2,
+          "lead": 1,
+          "label": "",
+          "scope": "game",
+          "capException": false,
+          "walkoffException": true,
+          "penalty": "unconfirmed"
+        },
+        "roeEnabled": false,
+        "absence": {
+          "policy": "unresolved",
+          "repeat": "each-turn",
+          "stat": "pending"
+        },
+        "reentry": "unconfirmed",
+        "coed": {
+          "enabled": false,
+          "trigger": "male-before-female",
+          "femaleOptionOuts": [
+            0,
+            1,
+            2
+          ]
+        },
+        "time": {
+          "minutes": null,
+          "expiry": "finish-inning"
+        },
+        "mercy": {
+          "enabled": true,
+          "threshold": 12,
+          "afterInning": 5,
+          "homeLeadAfterTop": false,
+          "homeBattingEnds": false
+        },
+        "calledScore": "unconfirmed"
+      },
+      "hash": "f0560efc"
+    },
+    "stat": {
+      "label": "custom",
+      "extraErrorRbi": true,
+      "extraErrorRbiSelection": "inherit",
+      "roeRbi": "none",
+      "hash": "605f59b4"
+    }
+  },
+  "events": [
+    {
+      "id": "e-1",
+      "at": "2026-11-18T23:00:00.000Z",
+      "action": {
+        "type": "play",
+        "outcome": "1B",
+        "batterId": "p0",
+        "movements": [
+          {
+            "runnerId": "e-1:b",
+            "to": 1,
+            "rbi": false
+          }
+        ],
+        "scoringOrder": [],
+        "outOrder": []
+      }
+    },
+    {
+      "id": "e-2",
+      "at": "2026-11-18T23:00:00.000Z",
+      "action": {
+        "type": "play",
+        "outcome": "K",
+        "batterId": "p1",
+        "movements": [
+          {
+            "runnerId": "e-2:b",
+            "to": "out",
+            "outKind": "strikeout",
+            "outAt": 1,
+            "rbi": false
+          },
+          {
+            "runnerId": "e-1:b",
+            "to": 1,
+            "rbi": false
+          }
+        ],
+        "scoringOrder": [],
+        "outOrder": [
+          "e-2:b"
+        ]
+      }
+    },
+    {
+      "id": "e-3",
+      "at": "2026-11-18T23:00:00.000Z",
+      "action": {
+        "type": "play",
+        "outcome": "K",
+        "batterId": "p2",
+        "movements": [
+          {
+            "runnerId": "e-3:b",
+            "to": "out",
+            "outKind": "strikeout",
+            "outAt": 1,
+            "rbi": false
+          },
+          {
+            "runnerId": "e-1:b",
+            "to": 1,
+            "rbi": false
+          }
+        ],
+        "scoringOrder": [],
+        "outOrder": [
+          "e-3:b"
+        ]
+      }
+    },
+    {
+      "id": "e-4",
+      "at": "2026-11-18T23:00:00.000Z",
+      "action": {
+        "type": "play",
+        "outcome": "K",
+        "batterId": "p3",
+        "movements": [
+          {
+            "runnerId": "e-4:b",
+            "to": "out",
+            "outKind": "strikeout",
+            "outAt": 1,
+            "rbi": false
+          },
+          {
+            "runnerId": "e-1:b",
+            "to": 1,
+            "rbi": false
+          }
+        ],
+        "scoringOrder": [],
+        "outOrder": [
+          "e-4:b"
+        ],
+        "thirdOut": {
+          "runnerId": "e-4:b",
+          "countedRunIds": []
+        }
+      }
+    },
+    {
+      "id": "e-5",
+      "at": "2026-11-18T23:00:00.000Z",
+      "action": {
+        "type": "endHalf",
+        "reason": "three-outs"
+      }
+    },
+    {
+      "id": "e-6",
+      "at": "2026-11-18T23:00:00.000Z",
+      "action": {
+        "type": "quickScore",
+        "runs": 2,
+        "fenceHR": 0
+      }
+    },
+    {
+      "id": "e-7",
+      "at": "2026-11-18T23:00:00.000Z",
+      "action": {
+        "type": "endHalf",
+        "reason": "quick-score-completed"
+      }
+    }
+  ]
+}

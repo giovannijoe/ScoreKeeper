@@ -1,0 +1,257 @@
+[
+  {
+    "name": "v0.4 game detected in its own database and offered read-only",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "v0.4 game opens through the frozen v0.4 replay (no v0.5 rescoring)",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "v0.3 game still detected read-only",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "M/F toggles hidden until the game is marked coed",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "coed switch shows an M/F toggle on every lineup and bench row",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "coed game cannot continue until every player is marked M or F",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "setup screen with M/F toggles: no horizontal page overflow at 360px / 200% text",
+    "ok": true,
+    "detail": "overflow=0px "
+  },
+  {
+    "name": "Confirm Game: coed is a single Coed / Not coed choice carried from the lineup card",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "three rulebook presets offered; default “She chooses”",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "Back from Confirm Game keeps everything entered (opponent, coed, M/F)",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "lineup strip shows M/F for each batter",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "walk saves with no confirm screen",
+    "ok": true,
+    "detail": "✓ Mike — two-base walk (coed BB2). 0 outs, 0 runs this half.\n↶ Undo"
+  },
+  {
+    "name": "coed card asks the woman on deck: take first base or bat",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "the walked man is on second",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "single with a runner on opens Review (runner advancement is a judgment)",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "runner moving on the hit is pre-marked “on hit” — Save is one tap",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "1st & 3rd after the single",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "strikeout with runners on: no confirm screen (dead ball, runners cannot move)",
+    "ok": true,
+    "detail": "✓ Chris — strikeout. 1 out, 0 runs this half.\n↶ Undo"
+  },
+  {
+    "name": "no LDP or SF buttons on the grid",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "caught-ball Review offers plain jargon for runner outs",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "third-out time play asks whether the run crossed first",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "footer shows SACRIFICE FLY with the RBI before saving",
+    "ok": true,
+    "detail": "Crossed 1 · Credited 1 · SACRIFICE FLY (no AB) · +2 outs · RBI 1"
+  },
+  {
+    "name": "review sheet (caught ball with runner outs): no horizontal page overflow at 360px / 200% text",
+    "ok": true,
+    "detail": "overflow=0px "
+  },
+  {
+    "name": "opponent half opens in LIVE tracking",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "opponent scoring is above our lineup (our lineup is a compact “due up” line below)",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "opponent live half: no horizontal page overflow at 360px / 200% text",
+    "ok": true,
+    "detail": "overflow=0px "
+  },
+  {
+    "name": "opponent solo fence HR tabulates its run",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "opponent 2-run fence HR adds 2 more runs (3 this half)",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "opponent at 2 must wait for us to reach 2: no HR choices, over-limit ball is an out",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "ground out with the bases empty saves with no confirm screen, with Edit and Undo",
+    "ok": true,
+    "detail": "✓ Taylor — ground out. 1 out, 0 runs this half.\nEdit\n↶ Undo"
+  },
+  {
+    "name": "Edit reopens the saved play in Review",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "Cancel after Edit keeps the saved play (still 1 out)",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "Save after Edit replaces the play (still 1 out, not 2)",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "fence HR saves with no confirm screen",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "fence count shows us 2 / opponent 2",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "last inning called in one tap from the header (no Game menu)",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "opponent may go one ahead (3–2)",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "opponent can NOT go two ahead (4–2): blocked with the lead-limit reason",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "saved bar shows the opponent action with Undo",
+    "ok": true,
+    "detail": "✓ Opponent +1 run. 2 runs this half.\n↶ Undo"
+  },
+  {
+    "name": "stats sheet columns include 2B and 3B; LDP removed",
+    "ok": true,
+    "detail": "Player PA AB R H 2B 3B HR(F) HR(I) RBI BB BB2 SF GIDP TB AVG OBP SLG"
+  },
+  {
+    "name": "line-out batter: PA 1, AB 0, SF 1, RBI 1",
+    "ok": true,
+    "detail": "{\"PA\":\"1\",\"AB\":\"0\",\"R\":\"0\",\"H\":\"0\",\"2B\":\"0\",\"3B\":\"0\",\"HR(F)\":\"0\",\"HR(I)\":\"0\",\"RBI\":\"1\",\"BB\":\"0\",\"BB2\":\"0\",\"SF\":\"1\",\"GIDP\":\"0\",\"TB\":\"0\",\"AVG\":\"0.000\",\"OBP\":\"0.000\",\"SLG\":\"0.000\"}"
+  },
+  {
+    "name": "walked man: BB 1, BB2 1, AB 0",
+    "ok": true,
+    "detail": "{\"PA\":\"1\",\"AB\":\"0\",\"R\":\"1\",\"H\":\"0\",\"2B\":\"0\",\"3B\":\"0\",\"HR(F)\":\"0\",\"HR(I)\":\"0\",\"RBI\":\"0\",\"BB\":\"1\",\"BB2\":\"1\",\"SF\":\"0\",\"GIDP\":\"0\",\"TB\":\"0\",\"AVG\":\"0.000\",\"OBP\":\"1.000\",\"SLG\":\"0.000\"}"
+  },
+  {
+    "name": "scorebook narrative uses plain softball terms",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "reload restores the v0.5 game from its own database",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "v0.5 uses its own diamond-ledger-v4 database",
+    "ok": true,
+    "detail": "[{\"name\":\"diamond-ledger\",\"version\":1},{\"name\":\"diamond-ledger-v3\",\"version\":1},{\"name\":\"diamond-ledger-v4\",\"version\":1}]"
+  },
+  {
+    "name": "v0.4 database untouched (version 1, identical bytes and revision)",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "v0.1–v0.3 database untouched",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "visible buttons are at least 40×40 CSS px",
+    "ok": true,
+    "detail": "[]"
+  },
+  {
+    "name": "production offline shell cached",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "offline reload renders the saved game",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "no uncaught page errors",
+    "ok": true,
+    "detail": ""
+  }
+]
