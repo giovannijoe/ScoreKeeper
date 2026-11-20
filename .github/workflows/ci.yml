@@ -28,7 +28,7 @@ jobs:
       - name: Browser regression walkthrough (production preview)
         run: |
           mkdir -p browser-evidence
-          npx vite preview --port 4173 --strictPort > browser-evidence/preview.log 2>&1 &
+          npx vite preview --host 127.0.0.1 --port 4173 --strictPort > browser-evidence/preview.log 2>&1 &
           for i in $(seq 1 30); do curl -sf http://127.0.0.1:4173/ >/dev/null && break; sleep 1; done
           curl -sf http://127.0.0.1:4173/ >/dev/null
           set -o pipefail

@@ -41,7 +41,7 @@ Runs the real-browser walkthrough (phone viewport, Chromium) against the product
 npm ci
 npx playwright install chromium     # once per machine (Linux CI uses --with-deps)
 npm run build
-npx vite preview --port 4173 --strictPort &
+npx vite preview --host 127.0.0.1 --port 4173 --strictPort &
 SHOTS=browser-evidence \
 LEGACY_JSON=tests/fixtures/legacy-v03-schema2.json \
 V04_JSON=tests/fixtures/v04-schema3.json \
