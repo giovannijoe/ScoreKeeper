@@ -15,6 +15,8 @@ npx playwright test --project=functional review-play     # one spec file
 
 ## Functional specs (`*.spec.ts`)
 
+`setup-helpers.ts` holds the Setup / Confirm screen helpers shared by the setup and confirm-game specs; `support.ts › storedGame / storedProfiles` read the saved game and saved profiles back out of IndexedDB (replayed with the real engine) so tests assert persisted outcomes.
+
 Each spec builds a deterministic game with the real engine (`fixtures.ts`, fixed ids and timestamps), loads it through the app's own **Restore / open JSON backup** control (`support.ts › openGame`), then drives the UI and asserts observable results: score, outs, bases, statistics, scorebook text, downloaded file contents and what was saved in IndexedDB. Timer tests install a paused Playwright clock before the page loads so every reading is exact.
 
 | Spec | Workflow |
@@ -27,6 +29,12 @@ Each spec builds a deterministic game with the real engine (`fixtures.ts`, fixed
 | `scorebook` | Last-in-first-out undo, UNDONE history, resolving pending statistical credit |
 | `export-restore` | Every CSV and the JSON backup (compared with the engine's own output), restore, replace confirmation, rejected files, read-only older backups |
 | `dialog-a11y` | Escape, focus trap, inert background, scroll lock and focus restoration for every dialog |
+| `setup` | Setup screen (created through the real Setup → Confirm → Start flow, not a backup): roster reorder, remove, add batter / bench, coed M/F marks, Back keeps edits; checks the saved lineup and player ids |
+| `confirm-game` | Confirm Game: seed, saved and cloned league profiles; run cap, open final inning, mercy, time and absence rules; Start gating; the saved game's frozen rules |
+| `coed` | Coed walk: two-base walk before a woman, she takes first base or bats, forced runs, Undo, saved statistics and bases |
+| `more-drawer` | More drawer: declared infield fly, umpire-confirmed legal fence HR, runner tagged out between plays |
+| `fence-reconcile` | Game controls → Fence counts: reconciling an unknown count, validation, effect on the matching rule, Undo |
+| `review-play-details` | Review Play: error details, scorer note, over-limit fence ruling (every count effect, pending credit, dead-ball-out profile) and the opponent's over-limit HR |
 
 ## Visual regression (`visual.spec.ts`)
 
