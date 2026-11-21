@@ -50,6 +50,8 @@ kill %1                             # stop the preview server
 ```
 Pass both fixture variables: the older-database checks only run when they are set, so the full 51 need them. Screenshots and `results.json` go to `$SHOTS` (default `browser-evidence/`, git-ignored). `APP_URL`, `CHROMIUM` and `PLAYWRIGHT_MODULE` override the URL, browser binary and Playwright location.
 
+Expanded browser coverage (functional workflows, dialog accessibility and visual regression) is documented in [tests/browser/README.md](tests/browser/README.md): `npm run test:e2e` and, in the pinned CI image, `npm run test:visual`.
+
 See [EVALUATE-v0.5.md](EVALUATE-v0.5.md) for the origin/port rule that keeps your older games visible (read-only), the optional browser smoke test, and the rule decisions still to confirm.
 
 ## Architecture

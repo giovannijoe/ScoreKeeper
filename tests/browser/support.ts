@@ -1,0 +1,51 @@
+import { expect } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { backup } from './fixtures.ts';
+import type { GameState } from '../../src/domain/types.ts';
+
+/** Fixed wall-clock start for every test, so timers and "saved at" values are repeatable. Matches the engine fixtures' event timestamp. */
+export const START = new Date('2026-11-18T23:00:00.000Z');
+
+/** Install a controllable clock BEFORE the page loads (timers only move when the test advances them). */
+export async function freezeClock(page: Page, time: Date = START): Promise<void> { await page.clock.install({ time }); }
+
+/** Load a prepared game through the real Restore control, exactly as a scorekeeper would from a backup file. */
+export async function openGame(page: Page, state: GameState): Promise<void> {
+  await page.goto('./');
+  await expect(page.getByRole('heading', { name: '1 · Set up your game' })).toBeVisible();
+  await page.locator('input[type=file]').setInputFiles({ name: 'fixture.json', mimeType: 'application/json', buffer: Buffer.from(backup(state)) });
+  await expect(page.getByText('● Saved on this device')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
+}
+export const readFixture = (path: string): string => readFileSync(path, 'utf8');
+
+export const dialog = (page: Page): Locator => page.getByRole('dialog');
+/** Tap a button by accessible name (regex or string). */
+export const tap = (page: Page, name: string | RegExp, options: { exact?: boolean } = {}): Promise<void> => page.getByRole('button', { name, ...options }).first().click();
+/** Scoreboard numbers from the header (home team order is always Us then Them). */
+export async function score(page: Page): Promise<{ us: string; them: string }> {
+  const values = await page.locator('.scoreline strong').allInnerTexts();
+  return { us: values[0], them: values[1] };
+}
+export const halfStat = (page: Page, index: 0 | 1 | 2): Promise<string> => page.locator('.half-summary .value').nth(index).innerText();
+export const savedBar = (page: Page): Locator => page.locator('.saved-play-bar');
+export const gameTab = (page: Page, name: 'Score' | 'Stats' | 'Scorebook') => page.getByRole('navigation', { name: 'Game views' }).getByRole('button', { name, exact: true });
+/** Read the persisted active game straight from IndexedDB (proves a change was saved, not only displayed). */
+export async function storedEventCount(page: Page): Promise<number> {
+  return page.evaluate(() => new Promise<number>((resolve, reject) => {
+    const open = indexedDB.open('diamond-ledger-v4');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => { const get = open.result.transaction('snapshots', 'readonly').objectStore('snapshots').get('active'); get.onsuccess = () => { open.result.close(); resolve(JSON.parse(get.result.json).events.length); }; };
+  }));
+}
+
+/** One player's row from the Stats tab, keyed by column header (PA, AB, H, 2B, RBI, ...). Returns to the Score tab afterwards. */
+export async function statsRow(page: Page, name: string): Promise<Record<string, string>> {
+  await gameTab(page, 'Stats').click();
+  const table = page.locator('section.panel', { has: page.getByRole('heading', { name: 'Batting statistics' }) }).locator('table');
+  const headers = await table.locator('thead th').allInnerTexts();
+  const cells = await table.locator('tbody tr').filter({ has: page.locator('th', { hasText: new RegExp(`^${name}\\b`) }) }).first().locator('td').allInnerTexts();
+  await gameTab(page, 'Score').click();
+  return Object.fromEntries(headers.slice(1).map((h, i) => [h, cells[i]]));
+}

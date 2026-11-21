@@ -1,0 +1,43 @@
+# Browser tests (Playwright Test)
+
+Two suites run against the **production build** served by `vite preview` (port 4173). The original 51-check walkthrough in `scripts/browser-smoke.mjs` is unchanged and still runs separately.
+
+| Suite | Command | Project(s) | Where it must run |
+| --- | --- | --- | --- |
+| Functional workflows | `npm run test:e2e` | `functional` (390 × 844, touch) | Anywhere |
+| Visual regression | `npm run test:visual` | `visual-390x844`, `visual-360x800` | Only in the pinned CI container (see below) |
+
+```bash
+npm run build                 # tests use the preview server of dist/
+npm run test:e2e              # starts (or reuses) `vite preview` automatically
+npx playwright test --project=functional review-play     # one spec file
+```
+
+## Functional specs (`*.spec.ts`)
+
+Each spec builds a deterministic game with the real engine (`fixtures.ts`, fixed ids and timestamps), loads it through the app's own **Restore / open JSON backup** control (`support.ts › openGame`), then drives the UI and asserts observable results: score, outs, bases, statistics, scorebook text, downloaded file contents and what was saved in IndexedDB. Timer tests install a paused Playwright clock before the page loads so every reading is exact.
+
+| Spec | Workflow |
+| --- | --- |
+| `quick-score` | Opponent Quick Score, run caps, fence-count limits, inning/game completion |
+| `lineup` | Manage Lineup: substitutions, re-entry rules, unavailable batters, skip / auto-out |
+| `game-controls` | Last inning, timer (start / pause / resume / adjust / expiry), End Game (actual, revert, mercy), rules summary |
+| `end-half-early` | End Half Early dialog and its effects |
+| `review-play` | Fielder's choice, double plays and out sequencing, runner movement, RBI and hit credit |
+| `scorebook` | Last-in-first-out undo, UNDONE history, resolving pending statistical credit |
+| `export-restore` | Every CSV and the JSON backup (compared with the engine's own output), restore, replace confirmation, rejected files, read-only older backups |
+| `dialog-a11y` | Escape, focus trap, inert background, scroll lock and focus restoration for every dialog |
+
+## Visual regression (`visual.spec.ts`)
+
+* Approved images are committed in `tests/browser/__screenshots__/<project>/`, one folder per viewport, with **no OS suffix**. They are valid only for the Linux image `mcr.microsoft.com/playwright:v1.65.1-noble`. They will not match on macOS or Windows, so do not run `test:visual` locally unless you use that image.
+* Screens: setup, confirm game, our half (empty, runners, fence league, absent batter), Review (single with runners, fielder's choice, double-play choices), completion, opponent live / Quick Score / fence limit, mercy offer, Manage lineup, Game controls, End half early, Call last inning, Stats, Scorebook, pending credit, final game. Key screens are repeated with the root font size at **200 %** (`-text200`).
+* **Tolerance** (`playwright.config.ts`): per-pixel colour `threshold: 0.1` and `maxDiffPixelRatio: 0.001` (about 330 pixels of a 390 × 844 page). Rendering in the pinned image is identical run to run, so this only absorbs sub-pixel anti-aliasing. A changed word, icon, colour or shifted element exceeds it. Animations are disabled, the clock is paused and the time zone is UTC.
+* On a mismatch Playwright writes `<name>-expected.png`, `<name>-actual.png` and `<name>-diff.png` under `test-results/`. CI uploads that folder (artifact `visual-regression-diagnostics`).
+* **Baselines are never updated automatically** (`updateSnapshots: 'none'`). To approve an intentional UI change, run the *Update visual baselines (manual)* workflow (Actions tab, or push a branch named `baseline/<anything>`), download the `visual-baselines` artifact, review every changed image, and commit them yourself in the pull request.
+* Local use of the same image, if Docker is installed (not exercised by this project's CI):
+  `docker run --rm -v "$PWD":/work -w /work mcr.microsoft.com/playwright:v1.65.1-noble sh -c "npm ci && npx vite build && npx playwright test --project=visual-390x844 --project=visual-360x800"`
+
+## Adding a test
+
+Build the state with `fixture()` and the helpers in `tests/v05/helpers.ts` (`play`, `exec`, `withBases`, `finishOurHalf`), open it with `openGame`, and assert results rather than the presence of buttons. Read stats with `statsRow`, saved-event counts with `storedEventCount`. Do not use retries or arbitrary sleeps.
