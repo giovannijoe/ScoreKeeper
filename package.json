@@ -14,13 +14,16 @@
     "preview": "vite preview --host 0.0.0.0",
     "test:browser": "node scripts/browser-smoke.mjs",
     "test:v05": "node --experimental-strip-types --test tests/v05/*.test.ts",
-    "test:frozen": "node --experimental-strip-types --test tests/v03/*.test.ts tests/v04/*.test.ts"
+    "test:frozen": "node --experimental-strip-types --test tests/v03/*.test.ts tests/v04/*.test.ts",
+    "test:e2e": "playwright test --project=functional",
+    "test:visual": "playwright test --project=visual-390x844 --project=visual-360x800"
   },
   "dependencies": {
     "react": "18.3.1",
     "react-dom": "18.3.1"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.1",
     "@types/node": "22.19.1",
     "@types/react": "18.3.27",
     "@types/react-dom": "18.3.7",

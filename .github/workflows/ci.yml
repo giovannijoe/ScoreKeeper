@@ -39,11 +39,55 @@ jobs:
       - name: Confirm all 51 browser checks ran
         run: |
           node -e "const r=JSON.parse(require('fs').readFileSync('browser-evidence/results.json','utf8'));const bad=r.filter(x=>!x.ok);console.log(r.length+' checks, '+bad.length+' failed');if(r.length!==51||bad.length)process.exit(1)"
+      - name: Functional browser tests (Playwright, phone viewport)
+        run: npx playwright test --project=functional
+        env:
+          CI: 'true'
+      - name: Confirm no functional test was skipped or flaky
+        run: node scripts/check-playwright-results.mjs test-results/results.json
       - name: Upload browser diagnostics on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: browser-regression-diagnostics
           path: browser-evidence/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Upload functional test diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: functional-test-diagnostics
+          path: |
+            test-results/
+            playwright-report/
+          if-no-files-found: warn
+          retention-days: 14
+
+  # Visual comparison runs in the pinned Playwright image so fonts and rendering match the committed baselines exactly.
+  visual:
+    runs-on: ubuntu-latest
+    container: mcr.microsoft.com/playwright:v1.65.1-noble
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: npm ci
+      - name: Build
+        run: npx vite build
+      - name: Visual regression (390x844 and 360x800, plus 200% text)
+        run: npx playwright test --project=visual-390x844 --project=visual-360x800
+        env:
+          CI: 'true'
+      - name: Confirm no visual test was skipped or flaky
+        run: node scripts/check-playwright-results.mjs test-results/results.json
+      # On a mismatch Playwright writes <name>-expected.png, <name>-actual.png and <name>-diff.png into test-results/.
+      - name: Upload actual / expected / diff images on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-regression-diagnostics
+          path: |
+            test-results/
+            playwright-report/
           if-no-files-found: warn
           retention-days: 14

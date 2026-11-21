@@ -1,0 +1,67 @@
+// Visual regression: approved screenshots of the unchanged v0.5 UI at 390×844 and 360×800 (projects visual-390x844 / visual-360x800),
+// plus a 200 % text-size variant of the key screens. Baselines live in tests/browser/__screenshots__/<project>/ and are generated ONLY by the
+// "Update visual baselines" workflow in the pinned Playwright container image; they are never updated automatically.
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { exec, finishOurHalf, fixture, mercyGame, pendingGame, play } from './fixtures.ts';
+import { dialog, freezeClock, gameTab, openGame, START, tap } from './support.ts';
+import { withBases } from '../v05/helpers.ts';
+import type { GameState } from '../../src/domain/types.ts';
+
+/** Frozen clock, loaded under paused time so dates, timers and "saved" strings are identical on every run. */
+async function open(page: Page, state: GameState) {
+  await freezeClock(page);
+  await page.clock.pauseAt(new Date(START.getTime() + 1000));
+  await openGame(page, state);
+}
+const largeText = (page: Page) => page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+async function settle(page: Page) {
+  await page.evaluate(() => document.fonts.ready);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.mouse.move(0, 0);
+}
+const fullPage = (page: Page, name: string) => settle(page).then(() => expect(page).toHaveScreenshot(`${name}.png`, { fullPage: true }));
+/** A dialog or review sheet fills the viewport: capture the viewport. */
+const viewport = (page: Page, name: string) => settle(page).then(() => expect(page).toHaveScreenshot(`${name}.png`));
+
+type Screen = { name: string; build: () => GameState | null; prepare?: (page: Page) => Promise<void>; shot: 'full' | 'viewport'; large?: boolean };
+const unavailableFirstBatter = (): GameState => exec(fixture(), { type: 'availability', slotId: 's0', available: false, reason: 'late' });
+const lastTwoOut = (): GameState => play(play(withBases(fixture(), 0b010), 'K'), 'K');
+const SCREENS: Screen[] = [
+  { name: 'setup', build: () => null, shot: 'full', large: true },
+  { name: 'confirm-game', build: () => null, prepare: async p => { await p.getByLabel('Opponent').fill('Northside Owls'); await tap(p, 'Next · confirm league rules →'); await expect(p.getByText('Confirm game rules')).toBeVisible(); }, shot: 'full' },
+  { name: 'score-our-half-empty', build: () => fixture({ innings: 5 }), shot: 'full', large: true },
+  { name: 'score-our-half-runners', build: () => withBases(fixture({ innings: 5 }), 0b101), shot: 'full' },
+  { name: 'score-fence-league', build: () => withBases(fixture({ profile: 'seed-mls' }), 0b001), shot: 'full' },
+  { name: 'score-absent-batter-due', build: unavailableFirstBatter, shot: 'full' },
+  { name: 'review-single-runners', build: () => withBases(fixture(), 0b110), prepare: async p => { await tap(p, /^1B/); await expect(dialog(p)).toBeVisible(); }, shot: 'viewport', large: true },
+  { name: 'review-fielders-choice', build: () => withBases(fixture(), 0b011), prepare: async p => { await tap(p, /^FC/); await expect(dialog(p)).toBeVisible(); }, shot: 'viewport' },
+  { name: 'review-double-play-choices', build: () => withBases(fixture(), 0b011), prepare: async p => { await tap(p, /^GIDP/); await expect(dialog(p)).toBeVisible(); }, shot: 'viewport' },
+  { name: 'completion-three-outs', build: () => play(lastTwoOut(), 'K'), shot: 'full' },
+  { name: 'opponent-live', build: () => finishOurHalf(fixture({ profile: 'seed-mls', innings: 5 })), shot: 'full', large: true },
+  { name: 'opponent-quick-score', build: () => finishOurHalf(fixture({ innings: 5 })), prepare: async p => { await tap(p, 'Quick Score instead'); await expect(p.getByText('QUICK SCORE')).toBeVisible(); }, shot: 'full', large: true },
+  { name: 'opponent-fence-limit', build: () => finishOurHalf(fixture({ profile: 'seed-mls', innings: 5 })), prepare: async p => { await tap(p, /^Fence HR…/); await expect(p.getByRole('region', { name: 'Opponent fence HR' })).toBeVisible(); }, shot: 'full' },
+  { name: 'mercy-offer', build: mercyGame, shot: 'full' },
+  { name: 'dialog-manage-lineup', build: () => fixture(), prepare: async p => { await tap(p, 'Manage lineup / substitutes'); await expect(dialog(p)).toBeVisible(); }, shot: 'viewport', large: true },
+  { name: 'dialog-game-controls', build: () => fixture({ profile: 'seed-mls', gameplay: g => ({ ...g, time: { minutes: 45, expiry: 'finish-inning' } }) }), prepare: async p => { await tap(p, 'Game ⋯'); await expect(dialog(p)).toBeVisible(); }, shot: 'viewport', large: true },
+  { name: 'dialog-end-half-early', build: () => play(fixture(), 'K'), prepare: async p => { await tap(p, /End half early/); await expect(dialog(p)).toBeVisible(); }, shot: 'viewport' },
+  { name: 'dialog-last-inning', build: () => fixture({ innings: 5 }), prepare: async p => { await tap(p, 'Call last inning'); await expect(dialog(p)).toBeVisible(); }, shot: 'viewport' },
+  { name: 'stats', build: () => play(play(withBases(fixture(), 0b001), 'HRI'), 'K'), prepare: async p => { await gameTab(p, 'Stats').click(); }, shot: 'full' },
+  { name: 'scorebook', build: () => play(play(withBases(fixture(), 0b001), 'HRI'), 'K'), prepare: async p => { await gameTab(p, 'Scorebook').click(); }, shot: 'full', large: true },
+  { name: 'scorebook-pending-credit', build: pendingGame, prepare: async p => { await gameTab(p, 'Scorebook').click(); }, shot: 'full' },
+  { name: 'game-final', build: () => exec(exec(play(fixture({ innings: 1 }), 'HRI'), { type: 'endHalf', reason: 'early', note: 'agreed' }), { type: 'endHalf', reason: 'early', note: 'agreed' }), shot: 'full' },
+];
+
+for (const screen of SCREENS) {
+  for (const large of screen.large ? [false, true] : [false]) {
+    const name = `${screen.name}${large ? '-text200' : ''}`;
+    test(name, async ({ page }) => {
+      const state = screen.build();
+      if (state) await open(page, state);
+      else { await freezeClock(page); await page.clock.pauseAt(new Date(START.getTime() + 1000)); await page.goto('./'); await expect(page.getByRole('heading', { name: '1 · Set up your game' })).toBeVisible(); }
+      await screen.prepare?.(page);
+      if (large) await largeText(page);
+      await (screen.shot === 'full' ? fullPage : viewport)(page, name);
+    });
+  }
+}
