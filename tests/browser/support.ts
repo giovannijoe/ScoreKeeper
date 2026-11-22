@@ -2,7 +2,8 @@ import { expect } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { backup } from './fixtures.ts';
-import type { GameState } from '../../src/domain/types.ts';
+import { importBackup } from '../../src/domain/export.ts';
+import type { GameplayRules, GameState } from '../../src/domain/types.ts';
 
 /** Fixed wall-clock start for every test, so timers and "saved at" values are repeatable. Matches the engine fixtures' event timestamp. */
 export const START = new Date('2026-11-18T23:00:00.000Z');
@@ -48,4 +49,23 @@ export async function statsRow(page: Page, name: string): Promise<Record<string,
   const cells = await table.locator('tbody tr').filter({ has: page.locator('th', { hasText: new RegExp(`^${name}\\b`) }) }).first().locator('td').allInnerTexts();
   await gameTab(page, 'Score').click();
   return Object.fromEntries(headers.slice(1).map((h, i) => [h, cells[i]]));
+}
+/** Read the persisted active game from IndexedDB and replay it with the real engine (import), so tests assert saved outcomes, not only the screen. */
+export async function storedGame(page: Page): Promise<GameState> {
+  const json = await page.evaluate(() => new Promise<string>((resolve, reject) => {
+    const open = indexedDB.open('diamond-ledger-v4');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => { const get = open.result.transaction('snapshots', 'readonly').objectStore('snapshots').get('active'); get.onsuccess = () => { open.result.close(); resolve(get.result.json); }; };
+  }));
+  const restored = importBackup(json);
+  if (!restored.ok) throw new Error(`Stored game failed replay: ${restored.error.message}`);
+  return restored.state;
+}
+/** Profile versions saved on this device (the 'profiles' store), keyed as the app keys them. */
+export async function storedProfiles(page: Page): Promise<{ profileId: string; version: number; name: string; gameplay: GameplayRules }[]> {
+  return page.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('diamond-ledger-v4');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => { const get = open.result.transaction('profiles', 'readonly').objectStore('profiles').getAll(); get.onsuccess = () => { open.result.close(); resolve(get.result as never); }; };
+  }));
 }
