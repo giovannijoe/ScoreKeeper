@@ -137,6 +137,7 @@ summary {
   flex-wrap: wrap;
 }
 .brand {
+  position: relative;
   text-decoration: none;
   color: var(--ink);
   letter-spacing: .1em;
@@ -147,6 +148,12 @@ summary {
   gap: 6px;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+/* v0.5.1 touch target: the 33px-high link keeps its look; an invisible 6px extension above and below makes the tappable area 45px high. */
+.brand::after {
+  content: "";
+  position: absolute;
+  inset: -6px 0;
 }
 .brand-mark {
   color: var(--accent);
@@ -309,12 +316,24 @@ summary {
   margin: 14px 0;
 }
 .check {
+  position: relative;
   display: flex;
   gap: 10px;
   align-items: flex-start;
   font-weight: 600;
   line-height: 1.5;
   margin: 10px 0;
+}
+/* v0.5.1 touch target: a one-line label is only 24px high. The invisible extension fills the label's own 10px margins (never a neighbour), so the whole row toggles the box and the layout does not change. */
+.check::after {
+  content: "";
+  position: absolute;
+  inset: -10px 0;
+}
+/* The checkbox stays above the label's extension, so a tap on the box hits the box itself. */
+.check input {
+  position: relative;
+  z-index: 1;
 }
 .check input {
   flex: 0 0 22px;
@@ -406,6 +425,10 @@ footer {
   gap: 6px;
   flex-wrap: wrap;
   justify-content: flex-end;
+}
+/* v0.5.1 touch target: the up/down arrow buttons were 35px wide. */
+.roster-list .row-actions button {
+  min-width: 44px;
 }
 .order-number {
   font-size: .8rem;
@@ -1109,6 +1132,10 @@ footer {
   justify-content: space-between;
   gap: 8px;
 }
+/* v0.5.1 touch target: "Edit" sat 0-1px under the OUT destination button. A 6px gap keeps the two targets apart. */
+.review-destinations + .review-summary {
+  margin-top: 6px;
+}
 .review-why summary {
   color: var(--muted);
 }
@@ -1211,8 +1238,15 @@ button,
   margin: 0;
 }
 .last-inning {
+  position: relative;
   min-height: 40px;
   padding: 6px 12px;
+}
+/* v0.5.1 touch target: keeps the compact 40px look; the invisible 3px extension above and below gives a 46px tappable area without changing layout. */
+.last-inning::after {
+  content: "";
+  position: absolute;
+  inset: -3px 0;
 }
 .last-buttons {
   display: grid;

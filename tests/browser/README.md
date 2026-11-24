@@ -35,6 +35,7 @@ Each spec builds a deterministic game with the real engine (`fixtures.ts`, fixed
 | `more-drawer` | More drawer: declared infield fly, umpire-confirmed legal fence HR, runner tagged out between plays |
 | `fence-reconcile` | Game controls → Fence counts: reconciling an unknown count, validation, effect on the matching rule, Undo |
 | `review-play-details` | Review Play: error details, scorer note, over-limit fence ruling (every count effect, pending credit, dead-ball-out profile) and the opponent's over-limit HR |
+| `touch-targets` | Mobile touch targets at 360×800, 390×844 and 412×915: probes `elementFromPoint` to measure the real tappable area (about 44 × 44) of every control on the Score, Opponent, Review, dialog and Setup screens, and that no control is overlapped |
 
 ## Visual regression (`visual.spec.ts`)
 
