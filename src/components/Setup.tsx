@@ -6,7 +6,9 @@ import type { CoedPreset } from '../domain/profiles.ts';
 import type { GlobalDefaults, LeagueProfile } from '../domain/profiles.ts';
 import type { FenceMode, FieldStatus, GameConfig, GameplayRules, Player, RuleCategory, RuleField } from '../domain/types.ts';
 
-const uid = () => crypto.randomUUID();
+import { newId } from '../newId.ts';
+
+const uid = () => newId();
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 interface Basics { teamName: string; opponent: string; date: string; side: 'home' | 'away'; innings: number; runCap: number; openLastInning: boolean; coed: boolean; lineup: Player[]; bench: Player[] }
 const SAMPLE: Player[] = [['Mike', '12'], ['Giovanni', '24'], ['Chris', '7'], ['Alex', '18'], ['Taylor', '31'], ['Jordan', '9'], ['Sam', '42'], ['Riley', '5'], ['Morgan', '16'], ['Casey', '33']].map(([name, number]) => ({ id: `${name.toLowerCase()}-${number}`, name, number }));

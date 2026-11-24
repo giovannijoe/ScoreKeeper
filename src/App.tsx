@@ -27,7 +27,9 @@ import { LEGACY_DB, readLegacySlot, V04_DB } from './storage/legacySource.ts';
 import { watchOfflineStatus } from './offline.ts';
 import type { OfflineStatus } from './offline.ts';
 
-const id = (): string => crypto.randomUUID();
+import { newId } from './newId.ts';
+
+const id = (): string => newId();
 export const BUILD = 'v0.5.0';
 function download(name: string, text: string, type: string) {
   const url = URL.createObjectURL(new Blob([text], { type })); const anchor = document.createElement('a');

@@ -1,0 +1,144 @@
+{
+  "pbtResults": {
+    "1. Write bug condition exploration test": {
+      "status": "passed",
+      "failingExample": "A: \"Saved Friday Rec v1.\" status never appears after tapping Save as new profile. B: Start game never reaches the Score region. C: dialog at 1B tap/Save single never completes (expected element not found). All 3 fail with crypto.randomUUID undefined; screen unchanged.",
+      "lastRunTimestamp": 1795487517844
+    },
+    "3.3 Verify bug condition exploration test now passes": {
+      "status": "passed",
+      "lastRunTimestamp": 1795487969148
+    }
+  },
+  "executionHistory": {
+    "1. Write bug condition exploration test": [
+      {
+        "executionId": "e683726a-7f10-4c9a-9d4a-7a02cc88e71d",
+        "chatSessionId": "sess_6870f382-827f-4c96-b5f4-414ceeee2efd",
+        "timestamp": 1795479198610
+      },
+      {
+        "executionId": "e683726a-7f10-4c9a-9d4a-7a02cc88e71d",
+        "chatSessionId": "sess_6870f382-827f-4c96-b5f4-414ceeee2efd",
+        "timestamp": 1795479202875
+      },
+      {
+        "executionId": "46644021-2f28-45d9-8345-8719cf06733d",
+        "chatSessionId": "sess_a45f554f-9ceb-430e-bcb7-9626c4cc6971",
+        "timestamp": 1795479887761
+      },
+      {
+        "executionId": "6d8090b1-4dab-4582-9d6a-9f7fd882fa65",
+        "chatSessionId": "sess_5b84d634-be53-40c1-b1a9-7395251d17d4",
+        "timestamp": 1795481544834
+      },
+      {
+        "executionId": "30363f2f-db06-4629-b487-6bf378d557c1",
+        "chatSessionId": "sess_908e6235-ccac-4dab-8b1a-653ea4413a33",
+        "timestamp": 1795487381873
+      },
+      {
+        "executionId": "30363f2f-db06-4629-b487-6bf378d557c1",
+        "chatSessionId": "sess_908e6235-ccac-4dab-8b1a-653ea4413a33",
+        "timestamp": 1795487386229
+      },
+      {
+        "executionId": "6bc40d3d-eaa7-4022-a4cb-5e50f656f763",
+        "chatSessionId": "sess_dfdd8520-4744-4c30-b5df-b11ef510380f",
+        "timestamp": 1795487477054
+      },
+      {
+        "executionId": "6bc40d3d-eaa7-4022-a4cb-5e50f656f763",
+        "chatSessionId": "sess_dfdd8520-4744-4c30-b5df-b11ef510380f",
+        "timestamp": 1795487526607
+      }
+    ],
+    "2. Write preservation checks (BEFORE implementing fix)": [
+      {
+        "executionId": "e683726a-7f10-4c9a-9d4a-7a02cc88e71d",
+        "chatSessionId": "sess_6870f382-827f-4c96-b5f4-414ceeee2efd",
+        "timestamp": 1795479198671
+      },
+      {
+        "executionId": "907850f2-d101-4f21-8f03-4faa80c4e2f4",
+        "chatSessionId": "sess_ef02de12-e93d-4356-a60e-593a5efd380b",
+        "timestamp": 1795487682026
+      },
+      {
+        "executionId": "907850f2-d101-4f21-8f03-4faa80c4e2f4",
+        "chatSessionId": "sess_ef02de12-e93d-4356-a60e-593a5efd380b",
+        "timestamp": 1795487738270
+      }
+    ],
+    "3.1 Implement the fix": [
+      {
+        "executionId": "e683726a-7f10-4c9a-9d4a-7a02cc88e71d",
+        "chatSessionId": "sess_6870f382-827f-4c96-b5f4-414ceeee2efd",
+        "timestamp": 1795479198713
+      },
+      {
+        "executionId": "907850f2-d101-4f21-8f03-4faa80c4e2f4",
+        "chatSessionId": "sess_ef02de12-e93d-4356-a60e-593a5efd380b",
+        "timestamp": 1795487740754
+      },
+      {
+        "executionId": "907850f2-d101-4f21-8f03-4faa80c4e2f4",
+        "chatSessionId": "sess_ef02de12-e93d-4356-a60e-593a5efd380b",
+        "timestamp": 1795487789305
+      }
+    ],
+    "3.2 Add unit tests for newId": [
+      {
+        "executionId": "e683726a-7f10-4c9a-9d4a-7a02cc88e71d",
+        "chatSessionId": "sess_6870f382-827f-4c96-b5f4-414ceeee2efd",
+        "timestamp": 1795479198755
+      },
+      {
+        "executionId": "907850f2-d101-4f21-8f03-4faa80c4e2f4",
+        "chatSessionId": "sess_ef02de12-e93d-4356-a60e-593a5efd380b",
+        "timestamp": 1795487791732
+      },
+      {
+        "executionId": "907850f2-d101-4f21-8f03-4faa80c4e2f4",
+        "chatSessionId": "sess_ef02de12-e93d-4356-a60e-593a5efd380b",
+        "timestamp": 1795487819424
+      }
+    ],
+    "3.3 Verify bug condition exploration test now passes": [
+      {
+        "executionId": "e683726a-7f10-4c9a-9d4a-7a02cc88e71d",
+        "chatSessionId": "sess_6870f382-827f-4c96-b5f4-414ceeee2efd",
+        "timestamp": 1795479198794
+      },
+      {
+        "executionId": "907850f2-d101-4f21-8f03-4faa80c4e2f4",
+        "chatSessionId": "sess_ef02de12-e93d-4356-a60e-593a5efd380b",
+        "timestamp": 1795487822081
+      },
+      {
+        "executionId": "907850f2-d101-4f21-8f03-4faa80c4e2f4",
+        "chatSessionId": "sess_ef02de12-e93d-4356-a60e-593a5efd380b",
+        "timestamp": 1795487997017
+      }
+    ],
+    "3.4 Verify preservation checks still pass": [
+      {
+        "executionId": "e683726a-7f10-4c9a-9d4a-7a02cc88e71d",
+        "chatSessionId": "sess_6870f382-827f-4c96-b5f4-414ceeee2efd",
+        "timestamp": 1795479198844
+      },
+      {
+        "executionId": "907850f2-d101-4f21-8f03-4faa80c4e2f4",
+        "chatSessionId": "sess_ef02de12-e93d-4356-a60e-593a5efd380b",
+        "timestamp": 1795487999677
+      }
+    ],
+    "4. Checkpoint - Ensure all tests pass": [
+      {
+        "executionId": "e683726a-7f10-4c9a-9d4a-7a02cc88e71d",
+        "chatSessionId": "sess_6870f382-827f-4c96-b5f4-414ceeee2efd",
+        "timestamp": 1795479198885
+      }
+    ]
+  }
+}

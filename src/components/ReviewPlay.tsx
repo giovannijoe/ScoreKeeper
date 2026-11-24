@@ -15,7 +15,9 @@ export const OUTCOME_LABELS: Record<Outcome, string> = { '1B': 'Single', '2B': '
 const CAUGHT_LABELS: Record<CaughtKind, string> = { fly: 'Fly out', line: 'Line out', pop: 'Pop out' };
 export const playLabel = (a: Pick<PlayAction, 'outcome' | 'caughtKind'>) => a.outcome === 'airout' ? CAUGHT_LABELS[a.caughtKind ?? 'fly'] : OUTCOME_LABELS[a.outcome];
 const EFFECTS: [CountEffect, string][] = [['none', 'No count change'], ['allowance', 'Counts toward the allowance'], ['contact', 'Contact only (penalty ledger)'], ['unresolved', 'Unresolved — reconcile later']];
-const uid = () => crypto.randomUUID();
+import { newId } from '../newId.ts';
+
+const uid = () => newId();
 function Unavailable<T extends string | number>({ options, name }: { options: readonly Eligibility<T>[]; name: string }) {
   const disabled = options.filter(o => !o.enabled);
   return disabled.length ? <details className="review-why"><summary>Why unavailable? · {name}</summary>{disabled.map(o => <p key={String(o.value)}><strong>{String(o.value)}:</strong> {o.reason}</p>)}</details> : null;
