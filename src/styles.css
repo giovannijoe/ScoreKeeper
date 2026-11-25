@@ -1391,3 +1391,12 @@ button,
   display: inline-flex;
   gap: 6px;
 }
+
+/* v0.6 Team Management */
+.team-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}

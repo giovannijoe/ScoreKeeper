@@ -4,6 +4,8 @@ import { DEFAULT_POLICY, ENGINE } from '../domain/engine.ts';
 import { COED_PRESETS, coedPreset, FIELD_LABELS, fencePreview, profileGameplayDefaults, resolveSnapshots } from '../domain/profiles.ts';
 import type { CoedPreset } from '../domain/profiles.ts';
 import type { GlobalDefaults, LeagueProfile } from '../domain/profiles.ts';
+import { activePlayers } from '../domain/teams.ts';
+import type { Team } from '../domain/teams.ts';
 import type { FenceMode, FieldStatus, GameConfig, GameplayRules, Player, RuleCategory, RuleField } from '../domain/types.ts';
 
 import { newId } from '../newId.ts';
@@ -28,10 +30,13 @@ function Roster({ title, players, onChange, note, coed }: { title: string; playe
       </div></li>)}</ol>
     <button type="button" className="secondary" onClick={() => onChange([...players, { id: uid(), name: '', number: '' }])}>+ Add {title === 'Batting order' ? 'batter' : 'bench player'}</button></section>;
 }
-export function Setup({ busy, onNext, legacyBanner, initial }: { busy: boolean; onNext: (basics: Basics) => void; legacyBanner?: ReactNode; initial?: Basics | null }) {
+export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManageTeams }: { busy: boolean; onNext: (basics: Basics) => void; legacyBanner?: ReactNode; initial?: Basics | null; teams?: Team[]; onManageTeams?: () => void }) {
   // v0.5: Back from Confirm Game returns here with everything already entered (names, numbers, order, M/F, coed).
   const [lineup, setLineup] = useState<Player[]>(initial?.lineup ?? SAMPLE);
   const [bench, setBench] = useState<Player[]>(initial?.bench ?? [{ id: 'pat-3', name: 'Pat', number: '3' }]);
+  const [teamName, setTeamName] = useState(initial?.teamName ?? 'Sunday Sluggers'); const [savedTeam, setSavedTeam] = useState('');
+  // v0.6: loading a saved team copies its active players (same ids, so identity carries across games) and its name. Later edits here affect only this game.
+  const loadTeam = (teamId: string) => { setSavedTeam(teamId); const t = teams.find(x => x.teamId === teamId); if (!t) return; setTeamName(t.name); setLineup(activePlayers(t)); setBench([]); };
   const [error, setError] = useState(''); const [coed, setCoed] = useState(initial?.coed ?? false);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault(); const data = new FormData(event.currentTarget);
@@ -48,7 +53,7 @@ export function Setup({ busy, onNext, legacyBanner, initial }: { busy: boolean; 
     <form className="panel" onSubmit={submit}>
       <h2>1 · Set up your game</h2>
       <div className="form-grid">
-        <label>Our team<input name="teamName" defaultValue={initial?.teamName ?? 'Sunday Sluggers'} maxLength={100} required /></label>
+        <label>Our team<input name="teamName" value={teamName} onChange={e => setTeamName(e.target.value)} maxLength={100} required /></label>
         <label>Opponent<input name="opponent" defaultValue={initial?.opponent ?? ''} placeholder="e.g. Northside Owls" maxLength={100} required /></label>
         <label>Game date<input type="date" name="date" defaultValue={initial?.date ?? today()} required /></label>
         <label>We are<select name="side" defaultValue={initial?.side ?? 'away'}><option value="away">Away · bat top</option><option value="home">Home · bat bottom</option></select></label>
@@ -58,6 +63,9 @@ export function Setup({ busy, onNext, legacyBanner, initial }: { busy: boolean; 
       <label className="check"><input type="checkbox" name="openLast" defaultChecked={initial?.openLastInning ?? false} />Scheduled final inning is open (no run cap; outs still apply)</label>
       <p className="muted">These basic values are reviewed again on the next screen against the league profile.</p>
       <label className="check coed-switch"><input type="checkbox" checked={coed} onChange={e => setCoed(e.target.checked)} /><span><strong>Coed game</strong> — mark each player M or F. A walked man ahead of a woman takes two bases; she then takes first base or bats (per your league).</span></label>
+      {onManageTeams && <div className="rule-field"><label>Saved team<select value={savedTeam} onChange={e => loadTeam(e.target.value)}><option value="">Enter players below</option>{teams.map(t => <option key={t.teamId} value={t.teamId}>{t.name} · {activePlayers(t).length} active</option>)}</select></label>
+        <p className="muted">Choosing a team fills the batting order with its active players. Changes made below apply to this game only.</p>
+        <button type="button" className="secondary" onClick={onManageTeams}>Manage teams &amp; rosters</button></div>}
       <Roster title="Batting order" players={lineup} onChange={setLineup} note="Stable slots" coed={coed} />
       <Roster title="Bench" players={bench} onChange={setBench} note="Substitutes" coed={coed} />
       {coed && <p className="muted">M / F is what you tap on the lineup card — it is never guessed from names. Every player needs one in a coed game.</p>}

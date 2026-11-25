@@ -28,6 +28,7 @@ Each spec builds a deterministic game with the real engine (`fixtures.ts`, fixed
 | `review-play` | Fielder's choice, double plays and out sequencing, runner movement, RBI and hit credit |
 | `scorebook` | Last-in-first-out undo, UNDONE history, resolving pending statistical credit |
 | `export-restore` | Every CSV and the JSON backup (compared with the engine's own output), restore, replace confirmation, rejected files, read-only older backups |
+| `teams` | v0.6 Team Management: team and roster CRUD, persistence across reload, saved team into game setup (player ids, no slot ids on screen), JSON export / import between browsers, touch sizes, v0.5 database upgrade |
 | `dialog-a11y` | Escape, focus trap, inert background, scroll lock and focus restoration for every dialog |
 | `setup` | Setup screen (created through the real Setup → Confirm → Start flow, not a backup): roster reorder, remove, add batter / bench, coed M/F marks, Back keeps edits; checks the saved lineup and player ids |
 | `confirm-game` | Confirm Game: seed, saved and cloned league profiles; run cap, open final inning, mercy, time and absence rules; Start gating; the saved game's frozen rules |

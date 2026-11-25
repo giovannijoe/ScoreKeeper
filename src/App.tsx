@@ -15,6 +15,7 @@ import type { Action, CaughtKind, GameConfig, GameEndReason, GameState, Outcome 
 import { Dialog } from './components/Dialog.tsx';
 import { ReviewPlay } from './components/ReviewPlay.tsx';
 import type { PendingPlay } from './components/ReviewPlay.tsx';
+import { Teams } from './components/Teams.tsx';
 import { ConfirmGame, Setup } from './components/Setup.tsx';
 import type { Basics } from './components/Setup.tsx';
 import { CoedPrompt, CompletionPanel, DueTurnCard, DueUp, FieldAndLineup, InertGrid, OpponentHalf, PlayGrid, ScoreHeader, timeOffer, useClock } from './components/Scoring.tsx';
@@ -22,7 +23,9 @@ import { GameControls, LegacyView, LineupManager, Scorebook, StatsView } from '.
 import { SaveController } from './storage/saveController.ts';
 import { OperationLock } from './storage/operationLock.ts';
 import { restoreFile } from './storage/restore.ts';
-import { captureArchive, CorruptStorageError, listProfiles, loadGame, loadGlobals, saveGame, saveGlobals, saveProfileVersion, StaleStorageError } from './storage/persistence.ts';
+import { parseTeamsImport, teamsExportJson } from './domain/teams.ts';
+import type { Team } from './domain/teams.ts';
+import { captureArchive, CorruptStorageError, deleteTeam, importTeams, listProfiles, listTeams, loadGame, loadGlobals, saveGame, saveGlobals, saveProfileVersion, saveTeam, StaleStorageError } from './storage/persistence.ts';
 import { LEGACY_DB, readLegacySlot, V04_DB } from './storage/legacySource.ts';
 import { watchOfflineStatus } from './offline.ts';
 import type { OfflineStatus } from './offline.ts';
@@ -62,6 +65,7 @@ export default function App() {
   const [earlyNote, setEarlyNote] = useState('');
   const [basics, setBasics] = useState<Basics | null>(null); const [setupDraft, setSetupDraft] = useState<Basics | null>(null);
   const [profiles, setProfiles] = useState<LeagueProfile[]>(sortProfiles([...SEED_PROFILES]));
+  const [teams, setTeams] = useState<Team[]>([]); const [teamsOpen, setTeamsOpen] = useState(false); const [teamsMessage, setTeamsMessage] = useState('');
   const [globals, setGlobals] = useState<GlobalDefaults>(GLOBAL_DEFAULTS);
   const [legacySlots, setLegacySlots] = useState<LegacyLoaded[]>([]); const [legacyView, setLegacyView] = useState<LegacyLoaded | null>(null);
   const { now, suspect } = useClock();
@@ -75,6 +79,7 @@ export default function App() {
       try { const result = await loadGame(); if (!cancelled) { revision.current = result.revision; gameRef.current = result.state; setGame(result.state); } }
       catch (e) { if (!cancelled) { setError(e instanceof Error ? e.message : 'Cannot open local storage.'); setSaveStatus('failed'); if (e instanceof CorruptStorageError) { staleRef.current = true; setStale(true); } } }
       try { const stored = await listProfiles(); if (!cancelled) setProfiles(sortProfiles([...SEED_PROFILES, ...stored])); } catch { /* seeds remain */ }
+      try { const t = await listTeams(); if (!cancelled) setTeams(t); } catch { /* saved teams are optional */ }
       try { const g = await loadGlobals(GLOBAL_DEFAULTS); if (!cancelled) setGlobals(g); } catch { /* defaults */ }
       // Earlier versions' databases are opened read-only (never created, upgraded or written): v0.4 first, then v0.1–v0.3.
       for (const [name, label] of [[V04_DB, 'v0.4 database'], [LEGACY_DB, 'original v0.1–v0.3 database']] as const) {
@@ -169,6 +174,18 @@ export default function App() {
     openLegacy, error: setError, busy: setBusy,
   });
   const saveProfile = async (profile: LeagueProfile) => { try { const saved = await saveProfileVersion(profile); setProfiles(old => sortProfiles([...old, saved])); return saved; } catch (e) { setError(e instanceof Error ? e.message : 'Profile not saved.'); return null; } };
+  const refreshTeams = async () => setTeams(await listTeams());
+  const storageFailure = (e: unknown, fallback: string) => { setTeamsMessage(''); setError(e instanceof Error ? e.message : fallback); return false; };
+  const saveTeamRecord = async (team: Team) => { try { await saveTeam(team); await refreshTeams(); setError(''); setTeamsMessage(`Saved ${team.name}.`); return true; } catch (e) { return storageFailure(e, 'Team not saved.'); } };
+  const deleteTeamRecord = async (team: Team) => { try { await deleteTeam(team.teamId); await refreshTeams(); setError(''); setTeamsMessage(`Deleted ${team.name}.`); return true; } catch (e) { return storageFailure(e, 'Team not deleted.'); } };
+  const exportTeams = () => download('diamond-ledger-teams.json', teamsExportJson(teams, new Date().toISOString()), 'application/json');
+  const importTeamsFile = async (file: File | undefined) => {
+    if (!file) return;
+    const parsed = parseTeamsImport(await file.text());
+    if (!parsed.ok) { setTeamsMessage(''); setError(parsed.error); return; }
+    try { const plan = await importTeams(parsed.teams); await refreshTeams(); setError(''); setTeamsMessage(`Imported ${plan.added} new, updated ${plan.updated}, left ${plan.unchanged} unchanged.`); }
+    catch (e) { storageFailure(e, 'Teams not imported.'); }
+  };
   const updateGlobals = (g: GlobalDefaults) => { setGlobals(g); void saveGlobals(g).catch(() => setError('Global default not saved.')); };
   const legacyDownload = (l: LegacyLoaded) => (kind: 'json' | 'stats' | 'innings') => {
     if (kind === 'json') { download(`diamond-ledger-schema${l.schema}-previous-version.json`, l.json, 'application/json'); return; }
@@ -195,7 +212,9 @@ export default function App() {
     {(saveStatus === 'failed' || stale) && <div className="notice"><strong>{stale ? 'Scoring blocked to protect local data.' : saves.current.pending ? 'Accepted once but not saved. Scoring is locked; retry this exact state.' : 'Latest state may be unsaved.'}</strong> Export a JSON backup before closing. {game && <button className="small secondary" onClick={() => download(BACKUP_NAME, backupJson(game), 'application/json')}>Backup now</button>}{!stale && game && <button className="small secondary" disabled={busy} onClick={() => void retry()}>Retry save</button>}{stale && <button className="small secondary" onClick={() => window.location.reload()}>Reload latest</button>}</div>}
     <main>{loading ? <section className="panel"><h1>Opening your scorebook…</h1></section>
       : legacyView ? <LegacyView schema={legacyView.schema} state={legacyView.state} onClose={() => setLegacyView(null)} onDownload={legacyDownload(legacyView)} />
-      : !game ? (basics ? <ConfirmGame basics={basics} profiles={profiles} globals={globals} busy={disabled} onBack={() => { setSetupDraft(basics); setBasics(null); }} onStart={config => void start(config)} onSaveProfile={saveProfile} onSaveGlobals={updateGlobals} /> : <Setup busy={disabled} onNext={setBasics} legacyBanner={legacyBanner} initial={setupDraft} />)
+      : !game ? (basics ? <ConfirmGame basics={basics} profiles={profiles} globals={globals} busy={disabled} onBack={() => { setSetupDraft(basics); setBasics(null); }} onStart={config => void start(config)} onSaveProfile={saveProfile} onSaveGlobals={updateGlobals} /> : <>{teamsOpen && <Teams teams={teams} busy={disabled} message={teamsMessage} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { setTeamsOpen(false); setTeamsMessage(''); }} />}
+        {/* Setup stays mounted (only hidden) while Teams is open, so nothing typed into the game form is lost. */}
+        <div hidden={teamsOpen}><Setup busy={disabled} onNext={setBasics} legacyBanner={legacyBanner} initial={setupDraft} teams={teams} onManageTeams={() => { setTeamsMessage(''); setTeamsOpen(true); }} /></div></>)
       : <>
         <ScoreHeader state={game} now={now} clockSuspect={suspect} disabled={scoringDisabled} onLastInning={activeGame ? () => setDialog('last') : undefined} onWhyFence={() => setInfo(fenceGate(game.config, game.view, ours ? 'us' : 'opponent').reason)} />
         {!activeGame && <section className="panel"><span className="eyebrow">Final</span><h2>{game.view.completionReason}</h2>{game.view.control.ended && <p>Official score {game.view.control.ended.official.us}–{game.view.control.ended.official.opponent}{game.view.control.ended.treatment === 'revert' ? ` (reverted to inning ${game.view.control.ended.officialCutoff}; observed ${game.view.score.us}–${game.view.score.opponent})` : ''}.</p>}<div className="button-row"><button className="secondary" disabled={scoringDisabled || !latest} onClick={() => latest && void run({ type: 'undo', targetId: latest.id })}>↶ Reopen / undo latest</button></div></section>}

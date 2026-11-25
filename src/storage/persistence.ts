@@ -2,10 +2,14 @@
 import { backupJson, importBackup } from '../domain/export.ts';
 import { fingerprint } from '../domain/profiles.ts';
 import type { GlobalDefaults, LeagueProfile } from '../domain/profiles.ts';
+import { planImport, readTeam } from '../domain/teams.ts';
+import type { MergePlan, Team } from '../domain/teams.ts';
 import type { GameState } from '../domain/types.ts';
 
 export const DB_NAME = 'diamond-ledger-v4';
-const STORES = ['snapshots', 'profiles', 'archive', 'settings'] as const;
+// DB version 2 (v0.6) adds the 'teams' store. Upgrading only creates the missing store; existing records are never touched.
+const DB_VERSION = 2;
+const STORES = ['snapshots', 'profiles', 'archive', 'settings', 'teams'] as const;
 interface Stored { revision: number; json: string }
 export interface ArchiveEntry { checksum: string; schema: number; capturedAt: string; json: string; source: string }
 export class StaleStorageError extends Error {
@@ -23,7 +27,7 @@ export function resetDatabaseHandle() { dbPromise = undefined; }
 function database(): Promise<IDBDatabase> {
   if (!dbPromise) dbPromise = new Promise((resolve, reject) => {
     if (!globalThis.indexedDB) { reject(new Error('IndexedDB is unavailable. Your game is NOT saved.')); return; }
-    const request = indexedDB.open(DB_NAME, 1);
+    const request = indexedDB.open(DB_NAME, DB_VERSION);
     request.onupgradeneeded = () => { for (const store of STORES) if (!request.result.objectStoreNames?.contains?.(store)) request.result.createObjectStore(store); };
     request.onsuccess = () => { const db = request.result; db.onversionchange = () => { db.close(); dbPromise = undefined; }; resolve(db); };
     request.onerror = () => { dbPromise = undefined; reject(request.error ?? new Error('Cannot open local game storage.')); };
@@ -112,3 +116,24 @@ export async function captureArchive(json: string, schema: number, source: strin
   });
 }
 export async function listArchive(): Promise<ArchiveEntry[]> { return readAll<ArchiveEntry>('archive'); }
+/** Saved teams (v0.6). Keyed by teamId; unreadable records are skipped rather than failing the whole list. */
+export async function listTeams(): Promise<Team[]> {
+  const raw = await readAll<unknown>('teams');
+  return raw.map(readTeam).filter((t): t is Team => t !== null).sort((a, b) => a.name.localeCompare(b.name) || a.createdAt.localeCompare(b.createdAt));
+}
+function writeTeams(teams: readonly Team[], removeId?: string): Promise<void> {
+  return database().then(db => new Promise<void>((resolve, reject) => {
+    const tx = db.transaction('teams', 'readwrite'), store = tx.objectStore('teams');
+    if (removeId !== undefined) store.delete(removeId);
+    for (const team of teams) store.put(structuredClone(team), team.teamId);
+    tx.oncomplete = () => resolve(); tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('Team not saved.'));
+  }));
+}
+export const saveTeam = (team: Team): Promise<void> => writeTeams([team]);
+export const deleteTeam = (teamId: string): Promise<void> => writeTeams([], teamId);
+/** Plans from the list read just before one write transaction; a concurrent edit in another tab between the two is last-writer-wins. */
+export async function importTeams(incoming: readonly Team[]): Promise<MergePlan> {
+  const plan = planImport(await listTeams(), incoming);
+  if (plan.write.length) await writeTeams(plan.write);
+  return plan;
+}
