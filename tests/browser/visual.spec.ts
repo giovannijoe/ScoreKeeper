@@ -6,6 +6,7 @@ import type { Page } from '@playwright/test';
 import { exec, finishOurHalf, fixture, mercyGame, pendingGame, play } from './fixtures.ts';
 import { dialog, freezeClock, gameTab, openGame, START, tap } from './support.ts';
 import { withBases } from '../v05/helpers.ts';
+import { returningUser } from './setup-helpers.ts';
 import type { GameState } from '../../src/domain/types.ts';
 
 /** Frozen clock, loaded under paused time so dates, timers and "saved" strings are identical on every run. */
@@ -30,6 +31,8 @@ const lastTwoOut = (): GameState => play(play(withBases(fixture(), 0b010), 'K'),
 const SCREENS: Screen[] = [
   { name: 'setup', build: () => null, shot: 'full', large: true },
   { name: 'confirm-game', build: () => null, prepare: async p => { await p.getByLabel('Opponent').fill('Northside Owls'); await tap(p, 'Next · confirm league rules →'); await expect(p.getByText('Confirm game rules')).toBeVisible(); }, shot: 'full' },
+  // v0.6: New Game for a returning user (saved team, saved profile with ROE). Built through the real screens, then captured from the top.
+  { name: 'quick-setup', build: () => null, prepare: async p => { await returningUser(p); }, shot: 'full', large: true },
   { name: 'score-our-half-empty', build: () => fixture({ innings: 5 }), shot: 'full', large: true },
   { name: 'score-our-half-runners', build: () => withBases(fixture({ innings: 5 }), 0b101), shot: 'full' },
   { name: 'score-fence-league', build: () => withBases(fixture({ profile: 'seed-mls' }), 0b001), shot: 'full' },

@@ -3,6 +3,8 @@ import { backupJson, importBackup } from '../domain/export.ts';
 import { fingerprint } from '../domain/profiles.ts';
 import type { GlobalDefaults, LeagueProfile } from '../domain/profiles.ts';
 import { planImport, readTeam } from '../domain/teams.ts';
+import { QUICK_PREFS_KEY, readQuickPrefs } from '../domain/quickSetup.ts';
+import type { QuickPrefs } from '../domain/quickSetup.ts';
 import type { MergePlan, Team } from '../domain/teams.ts';
 import type { GameState } from '../domain/types.ts';
 
@@ -136,4 +138,10 @@ export async function importTeams(incoming: readonly Team[]): Promise<MergePlan>
   const plan = planImport(await listTeams(), incoming);
   if (plan.write.length) await writeTeams(plan.write);
   return plan;
+}
+/** v0.6 quick setup: last-used selections in the existing 'settings' store. Unreadable records read as null (normal setup). */
+export async function loadQuickPrefs(): Promise<QuickPrefs | null> { return readQuickPrefs(await read<unknown>('settings', QUICK_PREFS_KEY)); }
+export async function saveQuickPrefs(prefs: QuickPrefs): Promise<void> {
+  const db = await database();
+  await new Promise<void>((resolve, reject) => { const tx = db.transaction('settings', 'readwrite'); tx.objectStore('settings').put(structuredClone(prefs), QUICK_PREFS_KEY); tx.oncomplete = () => resolve(); tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('Selections not remembered.')); });
 }

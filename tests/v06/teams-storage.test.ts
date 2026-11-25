@@ -113,3 +113,16 @@ test('v0.6 profile flag: roeConfigured is stored with a saved profile version; a
   const v2 = await p.saveProfileVersion({ ...saved, name: 'Explicit' });
   assert.equal(v2.version, 2); assert.equal(v2.roeConfigured, true, 'a new version keeps the flag');
 });
+test('quick setup selections: stored in settings next to the global defaults, read back strictly, never touching other records', async () => {
+  const globalsBefore = structuredClone(v05.stores.get('settings')!.get('globals'));
+  assert.equal(await p.loadQuickPrefs(), null, 'nothing remembered yet');
+  const prefs = { teamId: 'a', lineupChoice: 'default', profileKey: 'local-new@2', side: 'home' as const, innings: 6, runCap: 4, openLastInning: false, coed: true };
+  await p.saveQuickPrefs(prefs);
+  assert.deepEqual(await p.loadQuickPrefs(), prefs);
+  await p.saveQuickPrefs({ ...prefs, side: 'away' });
+  assert.equal((await p.loadQuickPrefs())!.side, 'away', 'last write wins');
+  assert.deepEqual(v05.stores.get('settings')!.get('globals'), globalsBefore);
+  assert.equal((await p.loadGlobals(GLOBAL_DEFAULTS)).extraErrorRbi, !GLOBAL_DEFAULTS.extraErrorRbi, 'global defaults unaffected');
+  v05.stores.get('settings')!.set('quickSetup', { teamId: 'a', side: 'sideways' });
+  assert.equal(await p.loadQuickPrefs(), null, 'a damaged record is ignored, not trusted');
+});

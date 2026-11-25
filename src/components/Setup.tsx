@@ -1,18 +1,20 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import { DEFAULT_POLICY, ENGINE } from '../domain/engine.ts';
-import { assumedRules, COED_PRESETS, coedPreset, defaultProfile, FIELD_LABELS, fencePreview, profileGameplayDefaults, resolveSnapshots, roePreload, ruleRows, unresolvedRules } from '../domain/profiles.ts';
+import { assumedRules, COED_PRESETS, coedPreset, FIELD_LABELS, fencePreview, resolveSnapshots, roePreload, ruleRows, unresolvedRules } from '../domain/profiles.ts';
 import type { CoedPreset } from '../domain/profiles.ts';
 import type { GlobalDefaults, LeagueProfile } from '../domain/profiles.ts';
 import { activePlayers, resolveLineup, specFromPlayers, withDefaultLineup, withoutPreset, withPreset } from '../domain/teams.ts';
 import type { Team } from '../domain/teams.ts';
+import { configFrom, initialGameplay, lineupLabel, pickProfile, profileKey, quickPlan, quickStartLineup } from '../domain/quickSetup.ts';
+import type { GameBasics, QuickPrefs } from '../domain/quickSetup.ts';
 import type { FenceMode, FieldStatus, GameConfig, GameplayRules, Player, RuleCategory, RuleField } from '../domain/types.ts';
 
 import { newId } from '../newId.ts';
 
 const uid = () => newId();
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-interface Basics { teamName: string; opponent: string; date: string; side: 'home' | 'away'; innings: number; runCap: number; openLastInning: boolean; coed: boolean; lineup: Player[]; bench: Player[] }
+/** Setup values handed to Confirm Game. savedTeamId / lineupChoice / profileKey (v0.6) are selections, remembered after Start; they never enter the game record. */
+interface Basics extends GameBasics { savedTeamId?: string; lineupChoice?: string; profileKey?: string }
 const SAMPLE: Player[] = [['Mike', '12'], ['Giovanni', '24'], ['Chris', '7'], ['Alex', '18'], ['Taylor', '31'], ['Jordan', '9'], ['Sam', '42'], ['Riley', '5'], ['Morgan', '16'], ['Casey', '33']].map(([name, number]) => ({ id: `${name.toLowerCase()}-${number}`, name, number }));
 function Roster({ title, players, onChange, note, coed, across }: { title: string; players: Player[]; onChange: (p: Player[]) => void; note: string; coed: boolean; across?: { label: string; aria: string; onMove: (p: Player) => void } }) {
   const move = (i: number, step: number) => { const next = [...players]; [next[i], next[i + step]] = [next[i + step], next[i]]; onChange(next); };
@@ -31,14 +33,30 @@ function Roster({ title, players, onChange, note, coed, across }: { title: strin
       </div></li>)}</ol>
     <button type="button" className="secondary" onClick={() => onChange([...players, { id: uid(), name: '', number: '' }])}>+ Add {title === 'Batting order' ? 'batter' : 'bench player'}</button></section>;
 }
-export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManageTeams, onSaveTeam }: { busy: boolean; onNext: (basics: Basics) => void; legacyBanner?: ReactNode; initial?: Basics | null; teams?: Team[]; onManageTeams?: () => void; onSaveTeam?: (team: Team) => Promise<boolean> }) {
+export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManageTeams, onSaveTeam, quick, profiles = [], globals, onQuickStart }: {
+  busy: boolean; onNext: (basics: Basics) => void; legacyBanner?: ReactNode; initial?: Basics | null; teams?: Team[]; onManageTeams?: () => void; onSaveTeam?: (team: Team) => Promise<boolean>;
+  quick?: QuickPrefs | null; profiles?: LeagueProfile[]; globals?: GlobalDefaults; onQuickStart?: (config: GameConfig, basics: Basics) => void;
+}) {
+  // v0.6 Task 4: a returning user (last game started from a saved team that still exists) gets the quick layout, starting from the remembered selections.
+  // Back from Confirm Game (initial) always wins over remembered selections. A new user, or one who never used a saved team, sees the original layout.
+  const quickTeam = quick ? teams.find(t => t.teamId === quick.teamId) : undefined;
+  const [quickMode] = useState(() => !!quickTeam && !!onQuickStart && profiles.length > 0 && !!globals);
+  const [start0] = useState(() => !initial && quickMode && quick && quickTeam ? quickStartLineup(quickTeam, quick) : null);
   // v0.5: Back from Confirm Game returns here with everything already entered (names, numbers, order, M/F, coed).
-  const [lineup, setLineup] = useState<Player[]>(initial?.lineup ?? SAMPLE);
-  const [bench, setBench] = useState<Player[]>(initial?.bench ?? [{ id: 'pat-3', name: 'Pat', number: '3' }]);
-  const [teamName, setTeamName] = useState(initial?.teamName ?? 'Sunday Sluggers'); const [savedTeam, setSavedTeam] = useState('');
+  const [lineup, setLineup] = useState<Player[]>(initial?.lineup ?? start0?.lineup ?? SAMPLE);
+  const [bench, setBench] = useState<Player[]>(initial?.bench ?? start0?.bench ?? [{ id: 'pat-3', name: 'Pat', number: '3' }]);
+  const [teamName, setTeamName] = useState(initial?.teamName ?? (start0 && quickTeam ? quickTeam.name : 'Sunday Sluggers')); const [savedTeam, setSavedTeam] = useState(initial?.savedTeamId ?? (start0 && quick ? quick.teamId : ''));
+  const remembered = !initial && quickMode ? quick : null;
+  const [side, setSide] = useState<'home' | 'away'>(initial?.side ?? remembered?.side ?? 'away');
+  const [innings, setInnings] = useState(String(initial?.innings ?? remembered?.innings ?? 7)); const [cap, setCap] = useState(String(initial?.runCap ?? remembered?.runCap ?? 5));
+  const [openLast, setOpenLast] = useState(initial?.openLastInning ?? remembered?.openLastInning ?? false);
+  const [quickProfile, setQuickProfile] = useState(initial?.profileKey ?? quick?.profileKey);
+  const profile = quickMode ? pickProfile(profiles, quickProfile) : null;
+  const [quickErrors, setQuickErrors] = useState<string[]>([]);
+  const form = useRef<HTMLFormElement>(null);
   // v0.6: loading a saved team copies its active players (same ids, so identity carries across games) and its name. Later edits here affect only this game.
   // Task 2: the starting batting order and bench come from the team's default lineup or a named preset ('default' | preset id). Roster data is read, never written, by moves made here.
-  const [lineupChoice, setLineupChoice] = useState('default'); const [presetName, setPresetName] = useState(''); const [lineupNote, setLineupNote] = useState('');
+  const [lineupChoice, setLineupChoice] = useState(initial?.lineupChoice ?? start0?.lineupChoice ?? 'default'); const [presetName, setPresetName] = useState(''); const [lineupNote, setLineupNote] = useState('');
   const team = teams.find(x => x.teamId === savedTeam);
   const applyLineup = (t: Team, choice: string) => { const spec = choice === 'default' ? t.defaultLineup : t.presets?.find(x => x.id === choice); const r = resolveLineup(t, spec); setLineup(r.lineup); setBench(r.bench); setLineupNote(''); };
   const loadTeam = (teamId: string) => { setSavedTeam(teamId); setLineupChoice('default'); const t = teams.find(x => x.teamId === teamId); if (!t) return; setTeamName(t.name); applyLineup(t, 'default'); };
@@ -58,7 +76,12 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
     const preset = team?.presets?.find(x => x.id === lineupChoice); if (!team || !preset || !onSaveTeam) return;
     if (await onSaveTeam(withoutPreset(team, preset.id, new Date().toISOString()))) { setLineupChoice('default'); setLineupNote(`Deleted preset “${preset.name}”. The batting order below is unchanged.`); }
   };
-  const [error, setError] = useState(''); const [coed, setCoed] = useState(initial?.coed ?? false);
+  const [error, setError] = useState(''); const [coed, setCoed] = useState(initial?.coed ?? remembered?.coed ?? false);
+  /** Everything on the form as Basics. Opponent and date are uncontrolled inputs, so they are read from the form itself. */
+  const currentBasics = (data: FormData): Basics => ({ teamName: String(data.get('teamName') ?? '').trim(), opponent: String(data.get('opponent') ?? '').trim(), date: String(data.get('date') ?? ''), side,
+    innings: Number(innings), runCap: Number(cap), openLastInning: openLast, coed,
+    lineup: lineup.map(p => ({ ...p, name: p.name.trim(), number: p.number.trim() })), bench: bench.map(p => ({ ...p, name: p.name.trim(), number: p.number.trim() })),
+    savedTeamId: team ? team.teamId : '', lineupChoice: team ? lineupChoice : 'default', ...(profile ? { profileKey: profileKey(profile) } : {}) });
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault(); const data = new FormData(event.currentTarget);
     const all = [...lineup, ...bench];
@@ -66,39 +89,89 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
     if (all.some(p => !p.name.trim())) { setError('Every player needs a name.'); return; }
     const unmarked = all.filter(p => !p.category);
     if (coed && unmarked.length) { setError(`Coed game: tap M or F for ${unmarked.map(p => p.name.trim()).join(', ')}.`); return; }
-    onNext({ teamName: String(data.get('teamName')).trim(), opponent: String(data.get('opponent')).trim(), date: String(data.get('date')), side: data.get('side') === 'home' ? 'home' : 'away',
-      innings: Number(data.get('innings')), runCap: Number(data.get('cap')), openLastInning: data.has('openLast'), coed,
-      lineup: lineup.map(p => ({ ...p, name: p.name.trim(), number: p.number.trim() })), bench: bench.map(p => ({ ...p, name: p.name.trim(), number: p.number.trim() })) });
+    onNext(currentBasics(data));
   };
-  return <>{legacyBanner}<section className="hero"><span className="eyebrow">Slowpitch · single device · v0.5</span><h1>League-aware scoring.</h1><p>Pick your league rules, confirm what is known, and keep every decision in the book.</p></section>
-    <form className="panel" onSubmit={submit}>
+  /** Quick Start: validate the complete effective configuration (setup + saved profile + saved ROE) and create the game without the rules screen. */
+  const quickStart = () => {
+    if (!form.current || !profile || !globals || !onQuickStart) return;
+    const b = currentBasics(new FormData(form.current)), plan = quickPlan(b, profile, globals, uid());
+    setQuickErrors(plan.problems);
+    if (plan.config) onQuickStart(plan.config, b);
+  };
+  // Live summary: the same plan as Start, with placeholder opponent and date (those are only checked when Start is tapped).
+  const preview: GameBasics = { teamName, opponent: '-', date: '2000-01-01', side, innings: Number(innings), runCap: Number(cap), openLastInning: openLast, coed, lineup, bench };
+  const live = profile && globals ? quickPlan(preview, profile, globals, 'preview') : null;
+  const unmarked = [...lineup, ...bench].filter(p => !p.category);
+  const basicsFields = <>
+    <label>Scheduled innings<input name="innings" type="number" value={innings} onChange={e => setInnings(e.target.value)} min={1} max={12} required /></label>
+    <label>Run cap / half<input name="cap" type="number" value={cap} onChange={e => setCap(e.target.value)} min={1} max={99} required /></label></>;
+  const openLastField = <label className="check"><input type="checkbox" name="openLast" checked={openLast} onChange={e => setOpenLast(e.target.checked)} />Scheduled final inning is open (no run cap; outs still apply)</label>;
+  const coedField = <label className="check coed-switch"><input type="checkbox" checked={coed} onChange={e => setCoed(e.target.checked)} /><span><strong>Coed game</strong> — mark each player M or F. A walked man ahead of a woman takes two bases; she then takes first base or bats (per your league).</span></label>;
+  const teamField = <label>Our team<input name="teamName" value={teamName} onChange={e => setTeamName(e.target.value)} maxLength={100} required /></label>;
+  const primaryFields = <>
+    <label>Opponent<input name="opponent" defaultValue={initial?.opponent ?? ''} placeholder="e.g. Northside Owls" maxLength={100} required /></label>
+    <label>Game date<input type="date" name="date" defaultValue={initial?.date ?? today()} required /></label>
+    <label>We are<select name="side" value={side} onChange={e => setSide(e.target.value === 'home' ? 'home' : 'away')}><option value="away">Away · bat top</option><option value="home">Home · bat bottom</option></select></label></>;
+  const savedTeamBlock = onManageTeams && <div className="rule-field"><label>Saved team<select value={savedTeam} onChange={e => loadTeam(e.target.value)}><option value="">Enter players below</option>{teams.map(t => <option key={t.teamId} value={t.teamId}>{t.name} · {activePlayers(t).length} active</option>)}</select></label>
+    <p className="muted">Choosing a team fills the batting order and bench from its saved lineup. Changes made below apply to this game only.</p>
+    {team && <>
+      <label>Lineup<select value={lineupChoice} onChange={e => chooseLineup(e.target.value)}><option value="default">{team.defaultLineup ? 'Default lineup' : 'All active players (no default saved)'}</option>{(team.presets ?? []).map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+      <div className="button-row"><button type="button" className="secondary small" onClick={() => chooseLineup(lineupChoice)}>Reset to saved lineup</button>{team.presets?.some(x => x.id === lineupChoice) && <button type="button" className="secondary small" disabled={busy} onClick={() => void deletePreset()}>Delete this preset</button>}</div>
+      <details><summary>Save this lineup</summary>
+        <p className="muted">Saves who bats where and who is on the bench. Names, numbers and M/F always come from the roster.</p>
+        <div className="button-row"><button type="button" className="secondary" disabled={busy} onClick={() => void saveLineup('default')}>Save as default lineup</button></div>
+        <label>Preset name<input value={presetName} maxLength={100} placeholder="e.g. vs lefty pitchers" onChange={e => setPresetName(e.target.value)} /></label>
+        <div className="button-row"><button type="button" className="secondary" disabled={busy} onClick={() => void saveLineup('preset')}>Save as preset</button></div></details>
+      {lineupNote && <p className="info" role="status">{lineupNote}</p>}</>}
+    <button type="button" className="secondary" onClick={onManageTeams}>Manage teams &amp; rosters</button></div>;
+  const rosters = <>
+    <Roster title="Batting order" players={lineup} onChange={setLineup} note="Stable slots" coed={coed} across={{ label: 'Bench', aria: 'to bench', onMove: p => { setLineup(lineup.filter(x => x.id !== p.id)); setBench([...bench, p]); } }} />
+    <Roster title="Bench" players={bench} onChange={setBench} note="Substitutes" coed={coed} across={{ label: 'Bat', aria: 'to batting order', onMove: p => { setBench(bench.filter(x => x.id !== p.id)); setLineup([...lineup, p]); } }} />
+    {coed && <p className="muted">M / F is what you tap on the lineup card — it is never guessed from names. Every player needs one in a coed game.</p>}</>;
+  const hero = <section className="hero"><span className="eyebrow">Slowpitch · single device · v0.5</span><h1>League-aware scoring.</h1><p>Pick your league rules, confirm what is known, and keep every decision in the book.</p></section>;
+  if (quickMode && profile && live) {
+    const g = live.gameplay;
+    return <>{legacyBanner}<form ref={form} className="panel" onSubmit={submit}>
+      <div className="section-heading"><h2>1 · Set up your game</h2><span className="badge">Quick setup</span></div>
+      <p className="muted">Starting from your last game. Enter this game’s details, check the lineup, and start.</p>
+      <div className="form-grid">{primaryFields}</div>
+      <section className="rule-field" aria-label="Game summary"><header><h3>{teamName || 'Our team'}</h3><span className="badge">{lineupLabel(team, lineupChoice)}</span></header>
+        <ul className="rule-summary">
+          <li><span className="rule-name">Players</span><strong>{lineup.length} batting · {bench.length} on the bench</strong></li>
+          <li><span className="rule-name">Coed</span><strong>{coed ? 'Coed game' : 'Not coed'}</strong></li>
+          <li><span className="rule-name">Innings and run cap</span><strong>{g.innings} innings · {g.runCap} runs per half{g.openLastInning ? ' · final inning open' : ''}</strong></li>
+          <li><span className="rule-name">League rules</span><strong>{profile.name} v{profile.version}</strong></li>
+          <li><span className="rule-name">ROE</span><strong>{live.roe === null ? 'Not saved in this profile' : `${live.roe ? 'ON' : 'OFF'} (saved in this profile)`}</strong></li>
+        </ul>
+        {(g.innings !== Number(innings) || g.runCap !== Number(cap)) && <p className="muted">Innings and run cap come from the league profile. Change them on the rules screen.</p>}
+        {live.roe === null && <p className="notice">ROE is not saved in this profile, so it must be chosen: tap <strong>Next · confirm league rules →</strong> below. Saving the rules there with ROE chosen skips this next time.</p>}
+        {coed && unmarked.length > 0 && <p className="notice">Coed: tap M or F for {unmarked.map(p => p.name || 'a new player').join(', ')}.</p>}
+        {live.unresolved.length > 0 && <p className="muted" aria-label="Rules that may need an umpire ruling">The umpire may have to rule on: {live.unresolved.map(u => u.label.toLowerCase()).join(', ')}.</p>}
+        {quickErrors.length > 0 && <div className="error" role="alert"><strong>Before Start:</strong><ul className="summary-list">{quickErrors.map(p => <li key={p}>{p}</li>)}</ul></div>}
+        <button type="button" className="primary full big" disabled={busy} onClick={quickStart}>Start game →</button>
+      </section>
+      {rosters}
+      <section aria-label="Change saved selections"><div className="section-heading"><h2>Change team, rules or settings</h2></div>
+        <p className="muted">Changes here apply to this game. Saved teams and league profiles change only when you save them.</p>
+        <div className="form-grid">{teamField}<label>League rules<select value={profileKey(profile)} onChange={e => { setQuickProfile(e.target.value); setQuickErrors([]); }}>{profiles.map(p => <option key={profileKey(p)} value={profileKey(p)}>{p.name} · v{p.version}{p.status === 'draft' ? ' · draft' : ' · partly confirmed'}</option>)}</select></label>{basicsFields}</div>
+        {openLastField}{coedField}{savedTeamBlock}</section>
+      {error && <p className="error" role="alert">{error}</p>}
+      <button className="secondary full big" disabled={busy}>Next · confirm league rules →</button>
+    </form></>;
+  }
+  return <>{legacyBanner}{hero}
+    <form ref={form} className="panel" onSubmit={submit}>
       <h2>1 · Set up your game</h2>
       <div className="form-grid">
-        <label>Our team<input name="teamName" value={teamName} onChange={e => setTeamName(e.target.value)} maxLength={100} required /></label>
-        <label>Opponent<input name="opponent" defaultValue={initial?.opponent ?? ''} placeholder="e.g. Northside Owls" maxLength={100} required /></label>
-        <label>Game date<input type="date" name="date" defaultValue={initial?.date ?? today()} required /></label>
-        <label>We are<select name="side" defaultValue={initial?.side ?? 'away'}><option value="away">Away · bat top</option><option value="home">Home · bat bottom</option></select></label>
-        <label>Scheduled innings<input name="innings" type="number" defaultValue={initial?.innings ?? 7} min={1} max={12} required /></label>
-        <label>Run cap / half<input name="cap" type="number" defaultValue={initial?.runCap ?? 5} min={1} max={99} required /></label>
+        {teamField}
+        {primaryFields}
+        {basicsFields}
       </div>
-      <label className="check"><input type="checkbox" name="openLast" defaultChecked={initial?.openLastInning ?? false} />Scheduled final inning is open (no run cap; outs still apply)</label>
+      {openLastField}
       <p className="muted">These basic values are reviewed again on the next screen against the league profile.</p>
-      <label className="check coed-switch"><input type="checkbox" checked={coed} onChange={e => setCoed(e.target.checked)} /><span><strong>Coed game</strong> — mark each player M or F. A walked man ahead of a woman takes two bases; she then takes first base or bats (per your league).</span></label>
-      {onManageTeams && <div className="rule-field"><label>Saved team<select value={savedTeam} onChange={e => loadTeam(e.target.value)}><option value="">Enter players below</option>{teams.map(t => <option key={t.teamId} value={t.teamId}>{t.name} · {activePlayers(t).length} active</option>)}</select></label>
-        <p className="muted">Choosing a team fills the batting order and bench from its saved lineup. Changes made below apply to this game only.</p>
-        {team && <>
-          <label>Lineup<select value={lineupChoice} onChange={e => chooseLineup(e.target.value)}><option value="default">{team.defaultLineup ? 'Default lineup' : 'All active players (no default saved)'}</option>{(team.presets ?? []).map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
-          <div className="button-row"><button type="button" className="secondary small" onClick={() => chooseLineup(lineupChoice)}>Reset to saved lineup</button>{team.presets?.some(x => x.id === lineupChoice) && <button type="button" className="secondary small" disabled={busy} onClick={() => void deletePreset()}>Delete this preset</button>}</div>
-          <details><summary>Save this lineup</summary>
-            <p className="muted">Saves who bats where and who is on the bench. Names, numbers and M/F always come from the roster.</p>
-            <div className="button-row"><button type="button" className="secondary" disabled={busy} onClick={() => void saveLineup('default')}>Save as default lineup</button></div>
-            <label>Preset name<input value={presetName} maxLength={100} placeholder="e.g. vs lefty pitchers" onChange={e => setPresetName(e.target.value)} /></label>
-            <div className="button-row"><button type="button" className="secondary" disabled={busy} onClick={() => void saveLineup('preset')}>Save as preset</button></div></details>
-          {lineupNote && <p className="info" role="status">{lineupNote}</p>}</>}
-        <button type="button" className="secondary" onClick={onManageTeams}>Manage teams &amp; rosters</button></div>}
-      <Roster title="Batting order" players={lineup} onChange={setLineup} note="Stable slots" coed={coed} across={{ label: 'Bench', aria: 'to bench', onMove: p => { setLineup(lineup.filter(x => x.id !== p.id)); setBench([...bench, p]); } }} />
-      <Roster title="Bench" players={bench} onChange={setBench} note="Substitutes" coed={coed} across={{ label: 'Bat', aria: 'to batting order', onMove: p => { setBench(bench.filter(x => x.id !== p.id)); setLineup([...lineup, p]); } }} />
-      {coed && <p className="muted">M / F is what you tap on the lineup card — it is never guessed from names. Every player needs one in a coed game.</p>}
+      {coedField}
+      {savedTeamBlock}
+      {rosters}
       {error && <p className="error" role="alert">{error}</p>}
       <button className="primary full big" disabled={busy}>Next · confirm league rules →</button>
     </form></>;
@@ -108,15 +181,16 @@ function Status({ status, field, origin, onChange }: { status: FieldStatus; fiel
   return <span style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}><select aria-label={`${FIELD_LABELS[field]} status`} className={`status-chip ${status}`} style={{ width: 'auto', minHeight: 44, padding: '4px 8px' }} value={status} onChange={e => onChange(e.target.value as FieldStatus)}><option value="confirmed">confirmed</option><option value="proposed">proposed</option><option value="unconfirmed">unconfirmed</option></select>{origin === 'override' && <span className="status-chip override">changed for this game</span>}{origin === 'global' && <span className="status-chip proposed">global default</span>}</span>;
 }
 const MODES: [FenceMode, string][] = [['none', 'No fence (N/A)'], ['unlimited', 'Unlimited'], ['fixed', 'Fixed total C'], ['match', 'Match, then lead by K'], ['unconfirmed', 'Unconfirmed named mode']];
-export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, onSaveProfile, onSaveGlobals }: {
-  basics: Basics; profiles: LeagueProfile[]; globals: GlobalDefaults; busy: boolean;
+export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, onSaveProfile, onSaveGlobals, preferredProfile }: {
+  basics: Basics; profiles: LeagueProfile[]; globals: GlobalDefaults; busy: boolean; preferredProfile?: string;
   onBack: () => void; onStart: (config: GameConfig) => void; onSaveProfile: (profile: LeagueProfile) => Promise<LeagueProfile | null>; onSaveGlobals: (g: GlobalDefaults) => void;
 }) {
   // v0.6: open on the profile the scorer saved most recently (else the first listed), with a compact rule summary; the detailed editor is behind Edit rules.
-  const [profileKey, setProfileKey] = useState(() => { const d = defaultProfile(profiles); return `${d.profileId}@${d.version}`; });
+  // Task 4: the profile chosen on the setup screen, else the last-used one (newest version of it), else the Task 3 default.
+  const [profileKey, setProfileKey] = useState(() => { const d = pickProfile(profiles, preferredProfile); return `${d.profileId}@${d.version}`; });
   const profile = profiles.find(p => `${p.profileId}@${p.version}` === profileKey) ?? profiles[0];
   const [editing, setEditing] = useState(false); const [roeNote, setRoeNote] = useState('');
-  const initial = (p: LeagueProfile) => { const g0 = profileGameplayDefaults(p, basics); return { ...g0, coed: { ...g0.coed, enabled: basics.coed } }; };
+  const initial = (p: LeagueProfile) => initialGameplay(p, basics);
   const [g, setG] = useState<GameplayRules>(() => initial(profile));
   // ROE starts from the profile only when it is the scorer's own saved choice (roePreload); otherwise null = an explicit decision is required.
   const [roe, setRoe] = useState<boolean | null>(() => roePreload(profile));
@@ -135,10 +209,7 @@ export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, 
   const num = (v: string) => v === '' ? null : Number(v);
   const start = () => {
     if (problems.length) return;
-    const roster = [...basics.lineup, ...basics.bench];
-    onStart({ schema: 4, engine: ENGINE, id: uid(), teamName: basics.teamName, opponent: basics.opponent, date: basics.date, side: basics.side, roster,
-      lineup: basics.lineup.map(p => ({ slotId: `slot-${p.id}`, playerId: p.id })),
-      rules: { innings: gameplay.innings, runCap: gameplay.runCap, openLastInning: gameplay.openLastInning, outsPerHalf: 3 }, policy: DEFAULT_POLICY, league: resolved.league, stat: resolved.stat });
+    onStart(configFrom(basics, gameplay, resolved.league, resolved.stat, uid()));
   };
   const save = async (asNew: boolean) => {
     // Only an explicit ROE choice is remembered as one; an unchosen ROE stays "ask every game" (never saved as OFF by default).
