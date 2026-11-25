@@ -84,6 +84,15 @@ test('unreadable team records are skipped, not fatal', async () => {
   assert.deepEqual((await p.listTeams()).map(t => t.teamId), ['a']);
   v05.stores.get('teams')!.delete('junk');
 });
+test('saved default lineup and presets persist through the store and survive a re-read', async () => {
+  const t = team('lu', 'Lineups'); t.players.push({ id: 'lu-3', name: 'Cy', number: '3', active: true });
+  const withLineups: Team = { ...t, defaultLineup: { lineup: ['lu-3', 'lu-1'], bench: [] }, presets: [{ id: 'pr-1', name: 'Night', lineup: ['lu-1'], bench: ['lu-3'] }] };
+  await p.saveTeam(withLineups);
+  assert.deepEqual((await p.listTeams()).find(x => x.teamId === 'lu'), withLineups);
+  await p.saveTeam({ ...withLineups, presets: undefined });
+  assert.equal((await p.listTeams()).find(x => x.teamId === 'lu')!.presets, undefined);
+  await p.deleteTeam('lu');
+});
 test('importTeams adds new, updates only newer, leaves existing teams alone, and is idempotent', async () => {
   const plan = await p.importTeams([team('a', 'OLDER', at('2026-11-02')), team('c', 'Cubs'), team('d', 'Doves')]);
   assert.deepEqual([plan.added, plan.updated, plan.unchanged], [2, 0, 1]);

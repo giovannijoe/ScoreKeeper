@@ -4,7 +4,7 @@ import { DEFAULT_POLICY, ENGINE } from '../domain/engine.ts';
 import { COED_PRESETS, coedPreset, FIELD_LABELS, fencePreview, profileGameplayDefaults, resolveSnapshots } from '../domain/profiles.ts';
 import type { CoedPreset } from '../domain/profiles.ts';
 import type { GlobalDefaults, LeagueProfile } from '../domain/profiles.ts';
-import { activePlayers } from '../domain/teams.ts';
+import { activePlayers, resolveLineup, specFromPlayers, withDefaultLineup, withoutPreset, withPreset } from '../domain/teams.ts';
 import type { Team } from '../domain/teams.ts';
 import type { FenceMode, FieldStatus, GameConfig, GameplayRules, Player, RuleCategory, RuleField } from '../domain/types.ts';
 
@@ -14,7 +14,7 @@ const uid = () => newId();
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 interface Basics { teamName: string; opponent: string; date: string; side: 'home' | 'away'; innings: number; runCap: number; openLastInning: boolean; coed: boolean; lineup: Player[]; bench: Player[] }
 const SAMPLE: Player[] = [['Mike', '12'], ['Giovanni', '24'], ['Chris', '7'], ['Alex', '18'], ['Taylor', '31'], ['Jordan', '9'], ['Sam', '42'], ['Riley', '5'], ['Morgan', '16'], ['Casey', '33']].map(([name, number]) => ({ id: `${name.toLowerCase()}-${number}`, name, number }));
-function Roster({ title, players, onChange, note, coed }: { title: string; players: Player[]; onChange: (p: Player[]) => void; note: string; coed: boolean }) {
+function Roster({ title, players, onChange, note, coed, across }: { title: string; players: Player[]; onChange: (p: Player[]) => void; note: string; coed: boolean; across?: { label: string; aria: string; onMove: (p: Player) => void } }) {
   const move = (i: number, step: number) => { const next = [...players]; [next[i], next[i + step]] = [next[i + step], next[i]]; onChange(next); };
   const edit = (id: string, change: Partial<Player>) => onChange(players.map(p => p.id === id ? { ...p, ...change } : p));
   return <section><div className="section-heading"><h2>{title}</h2><span className="muted">{note}</span></div>
@@ -26,17 +26,38 @@ function Roster({ title, players, onChange, note, coed }: { title: string; playe
         {coed && <span className="mf-toggle" role="group" aria-label={`${p.name || 'Player'}: male or female (coed walk rule)`}>{(['M', 'F'] as RuleCategory[]).map(cat => <button type="button" key={cat} className={`mf-btn${p.category === cat ? ' on' : ''}${!p.category ? ' missing' : ''}`} aria-pressed={p.category === cat} onClick={() => edit(p.id, { category: cat })}>{cat}</button>)}</span>}
         <button type="button" className="small quiet" aria-label={`Move ${p.name} up`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
         <button type="button" className="small quiet" aria-label={`Move ${p.name} down`} disabled={i === players.length - 1} onClick={() => move(i, 1)}>↓</button>
+        {across && <button type="button" className="small quiet" aria-label={`Move ${p.name || 'player'} ${across.aria}`} onClick={() => across.onMove(p)}>{across.label}</button>}
         <button type="button" className="small quiet" aria-label={`Remove ${p.name}`} onClick={() => onChange(players.filter(x => x.id !== p.id))}>Remove</button>
       </div></li>)}</ol>
     <button type="button" className="secondary" onClick={() => onChange([...players, { id: uid(), name: '', number: '' }])}>+ Add {title === 'Batting order' ? 'batter' : 'bench player'}</button></section>;
 }
-export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManageTeams }: { busy: boolean; onNext: (basics: Basics) => void; legacyBanner?: ReactNode; initial?: Basics | null; teams?: Team[]; onManageTeams?: () => void }) {
+export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManageTeams, onSaveTeam }: { busy: boolean; onNext: (basics: Basics) => void; legacyBanner?: ReactNode; initial?: Basics | null; teams?: Team[]; onManageTeams?: () => void; onSaveTeam?: (team: Team) => Promise<boolean> }) {
   // v0.5: Back from Confirm Game returns here with everything already entered (names, numbers, order, M/F, coed).
   const [lineup, setLineup] = useState<Player[]>(initial?.lineup ?? SAMPLE);
   const [bench, setBench] = useState<Player[]>(initial?.bench ?? [{ id: 'pat-3', name: 'Pat', number: '3' }]);
   const [teamName, setTeamName] = useState(initial?.teamName ?? 'Sunday Sluggers'); const [savedTeam, setSavedTeam] = useState('');
   // v0.6: loading a saved team copies its active players (same ids, so identity carries across games) and its name. Later edits here affect only this game.
-  const loadTeam = (teamId: string) => { setSavedTeam(teamId); const t = teams.find(x => x.teamId === teamId); if (!t) return; setTeamName(t.name); setLineup(activePlayers(t)); setBench([]); };
+  // Task 2: the starting batting order and bench come from the team's default lineup or a named preset ('default' | preset id). Roster data is read, never written, by moves made here.
+  const [lineupChoice, setLineupChoice] = useState('default'); const [presetName, setPresetName] = useState(''); const [lineupNote, setLineupNote] = useState('');
+  const team = teams.find(x => x.teamId === savedTeam);
+  const applyLineup = (t: Team, choice: string) => { const spec = choice === 'default' ? t.defaultLineup : t.presets?.find(x => x.id === choice); const r = resolveLineup(t, spec); setLineup(r.lineup); setBench(r.bench); setLineupNote(''); };
+  const loadTeam = (teamId: string) => { setSavedTeam(teamId); setLineupChoice('default'); const t = teams.find(x => x.teamId === teamId); if (!t) return; setTeamName(t.name); applyLineup(t, 'default'); };
+  const chooseLineup = (choice: string) => { setLineupChoice(choice); if (team) applyLineup(team, choice); };
+  const saveLineup = async (kind: 'default' | 'preset') => {
+    if (!team || !onSaveTeam) return;
+    const { spec, skipped } = specFromPlayers(team, lineup, bench), now = new Date().toISOString();
+    if (!spec.lineup.length) { setLineupNote('Put at least one saved player in the batting order first.'); return; }
+    if (kind === 'preset' && !presetName.trim()) { setLineupNote('Name the preset first.'); return; }
+    const next = kind === 'default' ? withDefaultLineup(team, spec, now) : withPreset(team, presetName, spec, uid(), now);
+    if (!await onSaveTeam(next)) { setLineupNote('Lineup not saved.'); return; }
+    const saved = kind === 'preset' ? next.presets?.find(x => x.name === presetName.trim()) : undefined;
+    if (saved) { setLineupChoice(saved.id); setPresetName(''); }
+    setLineupNote(`${kind === 'default' ? 'Saved as the default lineup' : `Saved preset “${presetName.trim()}”`} for ${team.name}.${skipped ? ` ${skipped} player${skipped === 1 ? '' : 's'} added only for this game ${skipped === 1 ? 'was' : 'were'} left out. Add them under Teams & rosters to save them.` : ''}`);
+  };
+  const deletePreset = async () => {
+    const preset = team?.presets?.find(x => x.id === lineupChoice); if (!team || !preset || !onSaveTeam) return;
+    if (await onSaveTeam(withoutPreset(team, preset.id, new Date().toISOString()))) { setLineupChoice('default'); setLineupNote(`Deleted preset “${preset.name}”. The batting order below is unchanged.`); }
+  };
   const [error, setError] = useState(''); const [coed, setCoed] = useState(initial?.coed ?? false);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault(); const data = new FormData(event.currentTarget);
@@ -64,10 +85,19 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
       <p className="muted">These basic values are reviewed again on the next screen against the league profile.</p>
       <label className="check coed-switch"><input type="checkbox" checked={coed} onChange={e => setCoed(e.target.checked)} /><span><strong>Coed game</strong> — mark each player M or F. A walked man ahead of a woman takes two bases; she then takes first base or bats (per your league).</span></label>
       {onManageTeams && <div className="rule-field"><label>Saved team<select value={savedTeam} onChange={e => loadTeam(e.target.value)}><option value="">Enter players below</option>{teams.map(t => <option key={t.teamId} value={t.teamId}>{t.name} · {activePlayers(t).length} active</option>)}</select></label>
-        <p className="muted">Choosing a team fills the batting order with its active players. Changes made below apply to this game only.</p>
+        <p className="muted">Choosing a team fills the batting order and bench from its saved lineup. Changes made below apply to this game only.</p>
+        {team && <>
+          <label>Lineup<select value={lineupChoice} onChange={e => chooseLineup(e.target.value)}><option value="default">{team.defaultLineup ? 'Default lineup' : 'All active players (no default saved)'}</option>{(team.presets ?? []).map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+          <div className="button-row"><button type="button" className="secondary small" onClick={() => chooseLineup(lineupChoice)}>Reset to saved lineup</button>{team.presets?.some(x => x.id === lineupChoice) && <button type="button" className="secondary small" disabled={busy} onClick={() => void deletePreset()}>Delete this preset</button>}</div>
+          <details><summary>Save this lineup</summary>
+            <p className="muted">Saves who bats where and who is on the bench. Names, numbers and M/F always come from the roster.</p>
+            <div className="button-row"><button type="button" className="secondary" disabled={busy} onClick={() => void saveLineup('default')}>Save as default lineup</button></div>
+            <label>Preset name<input value={presetName} maxLength={100} placeholder="e.g. vs lefty pitchers" onChange={e => setPresetName(e.target.value)} /></label>
+            <div className="button-row"><button type="button" className="secondary" disabled={busy} onClick={() => void saveLineup('preset')}>Save as preset</button></div></details>
+          {lineupNote && <p className="info" role="status">{lineupNote}</p>}</>}
         <button type="button" className="secondary" onClick={onManageTeams}>Manage teams &amp; rosters</button></div>}
-      <Roster title="Batting order" players={lineup} onChange={setLineup} note="Stable slots" coed={coed} />
-      <Roster title="Bench" players={bench} onChange={setBench} note="Substitutes" coed={coed} />
+      <Roster title="Batting order" players={lineup} onChange={setLineup} note="Stable slots" coed={coed} across={{ label: 'Bench', aria: 'to bench', onMove: p => { setLineup(lineup.filter(x => x.id !== p.id)); setBench([...bench, p]); } }} />
+      <Roster title="Bench" players={bench} onChange={setBench} note="Substitutes" coed={coed} across={{ label: 'Bat', aria: 'to batting order', onMove: p => { setBench(bench.filter(x => x.id !== p.id)); setLineup([...lineup, p]); } }} />
       {coed && <p className="muted">M / F is what you tap on the lineup card — it is never guessed from names. Every player needs one in a coed game.</p>}
       {error && <p className="error" role="alert">{error}</p>}
       <button className="primary full big" disabled={busy}>Next · confirm league rules →</button>
