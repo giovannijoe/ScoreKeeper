@@ -51,6 +51,7 @@ await shot('02-setup-coed', true);
 await narrow('setup screen with M/F toggles');
 await button('Next · confirm league rules →').click(); await page.waitForSelector('text=Confirm game rules');
 await page.getByLabel('League profile').selectOption({ label: 'MLS Scarb Sat · v1 · partly confirmed' });
+await button('Edit rules').click();
 check('Confirm Game: coed is a single Coed / Not coed choice carried from the lineup card', await page.getByRole('group', { name: 'Coed game' }).getByRole('button', { name: 'Coed', exact: true }).getAttribute('aria-pressed') === 'true');
 check('three rulebook presets offered; default “She chooses”', await page.getByRole('button', { name: /She chooses: take first base or bat/ }).getAttribute('aria-pressed') === 'true' && await page.getByText('SPN Rule 10 Sec. 3').isVisible());
 await page.getByRole('button', { name: '← Back' }).first().click(); await page.waitForSelector('text=Set up your game');

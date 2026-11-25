@@ -1391,3 +1391,40 @@ button,
   display: inline-flex;
   gap: 6px;
 }
+
+/* v0.6 Team Management */
+.team-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+/* v0.6 compact Confirm Game summary */
+.rule-summary {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+  display: grid;
+  gap: 10px;
+}
+.rule-summary li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: 8px;
+  align-items: center;
+}
+.rule-summary .rule-name {
+  grid-column: 1;
+  grid-row: 1;
+  font-size: .8rem;
+  color: var(--muted);
+}
+.rule-summary strong {
+  grid-column: 1;
+  grid-row: 2;
+}
+.rule-summary .status-chip {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}

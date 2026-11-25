@@ -6,6 +6,8 @@ export interface LeagueProfile {
   profileId: string; version: number; name: string; provenance: string; status: 'draft' | 'partly-confirmed';
   gameplay: ProfileGameplay; extraErrorRbi: 'inherit' | 'on' | 'off';
   fieldStatus: Record<RuleField, FieldStatus>; notes: Partial<Record<RuleField, string>>; savedAt?: string;
+  /** v0.6: true only when the scorer explicitly chose ROE ON/OFF before saving this version. Absent on seeds and on versions saved before v0.6. */
+  roeConfigured?: boolean;
 }
 export interface GlobalDefaults { extraErrorRbi: boolean }
 export const GLOBAL_DEFAULTS: GlobalDefaults = Object.freeze({ extraErrorRbi: true });
@@ -135,4 +137,63 @@ export function fencePreview(g: GameplayRules): string {
     case 'match': return `Each team may hit ${f.initial} credited fence HR${f.initial === 1 ? '' : 's'}. A team at ${f.initial} waits until both teams have ${f.initial}. Thereafter a team’s next fence HR is legal only if its new total is at most ${f.lead} above the other team’s confirmed total. Counts apply ${scope}.`;
     case 'unconfirmed': return `“${f.label}” is recorded as the league label only. It is not translated into a formula; use an umpire ruling for each fence ball until the definition is confirmed.`;
   }
+}
+
+// ---- v0.6 Task 3: ROE inheritance, effective-rule summary and unresolved-rule reporting. Pure; no scoring or snapshot logic changes. ----
+/** A profile the user saved on this device (stored versions carry `savedAt`; built-in seeds never do). */
+export const isUserProfile = (p: LeagueProfile): boolean => p.savedAt !== undefined;
+/** ROE choice to preload into a new game, or null when the scorer must decide.
+ *  Only a user-saved profile whose ROE was explicitly chosen when it was saved (`roeConfigured`) supplies one. Seeds, profiles saved before v0.6 and
+ *  profiles saved with ROE unchosen never do: `gameplay.roeEnabled` is `false` on all of those, and that default is not a decision. */
+export const roePreload = (p: LeagueProfile): boolean | null => isUserProfile(p) && p.roeConfigured === true ? p.gameplay.roeEnabled : null;
+/** The profile to show first at Confirm Game: the most recently saved user profile, else the first in the list. */
+export function defaultProfile(profiles: readonly LeagueProfile[]): LeagueProfile {
+  const saved = profiles.filter(isUserProfile).sort((a, b) => (b.savedAt ?? '').localeCompare(a.savedAt ?? ''));
+  return saved[0] ?? profiles[0];
+}
+export interface RuleRow { field: RuleField; label: string; value: string; status: FieldStatus }
+export interface UnresolvedRule { field: RuleField; label: string; detail: string }
+const fenceShort = (f: GameplayRules['fence']): string => {
+  switch (f.mode) {
+    case 'none': return 'No fence (fence HR not applicable)';
+    case 'unlimited': return 'Unlimited fence HRs';
+    case 'fixed': return `${f.total} per team${f.scope === 'half' ? ' per inning' : ''}`;
+    case 'match': return `${f.initial} per team, then lead by at most ${f.lead}`;
+    case 'unconfirmed': return `“${f.label}” (not defined)`;
+  }
+};
+/** One plain-language line per rule, with the rule-confidence status shown beside it. Values are what the game will use; status never changes them. */
+export function ruleRows(g: GameplayRules, status: Record<RuleField, FieldStatus>, extraLabel: string): RuleRow[] {
+  const row = (field: RuleField, value: string): RuleRow => ({ field, label: FIELD_LABELS[field], value, status: status[field] });
+  const absence = g.absence.policy === 'skip' ? 'Skip the slot' : g.absence.policy === 'auto-out' ? `Auto-out (${g.absence.repeat === 'once' ? 'once per slot' : 'each turn'})` : 'Umpire decides each time';
+  const reentry = { allowed: 'Allowed', 'not-allowed': 'Not allowed', unconfirmed: 'Not known: umpire check each time' }[g.reentry];
+  const called = { actual: 'Keep the observed score', revert: 'Revert to last full inning', unconfirmed: 'Not known: choose at End Game' }[g.calledScore];
+  const rows = [
+    row('innings', `${g.innings} innings`), row('runCap', `${g.runCap} runs per half${g.openLastInning ? ', final inning open' : ''}`),
+    row('fence', fenceShort(g.fence)),
+    row('absence', absence), row('reentry', reentry),
+    row('coed', g.coed.enabled ? 'Coed' : 'Not coed'),
+    row('time', g.time.minutes ? `${g.time.minutes} min` : 'Not set: no timer'),
+    row('mercy', g.mercy.enabled ? `${g.mercy.threshold}-run lead after inning ${g.mercy.afterInning}` : 'Off'),
+    row('calledScore', called),
+    row('extraErrorRbi', extraLabel),
+  ];
+  return rows;
+}
+/** Rules whose value leaves a decision to the umpire during play. These come from VALUES (unknown / unresolved), not from the status label. */
+export function unresolvedRules(g: GameplayRules): UnresolvedRule[] {
+  const out: UnresolvedRule[] = [];
+  const add = (field: RuleField, detail: string) => out.push({ field, label: FIELD_LABELS[field], detail });
+  if (g.fence.mode === 'unconfirmed') add('fence', `“${g.fence.label}” is not defined. Every fence ball needs an umpire ruling.`);
+  if ((g.fence.mode === 'fixed' || g.fence.mode === 'match') && g.fence.penalty === 'unconfirmed') add('fencePenalty', 'What happens to an over-limit fence ball is not known. The umpire’s ruling is recorded each time.');
+  if (g.absence.policy === 'unresolved') add('absence', 'When a batter is absent, the umpire rules each time (a reason note is required).');
+  if (g.reentry === 'unconfirmed') add('reentry', 'Whether a substituted player may return is not known. A substitution that re-enters needs an umpire-check note.');
+  if (g.calledScore === 'unconfirmed') add('calledScore', 'The score of a called or unfinished game is chosen at End Game.');
+  return out;
+}
+/** Rules marked Unconfirmed whose current value is "off / not set" and which need no ruling during play. They are NOT known to be off: they are reported, never silently assumed. */
+export function assumedRules(g: GameplayRules, status: Record<RuleField, FieldStatus>): { field: RuleField; label: string; value: string }[] {
+  const flagged = new Set(unresolvedRules(g).map(r => r.field));
+  const candidates: [RuleField, string][] = [['coed', g.coed.enabled ? 'coed' : 'not coed'], ['time', g.time.minutes ? `${g.time.minutes} min` : 'no time limit'], ['mercy', g.mercy.enabled ? 'mercy on' : 'no mercy rule'], ['fenceCount', g.fence.mode === 'none' ? 'no fence' : `fence counted ${g.fence.scope === 'game' ? 'across the game' : 'per inning'}`]];
+  return candidates.filter(([f]) => status[f] === 'unconfirmed' && !flagged.has(f)).map(([field, value]) => ({ field, label: FIELD_LABELS[field], value }));
 }

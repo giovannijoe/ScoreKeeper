@@ -2,6 +2,8 @@
 import { expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { tap } from './support.ts';
+import { teamsExportJson } from '../../src/domain/teams.ts';
+import type { Team } from '../../src/domain/teams.ts';
 export const batters = (page: Page) => page.locator('section', { has: page.getByRole('heading', { name: 'Batting order', exact: true }) }).locator('ol.roster-list > li');
 export const bench = (page: Page) => page.locator('section', { has: page.getByRole('heading', { name: 'Bench', exact: true }) }).locator('ol.roster-list > li');
 /** Names currently typed into a roster list, in on-screen order. */
@@ -22,4 +24,45 @@ export async function startGame(page: Page): Promise<void> {
   await tap(page, 'Start game →');
   await expect(page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
   await expect(page.getByText('● Saved on this device')).toBeVisible();
+}
+/** v0.6: Confirm Game opens on a compact summary; the detailed rule editor is behind Edit rules. */
+export async function openRules(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Edit rules' }).click();
+  await expect(page.getByRole('button', { name: 'Done editing rules' })).toBeVisible();
+}
+
+// ---- v0.6 Task 4: a returning user, built through the real screens (import a team, start one game from it with a saved profile). ----
+const AT = '2026-11-01T10:00:00.000Z';
+const pl = (id: string, name: string, number: string, category: 'M' | 'F', active = true) => ({ id, name, number, category, active });
+/** Sluggers: default lineup Bo, Ann, Cy, Di (Ed and Flo on the bench); preset "Night": Di, Flo, Ed, Ann (Bo, Cy on the bench). Gus inactive. */
+export const SLUGGERS: Team = { teamId: 'team-sluggers', name: 'Sluggers', createdAt: AT, updatedAt: AT,
+  players: [pl('a', 'Ann', '7', 'F'), pl('b', 'Bo', '12', 'M'), pl('c', 'Cy', '3', 'M'), pl('d', 'Di', '9', 'F'), pl('e', 'Ed', '21', 'M'), pl('f', 'Flo', '5', 'F'), pl('g', 'Gus', '44', 'M', false)],
+  defaultLineup: { lineup: ['b', 'a', 'c', 'd'], bench: ['e', 'f'] }, presets: [{ id: 'preset-night', name: 'Night', lineup: ['d', 'f', 'e', 'a'], bench: ['b', 'c'] }] };
+export const OWLS: Team = { teamId: 'team-owls', name: 'Owls B', createdAt: AT, updatedAt: AT, players: [pl('o1', 'Oli', '1', 'M'), pl('o2', 'Ora', '2', 'F')] };
+export async function importTeams(page: Page, teams: Team[] = [SLUGGERS, OWLS]): Promise<void> {
+  await tap(page, 'Manage teams & rosters');
+  await page.getByLabel('Import teams (JSON)').setInputFiles({ name: 'teams.json', mimeType: 'application/json', buffer: Buffer.from(teamsExportJson(teams, AT)) });
+  await expect(page.getByRole('status').filter({ hasText: /Imported/ })).toBeVisible();
+  await tap(page, '← Back to setup');
+}
+/** First game: Sluggers (default lineup unless `preset`), coed, home, MLS rules saved as "Friday Rec" with ROE ON. Leaves the page on the NEW game's setup. */
+export async function returningUser(page: Page, opts: { preset?: string; side?: 'home' | 'away' } = {}): Promise<void> {
+  await openSetup(page);
+  await importTeams(page);
+  await page.getByLabel('Saved team').selectOption({ label: 'Sluggers · 6 active' });
+  if (opts.preset) await page.getByLabel('Lineup').selectOption({ label: opts.preset });
+  await page.getByLabel('We are').selectOption(opts.side ?? 'home');
+  await page.getByRole('checkbox', { name: /Coed game/ }).check();
+  await toConfirm(page);
+  await page.getByLabel('League profile').selectOption({ label: 'MLS Scarb Sat · v1 · partly confirmed' });
+  await page.getByRole('group', { name: 'ROE for this game' }).getByRole('button', { name: 'ROE ON' }).click();
+  await page.getByText('Save these rules as a profile version').click();
+  await page.getByLabel('New profile name (clone)').fill('Friday Rec');
+  await tap(page, 'Save as new profile');
+  await expect(page.getByRole('status').filter({ hasText: 'Saved Friday Rec v1.' })).toBeVisible();
+  await tap(page, 'Start game →');
+  await expect(page.getByText('● Saved on this device')).toBeVisible();
+  page.once('dialog', d => void d.accept());
+  await tap(page, 'Set up a new game');
+  await expect(page.getByText('Quick setup', { exact: true })).toBeVisible();
 }

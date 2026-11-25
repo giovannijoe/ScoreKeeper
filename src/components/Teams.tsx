@@ -1,0 +1,72 @@
+import { useState } from 'react';
+import { Dialog } from './Dialog.tsx';
+import { activePlayers, cleanTeam, createTeam, newRosterPlayer, teamProblems } from '../domain/teams.ts';
+import type { RosterPlayer, Team } from '../domain/teams.ts';
+import type { RuleCategory } from '../domain/types.ts';
+import { newId } from '../newId.ts';
+
+/** Team Management (v0.6): create / edit / delete saved teams and their rosters, plus JSON export / import. Storage is owned by App. */
+export function Teams({ teams, busy, message, onSave, onDelete, onExport, onImport, onBack }: {
+  teams: Team[]; busy: boolean; message: string;
+  onSave: (team: Team) => Promise<boolean>; onDelete: (team: Team) => Promise<boolean>; onExport: () => void; onImport: (file: File | undefined) => void; onBack: () => void;
+}) {
+  const [draft, setDraft] = useState<{ team: Team; isNew: boolean } | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<Team | null>(null);
+  const [newName, setNewName] = useState(''); const [errors, setErrors] = useState<string[]>([]);
+  const nowIso = () => new Date().toISOString();
+  if (draft) {
+    const { team, isNew } = draft;
+    const update = (change: Partial<Team>) => setDraft({ team: { ...team, ...change }, isNew });
+    const edit = (id: string, change: Partial<RosterPlayer>) => update({ players: team.players.map(p => p.id === id ? { ...p, ...change } : p) });
+    const move = (i: number, step: number) => { const next = [...team.players]; [next[i], next[i + step]] = [next[i + step], next[i]]; update({ players: next }); };
+    const save = async () => {
+      const cleaned = cleanTeam(team, nowIso()), problems = teamProblems(cleaned);
+      setErrors(problems); if (problems.length) return;
+      if (await onSave(cleaned)) { setDraft(null); setErrors([]); }
+    };
+    return <section className="panel" aria-label="Edit team">
+      <div className="section-heading"><h2>{isNew ? 'New team' : 'Edit team'}</h2><button type="button" className="quiet small" onClick={() => { setDraft(null); setErrors([]); }}>Cancel</button></div>
+      <label>Team name<input value={team.name} maxLength={100} onChange={e => update({ name: e.target.value })} /></label>
+      <div className="section-heading"><h2>Roster</h2><span className="muted">{team.players.filter(p => p.active).length} active of {team.players.length}</span></div>
+      <p className="muted">Players are listed in default batting order. Inactive players stay on the roster but are not loaded into a new game. M / F is optional here and only used for coed games.</p>
+      <ol className="roster-list">{team.players.map((p, i) => <li key={p.id}>
+        <span className="order-number">{i + 1}</span>
+        <input aria-label={`Player ${i + 1} name`} value={p.name} maxLength={100} onChange={e => edit(p.id, { name: e.target.value })} />
+        <input className="jersey" aria-label={`Player ${i + 1} number`} value={p.number} maxLength={12} onChange={e => edit(p.id, { number: e.target.value })} />
+        <div className="row-actions">
+          <span className="mf-toggle" role="group" aria-label={`Player ${i + 1}: male or female (coed rule)`}>{(['M', 'F'] as RuleCategory[]).map(cat => <button type="button" key={cat} className={`mf-btn${p.category === cat ? ' on' : ''}`} aria-pressed={p.category === cat} aria-label={`Player ${i + 1} ${cat === 'M' ? 'male' : 'female'}`} onClick={() => edit(p.id, p.category === cat ? { category: undefined } : { category: cat })}>{cat}</button>)}</span>
+          <button type="button" className="secondary small" aria-pressed={p.active} aria-label={`Player ${i + 1} ${p.active ? 'active' : 'inactive'}`} onClick={() => edit(p.id, { active: !p.active })}>{p.active ? 'Active' : 'Inactive'}</button>
+          <button type="button" className="small quiet" aria-label={`Move player ${i + 1} up`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
+          <button type="button" className="small quiet" aria-label={`Move player ${i + 1} down`} disabled={i === team.players.length - 1} onClick={() => move(i, 1)}>↓</button>
+          <button type="button" className="small quiet" aria-label={`Remove player ${i + 1}`} onClick={() => update({ players: team.players.filter(x => x.id !== p.id) })}>Remove</button>
+        </div></li>)}</ol>
+      <button type="button" className="secondary" onClick={() => update({ players: [...team.players, newRosterPlayer(newId())] })}>+ Add player</button>
+      {errors.length > 0 && <div className="error" role="alert"><ul className="summary-list">{errors.map(e => <li key={e}>{e}</li>)}</ul></div>}
+      <button type="button" className="primary full big" disabled={busy} onClick={() => void save()}>Save team</button>
+    </section>;
+  }
+  const create = async () => {
+    const team = createTeam(newName, newId(), nowIso()), problems = teamProblems(team);
+    setErrors(problems); if (problems.length) return;
+    setNewName(''); setDraft({ team, isNew: true });
+  };
+  return <section className="panel" aria-label="Teams and rosters">
+    <div className="section-heading"><h2>Teams &amp; rosters</h2><button type="button" className="quiet small" onClick={onBack}>← Back to setup</button></div>
+    <p className="muted">Saved on this device only. Use export to move your teams to another browser.</p>
+    {message && <p className="info" role="status">{message}</p>}
+    {teams.length === 0 ? <p className="muted">No saved teams yet.</p> : <ul className="summary-list" aria-label="Saved teams">{teams.map(t => <li key={t.teamId} className="team-row">
+      <div><strong>{t.name}</strong><span className="muted"> · {activePlayers(t).length} active / {t.players.length} players</span></div>
+      <div className="button-row"><button type="button" className="secondary small" aria-label={`Edit ${t.name}`} onClick={() => { setErrors([]); setDraft({ team: structuredClone(t), isNew: false }); }}>Edit</button><button type="button" className="secondary small" aria-label={`Delete ${t.name}`} onClick={() => setConfirmDelete(t)}>Delete</button></div></li>)}</ul>}
+    <label>New team name<input value={newName} maxLength={100} placeholder="e.g. Sunday Sluggers" onChange={e => setNewName(e.target.value)} /></label>
+    {errors.length > 0 && <div className="error" role="alert"><ul className="summary-list">{errors.map(e => <li key={e}>{e}</li>)}</ul></div>}
+    <button type="button" className="primary full" disabled={busy} onClick={() => void create()}>Create team</button>
+    <div className="button-row">
+      <button type="button" className="secondary" disabled={teams.length === 0} onClick={onExport}>Export teams (JSON)</button>
+      <label className="secondary" style={{ display: 'inline-flex', alignItems: 'center', minHeight: 48, padding: '10px 16px', borderRadius: 12, position: 'relative', overflow: 'hidden', cursor: 'pointer' }}>Import teams (JSON)<input type="file" accept="application/json,.json" style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer' }} disabled={busy} onChange={e => { onImport(e.target.files?.[0]); e.target.value = ''; }} /></label>
+    </div>
+    <p className="muted">Import adds teams that are not here yet and replaces a team only when the file holds a newer copy of it. Nothing is deleted.</p>
+    {confirmDelete && <Dialog title="Delete team" onClose={() => setConfirmDelete(null)}>
+      <p>Delete <strong>{confirmDelete.name}</strong> and its {confirmDelete.players.length} saved {confirmDelete.players.length === 1 ? 'player' : 'players'}? Games already played keep their own copy of the roster. Export first if you may want it back.</p>
+      <div className="button-row"><button type="button" className="secondary" onClick={() => setConfirmDelete(null)}>Keep team</button><button type="button" className="danger" disabled={busy} onClick={() => void onDelete(confirmDelete).then(() => setConfirmDelete(null))}>Delete team</button></div></Dialog>}
+  </section>;
+}

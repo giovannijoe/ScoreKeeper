@@ -3,7 +3,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { dialog, halfStat, storedGame, storedProfiles, tap } from './support.ts';
-import { openSetup, startGame, toConfirm } from './setup-helpers.ts';
+import { openRules, openSetup, startGame, toConfirm } from './setup-helpers.ts';
 const section = (page: Page, name: string) => page.getByRole('region', { name, exact: true });
 const profileSelect = (page: Page) => page.getByLabel('League profile');
 const snapshot = (page: Page) => page.locator('section.rule-field', { has: page.getByRole('heading', { name: 'Immutable game snapshot' }) }).locator('.summary-list li');
@@ -11,6 +11,7 @@ async function confirmScreen(page: Page, profile?: string) {
   await openSetup(page);
   await toConfirm(page);
   if (profile) await profileSelect(page).selectOption({ label: profile });
+  await openRules(page); // these specs exercise the detailed editor
 }
 test.describe('Confirm game · league profiles', () => {
   test('the four seed profiles are listed (draft, never certified) and choosing one loads its rules', async ({ page }) => {
@@ -60,6 +61,7 @@ test.describe('Confirm game · league profiles', () => {
     await page.reload();
     await openSetup(page);
     await toConfirm(page);
+    await openRules(page); // v0.6: the detailed editor is behind Edit rules
     await expect(profileSelect(page).locator('option')).toHaveCount(5);
     await profileSelect(page).selectOption({ label: 'Friday Rec · v1 · partly confirmed' });
     await expect(profileSelect(page).locator('option:checked')).toHaveText(/^Friday Rec/);
