@@ -23,3 +23,8 @@ export async function startGame(page: Page): Promise<void> {
   await expect(page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
   await expect(page.getByText('● Saved on this device')).toBeVisible();
 }
+/** v0.6: Confirm Game opens on a compact summary; the detailed rule editor is behind Edit rules. */
+export async function openRules(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Edit rules' }).click();
+  await expect(page.getByRole('button', { name: 'Done editing rules' })).toBeVisible();
+}

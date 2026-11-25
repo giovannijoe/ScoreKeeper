@@ -101,3 +101,15 @@ test('importTeams adds new, updates only newer, leaves existing teams alone, and
   assert.equal((await p.listTeams()).find(t => t.teamId === 'c')!.name, 'Cubs v2');
   assert.deepEqual((await p.importTeams([team('c', 'Cubs v2', at('2026-12-01'))])).write, []);
 });
+test('v0.6 profile flag: roeConfigured is stored with a saved profile version; a v0.5-shaped profile (no flag) reads back unchanged', async () => {
+  const seed = SEED_PROFILES[2];
+  const v05Shaped = { ...seed, version: 2, name: 'Old saved', profileId: 'local-old', savedAt: at('2026-10-05') };
+  v05.stores.get('profiles')!.set('local-old@2', v05Shaped);
+  const saved = await p.saveProfileVersion({ ...seed, profileId: 'local-new', version: 1, name: 'Explicit', roeConfigured: true, gameplay: { ...seed.gameplay, roeEnabled: false } });
+  const all = await p.listProfiles();
+  assert.equal(all.find(x => x.profileId === 'local-new')!.roeConfigured, true); assert.equal(saved.roeConfigured, true);
+  assert.equal(all.find(x => x.profileId === 'local-new')!.gameplay.roeEnabled, false, 'an explicit OFF is stored as OFF + configured');
+  assert.deepEqual(all.find(x => x.profileId === 'local-old'), v05Shaped); assert.equal('roeConfigured' in all.find(x => x.profileId === 'local-old')!, false);
+  const v2 = await p.saveProfileVersion({ ...saved, name: 'Explicit' });
+  assert.equal(v2.version, 2); assert.equal(v2.roeConfigured, true, 'a new version keeps the flag');
+});

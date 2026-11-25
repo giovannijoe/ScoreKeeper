@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { DEFAULT_POLICY, ENGINE } from '../domain/engine.ts';
-import { COED_PRESETS, coedPreset, FIELD_LABELS, fencePreview, profileGameplayDefaults, resolveSnapshots } from '../domain/profiles.ts';
+import { assumedRules, COED_PRESETS, coedPreset, defaultProfile, FIELD_LABELS, fencePreview, profileGameplayDefaults, resolveSnapshots, roePreload, ruleRows, unresolvedRules } from '../domain/profiles.ts';
 import type { CoedPreset } from '../domain/profiles.ts';
 import type { GlobalDefaults, LeagueProfile } from '../domain/profiles.ts';
 import { activePlayers, resolveLineup, specFromPlayers, withDefaultLineup, withoutPreset, withPreset } from '../domain/teams.ts';
@@ -112,15 +112,18 @@ export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, 
   basics: Basics; profiles: LeagueProfile[]; globals: GlobalDefaults; busy: boolean;
   onBack: () => void; onStart: (config: GameConfig) => void; onSaveProfile: (profile: LeagueProfile) => Promise<LeagueProfile | null>; onSaveGlobals: (g: GlobalDefaults) => void;
 }) {
-  const [profileKey, setProfileKey] = useState(`${profiles[0].profileId}@${profiles[0].version}`);
+  // v0.6: open on the profile the scorer saved most recently (else the first listed), with a compact rule summary; the detailed editor is behind Edit rules.
+  const [profileKey, setProfileKey] = useState(() => { const d = defaultProfile(profiles); return `${d.profileId}@${d.version}`; });
   const profile = profiles.find(p => `${p.profileId}@${p.version}` === profileKey) ?? profiles[0];
+  const [editing, setEditing] = useState(false); const [roeNote, setRoeNote] = useState('');
   const initial = (p: LeagueProfile) => { const g0 = profileGameplayDefaults(p, basics); return { ...g0, coed: { ...g0.coed, enabled: basics.coed } }; };
   const [g, setG] = useState<GameplayRules>(() => initial(profile));
-  const [roe, setRoe] = useState<boolean | null>(null);
+  // ROE starts from the profile only when it is the scorer's own saved choice (roePreload); otherwise null = an explicit decision is required.
+  const [roe, setRoe] = useState<boolean | null>(() => roePreload(profile));
   const [extra, setExtra] = useState<'inherit' | 'on' | 'off'>(profile.extraErrorRbi);
   const [newName, setNewName] = useState(''); const [message, setMessage] = useState('');
   const [status, setStatus] = useState<Record<RuleField, FieldStatus>>({ ...profile.fieldStatus });
-  const choose = (key: string) => { const p = profiles.find(x => `${x.profileId}@${x.version}` === key)!; setProfileKey(key); setG(initial(p)); setRoe(null); setExtra(p.extraErrorRbi); setStatus({ ...p.fieldStatus }); setMessage(''); };
+  const choose = (key: string) => { const p = profiles.find(x => `${x.profileId}@${x.version}` === key)!; setProfileKey(key); setG(initial(p)); setRoe(roePreload(p)); setExtra(p.extraErrorRbi); setStatus({ ...p.fieldStatus }); setMessage(''); setRoeNote(''); };
   const gameplay: GameplayRules = { ...g, roeEnabled: roe ?? g.roeEnabled };
   const statusProfile = { ...profile, fieldStatus: status };
   const resolved = useMemo(() => resolveSnapshots({ profile: statusProfile, gameplay, extraErrorRbiSelection: extra, globals }), [profile, JSON.stringify(gameplay), JSON.stringify(status), extra, globals]);
@@ -138,16 +141,30 @@ export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, 
       rules: { innings: gameplay.innings, runCap: gameplay.runCap, openLastInning: gameplay.openLastInning, outsPerHalf: 3 }, policy: DEFAULT_POLICY, league: resolved.league, stat: resolved.stat });
   };
   const save = async (asNew: boolean) => {
-    const base: LeagueProfile = { ...profile, gameplay: { ...gameplay }, extraErrorRbi: extra, fieldStatus: { ...status }, notes: { ...profile.notes }, status: Object.values(status).some(v => v === 'confirmed') ? 'partly-confirmed' : 'draft' };
+    // Only an explicit ROE choice is remembered as one; an unchosen ROE stays "ask every game" (never saved as OFF by default).
+    const roeConfigured = roe !== null || (roePreload(profile) !== null);
+    const base: LeagueProfile = { ...profile, gameplay: { ...gameplay }, roeConfigured, extraErrorRbi: extra, fieldStatus: { ...status }, notes: { ...profile.notes }, status: Object.values(status).some(v => v === 'confirmed') ? 'partly-confirmed' : 'draft' };
     const next = asNew ? { ...base, profileId: `local-${uid()}`, version: 1, name: newName.trim() || `${profile.name} (copy)`, provenance: `Cloned from ${profile.name} v${profile.version}. Local edits are not league certification.` } : { ...base, version: profile.version + 1 };
     const saved = await onSaveProfile(next);
-    if (saved) { setMessage(`Saved ${saved.name} v${saved.version}. Existing games keep their own frozen snapshots.`); setProfileKey(`${saved.profileId}@${saved.version}`); }
+    if (saved) { setMessage(`Saved ${saved.name} v${saved.version}. Existing games keep their own frozen snapshots.`); setRoeNote(roeConfigured ? '' : 'ROE was not chosen, so it is not saved: it will still be asked for each game.'); setProfileKey(`${saved.profileId}@${saved.version}`); }
   };
   const field = (f: RuleField, body: ReactNode, note?: string) => <section className="rule-field" aria-label={FIELD_LABELS[f]}><header><h3>{FIELD_LABELS[f]}</h3><Status status={status[f]} field={f} origin={origins[f]} onChange={v => setStatus(old => ({ ...old, [f]: v }))} /></header>{(note ?? profile.notes[f]) && <p className="muted">{note ?? profile.notes[f]}</p>}{body}</section>;
+  const preloaded = roePreload(profile);
+  const summary = ruleRows(gameplay, status, `${resolved.stat.label.toUpperCase()} statistics`), unresolved = unresolvedRules(gameplay), assumed = assumedRules(gameplay, status);
+  const roeControl = <><div className="seg" role="group" aria-label="ROE for this game"><button type="button" className="secondary" aria-pressed={roe === false} onClick={() => setRoe(false)}>ROE OFF</button><button type="button" className="secondary" aria-pressed={roe === true} onClick={() => setRoe(true)}>ROE ON</button></div>
+    <p className="muted">{roe === null ? 'Not chosen yet: pick ON or OFF for this game. ' : preloaded !== null && roe === preloaded ? `Using the ROE choice saved in this profile (${preloaded ? 'ON' : 'OFF'}). Tap to change it for this game only. ` : 'Chosen for this game. Save these rules as a profile to remember it. '}When off, ROE is gray with a reason everywhere; throw/error advancement details stay available.</p></>;
   return <div className="panel">
     <div className="section-heading"><h2>2 · Confirm game rules</h2><button className="quiet small" onClick={onBack}>← Back</button></div>
     <label>League profile<select value={profileKey} onChange={e => choose(e.target.value)}>{profiles.map(p => <option key={`${p.profileId}@${p.version}`} value={`${p.profileId}@${p.version}`}>{p.name} · v{p.version}{p.status === 'draft' ? ' · draft' : ' · partly confirmed'}</option>)}</select></label>
-    <p className="info"><strong>{profile.status === 'draft' ? 'Draft' : 'Draft / partly confirmed'} — never an official rulebook.</strong> {profile.provenance} Unknown is not the same as off: <span className="status-chip unconfirmed">unconfirmed</span> fields are shown, and any value needed by an enabled feature must be settled before Start. Mark a field <em>confirmed</em> only when you have the league’s answer; the status is saved with this game’s snapshot and with any profile version you save.</p>
+    <p className="info"><strong>{profile.status === 'draft' ? 'Draft' : 'Draft / partly confirmed'} — never an official rulebook.</strong> {profile.provenance}</p>
+    <details><summary>What confirmed / proposed / unconfirmed mean</summary><p className="muted">These labels say how sure you are about a league rule. They never change what the game does: the value shown is the value used. Unknown is not the same as off: <span className="status-chip unconfirmed">unconfirmed</span> rules are listed, and any value needed by an enabled feature must be settled before Start. Mark a rule <em>confirmed</em> only when you have the league’s answer; the status is saved with this game’s snapshot and with any profile version you save.</p></details>
+    {!editing && <section className="rule-field" aria-label="Effective rules"><header><h3>Rules for this game</h3><span className="badge">{resolved.league.hash}</span></header>
+      <ul className="rule-summary">{summary.map(r => <li key={r.field}><span className="rule-name">{r.label}</span><strong>{r.value}</strong><span className={`status-chip ${r.status}`}>{r.status}</span></li>)}</ul></section>}
+    {!editing && <section className="rule-field" aria-label="ROE availability"><header><h3>{FIELD_LABELS.roe}</h3><span className={`status-chip ${status.roe}`}>{status.roe}</span></header>{roeControl}</section>}
+    {unresolved.length > 0 && <div className="notice" role="note" aria-label="Rules that may need an umpire ruling"><strong>Not settled: the umpire may have to rule during the game</strong><ul className="summary-list">{unresolved.map(u => <li key={u.field}><strong>{u.label}.</strong> {u.detail}</li>)}</ul><p className="muted">Settle them under Edit rules to avoid those prompts. They are never treated as “off”.</p></div>}
+    {assumed.length > 0 && <p className="muted" aria-label="Rules not confirmed with your league">Not confirmed with your league (shown as currently set, not known): {assumed.map(a => `${a.label.toLowerCase()} — ${a.value}`).join('; ')}.</p>}
+    <button type="button" className="secondary full" aria-expanded={editing} onClick={() => setEditing(e => !e)}>{editing ? 'Done editing rules' : 'Edit rules'}</button>
+    {editing && <>
     {field('innings', <div className="inline-fields"><label>Innings<input type="number" min={1} max={12} value={g.innings} onChange={e => set({ innings: Number(e.target.value) })} /></label><label>Run cap / half<input type="number" min={1} max={99} value={g.runCap} onChange={e => set({ runCap: Number(e.target.value) })} /></label><label className="check"><input type="checkbox" checked={g.openLastInning} onChange={e => set({ openLastInning: e.target.checked })} />Final inning open</label></div>, profile.gameplay.innings === null ? 'From your setup. No league value was supplied — review it.' : undefined)}
     {field('fence', <><div className="seg" role="group" aria-label="Fence mode">{MODES.map(([mode, label]) => <button type="button" key={mode} className="secondary" aria-pressed={g.fence.mode === mode} onClick={() => setFence({ mode })}>{label}</button>)}</div>
       {g.fence.mode === 'fixed' && <label>Total C per team<input type="number" min={0} max={99} value={g.fence.total ?? ''} onChange={e => setFence({ total: num(e.target.value) })} /></label>}
@@ -158,7 +175,7 @@ export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, 
       <label className="check"><input type="checkbox" checked={g.fence.capException} onChange={e => setFence({ capException: e.target.checked })} />A legal fence HR counts every run even at the half cap (otherwise v0.3 hard cap)</label>
       <label className="check"><input type="checkbox" checked={g.fence.walkoffException} onChange={e => setFence({ walkoffException: e.target.checked })} />A legal fence HR walk-off counts every run (out-of-park exception)</label></>, 'Counts credited allowed fence HRs for both teams. Runs never establish a fence count.')}
     {g.fence.mode !== 'none' && field('fencePenalty', <label>Over-limit fence ball<select value={g.fence.penalty} onChange={e => setFence({ penalty: e.target.value as 'unconfirmed' | 'dead-ball-out' })}><option value="unconfirmed">Not confirmed — record the umpire’s ruling each time (stats pending)</option><option value="dead-ball-out">Confirmed: batter dead-ball out (AB charged)</option></select></label>)}
-    {field('roe', <><div className="seg" role="group" aria-label="ROE for this game"><button type="button" className="secondary" aria-pressed={roe === false} onClick={() => setRoe(false)}>ROE OFF</button><button type="button" className="secondary" aria-pressed={roe === true} onClick={() => setRoe(true)}>ROE ON</button></div><p className="muted">Explicit per-game choice (profile suggests {profile.gameplay.roeEnabled ? 'ON' : 'OFF'}). When off, ROE is gray with a reason everywhere; throw/error advancement details stay available.</p></>)}
+    {field('roe', roeControl)}
     {field('extraErrorRbi', <><div className="seg" role="group" aria-label="Extra throw/error RBI">{(['inherit', 'on', 'off'] as const).map(v => <button type="button" key={v} className="secondary" aria-pressed={extra === v} onClick={() => setExtra(v)}>{v === 'inherit' ? `Inherit global (${globals.extraErrorRbi ? 'ON' : 'OFF'})` : v.toUpperCase()}</button>)}</div>
       <label className="check"><input type="checkbox" checked={globals.extraErrorRbi} onChange={e => onSaveGlobals({ ...globals, extraErrorRbi: e.target.checked })} />Global default: allow errors for RBI (proposed ON)</label>
       <p className="muted">Resolves to <strong>{resolved.stat.label.toUpperCase()}</strong> statistics. Custom ON makes extra throw/error-mediated runs RBI-eligible (default YES, labeled custom); strict asks the scorer per run. Never creates hits.</p></>)}
@@ -183,8 +200,10 @@ export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, 
     <section className="rule-field"><header><h3>Immutable game snapshot</h3><span className="badge">{resolved.league.hash} · {resolved.stat.hash}</span></header>
       <ul className="summary-list"><li>{profile.name} v{profile.version} · {resolved.stat.label.toUpperCase()} statistics</li><li>{gameplay.innings} innings · cap {gameplay.runCap}{gameplay.openLastInning ? ' · final inning open' : ''} · ROE {roe === null ? 'NOT CHOSEN' : roe ? 'ON' : 'OFF'}</li><li>{fencePreview(gameplay)}</li><li>Absent: {gameplay.absence.policy}{gameplay.coed.enabled ? ` · coed ${gameplay.coed.trigger}` : ''}{gameplay.mercy.enabled ? ` · mercy ${gameplay.mercy.threshold} after ${gameplay.mercy.afterInning}` : ''}{gameplay.time.minutes ? ` · ${gameplay.time.minutes} min` : ' · time unconfigured'}</li></ul>
       <p className="muted">Later profile or global edits never change this game. Only recorded in-game decisions (last inning, timer, lineup, reconciliation, umpire rulings) change dynamic facts.</p></section>
+    </>}
     {problems.length > 0 && <div className="error" role="alert"><strong>Before Start:</strong><ul className="summary-list">{problems.map(p => <li key={p}>{p}</li>)}</ul></div>}
     {message && <p className="info" role="status">{message}</p>}
+    {message && roeNote && <p className="muted">{roeNote}</p>}
     <details><summary>Save these rules as a profile version</summary><p className="muted">Editing creates a new version; old versions stay available to games that use them.</p>
       <div className="button-row"><button type="button" className="secondary" disabled={busy} onClick={() => void save(false)}>Save as {profile.name} v{profile.version + 1}</button></div>
       <label>New profile name (clone)<input value={newName} maxLength={80} onChange={e => setNewName(e.target.value)} placeholder={`${profile.name} (copy)`} /></label>
