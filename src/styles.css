@@ -1711,3 +1711,140 @@ button,
     margin-top: 0;
   }
 }
+
+/* v0.7.1 play area: batter strip beside the diamond, then the 14 play buttons in three labelled groups (same order as before).
+   Field geometry (px) and the 2px / 3px / 6px paddings are compact half-steps between --space-* values, kept literal on purpose. */
+.scoring {
+  container: scoring / inline-size;
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  margin-bottom: var(--space-3);
+}
+.scoring .field-lineup {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2) var(--space-3);
+  margin: 0 0 var(--space-2);
+}
+@container scoring (min-width: 19em) {
+  .scoring .field-lineup {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
+    align-items: center;
+  }
+}
+.scoring .field {
+  height: 140px;
+  max-width: 240px;
+}
+.scoring .diamond {
+  width: 70px;
+  height: 70px;
+  left: calc(50% - 35px);
+  top: 32px;
+}
+.scoring .base {
+  width: auto;
+  min-width: 64px;
+  max-width: calc(50% - 3px);
+  min-height: 40px;
+  padding: 3px var(--space-2);
+}
+.scoring .base-2 {
+  left: 50%;
+  transform: translateX(-50%);
+}
+.scoring .base-1,
+.scoring .base-3 {
+  top: 46px;
+}
+.scoring .home-plate {
+  font-size: var(--text-xl);
+}
+.scoring .upcoming {
+  gap: 2px;
+}
+.scoring .upcoming li {
+  padding: var(--space-1) var(--space-2);
+  border-color: transparent;
+  background: transparent;
+}
+.scoring .upcoming li.now {
+  padding: 6px var(--space-2);
+  margin-bottom: 2px;
+  border: 2px solid var(--accent);
+  background: var(--accent-soft);
+}
+.scoring .upcoming .slot-label {
+  font-size: var(--text-2xs);
+}
+.scoring .upcoming li.now .who {
+  font-size: var(--text-lg);
+}
+.scoring .upcoming li.deck .who,
+.scoring .upcoming li.hole .who {
+  font-size: var(--text-sm);
+}
+
+/* The batter strip's wrapper steps aside so Manage lineup spans the full width under the diamond and the strip. */
+.scoring .field-lineup > div:last-child {
+  display: contents;
+}
+.scoring .field-lineup .secondary.full {
+  grid-column: 1 / -1;
+  min-height: var(--tap-min);
+  margin: 0;
+  padding: 6px var(--space-3);
+  font-size: var(--text-sm);
+}
+.play-group + .play-group {
+  margin-top: var(--space-2);
+}
+.play-group-label {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-heavy);
+  letter-spacing: var(--tracking-caps);
+  line-height: var(--leading-snug);
+  color: var(--muted);
+}
+.scoring .play-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+/* Large text: two columns, so every label still fits its button without breaking a word. */
+@container scoring (max-width: 18em) {
+  .scoring .play-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .scoring .field {
+    max-width: none;
+  }
+}
+.scoring .play {
+  min-height: var(--tap);
+  padding: 6px var(--space-1);
+  font-size: var(--text-md);
+  line-height: var(--leading-snug);
+}
+.scoring .play small {
+  margin-top: 1px;
+}
+.scoring .grid-stack {
+  margin-top: var(--space-3);
+}
+/* Opponent half: the large live buttons wrap to two columns at large text instead of breaking "+1 Run". */
+.live-buttons {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 4.5rem), 1fr));
+}
+/* Saved play: one compact line with Edit and Undo. */
+.saved-play-bar {
+  flex-wrap: nowrap;
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+  margin-bottom: var(--space-3);
+}
+.saved-play-bar > span:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.saved-actions {
+  flex: 0 0 auto;
+}

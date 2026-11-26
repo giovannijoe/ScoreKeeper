@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { availableActions, capFor, isOurHalf, mercyOffer, opponentWalkoffMargin } from '../domain/engine.ts';
 import { allowanceCount, fenceGate, fenceHalf, fenceHeadroom } from '../domain/fence.ts';
@@ -75,6 +75,8 @@ type GridKey = Outcome | 'fly' | 'line' | 'pop';
 const GRID: [GridKey, string, string][] = [['1B', '1B', 'Single'], ['2B', '2B', 'Double'], ['3B', '3B', 'Triple'], ['HR', 'HR(F)', 'Fence HR'], ['HRI', 'HR(I)', 'Inside park'], ['BB', 'BB', 'Walk'],
   ['K', 'K', 'Strikeout'], ['fly', 'Fly out', 'Caught fly'], ['line', 'Line out', 'Caught liner'], ['pop', 'Pop out', 'Infield pop-up'], ['groundout', 'Ground out', 'Thrown out'], ['GIDP', 'GIDP', 'Ground DP'], ['FC', 'FC', 'Fielder’s choice'], ['ROE', 'ROE', 'Reached on error']];
 const outcomeOf = (k: GridKey): Outcome => k === 'fly' || k === 'line' || k === 'pop' ? 'airout' : k;
+/** v0.7.1: the same 14 buttons, in the same order, shown in three labelled groups. */
+const GROUPS: [string, GridKey[]][] = [['Hits & walks', ['1B', '2B', '3B', 'HR', 'HRI', 'BB']], ['Outs', ['K', 'fly', 'line', 'pop', 'groundout', 'GIDP']], ['Other plays', ['FC', 'ROE']]];
 const SHORT_WHY: Partial<Record<Outcome, (s: GameState) => string>> = {
   HR: s => s.config.league.gameplay.fence.mode === 'none' ? 'No fence · N/A' : fenceGate(s.config, s.view).short, ROE: s => s.config.league.gameplay.roeEnabled ? 'Unavailable' : 'Not enabled this game',
   FC: () => 'Needs a runner', GIDP: () => 'Runner on 1B, < 2 outs',
@@ -82,10 +84,12 @@ const SHORT_WHY: Partial<Record<Outcome, (s: GameState) => string>> = {
 export type PickOptions = { umpireOverride?: boolean; caught?: CaughtKind };
 export function PlayGrid({ state, disabled, onPick, extra }: { state: GameState; disabled: boolean; onPick: (o: Outcome, options?: PickOptions) => void; extra?: ReactNode }) {
   const options = availableActions(state), override = availableActions(state, { umpireOverride: true }).find(a => a.value === 'HR')!;
-  const runners = Object.values(state.view.bases);
+  const runners = Object.values(state.view.bases), groupId = useId();
+  const button = ([k, short, long]: [GridKey, string, string]) => { const o = outcomeOf(k), e = options.find(a => a.value === o)!; const isOut = ['airout', 'groundout', 'K', 'GIDP'].includes(o);
+    return <button key={k} className={`play${['1B', '2B', '3B', 'HR', 'HRI', 'BB'].includes(o) ? ' hit' : isOut ? ' outish' : ''}`} disabled={disabled || !e.enabled} aria-describedby={`why-${k}`} onClick={() => onPick(o, o === 'airout' ? { caught: k as CaughtKind } : {})}><strong>{short}{!e.enabled ? ' 🔒' : ''}</strong><small id={`why-${k}`}>{e.enabled ? long : SHORT_WHY[o]?.(state) ?? 'Unavailable'}</small></button>; };
   return <div>
-    <div className="play-grid">{GRID.map(([k, short, long]) => { const o = outcomeOf(k), e = options.find(a => a.value === o)!; const isOut = ['airout', 'groundout', 'K', 'GIDP'].includes(o);
-      return <button key={k} className={`play${['1B', '2B', '3B', 'HR', 'HRI', 'BB'].includes(o) ? ' hit' : isOut ? ' outish' : ''}`} disabled={disabled || !e.enabled} aria-describedby={`why-${k}`} onClick={() => onPick(o, o === 'airout' ? { caught: k as CaughtKind } : {})}><strong>{short}{!e.enabled ? ' 🔒' : ''}</strong><small id={`why-${k}`}>{e.enabled ? long : SHORT_WHY[o]?.(state) ?? 'Unavailable'}</small></button>; })}</div>
+    {GROUPS.map(([title, keys], i) => <div key={title} className="play-group" role="group" aria-labelledby={`${groupId}-${i}`}><p className="play-group-label" id={`${groupId}-${i}`}>{title}</p>
+      <div className="play-grid">{GRID.filter(g => keys.includes(g[0])).map(button)}</div></div>)}
     <details className="more"><summary>More · Why unavailable? · umpire rulings</summary>
       {options.filter(o => !o.enabled && GRID.some(g => outcomeOf(g[0]) === o.value)).map(o => <p key={o.value} className="muted"><strong>{GRID.find(g => outcomeOf(g[0]) === o.value)![1]}:</strong> {o.reason}</p>)}
       <div className="button-row">
