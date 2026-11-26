@@ -3,6 +3,20 @@
   Imported by src/main.tsx BEFORE styles.css. styles.css and component inline styles reference these names; they hold no color literals.
   Names describe the role, never the hue. A future dark theme overrides this block only (not implemented in Phase 1).
 */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./assets/fonts/inter-latin-wght-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Barlow Condensed';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('./assets/fonts/barlow-condensed-latin-700-normal.woff2') format('woff2');
+}
 :root {
   /* Surfaces */
   --bg: #f1f2f4;            /* app background */
@@ -85,4 +99,29 @@
   --dur-fast: 120ms;
   --dur-base: 200ms;
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  /* Typography (commit 5) */
+  --font-body: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-display: 'Barlow Condensed', 'Arial Narrow', 'Roboto Condensed', 'sans-serif-condensed', ui-sans-serif, system-ui, sans-serif;
+  --text-2xs: .6875rem;   /* 11px: badges, status chips */
+  --text-xs: .75rem;      /* 12px: meta, footer, eyebrow */
+  --text-sm: .875rem;     /* 14px: small buttons, muted text, notices, tables, chips, tabs */
+  --text-md: 1rem;        /* 16px: body, buttons */
+  --text-lg: 1.125rem;    /* 18px: h3, big buttons */
+  --text-xl: 1.25rem;     /* 20px: reserved (Phase 2 sheet titles) */
+  --text-2xl: 1.5rem;     /* 24px: h2 (display face) */
+  --display-sm: 2rem;     /* 32px: half-summary values, opponent run entry, h1 minimum */
+  --display-md: 2.5rem;   /* 40px: reserved (Phase 2 scoreboard) */
+  --display-lg: 3rem;     /* 48px: score, h1 maximum */
+  --display-xl: 3.5rem;   /* 56px: score at >= 600px */
+  --leading-tight: 1.1;
+  --leading-snug: 1.25;
+  --leading-normal: 1.5;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+  --weight-heavy: 800;
+  --tracking-display: .01em;
+  --tracking-label: .06em;
+  --tracking-caps: .12em;
 }

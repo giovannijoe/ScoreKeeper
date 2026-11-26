@@ -9,7 +9,7 @@ function offlineShell(): Plugin {
     name: 'diamond-ledger-offline-shell', apply: 'build', enforce: 'post',
     generateBundle(_options, bundle) {
       const files = ['index.html', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png',
-        ...Object.keys(bundle).filter(name => /\.(js|css)$/.test(name))];
+        ...Object.keys(bundle).filter(name => /\.(js|css|woff2)$/.test(name))];
       const source = readFileSync(new URL('./src/sw.template.js', import.meta.url), 'utf8');
       const hash = createHash('sha256').update(source).update(JSON.stringify(files));
       for (const item of Object.values(bundle)) hash.update(item.type === 'chunk' ? item.code : item.source);
