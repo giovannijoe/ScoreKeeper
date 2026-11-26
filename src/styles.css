@@ -877,6 +877,61 @@ footer {
   font-size: var(--text-xs);
   margin: 0 0 10px;
 }
+/* v0.7.1 bottom navigation (game views). Fixed to the bottom edge; .app.has-nav reserves room so nothing ends up underneath it. */
+.app.has-nav {
+  padding-bottom: calc(48px + 1rem + var(--space-6) + env(safe-area-inset-bottom));
+}
+.bottom-nav {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-1);
+  padding: var(--space-1) max(var(--space-3), calc((100% - 640px) / 2)) calc(var(--space-1) + env(safe-area-inset-bottom));
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  box-shadow: var(--shadow-nav);
+}
+.bottom-nav button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: var(--tap);
+  padding: 2px var(--space-1);
+  background: transparent;
+  color: var(--muted);
+  border-radius: var(--radius-md);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: .02em;
+}
+.nav-icon {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 26px;
+  border-radius: var(--radius-pill);
+}
+.nav-label {
+  line-height: var(--leading-snug);
+}
+.bottom-nav button[aria-pressed="true"] {
+  color: var(--accent);
+  font-weight: var(--weight-bold);
+}
+.bottom-nav button[aria-pressed="true"] .nav-icon {
+  background: var(--accent-soft);
+}
+@media (hover: hover) {
+  .bottom-nav button:not([aria-pressed="true"]):hover .nav-icon {
+    background: var(--soft);
+  }
+}
 /* Scorebook */
 .book-half {
   margin: 14px 0;
