@@ -7,6 +7,7 @@
    5. Dialogs and Review sheet
    6. Large-text resilience (late overrides of earlier rules)
    7. v0.5 additions: speed-first scoring
+   8. v0.7.1 live game (end of file): game header, scoreboard, play area, large text. The bottom navigation sits at the end of section 3.
   Design tokens (custom properties) live in src/tokens.css, which src/main.tsx imports before this file.
 */
 /* v0.5 neutral shell (from v0.4): slate ink on off-white. Status colors always carry text/icons too. */
@@ -1519,5 +1520,194 @@ button,
   .chip,
   .file-picker {
     transition: background-color var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard);
+  }
+}
+
+/* v0.7.1 live game header: a slimmer app bar and status line while a game is open (Setup and Teams keep the v0.7.0 header). */
+.app.has-nav .app-header {
+  min-height: 48px;
+}
+.app.has-nav .status-strip {
+  row-gap: 0;
+  font-size: var(--text-2xs);
+  line-height: var(--leading-snug);
+  padding: 0 0 var(--space-2);
+}
+/* v0.7.1 live scoreboard: the Score region on the dark feature surface. Values, labels and order are unchanged. */
+.scoreboard {
+  container: scoreboard / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  column-gap: var(--space-2);
+  align-items: start;
+  background: var(--feature);
+  color: var(--feature-ink);
+  border-color: var(--feature);
+  padding: var(--space-3) var(--space-4) var(--space-1);
+  margin-bottom: var(--space-3);
+}
+/* The score line's three parts and the inning line share one grid row: us · inning and Call last inning · them. DOM order is unchanged. */
+.scoreboard .scoreline {
+  display: contents;
+}
+.scoreboard > * {
+  grid-column: 1 / -1;
+}
+.scoreboard .scoreline > div:first-child {
+  grid-column: 1;
+  grid-row: 1;
+}
+.scoreboard .scoreline > div:last-child {
+  grid-column: 3;
+  grid-row: 1;
+}
+.scoreboard .scoreline > .muted,
+.scoreboard .half-row {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: center;
+}
+.scoreboard:has(.half-row) .scoreline > .muted {
+  display: none;
+}
+.scoreboard .scoreline > div {
+  text-align: center;
+}
+.scoreboard .scoreline .team {
+  display: block;
+  color: var(--feature-muted);
+  font-size: var(--text-xs);
+  letter-spacing: .02em;
+  line-height: var(--leading-snug);
+}
+.scoreboard .scoreline strong {
+  color: var(--feature-ink);
+  font-size: var(--display-md);
+  line-height: 1;
+  margin-top: 2px;
+}
+.scoreboard .scoreline > .muted {
+  color: var(--feature-muted);
+}
+.scoreboard .half-row {
+  flex-direction: column;
+  gap: 6px;
+  max-width: 8.5rem;
+  margin: 0;
+}
+.scoreboard .half-label {
+  color: var(--feature-ink);
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+  text-wrap: balance;
+}
+.scoreboard .half-summary {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 5rem), 1fr));
+  margin: var(--space-2) 0 0;
+}
+.scoreboard .half-summary > div {
+  background: var(--feature-raised);
+  border-color: var(--feature-line);
+  padding: var(--space-1) var(--space-2);
+}
+.scoreboard .half-summary .value {
+  font-size: var(--text-xl);
+  line-height: var(--leading-tight);
+}
+.scoreboard .half-summary .label {
+  color: var(--feature-muted);
+  font-size: var(--text-3xs);
+  letter-spacing: var(--tracking-label);
+}
+.scoreboard .outs-dots i {
+  width: 10px;
+  height: 10px;
+  border-color: var(--feature-out);
+}
+.scoreboard .outs-dots i.on {
+  background: var(--feature-out);
+}
+.board-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-3);
+}
+.board-foot .rule-row {
+  flex: 1 1 12rem;
+  margin: var(--space-1) 0;
+  padding: var(--space-1) 0;
+  border: 0;
+  background: transparent;
+  color: var(--feature-muted);
+  font-size: var(--text-xs);
+}
+.board-foot .rule-row strong {
+  color: var(--feature-ink);
+}
+.board-foot .rule-row:not(.amber) .quiet {
+  color: var(--feature-ink);
+  text-decoration: underline;
+}
+.board-foot .rule-row.amber {
+  background: var(--amber-bg);
+  color: var(--amber-ink);
+  border: 1px solid var(--amber-line);
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-3);
+}
+.board-foot .rule-row.amber strong {
+  color: inherit;
+}
+.board-foot details {
+  flex: 0 0 auto;
+  min-width: 0;
+  margin-left: auto;
+}
+.board-foot details[open] {
+  flex-basis: 100%;
+}
+.board-foot summary {
+  color: var(--feature-ink);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  padding: var(--space-2) 0;
+}
+.board-foot .table-scroll {
+  background: var(--panel);
+  color: var(--ink);
+  border-radius: var(--radius-md);
+  padding: 0 var(--space-2) var(--space-2);
+}
+.board-foot details .muted {
+  color: var(--feature-muted);
+  margin: var(--space-2) 0;
+}
+/* Large text (the scoreboard is narrower than 18em of its own text): each team gets a full-width row, name left and score right,
+   so a team name is never broken inside a word. The em in a container query is measured in the container's own font size. */
+@container scoreboard (max-width: 18em) {
+  .scoreboard .scoreline > div:first-child,
+  .scoreboard .scoreline > div:last-child,
+  .scoreboard .half-row {
+    grid-column: 1 / -1;
+    grid-row: auto;
+  }
+  .scoreboard .scoreline > div:first-child,
+  .scoreboard .scoreline > div:last-child {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--space-3);
+    text-align: left;
+  }
+  .scoreboard .half-row {
+    max-width: none;
+    margin: var(--space-2) 0;
+  }
+  .scoreboard .scoreline > .muted {
+    display: none;
+  }
+  .scoreboard .scoreline strong {
+    margin-top: 0;
   }
 }

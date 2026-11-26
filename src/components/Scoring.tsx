@@ -39,19 +39,21 @@ export function ScoreHeader({ state, now, clockSuspect, onWhyFence, onLastInning
   const fenceOn = c.league.gameplay.fence.mode !== 'none', gate = fenceGate(c, v, ours ? 'us' : 'opponent');
   const remaining = timerRemainingMs(v.control.timer, now);
   const final = v.inning >= v.control.finalInning;
-  return <section className="panel" aria-label="Score">
+  return <section className="panel scoreboard" aria-label="Score">
     <div className="scoreline"><div><span className="team">{c.teamName}</span><strong>{v.score.us}</strong></div><span className="muted">vs</span><div><span className="team">{c.opponent}</span><strong>{v.score.opponent}</strong></div></div>
     {v.status === 'active' && <div className="half-row"><p className="half-label">{v.half === 'top' ? '▲ TOP' : '▼ BOTTOM'} {v.inning}{final ? ' · LAST INNING' : ` of ${v.control.finalInning}`} · {ours ? 'OUR HALF' : `${c.opponent.toUpperCase()} BATTING`}{v.control.declared ? ' · CALLED' : ''}</p>{onLastInning && !final && <button className="secondary small last-inning" disabled={disabled} onClick={onLastInning}>{v.control.declared ? `Last: inning ${v.control.finalInning} · change` : 'Call last inning'}</button>}</div>}
     {v.status === 'active' && <div className="half-summary">
       <div><span className="value" aria-label={`Outs ${v.outs ?? 'untracked'}`}>{v.outs === null ? '—' : `${v.outs}/3`}{v.outs !== null && <span className="outs-dots" aria-hidden="true">{[0, 1, 2].map(i => <i key={i} className={i < (v.outs ?? 0) ? 'on' : ''} />)}</span>}</span><span className="label">{v.outs === null ? 'OUTS UNTRACKED' : 'OUTS'}</span></div>
       <div><span className="value">{v.halfRuns}</span><span className="label">RUNS THIS HALF</span></div>
       <div><span className="value">{cap === null ? 'OPEN' : cap}</span><span className="label">{cap === null ? 'NO RUN CAP' : 'RUN CAP'}</span></div></div>}
+    <div className="board-foot">
     {fenceOn && <div className={`rule-row${['review', 'unconfirmed', 'wait', 'blocked'].includes(gate.status) ? ' amber' : ''}`}><span><strong>Fence HR</strong> · Us {allowanceCount(c, v, 'us') ?? '?'} / {c.opponent} {allowanceCount(c, v, 'opponent') ?? '?'} · {ours ? '' : `${c.opponent}: `}{gate.short}</span>{gate.reason && <button className="quiet small" onClick={onWhyFence}>Why?</button>}</div>}
     {!fenceOn && <div className="rule-row"><span><strong>Fence HR</strong> · No fence (N/A) · HR(I) available</span></div>}
     {remaining !== null && <div className={`rule-row${remaining <= 0 || clockSuspect ? ' amber' : ''}`} role="timer"><span><strong>Timer</strong> · {remaining > 0 ? `${clock(remaining)} remaining${v.control.timer.pausedAt ? ' · PAUSED' : ''}` : 'Time reached — umpire decision required'}</span>{clockSuspect && <span className="badge amber">Timer needs review (device clock changed)</span>}</div>}
     <details><summary>Line score</summary><div className="table-scroll"><table className="inning-table"><caption className="sr-only">Runs by inning</caption><thead><tr><th>Team</th>{v.innings.map((_, i) => <th key={i} className={i + 1 === v.inning ? 'current-inning' : ''}>{i + 1}</th>)}<th>R</th></tr></thead><tbody>
       <tr><th>{c.teamName}</th>{v.innings.map((r, i) => <td key={i}>{r.us ?? '—'}{r.us !== null && !r.usEnded ? '*' : ''}</td>)}<td><strong>{v.score.us}</strong></td></tr>
       <tr><th>{c.opponent}</th>{v.innings.map((r, i) => <td key={i}>{r.opponent ?? '—'}{r.opponent !== null && !r.opponentEnded ? '*' : ''}</td>)}<td><strong>{v.score.opponent}</strong></td></tr></tbody></table></div><p className="muted">* half in progress · — not played</p></details>
+    </div>
   </section>;
 }
 export function FieldAndLineup({ state, onManage }: { state: GameState; onManage: () => void }) {
