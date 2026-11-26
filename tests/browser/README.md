@@ -39,6 +39,7 @@ Each spec builds a deterministic game with the real engine (`fixtures.ts`, fixed
 | `more-drawer` | More drawer: declared infield fly, umpire-confirmed legal fence HR, runner tagged out between plays |
 | `fence-reconcile` | Game controls → Fence counts: reconciling an unknown count, validation, effect on the matching rule, Undo |
 | `review-play-details` | Review Play: error details, scorer note, over-limit fence ruling (every count effect, pending credit, dead-ball-out profile) and the opponent's over-limit HR |
+| `scoring-layout` | v0.7.1 live scoring layout: at 390×844 the 12 hit and out buttons sit above the bottom bar without scrolling; at 360×800 with 200 % text no word is broken across lines and nothing scrolls sideways on 13 scoring screens and dialogs |
 | `touch-targets` | Mobile touch targets at 360×800, 390×844 and 412×915: probes `elementFromPoint` to measure the real tappable area (about 44 × 44) of every control on the Score, Opponent, Review, dialog and Setup screens, and that no control is overlapped |
 
 ## Visual regression (`visual.spec.ts`)
@@ -47,6 +48,7 @@ Each spec builds a deterministic game with the real engine (`fixtures.ts`, fixed
 * Screens: setup, confirm game, our half (empty, runners, fence league, absent batter), Review (single with runners, fielder's choice, double-play choices), completion, opponent live / Quick Score / fence limit, mercy offer, Manage lineup, Game controls, End half early, Call last inning, Stats, Scorebook, pending credit, final game, Teams & rosters, Edit team. Key screens are repeated with the root font size at **200 %** (`-text200`).
 * **Tolerance** (`playwright.config.ts`): per-pixel colour `threshold: 0.1` and `maxDiffPixelRatio: 0.001` (about 330 pixels of a 390 × 844 page). Rendering in the pinned image is identical run to run, so this only absorbs sub-pixel anti-aliasing. A changed word, icon, colour or shifted element exceeds it. Animations are disabled, the clock is paused and the time zone is UTC.
 * On a mismatch Playwright writes `<name>-expected.png`, `<name>-actual.png` and `<name>-diff.png` under `test-results/`. CI uploads that folder (artifact `visual-regression-diagnostics`).
+* **Bottom bar (v0.7.1):** the game views' navigation is `position: fixed`. In full-page screenshots `visual.spec.ts` applies `visual-fullpage.css` (Playwright `stylePath`) so the bar is drawn once, at the end of the page, instead of over the middle of the image. Viewport screenshots (dialogs, Review sheet) show it where it really is.
 * **Baselines are never updated automatically** (`updateSnapshots: 'none'`). To approve an intentional UI change, run the *Update visual baselines (manual)* workflow (Actions tab, or push a branch named `baseline/<anything>`), download the `visual-baselines` artifact, review every changed image, and commit them yourself in the pull request.
 * Local use of the same image, if Docker is installed (not exercised by this project's CI):
   `docker run --rm -v "$PWD":/work -w /work mcr.microsoft.com/playwright:v1.65.1-noble sh -c "npm ci && npx vite build && npx playwright test --project=visual-390x844 --project=visual-360x800"`

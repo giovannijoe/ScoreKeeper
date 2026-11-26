@@ -1,4 +1,4 @@
-// Visual regression: approved screenshots of the current UI (v0.7.0 design system) at 390×844 and 360×800 (projects visual-390x844 / visual-360x800),
+// Visual regression: approved screenshots of the current UI (v0.7.x design system) at 390×844 and 360×800 (projects visual-390x844 / visual-360x800),
 // plus a 200 % text-size variant of the key screens. Baselines live in tests/browser/__screenshots__/<project>/ and are generated ONLY by the
 // "Update visual baselines" workflow in the pinned Playwright container image; they are never updated automatically.
 import { expect, test } from '@playwright/test';
