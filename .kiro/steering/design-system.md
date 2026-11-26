@@ -1,0 +1,18 @@
+---
+inclusion: fileMatch
+fileMatchPattern: "src/**/*.{css,tsx}"
+---
+# Design system (UX modernization)
+
+Scorekeeper's look is defined by tokens in `src/tokens.css` and the CSS primitives in `src/styles.css`. Details: `docs/ux/design-system.md`.
+
+#[[file:src/tokens.css]]
+
+1. Use tokens. Never add colour, radius, shadow, font-size or font-family literals to styles.css or TSX. Use a spacing literal only where no `--space-*` step fits, with a comment.
+2. Reuse primitives before adding a class or component: .panel, .primary/.secondary/.quiet/.danger, .small/.big/.full, .badge, .chip, .seg, .tabs, .notice/.info/.error, .eyebrow, .section-heading, .button-row, .form-grid, .check, .status-chip, .file-picker, and the Dialog component.
+3. Rule order in styles.css is significant: never move rules; add screen styles to that screen's section.
+4. Never rename or remove classes, ids or aria names used by tests. Never add text-transform (tests read innerText).
+5. Touch targets: 48px default (`--tap`), 44px minimum (`--tap-min`), at least 8px between scoring targets; keep the invisible ::after hit-area extensions.
+6. Colour meaning: red = OUT or destructive, green = safe, amber = warning or unconfirmed, navy accent = primary or selected. Colour is never the only signal.
+7. Hover only inside @media (hover: hover). Transitions only inside @media (prefers-reduced-motion: no-preference), and only for colour, border and shadow.
+8. Visual changes follow docs/ux/design-system.md "Visual change process": committed screenshot baselines are updated once per release, only after Giovanni approves the CI diagnostics report. Never update baselines or thresholds on your own.
