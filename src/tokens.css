@@ -65,11 +65,13 @@
   --cat-f-bg: #fdf2fa;
   --cat-f-line: #fcceee;
   --cat-f-ink: #9e165f;
-  /* Feature (dark) surface: reserved for Phase 2 (scoreboard). Defined, not used in Phase 1. */
+  /* Feature (dark) surface: the live scoreboard (v0.7.1). */
   --feature: #16181d;
   --feature-ink: #ffffff;
-  --feature-muted: #b4bac4;
+  --feature-muted: #b4bac4;     /* 9.1:1 on --feature, 7.8:1 on --feature-raised */
   --feature-line: #2c3038;
+  --feature-raised: #23262d;    /* tiles on the scoreboard */
+  --feature-out: #f97066;       /* outs marks on the dark scoreboard: 6.4:1 on --feature, 5.4:1 on --feature-raised */
   /* Elevation */
   --shadow-thumb: 0 1px 3px #1112161f;
   --shadow-overlay: 0 12px 32px #1112162e;
@@ -90,6 +92,8 @@
   --space-10: 40px;
   /* Card elevation (added to the existing --shadow-thumb and --shadow-overlay) */
   --shadow-card: 0 1px 2px #1112160d, 0 2px 8px #1112160a;
+  /* Bottom navigation (v0.7.1) */
+  --shadow-nav: 0 -1px 0 #1112160f, 0 -4px 16px #1112160d;
   /* Touch targets */
   --tap-min: 44px;
   --tap: 48px;
@@ -102,6 +106,7 @@
   /* Typography (commit 5) */
   --font-body: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-display: 'Barlow Condensed', 'Arial Narrow', 'Roboto Condensed', 'sans-serif-condensed', ui-sans-serif, system-ui, sans-serif;
+  --text-3xs: .625rem;    /* 10px: scoreboard tile labels only (uppercase, heavy) */
   --text-2xs: .6875rem;   /* 11px: badges, status chips */
   --text-xs: .75rem;      /* 12px: meta, footer, eyebrow */
   --text-sm: .875rem;     /* 14px: small buttons, muted text, notices, tables, chips, tabs */
