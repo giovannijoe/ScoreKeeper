@@ -7,6 +7,7 @@
    5. Dialogs and Review sheet
    6. Large-text resilience (late overrides of earlier rules)
    7. v0.5 additions: speed-first scoring
+  Design tokens (custom properties) live in src/tokens.css, which src/main.tsx imports before this file.
 */
 /* v0.5 neutral shell (from v0.4): slate ink on off-white. Status colors always carry text/icons too. */
 :root {
@@ -15,23 +16,6 @@
   background: var(--bg);
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
-  --bg: #f4f5f7;
-  --panel: #ffffff;
-  --ink: #1f2933;
-  --muted: #52606d;
-  --line: #d9dee4;
-  --accent: #334e68;
-  --accent-2: #243b53;
-  --soft: #eef1f4;
-  --out: #b42318;
-  --out-bg: #fee4e2;
-  --safe-ink: #05603a;
-  --safe: #12b76a;
-  --safe-bg: #d1fadf;
-  --amber-ink: #93370d;
-  --amber-bg: #fef0c7;
-  --amber: #f79009;
-  --focus: #1570ef;
 }
 * {
   box-sizing: border-box;
@@ -57,9 +41,9 @@ button {
 }
 button:disabled {
   cursor: not-allowed;
-  background: #e4e7eb !important;
-  color: #616e7c !important;
-  border-color: #cbd2d9 !important;
+  background: var(--disabled-bg) !important;
+  color: var(--disabled-ink) !important;
+  border-color: var(--disabled-line) !important;
   box-shadow: none !important;
 }
 button:not(:disabled):active {
@@ -75,8 +59,8 @@ textarea {
   width: 100%;
   min-height: 48px;
   color: var(--ink);
-  background: #fff;
-  border: 1px solid #9aa5b1;
+  background: var(--control-bg);
+  border: 1px solid var(--line-strong);
   border-radius: 10px;
   padding: 10px 12px;
   font-size: 16px;
@@ -178,17 +162,17 @@ summary {
 .badge.amber {
   background: var(--amber-bg);
   color: var(--amber-ink);
-  border-color: #fec84b;
+  border-color: var(--amber-line);
 }
 .badge.out {
   background: var(--out-bg);
   color: var(--out);
-  border-color: #fda29b;
+  border-color: var(--out-line);
 }
 .badge.safe {
   background: var(--safe-bg);
   color: var(--safe-ink);
-  border-color: #6ce9a6;
+  border-color: var(--safe-line);
 }
 .status-strip {
   display: flex;
@@ -212,7 +196,7 @@ summary {
 }
 .primary {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-fill);
 }
 .primary:not(:disabled):hover {
   background: var(--accent-2);
@@ -220,7 +204,7 @@ summary {
 .secondary {
   background: var(--soft);
   color: var(--accent-2);
-  border: 1px solid #bcccdc;
+  border: 1px solid var(--line-accent);
 }
 .quiet {
   background: transparent;
@@ -229,7 +213,7 @@ summary {
 .danger {
   background: var(--out-bg);
   color: var(--out);
-  border: 1px solid #fda29b;
+  border: 1px solid var(--out-line);
 }
 .small {
   min-height: 44px;
@@ -252,7 +236,7 @@ summary {
 .notice {
   background: var(--amber-bg);
   color: var(--amber-ink);
-  border: 1px solid #fec84b;
+  border: 1px solid var(--amber-line);
   border-radius: 12px;
   padding: 12px 14px;
   font-size: .9rem;
@@ -276,7 +260,7 @@ summary {
   background: var(--out-bg);
   padding: 12px 14px;
   border-radius: 12px;
-  border: 1px solid #fda29b;
+  border: 1px solid var(--out-line);
   line-height: 1.5;
   font-size: .9rem;
 }
@@ -355,7 +339,7 @@ summary {
 .seg [aria-pressed="true"],
 .chip[aria-pressed="true"] {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-fill);
   border-color: var(--accent);
 }
 .table-scroll {
@@ -401,7 +385,7 @@ footer {
   border-radius: 18px;
   margin: 4px 0 16px;
   padding: 24px 20px;
-  background: #e9edf2;
+  background: var(--tint);
   border: 1px solid var(--line);
 }
 .hero h1 {
@@ -469,20 +453,20 @@ footer {
 .status-chip.confirmed {
   color: var(--safe-ink);
   background: var(--safe-bg);
-  border-color: #6ce9a6;
+  border-color: var(--safe-line);
 }
 .status-chip.proposed {
   color: var(--accent-2);
   background: var(--soft);
-  border-color: #bcccdc;
+  border-color: var(--line-accent);
 }
 .status-chip.unconfirmed {
   color: var(--amber-ink);
   background: var(--amber-bg);
-  border-color: #fec84b;
+  border-color: var(--amber-line);
 }
 .status-chip.override {
-  color: #fff;
+  color: var(--on-fill);
   background: var(--accent);
   border-color: var(--accent);
 }
@@ -581,18 +565,18 @@ footer {
   border-radius: 12px;
   margin: 6px 0;
   font-size: .9rem;
-  background: #fff;
+  background: var(--panel);
 }
 .rule-row.amber {
   background: var(--amber-bg);
-  border-color: #fec84b;
+  border-color: var(--amber-line);
   color: var(--amber-ink);
 }
 .inning-table {
   margin-top: 10px;
 }
 .inning-table .current-inning {
-  background: #dbe4ee;
+  background: var(--highlight);
 }
 .field-lineup {
   display: grid;
@@ -617,8 +601,8 @@ footer {
   position: absolute;
   width: 96px;
   height: 96px;
-  background: #e4e7eb;
-  border: 2px solid #bcccdc;
+  background: var(--sunken);
+  border: 2px solid var(--line-accent);
   transform: rotate(45deg);
   left: calc(50% - 48px);
   top: 46px;
@@ -628,8 +612,8 @@ footer {
   display: flex;
   flex-direction: column;
   text-align: center;
-  border: 1px solid #bcccdc;
-  background: #fff;
+  border: 1px solid var(--line-accent);
+  background: var(--panel);
   border-radius: 10px;
   padding: 4px 6px;
   width: 84px;
@@ -683,7 +667,7 @@ footer {
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 8px 10px;
-  background: #fff;
+  background: var(--panel);
 }
 .upcoming .slot-label {
   font-size: .68rem;
@@ -698,7 +682,7 @@ footer {
 }
 .upcoming li.now {
   border: 2px solid var(--accent);
-  background: #e9eff5;
+  background: var(--accent-soft);
 }
 .upcoming li.now .who {
   font-size: 1.3rem;
@@ -727,9 +711,9 @@ footer {
 .play {
   min-height: 64px;
   padding: 8px 4px;
-  background: #fff;
+  background: var(--control-bg);
   color: var(--ink);
-  border: 1px solid #9aa5b1;
+  border: 1px solid var(--line-strong);
   font-size: 1.05rem;
 }
 .play small {
@@ -745,10 +729,10 @@ footer {
   border-width: 2px;
 }
 .play.outish {
-  border-color: #fda29b;
+  border-color: var(--out-line);
 }
 .play:disabled small {
-  color: #52606d;
+  color: var(--muted);
 }
 .inert-grid {
   opacity: .35;
@@ -758,12 +742,12 @@ footer {
 .completion {
   position: relative;
   z-index: 2;
-  background: #fff;
+  background: var(--panel);
   border: 2px solid var(--accent);
   border-radius: 16px;
   padding: 16px;
   align-self: start;
-  box-shadow: 0 8px 28px #1f293326;
+  box-shadow: var(--shadow-overlay);
 }
 .completion h2 {
   font-size: 1.4rem;
@@ -798,14 +782,14 @@ footer {
 }
 .coed-card {
   border: 2px solid var(--accent);
-  background: #e9eff5;
+  background: var(--accent-soft);
   border-radius: 14px;
   padding: 14px;
   margin: 10px 0;
 }
 .offer-card {
   border: 2px solid var(--accent);
-  background: #fff;
+  background: var(--panel);
   border-radius: 14px;
   padding: 14px;
   margin: 10px 0;
@@ -842,7 +826,7 @@ footer {
   flex-wrap: wrap;
   background: var(--safe-bg);
   color: var(--safe-ink);
-  border: 1px solid #6ce9a6;
+  border: 1px solid var(--safe-line);
   border-radius: 12px;
   padding: 8px 12px;
   margin-bottom: 10px;
@@ -852,7 +836,7 @@ footer {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  background: #e4e7eb;
+  background: var(--sunken);
   border-radius: 14px;
   padding: 4px;
   margin: 0 0 14px;
@@ -864,8 +848,8 @@ footer {
   font-size: .9rem;
 }
 .tabs button[aria-pressed="true"] {
-  background: #fff;
-  box-shadow: 0 1px 4px #1f29331a;
+  background: var(--control-bg);
+  box-shadow: var(--shadow-thumb);
 }
 .game-meta {
   display: flex;
@@ -908,7 +892,7 @@ footer {
 }
 .book-list li.undone p {
   text-decoration: line-through;
-  color: #7b8794;
+  color: var(--ink-faint);
 }
 .book-list p {
   margin: 0;
@@ -925,7 +909,7 @@ footer {
   color: var(--muted);
 }
 .pending-card {
-  border: 1px solid #fec84b;
+  border: 1px solid var(--amber-line);
   background: var(--amber-bg);
   border-radius: 12px;
   padding: 12px;
@@ -939,7 +923,7 @@ footer {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: #1f2933aa;
+  background: var(--scrim);
   z-index: 20;
   display: flex;
   justify-content: center;
@@ -980,7 +964,7 @@ footer {
   max-width: 640px;
   height: 100vh;
   height: 100dvh;
-  background: #fff;
+  background: var(--panel);
   color: var(--ink);
   overflow-wrap: anywhere;
 }
@@ -1054,8 +1038,8 @@ footer {
 .review-destinations button {
   position: relative;
   padding: .9rem 2px 8px;
-  background: #fff;
-  border: 1px solid #9aa5b1;
+  background: var(--control-bg);
+  border: 1px solid var(--line-strong);
   color: var(--ink);
 }
 .review-destinations button[aria-pressed="true"] {
@@ -1104,15 +1088,15 @@ footer {
   min-height: 44px;
   padding: 6px 12px;
   border-radius: 999px;
-  background: #fff;
-  border: 1px solid #9aa5b1;
+  background: var(--control-bg);
+  border: 1px solid var(--line-strong);
   color: var(--ink);
   font-weight: 700;
   font-size: .9rem;
 }
 .chip.proposed {
   border: 2px dashed var(--amber);
-  background: #fffaeb;
+  background: var(--amber-soft);
 }
 .chip.required-missing {
   outline: 2px solid var(--amber);
@@ -1150,7 +1134,7 @@ footer {
 }
 .review-options [aria-pressed="true"] {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-fill);
 }
 .review-detail h4 {
   font-size: 1rem;
@@ -1173,7 +1157,7 @@ footer {
 .review-footer {
   padding: 10px 14px max(12px, env(safe-area-inset-bottom));
   border-top: 1px solid var(--line);
-  background: #fff;
+  background: var(--panel);
   max-height: 45dvh;
   overflow-y: auto;
 }
@@ -1279,9 +1263,9 @@ button,
   color: var(--accent-2);
 }
 .mf-F {
-  background: #fdf2fa;
-  border-color: #fcceee;
-  color: #9e165f;
+  background: var(--cat-f-bg);
+  border-color: var(--cat-f-line);
+  color: var(--cat-f-ink);
 }
 .mf-toggle {
   display: inline-flex;
@@ -1291,8 +1275,8 @@ button,
   min-height: 44px;
   min-width: 44px;
   padding: 6px 10px;
-  background: #fff;
-  border: 1px solid #9aa5b1;
+  background: var(--control-bg);
+  border: 1px solid var(--line-strong);
   color: var(--ink);
 }
 .mf-btn.missing {
@@ -1300,7 +1284,7 @@ button,
 }
 .mf-btn.on {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-fill);
   border-color: var(--accent);
 }
 /* Late override: .roster-list li (also defined in Setup and Confirm Game). Kept as a separate rule; its position after the earlier rule matters. */
@@ -1336,7 +1320,7 @@ button,
 }
 .preset-list [aria-pressed="true"] {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-fill);
   border-color: var(--accent);
 }
 .coed-buttons > button {
@@ -1356,7 +1340,7 @@ button,
   border-radius: 14px;
   padding: 12px;
   margin: 12px 0 4px;
-  background: #f8fafc;
+  background: var(--panel-alt);
 }
 .hr-kinds {
   display: grid;
@@ -1379,12 +1363,12 @@ button,
   margin-top: 6px;
 }
 .out-chip {
-  border-color: #fda29b;
+  border-color: var(--out-line);
   color: var(--out);
 }
 .out-chip[aria-pressed="true"] {
   background: var(--out);
-  color: #fff;
+  color: var(--on-fill);
   border-color: var(--out);
 }
 .saved-actions {
@@ -1427,4 +1411,22 @@ button,
 .rule-summary .status-chip {
   grid-column: 2;
   grid-row: 1 / span 2;
+}
+
+/* Shared file picker: a <label> that looks like a button and wraps a transparent, full-size file input (App restore, Teams import). */
+.file-picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  overflow: hidden;
+  cursor: pointer;
+}
+.file-picker input[type="file"] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
 }

@@ -1,0 +1,57 @@
+/*
+  Scorekeeper design tokens. Custom properties only (plus @font-face from Phase 1 commit 5).
+  Imported by src/main.tsx BEFORE styles.css. Values in this commit equal the v0.6.0 rendering exactly (visual parity).
+  Semantic names: describe the role, never the hue, so a future dark theme can override this block only.
+*/
+:root {
+  /* Surfaces */
+  --bg: #f4f5f7;
+  --panel: #ffffff;
+  --soft: #eef1f4;
+  --sunken: #e4e7eb;
+  --tint: #e9edf2;
+  --accent-soft: #e9eff5;
+  --highlight: #dbe4ee;
+  --panel-alt: #f8fafc;
+  --control-bg: #ffffff;
+  --scrim: #1f2933aa;
+  /* Text */
+  --ink: #1f2933;
+  --muted: #52606d;
+  --ink-faint: #7b8794;
+  --on-fill: #ffffff;
+  /* Lines */
+  --line: #d9dee4;
+  --line-strong: #9aa5b1;
+  --line-accent: #bcccdc;
+  /* Accent */
+  --accent: #334e68;
+  --accent-2: #243b53;
+  /* Status: out / danger */
+  --out: #b42318;
+  --out-bg: #fee4e2;
+  --out-line: #fda29b;
+  /* Status: safe / success */
+  --safe: #12b76a;
+  --safe-ink: #05603a;
+  --safe-bg: #d1fadf;
+  --safe-line: #6ce9a6;
+  /* Status: amber / warning, proposed, unconfirmed */
+  --amber: #f79009;
+  --amber-ink: #93370d;
+  --amber-bg: #fef0c7;
+  --amber-line: #fec84b;
+  --amber-soft: #fffaeb;
+  /* Focus and disabled */
+  --focus: #1570ef;
+  --disabled-bg: #e4e7eb;
+  --disabled-ink: #616e7c;
+  --disabled-line: #cbd2d9;
+  /* Coed category F tag */
+  --cat-f-bg: #fdf2fa;
+  --cat-f-line: #fcceee;
+  --cat-f-ink: #9e165f;
+  /* Elevation */
+  --shadow-thumb: 0 1px 4px #1f29331a;
+  --shadow-overlay: 0 8px 28px #1f293326;
+}
