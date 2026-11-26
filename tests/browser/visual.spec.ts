@@ -1,4 +1,4 @@
-// Visual regression: approved screenshots of the unchanged v0.5 UI at 390×844 and 360×800 (projects visual-390x844 / visual-360x800),
+// Visual regression: approved screenshots of the current UI (v0.7.0 design system) at 390×844 and 360×800 (projects visual-390x844 / visual-360x800),
 // plus a 200 % text-size variant of the key screens. Baselines live in tests/browser/__screenshots__/<project>/ and are generated ONLY by the
 // "Update visual baselines" workflow in the pinned Playwright container image; they are never updated automatically.
 import { expect, test } from '@playwright/test';
@@ -6,7 +6,8 @@ import type { Page } from '@playwright/test';
 import { exec, finishOurHalf, fixture, mercyGame, pendingGame, play } from './fixtures.ts';
 import { dialog, freezeClock, gameTab, openGame, START, tap } from './support.ts';
 import { withBases } from '../v05/helpers.ts';
-import { returningUser } from './setup-helpers.ts';
+import { OWLS, returningUser, SLUGGERS } from './setup-helpers.ts';
+import { teamsExportJson } from '../../src/domain/teams.ts';
 import type { GameState } from '../../src/domain/types.ts';
 
 /** Frozen clock, loaded under paused time so dates, timers and "saved" strings are identical on every run. */
@@ -28,6 +29,12 @@ const viewport = (page: Page, name: string) => settle(page).then(() => expect(pa
 type Screen = { name: string; build: () => GameState | null; prepare?: (page: Page) => Promise<void>; shot: 'full' | 'viewport'; large?: boolean };
 const unavailableFirstBatter = (): GameState => exec(fixture(), { type: 'availability', slotId: 's0', available: false, reason: 'late' });
 const lastTwoOut = (): GameState => play(play(withBases(fixture(), 0b010), 'K'), 'K');
+/** v0.6 Teams screen with two saved teams, imported through the real control (fixed data and timestamp). */
+async function teamsScreen(page: Page) {
+  await tap(page, 'Manage teams & rosters');
+  await page.getByLabel('Import teams (JSON)').setInputFiles({ name: 'teams.json', mimeType: 'application/json', buffer: Buffer.from(teamsExportJson([SLUGGERS, OWLS], '2026-11-01T10:00:00.000Z')) });
+  await expect(page.getByRole('status').filter({ hasText: /Imported/ })).toBeVisible();
+}
 const SCREENS: Screen[] = [
   { name: 'setup', build: () => null, shot: 'full', large: true },
   { name: 'confirm-game', build: () => null, prepare: async p => { await p.getByLabel('Opponent').fill('Northside Owls'); await tap(p, 'Next · confirm league rules →'); await expect(p.getByText('Confirm game rules')).toBeVisible(); }, shot: 'full' },
@@ -53,6 +60,8 @@ const SCREENS: Screen[] = [
   { name: 'scorebook', build: () => play(play(withBases(fixture(), 0b001), 'HRI'), 'K'), prepare: async p => { await gameTab(p, 'Scorebook').click(); }, shot: 'full', large: true },
   { name: 'scorebook-pending-credit', build: pendingGame, prepare: async p => { await gameTab(p, 'Scorebook').click(); }, shot: 'full' },
   { name: 'game-final', build: () => exec(exec(play(fixture({ innings: 1 }), 'HRI'), { type: 'endHalf', reason: 'early', note: 'agreed' }), { type: 'endHalf', reason: 'early', note: 'agreed' }), shot: 'full' },
+  { name: 'teams', build: () => null, prepare: async p => { await teamsScreen(p); }, shot: 'full' },
+  { name: 'team-edit', build: () => null, prepare: async p => { await teamsScreen(p); await tap(p, 'Edit Sluggers'); await expect(p.getByRole('region', { name: 'Edit team' })).toBeVisible(); }, shot: 'full', large: true },
 ];
 
 for (const screen of SCREENS) {

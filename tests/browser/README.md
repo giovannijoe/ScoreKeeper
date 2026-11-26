@@ -44,7 +44,7 @@ Each spec builds a deterministic game with the real engine (`fixtures.ts`, fixed
 ## Visual regression (`visual.spec.ts`)
 
 * Approved images are committed in `tests/browser/__screenshots__/<project>/`, one folder per viewport, with **no OS suffix**. They are valid only for the Linux image `mcr.microsoft.com/playwright:v1.65.1-noble`. They will not match on macOS or Windows, so do not run `test:visual` locally unless you use that image.
-* Screens: setup, confirm game, our half (empty, runners, fence league, absent batter), Review (single with runners, fielder's choice, double-play choices), completion, opponent live / Quick Score / fence limit, mercy offer, Manage lineup, Game controls, End half early, Call last inning, Stats, Scorebook, pending credit, final game. Key screens are repeated with the root font size at **200 %** (`-text200`).
+* Screens: setup, confirm game, our half (empty, runners, fence league, absent batter), Review (single with runners, fielder's choice, double-play choices), completion, opponent live / Quick Score / fence limit, mercy offer, Manage lineup, Game controls, End half early, Call last inning, Stats, Scorebook, pending credit, final game, Teams & rosters, Edit team. Key screens are repeated with the root font size at **200 %** (`-text200`).
 * **Tolerance** (`playwright.config.ts`): per-pixel colour `threshold: 0.1` and `maxDiffPixelRatio: 0.001` (about 330 pixels of a 390 × 844 page). Rendering in the pinned image is identical run to run, so this only absorbs sub-pixel anti-aliasing. A changed word, icon, colour or shifted element exceeds it. Animations are disabled, the clock is paused and the time zone is UTC.
 * On a mismatch Playwright writes `<name>-expected.png`, `<name>-actual.png` and `<name>-diff.png` under `test-results/`. CI uploads that folder (artifact `visual-regression-diagnostics`).
 * **Baselines are never updated automatically** (`updateSnapshots: 'none'`). To approve an intentional UI change, run the *Update visual baselines (manual)* workflow (Actions tab, or push a branch named `baseline/<anything>`), download the `visual-baselines` artifact, review every changed image, and commit them yourself in the pull request.
@@ -54,3 +54,7 @@ Each spec builds a deterministic game with the real engine (`fixtures.ts`, fixed
 ## Adding a test
 
 Build the state with `fixture()` and the helpers in `tests/v05/helpers.ts` (`play`, `exec`, `withBases`, `finishOurHalf`), open it with `openGame`, and assert results rather than the presence of buttons. Read stats with `statsRow`, saved-event counts with `storedEventCount`. Do not use retries or arbitrary sleeps.
+
+## Design system
+
+The design system and the per-release visual change process are documented in docs/ux/design-system.md.

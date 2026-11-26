@@ -34,7 +34,7 @@ import type { OfflineStatus } from './offline.ts';
 import { newId } from './newId.ts';
 
 const id = (): string => newId();
-export const BUILD = 'v0.6.0';
+export const BUILD = 'v0.7.0';
 function download(name: string, text: string, type: string) {
   const url = URL.createObjectURL(new Blob([text], { type })); const anchor = document.createElement('a');
   anchor.href = url; anchor.download = name; anchor.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -252,7 +252,7 @@ export default function App() {
           <button className="quiet" disabled={disabled || !!saves.current.pending || saveStatus === 'failed'} onClick={() => { if (busyRef.current.locked || staleRef.current || saves.current.pending) return; if (window.confirm('Set up a new game? The active slot is replaced only when you press Start. Download a JSON backup first to keep this game.')) { gameRef.current = null; setGame(null); setTab('score'); setPending(null); setBasics(null); } }}>Set up a new game</button>
         </section>
       </>}
-      {!loading && !legacyView && <section style={{ textAlign: 'center', margin: '20px 0' }}><label className="secondary" style={{ display: 'inline-flex', alignItems: 'center', minHeight: 48, padding: '10px 16px', borderRadius: 12, position: 'relative', overflow: 'hidden', cursor: 'pointer' }}>Restore / open JSON backup<input type="file" accept="application/json,.json" style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer' }} disabled={disabled || !!saves.current.pending} onChange={e => { void restore(e.target.files?.[0]); e.target.value = ''; }} /></label><p className="muted">A v0.5 backup (schema 4) restores the active game. v0.4 (schema 3) and older (schema 1/2) backups open read-only. Invalid or unknown files are rejected without changing anything.</p></section>}
+      {!loading && !legacyView && <section style={{ textAlign: 'center', margin: '20px 0' }}><label className="secondary file-picker">Restore / open JSON backup<input type="file" accept="application/json,.json" disabled={disabled || !!saves.current.pending} onChange={e => { void restore(e.target.files?.[0]); e.target.value = ''; }} /></label><p className="muted">A v0.5 backup (schema 4) restores the active game. v0.4 (schema 3) and older (schema 1/2) backups open read-only. Invalid or unknown files are rejected without changing anything.</p></section>}
     </main>
     <footer>Diamond Ledger {BUILD}. One scorekeeper, one browser profile, one device. <strong>Not league-certified.</strong> Draft league profiles are local and partly confirmed at best.</footer>
     {pending && game && <ReviewPlay pending={pending} busy={busy} acceptedId={saves.current.pending?.eventId ?? null} stale={stale} failure={error} onConfirm={pending.editOf ? (action, eventId) => replacePlay(pending.editOf!.id, action, eventId) : run} onRetry={retry} onBackup={() => download(BACKUP_NAME, backupJson(gameRef.current!), 'application/json')} onCancel={() => setPending(null)} />}

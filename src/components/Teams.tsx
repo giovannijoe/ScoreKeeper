@@ -62,7 +62,7 @@ export function Teams({ teams, busy, message, onSave, onDelete, onExport, onImpo
     <button type="button" className="primary full" disabled={busy} onClick={() => void create()}>Create team</button>
     <div className="button-row">
       <button type="button" className="secondary" disabled={teams.length === 0} onClick={onExport}>Export teams (JSON)</button>
-      <label className="secondary" style={{ display: 'inline-flex', alignItems: 'center', minHeight: 48, padding: '10px 16px', borderRadius: 12, position: 'relative', overflow: 'hidden', cursor: 'pointer' }}>Import teams (JSON)<input type="file" accept="application/json,.json" style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer' }} disabled={busy} onChange={e => { onImport(e.target.files?.[0]); e.target.value = ''; }} /></label>
+      <label className="secondary file-picker">Import teams (JSON)<input type="file" accept="application/json,.json" disabled={busy} onChange={e => { onImport(e.target.files?.[0]); e.target.value = ''; }} /></label>
     </div>
     <p className="muted">Import adds teams that are not here yet and replaces a team only when the file holds a newer copy of it. Nothing is deleted.</p>
     {confirmDelete && <Dialog title="Delete team" onClose={() => setConfirmDelete(null)}>

@@ -1,0 +1,127 @@
+/*
+  Scorekeeper design tokens (UX Phase 1). Custom properties only (plus @font-face, added in the typography commit).
+  Imported by src/main.tsx BEFORE styles.css. styles.css and component inline styles reference these names; they hold no color literals.
+  Names describe the role, never the hue. A future dark theme overrides this block only (not implemented in Phase 1).
+*/
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./assets/fonts/inter-latin-wght-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Barlow Condensed';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('./assets/fonts/barlow-condensed-latin-700-normal.woff2') format('woff2');
+}
+:root {
+  /* Surfaces */
+  --bg: #f1f2f4;            /* app background */
+  --panel: #ffffff;         /* cards, sheets, dialogs, rows and tiles that sit on a card */
+  --soft: #eceef1;          /* subtle fill: secondary buttons, tiles, table head, neutral badges */
+  --sunken: #e3e5e9;        /* recessed track: segmented-control track, diamond infield */
+  --tint: #e7edf5;          /* accent-tinted hero surface (Setup) */
+  --accent-soft: #e7edf5;   /* highlighted / selected surface: batter due now, coed card */
+  --highlight: #d8e2ef;     /* current-inning cells in the line score */
+  --panel-alt: #f7f8fa;     /* nested panel inside a card (fence HR picker) */
+  --control-bg: #ffffff;    /* inputs, outline buttons, chips, segmented thumb */
+  --scrim: #111216a3;       /* dialog backdrop (64 %) */
+  /* Text */
+  --ink: #111216;           /* primary text: 18.7:1 on --panel, 16.7:1 on --bg */
+  --muted: #474e5a;         /* secondary text: 8.4:1 on --panel, 7.5:1 on --bg */
+  --ink-faint: #6b7280;     /* struck-through (undone) history only: 4.8:1 */
+  --on-fill: #ffffff;       /* text and icons on --accent or --out fills */
+  /* Lines */
+  --line: #dcdfe4;          /* decorative dividers and card borders */
+  --line-strong: #7b8494;   /* boundary of a control that has no fill (inputs, outline buttons, chips): 3.8:1 on --panel */
+  --line-accent: #c3ccd8;   /* secondary-button border, proposed chip, field graphics */
+  /* Accent */
+  --accent: #1e3a5f;        /* primary actions, selected state, links: 11.5:1 with white */
+  --accent-2: #142a47;      /* hover / strong accent, text on --soft */
+  /* Status: out / danger (red always means OUT or destructive) */
+  --out: #b42318;
+  --out-bg: #fee4e2;
+  --out-line: #fda29b;
+  /* Status: safe / success */
+  --safe: #12b76a;
+  --safe-ink: #05603a;
+  --safe-bg: #d1fadf;
+  --safe-line: #6ce9a6;
+  /* Status: amber / warning, proposed, unconfirmed */
+  --amber: #f79009;
+  --amber-ink: #93370d;
+  --amber-bg: #fef0c7;
+  --amber-line: #fec84b;
+  --amber-soft: #fffaeb;
+  /* Focus and disabled */
+  --focus: #1570ef;
+  --disabled-bg: #e4e7eb;
+  --disabled-ink: #5a6472;
+  --disabled-line: #cbd2d9;
+  /* Coed category F tag */
+  --cat-f-bg: #fdf2fa;
+  --cat-f-line: #fcceee;
+  --cat-f-ink: #9e165f;
+  /* Feature (dark) surface: reserved for Phase 2 (scoreboard). Defined, not used in Phase 1. */
+  --feature: #16181d;
+  --feature-ink: #ffffff;
+  --feature-muted: #b4bac4;
+  --feature-line: #2c3038;
+  /* Elevation */
+  --shadow-thumb: 0 1px 3px #1112161f;
+  --shadow-overlay: 0 12px 32px #1112162e;
+  /* Radius */
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+  /* Spacing (4 px base) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  /* Card elevation (added to the existing --shadow-thumb and --shadow-overlay) */
+  --shadow-card: 0 1px 2px #1112160d, 0 2px 8px #1112160a;
+  /* Touch targets */
+  --tap-min: 44px;
+  --tap: 48px;
+  --tap-lg: 64px;
+  --tap-xl: 84px;
+  /* Motion */
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  /* Typography (commit 5) */
+  --font-body: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-display: 'Barlow Condensed', 'Arial Narrow', 'Roboto Condensed', 'sans-serif-condensed', ui-sans-serif, system-ui, sans-serif;
+  --text-2xs: .6875rem;   /* 11px: badges, status chips */
+  --text-xs: .75rem;      /* 12px: meta, footer, eyebrow */
+  --text-sm: .875rem;     /* 14px: small buttons, muted text, notices, tables, chips, tabs */
+  --text-md: 1rem;        /* 16px: body, buttons */
+  --text-lg: 1.125rem;    /* 18px: h3, big buttons */
+  --text-xl: 1.25rem;     /* 20px: reserved (Phase 2 sheet titles) */
+  --text-2xl: 1.5rem;     /* 24px: h2 (display face) */
+  --display-sm: 2rem;     /* 32px: half-summary values, opponent run entry, h1 minimum */
+  --display-md: 2.5rem;   /* 40px: reserved (Phase 2 scoreboard) */
+  --display-lg: 3rem;     /* 48px: score, h1 maximum */
+  --display-xl: 3.5rem;   /* 56px: score at >= 600px */
+  --leading-tight: 1.1;
+  --leading-snug: 1.25;
+  --leading-normal: 1.5;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+  --weight-heavy: 800;
+  --tracking-display: .01em;
+  --tracking-label: .06em;
+  --tracking-caps: .12em;
+}
