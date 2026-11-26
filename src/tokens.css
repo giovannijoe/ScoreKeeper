@@ -59,4 +59,30 @@
   /* Elevation */
   --shadow-thumb: 0 1px 3px #1112161f;
   --shadow-overlay: 0 12px 32px #1112162e;
+  /* Radius */
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+  /* Spacing (4 px base) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  /* Card elevation (added to the existing --shadow-thumb and --shadow-overlay) */
+  --shadow-card: 0 1px 2px #1112160d, 0 2px 8px #1112160a;
+  /* Touch targets */
+  --tap-min: 44px;
+  --tap: 48px;
+  --tap-lg: 64px;
+  --tap-xl: 84px;
+  /* Motion */
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
 }

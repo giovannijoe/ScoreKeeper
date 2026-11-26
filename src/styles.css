@@ -33,10 +33,10 @@ textarea {
 button {
   cursor: pointer;
   touch-action: manipulation;
-  min-height: 48px;
-  min-width: 44px;
+  min-height: var(--tap);
+  min-width: var(--tap-min);
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   font-weight: 700;
   padding: 10px 16px;
 }
@@ -58,11 +58,11 @@ input,
 select,
 textarea {
   width: 100%;
-  min-height: 48px;
+  min-height: var(--tap);
   color: var(--ink);
   background: var(--control-bg);
   border: 1px solid var(--line-strong);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   padding: 10px 12px;
   font-size: 16px;
 }
@@ -111,7 +111,7 @@ summary {
 .app {
   max-width: 1040px;
   margin: 0 auto;
-  padding: 0 14px calc(24px + env(safe-area-inset-bottom));
+  padding: 0 var(--space-3) calc(var(--space-6) + env(safe-area-inset-bottom));
 }
 .app-header {
   min-height: 64px;
@@ -153,8 +153,8 @@ summary {
   display: inline-block;
   background: var(--soft);
   border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 4px 9px;
+  border-radius: var(--radius-pill);
+  padding: var(--space-1) var(--space-2);
   color: var(--accent-2);
   font-size: .7rem;
   font-weight: 800;
@@ -191,16 +191,19 @@ summary {
 .panel {
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 18px;
-  padding: 18px;
-  margin-bottom: 16px;
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  margin-bottom: var(--space-4);
+  box-shadow: var(--shadow-card);
 }
 .primary {
   background: var(--accent);
   color: var(--on-fill);
 }
-.primary:not(:disabled):hover {
-  background: var(--accent-2);
+@media (hover: hover) {
+  .primary:not(:disabled):hover {
+    background: var(--accent-2);
+  }
 }
 .secondary {
   background: var(--soft);
@@ -217,7 +220,7 @@ summary {
   border: 1px solid var(--out-line);
 }
 .small {
-  min-height: 44px;
+  min-height: var(--tap-min);
   padding: 8px 12px;
   font-size: .85rem;
 }
@@ -226,7 +229,7 @@ summary {
   margin: 8px 0;
 }
 .big {
-  min-height: 64px;
+  min-height: var(--tap-lg);
   font-size: 1.15rem;
 }
 .muted {
@@ -238,8 +241,8 @@ summary {
   background: var(--amber-bg);
   color: var(--amber-ink);
   border: 1px solid var(--amber-line);
-  border-radius: 12px;
-  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
   font-size: .9rem;
   line-height: 1.5;
   margin: 0 0 14px;
@@ -250,8 +253,8 @@ summary {
 .info {
   background: var(--soft);
   border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
   font-size: .9rem;
   line-height: 1.5;
   margin: 0 0 14px;
@@ -259,8 +262,8 @@ summary {
 .error {
   color: var(--out);
   background: var(--out-bg);
-  padding: 12px 14px;
-  border-radius: 12px;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
   border: 1px solid var(--out-line);
   line-height: 1.5;
   font-size: .9rem;
@@ -271,8 +274,8 @@ summary {
 .button-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin: 12px 0 4px;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 var(--space-1);
 }
 .button-row > button {
   flex: 1 1 140px;
@@ -282,7 +285,7 @@ summary {
   justify-content: space-between;
   align-items: center;
   gap: 10px;
-  margin: 6px 0 12px;
+  margin: var(--space-2) 0 var(--space-3);
 }
 .section-heading h2 {
   margin: 0;
@@ -296,9 +299,9 @@ summary {
 }
 .form-grid {
   display: grid;
-  gap: 14px;
+  gap: var(--space-4);
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
-  margin: 14px 0;
+  margin: var(--space-4) 0;
 }
 .check {
   position: relative;
@@ -331,7 +334,7 @@ summary {
 .seg {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--space-2);
   margin: 6px 0;
 }
 .seg > button {
@@ -383,7 +386,7 @@ footer {
 }
 /* Setup and Confirm Game */
 .hero {
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   margin: 4px 0 16px;
   padding: 24px 20px;
   background: var(--tint);
@@ -426,7 +429,7 @@ footer {
 }
 .rule-field {
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   padding: 12px 14px;
   margin: 10px 0;
 }
@@ -447,7 +450,7 @@ footer {
   font-weight: 800;
   letter-spacing: .06em;
   padding: 3px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid;
   text-transform: uppercase;
 }
@@ -522,7 +525,7 @@ footer {
 .half-summary > div {
   background: var(--soft);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   padding: 8px;
   text-align: center;
 }
@@ -563,7 +566,7 @@ footer {
   flex-wrap: wrap;
   padding: 8px 12px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   margin: 6px 0;
   font-size: .9rem;
   background: var(--panel);
@@ -615,7 +618,7 @@ footer {
   text-align: center;
   border: 1px solid var(--line-accent);
   background: var(--panel);
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   padding: 4px 6px;
   width: 84px;
   min-height: 46px;
@@ -666,7 +669,7 @@ footer {
   align-items: center;
   gap: 6px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   padding: 8px 10px;
   background: var(--panel);
 }
@@ -745,7 +748,7 @@ footer {
   z-index: 2;
   background: var(--panel);
   border: 2px solid var(--accent);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   padding: 16px;
   align-self: start;
   box-shadow: var(--shadow-overlay);
@@ -762,7 +765,7 @@ footer {
 }
 .completion .facts div {
   background: var(--soft);
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   padding: 8px;
   text-align: center;
   font-weight: 700;
@@ -777,21 +780,21 @@ footer {
   border: 2px solid var(--amber);
   background: var(--amber-bg);
   color: var(--amber-ink);
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   padding: 14px;
   margin-top: 10px;
 }
 .coed-card {
   border: 2px solid var(--accent);
   background: var(--accent-soft);
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   padding: 14px;
   margin: 10px 0;
 }
 .offer-card {
   border: 2px solid var(--accent);
   background: var(--panel);
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   padding: 14px;
   margin: 10px 0;
 }
@@ -828,7 +831,7 @@ footer {
   background: var(--safe-bg);
   color: var(--safe-ink);
   border: 1px solid var(--safe-line);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   padding: 8px 12px;
   margin-bottom: 10px;
   font-weight: 700;
@@ -838,7 +841,7 @@ footer {
   flex-wrap: wrap;
   gap: 4px;
   background: var(--sunken);
-  border-radius: 14px;
+  border-radius: var(--radius-pill);
   padding: 4px;
   margin: 0 0 14px;
 }
@@ -847,6 +850,7 @@ footer {
   background: transparent;
   color: var(--accent-2);
   font-size: .9rem;
+  border-radius: var(--radius-pill);
 }
 .tabs button[aria-pressed="true"] {
   background: var(--control-bg);
@@ -872,7 +876,7 @@ footer {
   font-size: .95rem;
   background: var(--soft);
   padding: 8px 10px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   margin: 0 0 6px;
 }
 .book-list {
@@ -912,7 +916,7 @@ footer {
 .pending-card {
   border: 1px solid var(--amber-line);
   background: var(--amber-bg);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   padding: 12px;
   margin: 8px 0;
   color: var(--amber-ink);
@@ -937,7 +941,8 @@ footer {
   max-width: 640px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 18px;
+  padding: var(--space-4);
+  box-shadow: var(--shadow-overlay);
   margin-bottom: env(safe-area-inset-bottom);
 }
 @media (min-width: 600px) {
@@ -945,10 +950,10 @@ footer {
     align-items: center;
   }
   .app {
-    padding: 0 24px 40px;
+    padding: 0 var(--space-6) var(--space-10);
   }
   .panel {
-    padding: 22px;
+    padding: var(--space-6);
   }
   .scoreline strong {
     font-size: 3.6rem;
@@ -1088,7 +1093,7 @@ footer {
 .chip {
   min-height: 44px;
   padding: 6px 12px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--control-bg);
   border: 1px solid var(--line-strong);
   color: var(--ink);
@@ -1152,7 +1157,7 @@ footer {
   margin: 8px 0 0;
   color: var(--out);
   background: var(--out-bg);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   line-height: 1.45;
 }
 .review-footer {
@@ -1255,7 +1260,7 @@ button,
   margin-left: 6px;
   min-width: 22px;
   text-align: center;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   padding: 1px 5px;
   font-size: .75rem;
   font-weight: 800;
@@ -1338,7 +1343,7 @@ button,
 }
 .hr-picker {
   border: 2px solid var(--accent);
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   padding: 12px;
   margin: 12px 0 4px;
   background: var(--panel-alt);
@@ -1419,9 +1424,9 @@ button,
   position: relative;
   display: inline-flex;
   align-items: center;
-  min-height: 48px;
+  min-height: var(--tap);
   padding: 10px 16px;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   overflow: hidden;
   cursor: pointer;
 }
@@ -1430,4 +1435,22 @@ button,
   inset: 0;
   opacity: 0;
   cursor: pointer;
+}
+
+/* UX Phase 1: interaction states. Hover only where a pointer can hover (no sticky hover after a tap on phones). */
+@media (hover: hover) {
+  .secondary:not(:disabled):hover {
+    background: var(--sunken);
+  }
+  .quiet:not(:disabled):hover {
+    background: var(--soft);
+  }
+}
+/* Colour transitions only when the user has not asked for reduced motion. The test suites run with reduced motion, so they never see a transition. */
+@media (prefers-reduced-motion: no-preference) {
+  button,
+  .chip,
+  .file-picker {
+    transition: background-color var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard);
+  }
 }
