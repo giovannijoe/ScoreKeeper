@@ -1247,12 +1247,14 @@ footer {
     transform: none;
   }
 }
-/* Large-text resilience: grid/flex children may shrink and wrap instead of widening the page. */
+/* Large-text resilience: grid/flex children may shrink and wrap instead of widening the page.
+   v0.7.1: hyphens manual (was auto): a word that fits on a line of its own moves down whole instead of being hyphenated; only a word longer
+   than the whole line is still broken (overflow-wrap). */
 button,
 .chip,
 .badge {
   overflow-wrap: break-word;
-  hyphens: auto;
+  hyphens: manual;
   min-width: 0;
 }
 .field-lineup > *,
@@ -1847,4 +1849,25 @@ button,
 }
 .saved-actions {
   flex: 0 0 auto;
+}
+
+/* v0.7.1 large text (200 %): rows of buttons size their columns in rem, so they wrap to fewer, wider columns as text grows
+   instead of breaking words. At the default text size every basis below equals the v0.7.0 pixel value, so nothing moves. */
+.button-row > button {
+  flex-basis: 8.75rem;
+}
+.seg > button {
+  flex-basis: 6.875rem;
+}
+.run-chips > button {
+  flex-basis: 4.375rem;
+}
+.hr-kinds {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 6rem), 1fr));
+}
+.section-heading:has(> .badge) {
+  flex-wrap: wrap;
+}
+.completion .facts {
+  grid-template-columns: repeat(auto-fit, minmax(6.875rem, 1fr));
 }
