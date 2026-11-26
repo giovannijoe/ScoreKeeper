@@ -11,6 +11,7 @@
 */
 /* v0.5 neutral shell (from v0.4): slate ink on off-white. Status colors always carry text/icons too. */
 :root {
+  color-scheme: light;
   font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   color: var(--ink);
   background: var(--bg);
