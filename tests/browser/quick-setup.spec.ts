@@ -6,7 +6,7 @@ import { importBackup } from '../../src/domain/export.ts';
 import type { GameConfig } from '../../src/domain/types.ts';
 import type { Team } from '../../src/domain/teams.ts';
 import { halfStat, storedGame, storedProfiles, tap, gameTab } from './support.ts';
-import { batters, bench, names, openSetup, returningUser, SLUGGERS, startGame, toConfirm } from './setup-helpers.ts';
+import { batters, bench, names, openSetup, returningUser, SLUGGERS, startGame, toConfirm, sideButton } from './setup-helpers.ts';
 
 const summary = (page: Page) => page.getByRole('region', { name: 'Game summary' });
 const quickStart = (page: Page) => summary(page).getByRole('button', { name: 'Start game →' });
@@ -38,7 +38,7 @@ test.describe('Quick setup · returning user', () => {
     // The game-specific inputs come first; the remembered selections are summarised.
     await expect(page.getByRole('heading', { name: '1 · Set up your game' })).toBeVisible();
     await expect(page.getByLabel('Opponent')).toHaveValue('');
-    await expect(page.getByLabel('We are')).toHaveValue('home');
+    await expect(sideButton(page, 'home')).toHaveAttribute('aria-pressed', 'true');
     await expect(summary(page)).toContainText('Sluggers'); await expect(summary(page)).toContainText('Default lineup');
     await expect(summary(page)).toContainText('4 batting · 2 on the bench');
     await expect(summary(page)).toContainText('Coed game');
@@ -70,7 +70,7 @@ test.describe('Quick setup · returning user', () => {
     await expect(page.getByText('Quick setup', { exact: true })).toBeVisible();
     await expect(summary(page)).toContainText('Night');
     expect(await lineupNames(page)).toEqual(['Di', 'Flo', 'Ed', 'Ann']); expect(await benchNames(page)).toEqual(['Bo', 'Cy']);
-    await expect(page.getByLabel('We are')).toHaveValue('away');
+    await expect(sideButton(page, 'away')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('checkbox', { name: /Coed game/ })).toBeChecked();
     await expect(page.getByLabel('League rules').locator('option:checked')).toHaveText(/^Friday Rec · v1/);
     await expect(page.getByLabel('Saved team')).toHaveValue('team-sluggers');

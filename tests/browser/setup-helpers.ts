@@ -8,6 +8,8 @@ export const batters = (page: Page) => page.locator('section', { has: page.getBy
 export const bench = (page: Page) => page.locator('section', { has: page.getByRole('heading', { name: 'Bench', exact: true }) }).locator('ol.roster-list > li');
 /** Names currently typed into a roster list, in on-screen order. */
 export const names = (rows: ReturnType<typeof batters>) => rows.locator('input:not(.jersey)').evaluateAll(inputs => inputs.map(i => (i as HTMLInputElement).value));
+/** v0.7.2: "We are" is an Away / Home pill (two buttons in a group) instead of a select. */
+export const sideButton = (page: Page, side: 'home' | 'away') => page.getByRole('group', { name: 'We are' }).getByRole('button', { name: side === 'home' ? 'Home · bat bottom' : 'Away · bat top' });
 export async function openSetup(page: Page): Promise<void> {
   await page.goto('./');
   await expect(page.getByRole('heading', { name: '1 · Set up your game' })).toBeVisible();
@@ -51,7 +53,7 @@ export async function returningUser(page: Page, opts: { preset?: string; side?: 
   await importTeams(page);
   await page.getByLabel('Saved team').selectOption({ label: 'Sluggers · 6 active' });
   if (opts.preset) await page.getByLabel('Lineup').selectOption({ label: opts.preset });
-  await page.getByLabel('We are').selectOption(opts.side ?? 'home');
+  await sideButton(page, opts.side ?? 'home').click();
   await page.getByRole('checkbox', { name: /Coed game/ }).check();
   await toConfirm(page);
   await page.getByLabel('League profile').selectOption({ label: 'MLS Scarb Sat · v1 · partly confirmed' });
