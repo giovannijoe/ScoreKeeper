@@ -1545,7 +1545,6 @@ button,
   min-height: 48px;
 }
 .app.has-nav .status-strip {
-  row-gap: 0;
   font-size: var(--text-2xs);
   line-height: var(--leading-snug);
   padding: 0 0 var(--space-2);
@@ -1891,4 +1890,44 @@ button,
 .restore-section {
   text-align: center;
   margin: var(--space-5) 0;
+}
+
+/* v0.7.2 status chips: the save state and the offline state as two compact chips (same words as before). */
+.status-strip {
+  justify-content: flex-start;
+  gap: var(--space-1) var(--space-2);
+}
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 1px var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--panel);
+  color: var(--muted);
+}
+.status-pill.is-ok {
+  background: var(--safe-bg);
+  border-color: var(--safe-line);
+  color: var(--safe-ink);
+}
+.status-pill.is-warn {
+  background: var(--amber-soft);
+  border-color: var(--amber-line);
+  color: var(--amber-ink);
+}
+.status-pill.status-bad {
+  background: var(--out-bg);
+  border-color: var(--out-line);
+  color: var(--out);
+}
+/* During a game every pixel above the play buttons counts: the same two states as coloured text on one compact line, no chip chrome. */
+.app.has-nav .status-strip {
+  row-gap: 0;
+}
+.app.has-nav .status-pill {
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
