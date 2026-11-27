@@ -1,7 +1,7 @@
 // Workflow 9: Setup roster editing (reorder, remove, add batter / bench), then Start, checking player identity and batting slots in the saved game.
 // Nothing is restored from a backup here: every game in this file is created through the real Setup → Confirm → Start screens.
 import { expect, test } from '@playwright/test';
-import { dialog, storedGame, tap } from './support.ts';
+import { dialog, storedGame, tap, rowAction } from './support.ts';
 import { batters, bench, names, openSetup, startGame, toConfirm } from './setup-helpers.ts';
 const SAMPLE = ['Mike', 'Giovanni', 'Chris', 'Alex', 'Taylor', 'Jordan', 'Sam', 'Riley', 'Morgan', 'Casey'];
 test.describe('Setup · roster editing', () => {
@@ -9,17 +9,17 @@ test.describe('Setup · roster editing', () => {
     await openSetup(page);
     expect(await names(batters(page))).toEqual(SAMPLE);
     expect(await names(bench(page))).toEqual(['Pat']);
-    await expect(page.getByRole('button', { name: 'Move Mike up' }), 'first batter cannot move up').toBeDisabled();
-    await expect(page.getByRole('button', { name: 'Move Casey down' }), 'last batter cannot move down').toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Move Mike up', includeHidden: true }), 'first batter cannot move up').toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Move Casey down', includeHidden: true }), 'last batter cannot move down').toBeDisabled();
   });
   test('Move up / down swaps neighbours, keeps each player’s own number, and the saved game uses the new batting order', async ({ page }) => {
     await openSetup(page);
-    await page.getByRole('button', { name: 'Move Giovanni up' }).click();
+    await rowAction(page, 'Move Giovanni up');
     expect((await names(batters(page))).slice(0, 3)).toEqual(['Giovanni', 'Mike', 'Chris']);
-    await page.getByRole('button', { name: 'Move Casey up' }).click();
-    await page.getByRole('button', { name: 'Move Casey up' }).click();
+    await rowAction(page, 'Move Casey up');
+    await rowAction(page, 'Move Casey up');
     expect((await names(batters(page))).slice(-4)).toEqual(['Sam', 'Casey', 'Riley', 'Morgan']);
-    await page.getByRole('button', { name: 'Move Mike down' }).click();
+    await rowAction(page, 'Move Mike down');
     // Numbers travel with their players (Mike #12, Giovanni #24, Chris #7).
     await expect(batters(page).nth(0).locator('input.jersey')).toHaveValue('24');
     await expect(batters(page).nth(1).locator('input.jersey')).toHaveValue('7');
@@ -41,8 +41,8 @@ test.describe('Setup · roster editing', () => {
   });
   test('Remove deletes exactly that player, renumbers the slots, and the removed player is absent from the saved roster', async ({ page }) => {
     await openSetup(page);
-    await page.getByRole('button', { name: 'Remove Chris' }).click();
-    await page.getByRole('button', { name: 'Remove Pat' }).click();
+    await rowAction(page, 'Remove Chris');
+    await rowAction(page, 'Remove Pat');
     const remaining = SAMPLE.filter(n => n !== 'Chris');
     expect(await names(batters(page))).toEqual(remaining);
     await expect(batters(page).locator('.order-number')).toHaveText(remaining.map((_, i) => String(i + 1)));
@@ -88,8 +88,8 @@ test.describe('Setup · roster editing', () => {
   });
   test('reorder, remove and add combine: identities follow the player, and Back from Confirm keeps every edit', async ({ page }) => {
     await openSetup(page);
-    await page.getByRole('button', { name: 'Move Taylor up' }).click(); // Taylor and Alex swap
-    await page.getByRole('button', { name: 'Remove Mike' }).click();
+    await rowAction(page, 'Move Taylor up'); // Taylor and Alex swap
+    await rowAction(page, 'Remove Mike');
     await page.getByRole('button', { name: '+ Add batter' }).click();
     await page.getByLabel('Batting order 10 name').fill('Dana');
     const expected = ['Giovanni', 'Chris', 'Taylor', 'Alex', 'Jordan', 'Sam', 'Riley', 'Morgan', 'Casey', 'Dana'];
@@ -109,7 +109,7 @@ test.describe('Setup · roster editing', () => {
   });
   test('an empty batting order is rejected', async ({ page }) => {
     await openSetup(page);
-    for (const n of SAMPLE) await page.getByRole('button', { name: `Remove ${n}` }).click();
+    for (const n of SAMPLE) await rowAction(page, `Remove ${n}`);
     await tap(page, 'Next · confirm league rules →');
     await expect(page.getByRole('alert')).toHaveText('Add at least one batter.');
   });
@@ -120,8 +120,8 @@ test.describe('Setup · roster editing', () => {
     await expect(page.getByRole('alert')).toContainText('Coed game: tap M or F for Mike, Giovanni, Chris');
     const mark = async (name: string, cat: 'M' | 'F') => page.getByRole('group', { name: `${name}: male or female (coed walk rule)` }).getByRole('button', { name: cat, exact: true }).click();
     for (const n of [...SAMPLE, 'Pat']) await mark(n, n === 'Giovanni' || n === 'Taylor' ? 'F' : 'M');
-    await page.getByRole('button', { name: 'Move Taylor up' }).click();
-    await page.getByRole('button', { name: 'Remove Chris' }).click();
+    await rowAction(page, 'Move Taylor up');
+    await rowAction(page, 'Remove Chris');
     await expect(page.getByRole('group', { name: 'Taylor: male or female (coed walk rule)' }).getByRole('button', { name: 'F', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('group', { name: 'Alex: male or female (coed walk rule)' }).getByRole('button', { name: 'M', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await toConfirm(page);

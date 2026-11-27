@@ -1,6 +1,6 @@
 # Scorekeeper design system
 
-Established in UX Phase 1 (release v0.7.0, branch feature/ux-design-system) and extended for live scoring in UX Phase 2 (release v0.7.1, branch feature/ux-scoring). Presentation only: no engine, storage or workflow changes.
+Established in UX Phase 1 (release v0.7.0, branch feature/ux-design-system), extended for live scoring in UX Phase 2 (release v0.7.1, branch feature/ux-scoring) and for setup, teams and lineups in UX Phases 3–4 (release v0.7.2, branch feature/ux-setup). Presentation only: no engine, storage or workflow changes.
 
 ## Files
 | File | Holds |
@@ -9,7 +9,9 @@ Established in UX Phase 1 (release v0.7.0, branch feature/ux-design-system) and 
 | `src/styles.css` | Every rule. References tokens only (no colour or radius literals except `50%`). Order is significant. |
 | `src/assets/fonts/` | Self-hosted Inter (variable, Latin) and Barlow Condensed 700 (Latin), with OFL licences and provenance (`README.md`). |
 | `.kiro/steering/design-system.md` | Rules Kiro loads when editing CSS or TSX under `src/` (reference it with `#design-system` for other files). |
-| `src/components/BottomNav.tsx` | v0.7.1 bottom navigation for the game views (Score, Stats, Scorebook), with inline SVG icons. |
+| `src/components/BottomNav.tsx` | Bottom navigation for the game views, with inline SVG icons: Score, Stats, Scorebook (v0.7.1), Teams and More (v0.7.2). |
+| `src/components/SetupParts.tsx` | v0.7.2 `StepBar` (setup progress), `Stepper` (number field with −/+), `SidePicker` (Away / Home pill). |
+| `src/components/RosterParts.tsx` | v0.7.2 `RowMenu` (⋮ row menu on a `<details>`) and `Monogram` (two-letter team mark, `initials()`). |
 
 ## Tokens
 | Group | Names |
@@ -42,11 +44,20 @@ Live game (v0.7.1):
 - `.scoring`: the scoring panel. `.play-group` + `.play-group-label` label the three groups of play buttons (Hits & walks, Outs, Other plays); `.play-grid` is three columns.
 - Large text: `.scoreboard` and `.scoring` are size containers. `@container … (max-width: 18em)` (em = the container's own text size) stacks the teams, moves the diamond above the batter strip and uses two columns of play buttons once text is large. Rows of buttons size their columns in rem. Buttons never hyphenate (`hyphens: manual`).
 
+Setup, teams and lineups (v0.7.2):
+- `BottomNav` has five views: Score, Stats, Scorebook, Teams, More. `.bottom-nav` is a size container (`nav`): below 28em of its own text (large text) the labels are visually hidden and stay the buttons' accessible names.
+- More (`tab === 'more'`) holds *Keep your scorebook* (exports, Undo latest unit, read-only earlier games) and *New game or backup file* (Set up a new game, Restore). Teams (`tab === 'teams'`) shows the `Teams` screen in a game (`inGame`, `backLabel`); the game keeps its own roster copy.
+- `.status-pill` (`.is-ok`, `.is-warn`, `.status-bad`): the save and offline status as two chips in the header; same words as before.
+- Setup: `.steps` (three stages, no numbers; `.here` = on this screen, `aria-current="step"`), `.panel.setup-form` (transparent) with `.setup-card` stages (`.card-label` heading), `.stepper-grid` / `.stepper`, `.seg.side-pill` (white thumb on a sunken track), `.check.switch` (styled checkbox, text first), `.sticky-actions` (sticky Next / Start; full-page screenshots place it at the end of the form via `visual-fullpage.css`).
+- Rosters: `.roster-row` (slot, `.jersey` badge, `.player-name`, `RowMenu`; `.row-extra` second line for M / F and Active), `.row-menu` / `.row-menu-list` (`.menu-danger` for Remove). One menu open at a time; Escape or a tap outside closes it.
+- Identity: `.monogram`, `.team-identity` (beside Our team), `.team-card` (saved team, Teams list), `.team-heading` (quick setup summary).
+- Large text: `.section-heading:has(> button)` wraps; `.rule-summary` is a size container (status chips move under their value below 16em). Row menus sit above the sticky bar and the bottom bar (z-index 11); `html:has(.sticky-actions)` sets `scroll-padding-bottom`.
+
 ## Conventions
-See `.kiro/steering/design-system.md` (rules 1–8). Inputs keep `font-size: 16px` (iOS zoom); moving to rem is a v0.7.2 decision.
+See `.kiro/steering/design-system.md` (rules 1–10). Inputs keep `font-size: 16px` (iOS zoom).
 
 ## Screen ownership of remaining literals
-Screen-specific spacing and type literals stay until their release: Review sheet (v0.7.2, with the lineup work), roster, teams, setup and confirm (v0.7.2), stats and tables (v0.8.0). The scoring screen was done in v0.7.1; its remaining px values are field geometry and compact half-steps, commented in styles.css.
+v0.7.2 converted the Review sheet's spacing and type values that equal a token (19 values, no visual change) and wrote every new setup, roster, teams and More rule with tokens. Older Setup / Confirm rules keep a few px values without an exact token (6, 10, 14 px). Stats and tables follow in v0.8.0. The scoring screen was done in v0.7.1; its remaining px values are field geometry and compact half-steps, commented in styles.css.
 
 ## Dark mode (not implemented)
 Add one `:root[data-theme="dark"] { … }` (or `@media (prefers-color-scheme: dark)`) block to `src/tokens.css` that overrides the same names, then change `color-scheme`. No rule in styles.css should need to change.
@@ -56,15 +67,15 @@ Add one `:root[data-theme="dark"] { … }` (or `@media (prefers-color-scheme: da
 |---|---|---|
 | v0.7.0 Look | Design system (UX Phase 1) | presentation only |
 | v0.7.1 Scoring | Live scoring (Phase 2) plus the bottom navigation bar | presentation only |
-| v0.7.2 Setup and lineup | Teams, lineup and game setup (Phase 3 and the rest of Phase 4) | presentation only |
+| v0.7.2 Setup and lineup | Teams, lineup and game setup (Phase 3 and the rest of Phase 4); Teams and More in the bottom bar | presentation only |
 | v0.8.0 Stats | Statistics (Phase 5) plus a local game library (past games), as in Milestone B of docs/roadmap.md | storage schema change |
 | v0.9.0 | First release on real internet infrastructure (Milestone C) | outside the UX plan |
 
 Patch version (0.7.x) = presentation only; minor version (0.8.0) = a storage or data-model change.
 
 ## Visual change process (every release)
-1. Changes arrive as a pre-verified kit: a git patch series (one commit per change class) plus a two-prompt runbook. The kit author has already run the unit, functional and walkthrough suites on the patched tree and proven that any "parity" commit changes no pixel.
-2. Kiro applies the series on a feature branch, runs the standard validation once at the end, opens a Draft PR and prepares the review from the CI diagnostics artifact. CI `visual` stays red on the Draft PR until the baseline commit; `validate` must always be green.
-3. Giovanni reviews the CI diagnostics report and approves (or lists screens to change).
-4. After approval, Kiro runs *Update visual baselines (manual)*, commits the PNGs alone, once, and both CI jobs turn green.
+1. Changes arrive as a pre-verified release kit: a git patch series (one commit per change class), exact expectations (base commit, tree hash, changed paths, test counts, which screenshots must / may / must not change) and scripts (`release.sh preflight | apply | test | publish | approve | merge`). The kit author has already run the unit, functional and walkthrough suites on the patched tree.
+2. The scripts apply the series on a feature branch, run the regression gates, open a Draft PR and check the CI screenshot differences against the plan. CI `visual` stays red on the Draft PR until the baseline commit; `validate` must always be green.
+3. Giovanni reviews the CI diagnostics report and approves by typing the approval phrase (or lists screens to change).
+4. After approval, the script runs *Update visual baselines (manual)*, verifies the new baselines change exactly the reviewed screens, commits the PNGs alone, once, and both CI jobs turn green.
 5. Record the release in `docs/ux/<release>-visual-changes.md`.

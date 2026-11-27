@@ -1,7 +1,7 @@
 // v0.6 Task 3: compact Confirm Game, Edit rules, ROE inheritance from saved profiles, unresolved-rule reporting, and frozen game snapshots.
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { storedGame, tap } from './support.ts';
+import { storedGame, tap, gameTab } from './support.ts';
 import { openRules, openSetup, toConfirm } from './setup-helpers.ts';
 import type { LeagueProfile } from '../../src/domain/profiles.ts';
 
@@ -23,7 +23,7 @@ async function confirm(page: Page, profile?: string): Promise<void> {
 /** From a started game to the next game's Confirm screen (the page is NOT reloaded, so nothing is restored over it). */
 async function nextGame(page: Page): Promise<void> {
   page.once('dialog', d => void d.accept());
-  await tap(page, 'Set up a new game');
+  await gameTab(page, 'More').click(); await tap(page, 'Set up a new game');
   await expect(page.getByRole('heading', { name: '1 · Set up your game' })).toBeVisible();
   await page.getByLabel('Opponent').fill('Owls'); await toConfirm(page);
 }

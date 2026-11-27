@@ -10,6 +10,8 @@ import type { GameBasics, QuickPrefs } from '../domain/quickSetup.ts';
 import type { FenceMode, FieldStatus, GameConfig, GameplayRules, Player, RuleCategory, RuleField } from '../domain/types.ts';
 
 import { newId } from '../newId.ts';
+import { SidePicker, StepBar, Stepper } from './SetupParts.tsx';
+import { Monogram, RowMenu } from './RosterParts.tsx';
 
 const uid = () => newId();
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -20,17 +22,19 @@ function Roster({ title, players, onChange, note, coed, across }: { title: strin
   const move = (i: number, step: number) => { const next = [...players]; [next[i], next[i + step]] = [next[i + step], next[i]]; onChange(next); };
   const edit = (id: string, change: Partial<Player>) => onChange(players.map(p => p.id === id ? { ...p, ...change } : p));
   return <section><div className="section-heading"><h2>{title}</h2><span className="muted">{note}</span></div>
-    <ol className="roster-list">{players.map((p, i) => <li key={p.id}>
+    {/* v0.7.2 compact rows: slot, jersey badge, name and a ⋮ menu (move up / down, bench, remove). M / F sits on a second line in coed games. */}
+    <ol className="roster-list">{players.map((p, i) => <li key={p.id} className="roster-row">
       <span className="order-number">{i + 1}</span>
-      <input aria-label={`${title} ${i + 1} name`} value={p.name} maxLength={100} required onChange={e => edit(p.id, { name: e.target.value })} />
-      <input className="jersey" aria-label={`${title} ${i + 1} number`} value={p.number} maxLength={12} onChange={e => edit(p.id, { number: e.target.value })} />
-      <div className="row-actions">
-        {coed && <span className="mf-toggle" role="group" aria-label={`${p.name || 'Player'}: male or female (coed walk rule)`}>{(['M', 'F'] as RuleCategory[]).map(cat => <button type="button" key={cat} className={`mf-btn${p.category === cat ? ' on' : ''}${!p.category ? ' missing' : ''}`} aria-pressed={p.category === cat} onClick={() => edit(p.id, { category: cat })}>{cat}</button>)}</span>}
-        <button type="button" className="small quiet" aria-label={`Move ${p.name} up`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
-        <button type="button" className="small quiet" aria-label={`Move ${p.name} down`} disabled={i === players.length - 1} onClick={() => move(i, 1)}>↓</button>
-        {across && <button type="button" className="small quiet" aria-label={`Move ${p.name || 'player'} ${across.aria}`} onClick={() => across.onMove(p)}>{across.label}</button>}
-        <button type="button" className="small quiet" aria-label={`Remove ${p.name}`} onClick={() => onChange(players.filter(x => x.id !== p.id))}>Remove</button>
-      </div></li>)}</ol>
+      <input className="jersey" aria-label={`${title} ${i + 1} number`} value={p.number} maxLength={12} placeholder="#" onChange={e => edit(p.id, { number: e.target.value })} />
+      <input className="player-name" aria-label={`${title} ${i + 1} name`} value={p.name} maxLength={100} required placeholder="Name" onChange={e => edit(p.id, { name: e.target.value })} />
+      <RowMenu label={`${p.name || 'Player'}: move or remove`}>
+        <button type="button" aria-label={`Move ${p.name} up`} disabled={i === 0} onClick={() => move(i, -1)}><span aria-hidden="true">↑</span> Move {p.name || 'player'} up</button>
+        <button type="button" aria-label={`Move ${p.name} down`} disabled={i === players.length - 1} onClick={() => move(i, 1)}><span aria-hidden="true">↓</span> Move {p.name || 'player'} down</button>
+        {across && <button type="button" aria-label={`Move ${p.name || 'player'} ${across.aria}`} onClick={() => across.onMove(p)}><span aria-hidden="true">⇄</span> Move {p.name || 'player'} {across.aria}</button>}
+        <button type="button" className="menu-danger" aria-label={`Remove ${p.name}`} onClick={() => onChange(players.filter(x => x.id !== p.id))}><span aria-hidden="true">✕</span> Remove {p.name || 'player'}</button>
+      </RowMenu>
+      {coed && <div className="row-extra"><span className="mf-toggle" role="group" aria-label={`${p.name || 'Player'}: male or female (coed walk rule)`}>{(['M', 'F'] as RuleCategory[]).map(cat => <button type="button" key={cat} className={`mf-btn${p.category === cat ? ' on' : ''}${!p.category ? ' missing' : ''}`} aria-pressed={p.category === cat} onClick={() => edit(p.id, { category: cat })}>{cat}</button>)}</span></div>}
+      </li>)}</ol>
     <button type="button" className="secondary" onClick={() => onChange([...players, { id: uid(), name: '', number: '' }])}>+ Add {title === 'Batting order' ? 'batter' : 'bench player'}</button></section>;
 }
 export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManageTeams, onSaveTeam, quick, profiles = [], globals, onQuickStart }: {
@@ -103,18 +107,21 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
   const live = profile && globals ? quickPlan(preview, profile, globals, 'preview') : null;
   const unmarked = [...lineup, ...bench].filter(p => !p.category);
   const basicsFields = <>
-    <label>Scheduled innings<input name="innings" type="number" value={innings} onChange={e => setInnings(e.target.value)} min={1} max={12} required /></label>
-    <label>Run cap / half<input name="cap" type="number" value={cap} onChange={e => setCap(e.target.value)} min={1} max={99} required /></label></>;
-  const openLastField = <label className="check"><input type="checkbox" name="openLast" checked={openLast} onChange={e => setOpenLast(e.target.checked)} />Scheduled final inning is open (no run cap; outs still apply)</label>;
-  const coedField = <label className="check coed-switch"><input type="checkbox" checked={coed} onChange={e => setCoed(e.target.checked)} /><span><strong>Coed game</strong> — mark each player M or F. A walked man ahead of a woman takes two bases; she then takes first base or bats (per your league).</span></label>;
-  const teamField = <label>Our team<input name="teamName" value={teamName} onChange={e => setTeamName(e.target.value)} maxLength={100} required /></label>;
+    <Stepper label="Scheduled innings" name="innings" value={innings} onChange={setInnings} min={1} max={12} less="Fewer innings" more="More innings" />
+    <Stepper label="Run cap / half" name="cap" value={cap} onChange={setCap} min={1} max={99} less="Lower run cap" more="Higher run cap" /></>;
+  // v0.7.2: switches (styled checkboxes, same labels and names), text first and the switch at the end of the row.
+  const openLastField = <label className="check switch"><span>Scheduled final inning is open (no run cap; outs still apply)</span><input type="checkbox" name="openLast" checked={openLast} onChange={e => setOpenLast(e.target.checked)} /></label>;
+  const coedField = <label className="check coed-switch switch"><span><strong>Coed game</strong> — mark each player M or F. A walked man ahead of a woman takes two bases; she then takes first base or bats (per your league).</span><input type="checkbox" checked={coed} onChange={e => setCoed(e.target.checked)} /></label>;
+  const teamField = <div className="team-identity"><Monogram name={teamName} /><label>Our team<input name="teamName" value={teamName} onChange={e => setTeamName(e.target.value)} maxLength={100} required /></label></div>;
   const primaryFields = <>
     <label>Opponent<input name="opponent" defaultValue={initial?.opponent ?? ''} placeholder="e.g. Northside Owls" maxLength={100} required /></label>
     <label>Game date<input type="date" name="date" defaultValue={initial?.date ?? today()} required /></label>
-    <label>We are<select name="side" value={side} onChange={e => setSide(e.target.value === 'home' ? 'home' : 'away')}><option value="away">Away · bat top</option><option value="home">Home · bat bottom</option></select></label></>;
+    </>;
+  const sideField = <SidePicker side={side} onChange={setSide} />;
   const savedTeamBlock = onManageTeams && <div className="rule-field"><label>Saved team<select value={savedTeam} onChange={e => loadTeam(e.target.value)}><option value="">Enter players below</option>{teams.map(t => <option key={t.teamId} value={t.teamId}>{t.name} · {activePlayers(t).length} active</option>)}</select></label>
     <p className="muted">Choosing a team fills the batting order and bench from its saved lineup. Changes made below apply to this game only.</p>
     {team && <>
+      <div className="team-card"><Monogram name={team.name} /><div><strong>{team.name}</strong><span className="muted">Saved team · {lineup.length} batting · {bench.length} on the bench</span></div></div>
       <label>Lineup<select value={lineupChoice} onChange={e => chooseLineup(e.target.value)}><option value="default">{team.defaultLineup ? 'Default lineup' : 'All active players (no default saved)'}</option>{(team.presets ?? []).map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
       <div className="button-row"><button type="button" className="secondary small" onClick={() => chooseLineup(lineupChoice)}>Reset to saved lineup</button>{team.presets?.some(x => x.id === lineupChoice) && <button type="button" className="secondary small" disabled={busy} onClick={() => void deletePreset()}>Delete this preset</button>}</div>
       <details><summary>Save this lineup</summary>
@@ -133,9 +140,11 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
     const g = live.gameplay;
     return <>{legacyBanner}<form ref={form} className="panel" onSubmit={submit}>
       <div className="section-heading"><h2>1 · Set up your game</h2><span className="badge">Quick setup</span></div>
+      <StepBar at="setup" />
       <p className="muted">Starting from your last game. Enter this game’s details, check the lineup, and start.</p>
       <div className="form-grid">{primaryFields}</div>
-      <section className="rule-field" aria-label="Game summary"><header><h3>{teamName || 'Our team'}</h3><span className="badge">{lineupLabel(team, lineupChoice)}</span></header>
+      {sideField}
+      <section className="rule-field" aria-label="Game summary"><header><h3 className="team-heading"><Monogram name={teamName} />{teamName || 'Our team'}</h3><span className="badge">{lineupLabel(team, lineupChoice)}</span></header>
         <ul className="rule-summary">
           <li><span className="rule-name">Players</span><strong>{lineup.length} batting · {bench.length} on the bench</strong></li>
           <li><span className="rule-name">Coed</span><strong>{coed ? 'Coed game' : 'Not coed'}</strong></li>
@@ -153,27 +162,38 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
       {rosters}
       <section aria-label="Change saved selections"><div className="section-heading"><h2>Change team, rules or settings</h2></div>
         <p className="muted">Changes here apply to this game. Saved teams and league profiles change only when you save them.</p>
-        <div className="form-grid">{teamField}<label>League rules<select value={profileKey(profile)} onChange={e => { setQuickProfile(e.target.value); setQuickErrors([]); }}>{profiles.map(p => <option key={profileKey(p)} value={profileKey(p)}>{p.name} · v{p.version}{p.status === 'draft' ? ' · draft' : ' · partly confirmed'}</option>)}</select></label>{basicsFields}</div>
+        <div className="form-grid">{teamField}<label>League rules<select value={profileKey(profile)} onChange={e => { setQuickProfile(e.target.value); setQuickErrors([]); }}>{profiles.map(p => <option key={profileKey(p)} value={profileKey(p)}>{p.name} · v{p.version}{p.status === 'draft' ? ' · draft' : ' · partly confirmed'}</option>)}</select></label></div>
+        <div className="stepper-grid">{basicsFields}</div>
         {openLastField}{coedField}{savedTeamBlock}</section>
       {error && <p className="error" role="alert">{error}</p>}
       <button className="secondary full big" disabled={busy}>Next · confirm league rules →</button>
     </form></>;
   }
   return <>{legacyBanner}{hero}
-    <form ref={form} className="panel" onSubmit={submit}>
+    <form ref={form} className="panel setup-form" onSubmit={submit}>
       <h2>1 · Set up your game</h2>
-      <div className="form-grid">
-        {teamField}
-        {primaryFields}
-        {basicsFields}
+      <StepBar at="setup" />
+      <div className="setup-card"><p className="card-label">Game</p>
+        <div className="form-grid">
+          {teamField}
+          {primaryFields}
+        </div>
+        {sideField}
       </div>
-      {openLastField}
-      <p className="muted">These basic values are reviewed again on the next screen against the league profile.</p>
-      {coedField}
-      {savedTeamBlock}
-      {rosters}
+      <div className="setup-card"><p className="card-label">Format</p>
+        <div className="stepper-grid">{basicsFields}</div>
+        {openLastField}
+        <p className="muted">These basic values are reviewed again on the next screen against the league profile.</p>
+        {coedField}
+      </div>
+      <div className="setup-card"><p className="card-label">Lineup</p>
+        {savedTeamBlock}
+        {rosters}
+      </div>
       {error && <p className="error" role="alert">{error}</p>}
-      <button className="primary full big" disabled={busy}>Next · confirm league rules →</button>
+      <div className="sticky-actions">
+        <button className="primary full big" disabled={busy}>Next · confirm league rules →</button>
+      </div>
     </form></>;
 }
 export type { Basics };
@@ -226,6 +246,7 @@ export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, 
     <p className="muted">{roe === null ? 'Not chosen yet: pick ON or OFF for this game. ' : preloaded !== null && roe === preloaded ? `Using the ROE choice saved in this profile (${preloaded ? 'ON' : 'OFF'}). Tap to change it for this game only. ` : 'Chosen for this game. Save these rules as a profile to remember it. '}When off, ROE is gray with a reason everywhere; throw/error advancement details stay available.</p></>;
   return <div className="panel">
     <div className="section-heading"><h2>2 · Confirm game rules</h2><button className="quiet small" onClick={onBack}>← Back</button></div>
+    <StepBar at="rules" />
     <label>League profile<select value={profileKey} onChange={e => choose(e.target.value)}>{profiles.map(p => <option key={`${p.profileId}@${p.version}`} value={`${p.profileId}@${p.version}`}>{p.name} · v{p.version}{p.status === 'draft' ? ' · draft' : ' · partly confirmed'}</option>)}</select></label>
     <p className="info"><strong>{profile.status === 'draft' ? 'Draft' : 'Draft / partly confirmed'} — never an official rulebook.</strong> {profile.provenance}</p>
     <details><summary>What confirmed / proposed / unconfirmed mean</summary><p className="muted">These labels say how sure you are about a league rule. They never change what the game does: the value shown is the value used. Unknown is not the same as off: <span className="status-chip unconfirmed">unconfirmed</span> rules are listed, and any value needed by an enabled feature must be settled before Start. Mark a rule <em>confirmed</em> only when you have the league’s answer; the status is saved with this game’s snapshot and with any profile version you save.</p></details>
@@ -279,6 +300,6 @@ export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, 
       <div className="button-row"><button type="button" className="secondary" disabled={busy} onClick={() => void save(false)}>Save as {profile.name} v{profile.version + 1}</button></div>
       <label>New profile name (clone)<input value={newName} maxLength={80} onChange={e => setNewName(e.target.value)} placeholder={`${profile.name} (copy)`} /></label>
       <div className="button-row"><button type="button" className="secondary" disabled={busy} onClick={() => void save(true)}>Save as new profile</button></div></details>
-    <button className="primary full big" disabled={busy || problems.length > 0} onClick={start}>Start game →</button>
+    <div className="sticky-actions"><button className="primary full big" disabled={busy || problems.length > 0} onClick={start}>Start game →</button></div>
   </div>;
 }

@@ -4,11 +4,14 @@ import { activePlayers, cleanTeam, createTeam, newRosterPlayer, teamProblems } f
 import type { RosterPlayer, Team } from '../domain/teams.ts';
 import type { RuleCategory } from '../domain/types.ts';
 import { newId } from '../newId.ts';
+import { Monogram, RowMenu } from './RosterParts.tsx';
 
 /** Team Management (v0.6): create / edit / delete saved teams and their rosters, plus JSON export / import. Storage is owned by App. */
-export function Teams({ teams, busy, message, onSave, onDelete, onExport, onImport, onBack }: {
+export function Teams({ teams, busy, message, onSave, onDelete, onExport, onImport, onBack, backLabel = '← Back to setup', inGame = false }: {
   teams: Team[]; busy: boolean; message: string;
   onSave: (team: Team) => Promise<boolean>; onDelete: (team: Team) => Promise<boolean>; onExport: () => void; onImport: (file: File | undefined) => void; onBack: () => void;
+  /** v0.7.2: Teams is also a bottom-bar view during a game. Saved teams are separate from the active game, which keeps its own roster copy. */
+  backLabel?: string; inGame?: boolean;
 }) {
   const [draft, setDraft] = useState<{ team: Team; isNew: boolean } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<Team | null>(null);
@@ -29,16 +32,18 @@ export function Teams({ teams, busy, message, onSave, onDelete, onExport, onImpo
       <label>Team name<input value={team.name} maxLength={100} onChange={e => update({ name: e.target.value })} /></label>
       <div className="section-heading"><h2>Roster</h2><span className="muted">{team.players.filter(p => p.active).length} active of {team.players.length}</span></div>
       <p className="muted">Players are listed in default batting order. Inactive players stay on the roster but are not loaded into a new game. M / F is optional here and only used for coed games.</p>
-      <ol className="roster-list">{team.players.map((p, i) => <li key={p.id}>
+      <ol className="roster-list">{team.players.map((p, i) => <li key={p.id} className="roster-row">
         <span className="order-number">{i + 1}</span>
-        <input aria-label={`Player ${i + 1} name`} value={p.name} maxLength={100} onChange={e => edit(p.id, { name: e.target.value })} />
-        <input className="jersey" aria-label={`Player ${i + 1} number`} value={p.number} maxLength={12} onChange={e => edit(p.id, { number: e.target.value })} />
-        <div className="row-actions">
+        <input className="jersey" aria-label={`Player ${i + 1} number`} value={p.number} maxLength={12} placeholder="#" onChange={e => edit(p.id, { number: e.target.value })} />
+        <input className="player-name" aria-label={`Player ${i + 1} name`} value={p.name} maxLength={100} placeholder="Name" onChange={e => edit(p.id, { name: e.target.value })} />
+        <RowMenu label={`${p.name || `Player ${i + 1}`}: move or remove`}>
+          <button type="button" aria-label={`Move player ${i + 1} up`} disabled={i === 0} onClick={() => move(i, -1)}><span aria-hidden="true">↑</span> Move player {i + 1} up</button>
+          <button type="button" aria-label={`Move player ${i + 1} down`} disabled={i === team.players.length - 1} onClick={() => move(i, 1)}><span aria-hidden="true">↓</span> Move player {i + 1} down</button>
+          <button type="button" className="menu-danger" aria-label={`Remove player ${i + 1}`} onClick={() => update({ players: team.players.filter(x => x.id !== p.id) })}><span aria-hidden="true">✕</span> Remove player {i + 1}</button>
+        </RowMenu>
+        <div className="row-extra">
           <span className="mf-toggle" role="group" aria-label={`Player ${i + 1}: male or female (coed rule)`}>{(['M', 'F'] as RuleCategory[]).map(cat => <button type="button" key={cat} className={`mf-btn${p.category === cat ? ' on' : ''}`} aria-pressed={p.category === cat} aria-label={`Player ${i + 1} ${cat === 'M' ? 'male' : 'female'}`} onClick={() => edit(p.id, p.category === cat ? { category: undefined } : { category: cat })}>{cat}</button>)}</span>
           <button type="button" className="secondary small" aria-pressed={p.active} aria-label={`Player ${i + 1} ${p.active ? 'active' : 'inactive'}`} onClick={() => edit(p.id, { active: !p.active })}>{p.active ? 'Active' : 'Inactive'}</button>
-          <button type="button" className="small quiet" aria-label={`Move player ${i + 1} up`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
-          <button type="button" className="small quiet" aria-label={`Move player ${i + 1} down`} disabled={i === team.players.length - 1} onClick={() => move(i, 1)}>↓</button>
-          <button type="button" className="small quiet" aria-label={`Remove player ${i + 1}`} onClick={() => update({ players: team.players.filter(x => x.id !== p.id) })}>Remove</button>
         </div></li>)}</ol>
       <button type="button" className="secondary" onClick={() => update({ players: [...team.players, newRosterPlayer(newId())] })}>+ Add player</button>
       {errors.length > 0 && <div className="error" role="alert"><ul className="summary-list">{errors.map(e => <li key={e}>{e}</li>)}</ul></div>}
@@ -51,11 +56,11 @@ export function Teams({ teams, busy, message, onSave, onDelete, onExport, onImpo
     setNewName(''); setDraft({ team, isNew: true });
   };
   return <section className="panel" aria-label="Teams and rosters">
-    <div className="section-heading"><h2>Teams &amp; rosters</h2><button type="button" className="quiet small" onClick={onBack}>← Back to setup</button></div>
-    <p className="muted">Saved on this device only. Use export to move your teams to another browser.</p>
+    <div className="section-heading"><h2>Teams &amp; rosters</h2><button type="button" className="quiet small" onClick={onBack}>{backLabel}</button></div>
+    <p className="muted">Saved on this device only. Use export to move your teams to another browser.{inGame ? ' Changes here never change the game in progress: it keeps its own copy of the roster.' : ''}</p>
     {message && <p className="info" role="status">{message}</p>}
     {teams.length === 0 ? <p className="muted">No saved teams yet.</p> : <ul className="summary-list" aria-label="Saved teams">{teams.map(t => <li key={t.teamId} className="team-row">
-      <div><strong>{t.name}</strong><span className="muted"> · {activePlayers(t).length} active / {t.players.length} players</span></div>
+      <div className="team-card"><Monogram name={t.name} /><div><strong>{t.name}</strong><span className="muted"> · {activePlayers(t).length} active / {t.players.length} players</span></div></div>
       <div className="button-row"><button type="button" className="secondary small" aria-label={`Edit ${t.name}`} onClick={() => { setErrors([]); setDraft({ team: structuredClone(t), isNew: false }); }}>Edit</button><button type="button" className="secondary small" aria-label={`Delete ${t.name}`} onClick={() => setConfirmDelete(t)}>Delete</button></div></li>)}</ul>}
     <label>New team name<input value={newName} maxLength={100} placeholder="e.g. Sunday Sluggers" onChange={e => setNewName(e.target.value)} /></label>
     {errors.length > 0 && <div className="error" role="alert"><ul className="summary-list">{errors.map(e => <li key={e}>{e}</li>)}</ul></div>}
