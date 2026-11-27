@@ -18,7 +18,8 @@ async function measure(page: Page, root = 'body'): Promise<Hit[]> {
   return page.evaluate(({ root }) => {
     const rootEl = document.querySelector(root)!;
     const sel = 'button, summary, a[href], select, textarea, input:not([type=hidden]):not([type=file])';
-    const controls = [...rootEl.querySelectorAll<HTMLElement>(sel)].filter(e => !e.closest('[inert]') && !e.closest('[aria-hidden=true]'));
+    // Content of a closed <details> cannot be tapped (v0.7.2 row menus position it absolutely, so it can still report a tiny box).
+    const controls = [...rootEl.querySelectorAll<HTMLElement>(sel)].filter(e => !e.closest('[inert]') && !e.closest('[aria-hidden=true]') && !e.closest('details:not([open]) > :not(summary)'));
     const belongs = (el: HTMLElement, hit: Element | null) => !!hit && (el.contains(hit) || [...((el as HTMLInputElement).labels ?? [])].some(l => l.contains(hit)));
     const at = (x: number, y: number) => document.elementFromPoint(x, y);
     const out: Hit[] = [];
@@ -154,6 +155,21 @@ for (const viewport of VIEWPORTS) {
       expect(box.h, 'but its label row is tappable at 44px').toBeGreaterThanOrEqual(MIN - TOLERANCE);
       await dialog(page).locator('label.check').click({ position: { x: 150, y: -8 } }); // inside the invisible extension above the text
       await expect(dialog(page).locator('label.check input')).toBeChecked();
+    });
+
+    // v0.7.2: the controls that moved to the More view keep the 44 px check they had on the Score screen; the new Setup controls get one.
+    test('More view: exports, Undo latest unit, Set up a new game, Restore', async ({ page }) => {
+      await reach(page, play(fixture(), 'K'));
+      await page.getByRole('navigation', { name: 'Game views' }).getByRole('button', { name: 'More', exact: true }).click();
+      const hits = await expectTouchable(page, 'main');
+      expect(hits.filter(h => /CSV|JSON backup|Set up a new game|Undo latest unit/.test(h.label)).length).toBeGreaterThanOrEqual(8);
+    });
+
+    test('Setup: steppers, Away / Home, switches, ⋮ menus and the sticky Next', async ({ page }) => {
+      await reach(page, null);
+      const hits = await expectTouchable(page, 'main');
+      for (const name of ['Fewer innings', 'More innings', 'Lower run cap', 'Higher run cap', 'Away · bat top', 'Home · bat bottom', 'Next · confirm league rules →']) expect(hits.some(h => h.label.includes(name)), name).toBe(true);
+      expect(hits.filter(h => h.label.startsWith('summary')).length, 'one ⋮ per lineup and bench row').toBe(11);
     });
 
     test('Setup: roster move up/down buttons', async ({ page }) => {

@@ -5,7 +5,8 @@ import type { KeyboardEvent, ReactNode } from 'react';
 export const initials = (name: string): string => {
   const words = name.trim().split(/\s+/).filter(Boolean);
   if (!words.length) return '?';
-  const pick = words.length > 1 ? words[0][0] + words[words.length - 1][0] : words[0].slice(0, 2);
+  const first = (w: string) => Array.from(w)[0] ?? ''; // whole characters, so an emoji is never cut in half
+  const pick = words.length > 1 ? first(words[0]) + first(words[words.length - 1]) : Array.from(words[0]).slice(0, 2).join('');
   return pick.toUpperCase();
 };
 /** Team identity mark (decorative: the team name is always written next to it). */
@@ -38,6 +39,11 @@ export function RowMenu({ label, children }: { label: string; children: ReactNod
   };
   return <details ref={ref} className="row-menu" onToggle={onToggle} onKeyDown={onKeyDown}>
     <summary aria-label={label}><span aria-hidden="true">⋮</span></summary>
-    <div className="row-menu-list" onClick={e => { if ((e.target as HTMLElement).closest('button')) close(); }}>{children}</div>
+    <div className="row-menu-list" onClick={e => {
+      if (!(e.target as HTMLElement).closest('button')) return;
+      close();
+      // Keyboard and screen-reader focus returns to this row's ⋮ (it stays on the moved player); after Remove the row is gone.
+      requestAnimationFrame(() => { if (ref.current?.isConnected) ref.current.querySelector('summary')?.focus(); });
+    }}>{children}</div>
   </details>;
 }

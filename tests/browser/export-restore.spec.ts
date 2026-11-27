@@ -7,7 +7,11 @@ import { backup, exec, fixture, pendingGame, play } from './fixtures.ts';
 import { gameTab, halfStat, openGame, score, storedEventCount, tap } from './support.ts';
 
 /** v0.7.2: exports, "Set up a new game" and Restore live in the More view during a game. */
-const toMore = async (page: Page) => { if (await page.getByRole('navigation', { name: 'Game views' }).count()) await gameTab(page, 'More').click(); };
+const toMore = async (page: Page) => {
+  const nav = page.getByRole('navigation', { name: 'Game views' });
+  await expect(nav.or(page.getByRole('heading', { name: '1 · Set up your game' }))).toBeVisible(); // wait for Setup or a game, then decide
+  if (await nav.count()) await gameTab(page, 'More').click();
+};
 async function download(page: Page, button: string): Promise<{ name: string; text: string }> {
   await toMore(page);
   const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: button, exact: true }).click()]);

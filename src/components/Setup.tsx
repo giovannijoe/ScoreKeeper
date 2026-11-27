@@ -173,25 +173,25 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
     <form ref={form} className="panel setup-form" onSubmit={submit}>
       <h2>1 · Set up your game</h2>
       <StepBar at="setup" />
-      <div className="setup-card"><h3 className="card-label">Game</h3>
+      <div className="setup-card"><p className="card-label">Game</p>
         <div className="form-grid">
           {teamField}
           {primaryFields}
         </div>
         {sideField}
       </div>
-      <div className="setup-card"><h3 className="card-label">Format</h3>
+      <div className="setup-card"><p className="card-label">Format</p>
         <div className="stepper-grid">{basicsFields}</div>
         {openLastField}
         <p className="muted">These basic values are reviewed again on the next screen against the league profile.</p>
         {coedField}
       </div>
-      <div className="setup-card"><h3 className="card-label">Lineup</h3>
+      <div className="setup-card"><p className="card-label">Lineup</p>
         {savedTeamBlock}
         {rosters}
       </div>
+      {error && <p className="error" role="alert">{error}</p>}
       <div className="sticky-actions">
-        {error && <p className="error" role="alert">{error}</p>}
         <button className="primary full big" disabled={busy}>Next · confirm league rules →</button>
       </div>
     </form></>;

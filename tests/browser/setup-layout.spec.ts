@@ -6,7 +6,7 @@
 //     Teams, Edit team, the More view and an open row menu.
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { fixture, play } from './fixtures.ts';
+import { exec, fixture, play } from './fixtures.ts';
 import { freezeClock, gameTab, openGame, storedEventCount, storedGame, tap } from './support.ts';
 import { openSetup, OWLS, returningUser, sideButton, SLUGGERS, startGame, toConfirm } from './setup-helpers.ts';
 import { teamsExportJson } from '../../src/domain/teams.ts';
@@ -76,11 +76,12 @@ test.describe('v0.7.2 setup', () => {
 
   test('Next stays on screen while scrolling the setup form at 390 x 844', async ({ page }) => {
     await openSetup(page);
+    const height = page.viewportSize()!.height;
     for (const y of [0, 900, 1800]) {
       await page.evaluate(top => window.scrollTo(0, top), y);
       const box = (await nextButton(page).boundingBox())!;
       expect(box.y, `Next visible at scroll ${y}`).toBeGreaterThanOrEqual(0);
-      expect(box.y + box.height, `Next above the bottom edge at scroll ${y}`).toBeLessThanOrEqual(844);
+      expect(box.y + box.height, `Next above the bottom edge at scroll ${y}`).toBeLessThanOrEqual(height);
     }
   });
 });
@@ -105,11 +106,12 @@ test.describe('v0.7.2 roster rows', () => {
     await expect(openMenus(page)).toHaveCount(0);
   });
 
-  test('a menu action applies and closes the menu; the row keeps its own number', async ({ page }) => {
+  test('a menu action applies and closes the menu; focus returns to that row\'s ⋮; the row keeps its own number', async ({ page }) => {
     await openSetup(page);
     await menuOf(page, 'Giovanni').locator('summary').click();
     await page.getByRole('button', { name: 'Move Giovanni up', exact: true }).click();
     await expect(openMenus(page)).toHaveCount(0);
+    await expect(menuOf(page, 'Giovanni').locator('summary')).toBeFocused();
     await expect(page.getByLabel('Batting order 1 name')).toHaveValue('Giovanni');
     await expect(page.getByLabel('Batting order 1 number')).toHaveValue('24');
   });
@@ -132,6 +134,13 @@ test.describe('v0.7.2 bottom bar', () => {
     await expect(gameTab(page, 'More')).toHaveAttribute('aria-pressed', 'true');
     for (const name of ['Strict stats CSV', 'Provisional stats CSV', 'Activity CSV', 'Play-by-play CSV', 'Innings CSV', 'Raw JSON backup', 'Set up a new game']) await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
     await expect(page.locator('input[type=file]')).toHaveCount(1);
+  });
+
+  test('a finished game links to More (backups, exports, new game)', async ({ page }) => {
+    await openGame(page, exec(exec(play(fixture({ innings: 1 }), 'HRI'), { type: 'endHalf', reason: 'early', note: 'agreed' }), { type: 'endHalf', reason: 'early', note: 'agreed' }));
+    await tap(page, 'Back up, export or start a new game →');
+    await expect(gameTab(page, 'More')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('region', { name: 'Keep your scorebook' })).toBeVisible();
   });
 
   test('Teams during a game: importing teams never changes the game in progress', async ({ page }) => {
