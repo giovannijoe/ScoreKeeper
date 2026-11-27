@@ -9,12 +9,13 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test tests/v03/*.test.ts tests/v04/*.test.ts tests/v05/*.test.ts tests/v06/*.test.ts",
+    "test": "node --experimental-strip-types --test tests/v03/*.test.ts tests/v04/*.test.ts tests/v05/*.test.ts tests/v06/*.test.ts tests/v08/*.test.ts",
     "build": "npm run typecheck && vite build",
     "preview": "vite preview --host 0.0.0.0",
     "test:browser": "node scripts/browser-smoke.mjs",
     "test:v05": "node --experimental-strip-types --test tests/v05/*.test.ts",
     "test:v06": "node --experimental-strip-types --test tests/v06/*.test.ts",
+    "test:v08": "node --experimental-strip-types --test tests/v08/*.test.ts",
     "test:frozen": "node --experimental-strip-types --test tests/v03/*.test.ts tests/v04/*.test.ts",
     "test:e2e": "playwright test --project=functional",
     "test:visual": "playwright test --project=visual-390x844 --project=visual-360x800"
