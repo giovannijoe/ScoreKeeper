@@ -1,4 +1,4 @@
-// Visual regression: approved screenshots of the current UI (v0.7.0 design system) at 390×844 and 360×800 (projects visual-390x844 / visual-360x800),
+// Visual regression: approved screenshots of the current UI (v0.7.x design system) at 390×844 and 360×800 (projects visual-390x844 / visual-360x800),
 // plus a 200 % text-size variant of the key screens. Baselines live in tests/browser/__screenshots__/<project>/ and are generated ONLY by the
 // "Update visual baselines" workflow in the pinned Playwright container image; they are never updated automatically.
 import { expect, test } from '@playwright/test';
@@ -10,6 +10,7 @@ import { OWLS, returningUser, SLUGGERS } from './setup-helpers.ts';
 import { teamsExportJson } from '../../src/domain/teams.ts';
 import type { GameState } from '../../src/domain/types.ts';
 
+const FULL_PAGE_CSS = 'tests/browser/visual-fullpage.css'; // relative to the repository root, where Playwright runs
 /** Frozen clock, loaded under paused time so dates, timers and "saved" strings are identical on every run. */
 async function open(page: Page, state: GameState) {
   await freezeClock(page);
@@ -22,7 +23,8 @@ async function settle(page: Page) {
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.mouse.move(0, 0);
 }
-const fullPage = (page: Page, name: string) => settle(page).then(() => expect(page).toHaveScreenshot(`${name}.png`, { fullPage: true }));
+/** Full page. The fixed bottom navigation (v0.7.1) is captured at the end of the page, not over the middle of it (see visual-fullpage.css). */
+const fullPage = (page: Page, name: string) => settle(page).then(() => expect(page).toHaveScreenshot(`${name}.png`, { fullPage: true, stylePath: FULL_PAGE_CSS }));
 /** A dialog or review sheet fills the viewport: capture the viewport. */
 const viewport = (page: Page, name: string) => settle(page).then(() => expect(page).toHaveScreenshot(`${name}.png`));
 

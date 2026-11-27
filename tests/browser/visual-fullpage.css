@@ -1,0 +1,10 @@
+/* Applied only while visual.spec.ts takes a FULL-PAGE screenshot (Playwright `stylePath`).
+   A position: fixed bar would be painted where the first viewport ends, on top of the content in the middle of the image.
+   For the capture, the v0.7.1 bottom navigation is pinned to the end of the page instead, inside the room .app.has-nav reserves for it,
+   which is exactly what a scorekeeper sees after scrolling to the bottom. Viewport (dialog) screenshots are not affected. */
+.app.has-nav {
+  position: relative;
+}
+.app.has-nav > .bottom-nav {
+  position: absolute;
+}

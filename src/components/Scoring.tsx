@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { availableActions, capFor, isOurHalf, mercyOffer, opponentWalkoffMargin } from '../domain/engine.ts';
 import { allowanceCount, fenceGate, fenceHalf, fenceHeadroom } from '../domain/fence.ts';
@@ -39,19 +39,21 @@ export function ScoreHeader({ state, now, clockSuspect, onWhyFence, onLastInning
   const fenceOn = c.league.gameplay.fence.mode !== 'none', gate = fenceGate(c, v, ours ? 'us' : 'opponent');
   const remaining = timerRemainingMs(v.control.timer, now);
   const final = v.inning >= v.control.finalInning;
-  return <section className="panel" aria-label="Score">
+  return <section className="panel scoreboard" aria-label="Score">
     <div className="scoreline"><div><span className="team">{c.teamName}</span><strong>{v.score.us}</strong></div><span className="muted">vs</span><div><span className="team">{c.opponent}</span><strong>{v.score.opponent}</strong></div></div>
     {v.status === 'active' && <div className="half-row"><p className="half-label">{v.half === 'top' ? '▲ TOP' : '▼ BOTTOM'} {v.inning}{final ? ' · LAST INNING' : ` of ${v.control.finalInning}`} · {ours ? 'OUR HALF' : `${c.opponent.toUpperCase()} BATTING`}{v.control.declared ? ' · CALLED' : ''}</p>{onLastInning && !final && <button className="secondary small last-inning" disabled={disabled} onClick={onLastInning}>{v.control.declared ? `Last: inning ${v.control.finalInning} · change` : 'Call last inning'}</button>}</div>}
     {v.status === 'active' && <div className="half-summary">
       <div><span className="value" aria-label={`Outs ${v.outs ?? 'untracked'}`}>{v.outs === null ? '—' : `${v.outs}/3`}{v.outs !== null && <span className="outs-dots" aria-hidden="true">{[0, 1, 2].map(i => <i key={i} className={i < (v.outs ?? 0) ? 'on' : ''} />)}</span>}</span><span className="label">{v.outs === null ? 'OUTS UNTRACKED' : 'OUTS'}</span></div>
       <div><span className="value">{v.halfRuns}</span><span className="label">RUNS THIS HALF</span></div>
       <div><span className="value">{cap === null ? 'OPEN' : cap}</span><span className="label">{cap === null ? 'NO RUN CAP' : 'RUN CAP'}</span></div></div>}
+    <div className="board-foot">
     {fenceOn && <div className={`rule-row${['review', 'unconfirmed', 'wait', 'blocked'].includes(gate.status) ? ' amber' : ''}`}><span><strong>Fence HR</strong> · Us {allowanceCount(c, v, 'us') ?? '?'} / {c.opponent} {allowanceCount(c, v, 'opponent') ?? '?'} · {ours ? '' : `${c.opponent}: `}{gate.short}</span>{gate.reason && <button className="quiet small" onClick={onWhyFence}>Why?</button>}</div>}
     {!fenceOn && <div className="rule-row"><span><strong>Fence HR</strong> · No fence (N/A) · HR(I) available</span></div>}
     {remaining !== null && <div className={`rule-row${remaining <= 0 || clockSuspect ? ' amber' : ''}`} role="timer"><span><strong>Timer</strong> · {remaining > 0 ? `${clock(remaining)} remaining${v.control.timer.pausedAt ? ' · PAUSED' : ''}` : 'Time reached — umpire decision required'}</span>{clockSuspect && <span className="badge amber">Timer needs review (device clock changed)</span>}</div>}
     <details><summary>Line score</summary><div className="table-scroll"><table className="inning-table"><caption className="sr-only">Runs by inning</caption><thead><tr><th>Team</th>{v.innings.map((_, i) => <th key={i} className={i + 1 === v.inning ? 'current-inning' : ''}>{i + 1}</th>)}<th>R</th></tr></thead><tbody>
       <tr><th>{c.teamName}</th>{v.innings.map((r, i) => <td key={i}>{r.us ?? '—'}{r.us !== null && !r.usEnded ? '*' : ''}</td>)}<td><strong>{v.score.us}</strong></td></tr>
       <tr><th>{c.opponent}</th>{v.innings.map((r, i) => <td key={i}>{r.opponent ?? '—'}{r.opponent !== null && !r.opponentEnded ? '*' : ''}</td>)}<td><strong>{v.score.opponent}</strong></td></tr></tbody></table></div><p className="muted">* half in progress · — not played</p></details>
+    </div>
   </section>;
 }
 export function FieldAndLineup({ state, onManage }: { state: GameState; onManage: () => void }) {
@@ -73,6 +75,8 @@ type GridKey = Outcome | 'fly' | 'line' | 'pop';
 const GRID: [GridKey, string, string][] = [['1B', '1B', 'Single'], ['2B', '2B', 'Double'], ['3B', '3B', 'Triple'], ['HR', 'HR(F)', 'Fence HR'], ['HRI', 'HR(I)', 'Inside park'], ['BB', 'BB', 'Walk'],
   ['K', 'K', 'Strikeout'], ['fly', 'Fly out', 'Caught fly'], ['line', 'Line out', 'Caught liner'], ['pop', 'Pop out', 'Infield pop-up'], ['groundout', 'Ground out', 'Thrown out'], ['GIDP', 'GIDP', 'Ground DP'], ['FC', 'FC', 'Fielder’s choice'], ['ROE', 'ROE', 'Reached on error']];
 const outcomeOf = (k: GridKey): Outcome => k === 'fly' || k === 'line' || k === 'pop' ? 'airout' : k;
+/** v0.7.1: the same 14 buttons, in the same order, shown in three labelled groups. */
+const GROUPS: [string, GridKey[]][] = [['Hits & walks', ['1B', '2B', '3B', 'HR', 'HRI', 'BB']], ['Outs', ['K', 'fly', 'line', 'pop', 'groundout', 'GIDP']], ['Other plays', ['FC', 'ROE']]];
 const SHORT_WHY: Partial<Record<Outcome, (s: GameState) => string>> = {
   HR: s => s.config.league.gameplay.fence.mode === 'none' ? 'No fence · N/A' : fenceGate(s.config, s.view).short, ROE: s => s.config.league.gameplay.roeEnabled ? 'Unavailable' : 'Not enabled this game',
   FC: () => 'Needs a runner', GIDP: () => 'Runner on 1B, < 2 outs',
@@ -80,10 +84,12 @@ const SHORT_WHY: Partial<Record<Outcome, (s: GameState) => string>> = {
 export type PickOptions = { umpireOverride?: boolean; caught?: CaughtKind };
 export function PlayGrid({ state, disabled, onPick, extra }: { state: GameState; disabled: boolean; onPick: (o: Outcome, options?: PickOptions) => void; extra?: ReactNode }) {
   const options = availableActions(state), override = availableActions(state, { umpireOverride: true }).find(a => a.value === 'HR')!;
-  const runners = Object.values(state.view.bases);
+  const runners = Object.values(state.view.bases), groupId = useId();
+  const button = ([k, short, long]: [GridKey, string, string]) => { const o = outcomeOf(k), e = options.find(a => a.value === o)!; const isOut = ['airout', 'groundout', 'K', 'GIDP'].includes(o);
+    return <button key={k} className={`play${['1B', '2B', '3B', 'HR', 'HRI', 'BB'].includes(o) ? ' hit' : isOut ? ' outish' : ''}`} disabled={disabled || !e.enabled} aria-describedby={`why-${k}`} onClick={() => onPick(o, o === 'airout' ? { caught: k as CaughtKind } : {})}><strong>{short}{!e.enabled ? ' 🔒' : ''}</strong><small id={`why-${k}`}>{e.enabled ? long : SHORT_WHY[o]?.(state) ?? 'Unavailable'}</small></button>; };
   return <div>
-    <div className="play-grid">{GRID.map(([k, short, long]) => { const o = outcomeOf(k), e = options.find(a => a.value === o)!; const isOut = ['airout', 'groundout', 'K', 'GIDP'].includes(o);
-      return <button key={k} className={`play${['1B', '2B', '3B', 'HR', 'HRI', 'BB'].includes(o) ? ' hit' : isOut ? ' outish' : ''}`} disabled={disabled || !e.enabled} aria-describedby={`why-${k}`} onClick={() => onPick(o, o === 'airout' ? { caught: k as CaughtKind } : {})}><strong>{short}{!e.enabled ? ' 🔒' : ''}</strong><small id={`why-${k}`}>{e.enabled ? long : SHORT_WHY[o]?.(state) ?? 'Unavailable'}</small></button>; })}</div>
+    {GROUPS.map(([title, keys], i) => <div key={title} className="play-group" role="group" aria-labelledby={`${groupId}-${i}`}><p className="play-group-label" id={`${groupId}-${i}`}>{title}</p>
+      <div className="play-grid">{GRID.filter(g => keys.includes(g[0])).map(button)}</div></div>)}
     <details className="more"><summary>More · Why unavailable? · umpire rulings</summary>
       {options.filter(o => !o.enabled && GRID.some(g => outcomeOf(g[0]) === o.value)).map(o => <p key={o.value} className="muted"><strong>{GRID.find(g => outcomeOf(g[0]) === o.value)![1]}:</strong> {o.reason}</p>)}
       <div className="button-row">
