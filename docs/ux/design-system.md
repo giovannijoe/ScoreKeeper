@@ -12,6 +12,7 @@ Established in UX Phase 1 (release v0.7.0, branch feature/ux-design-system), ext
 | `src/components/BottomNav.tsx` | Bottom navigation for the game views, with inline SVG icons: Score, Stats, Scorebook (v0.7.1), Teams and More (v0.7.2). |
 | `src/components/SetupParts.tsx` | v0.7.2 `StepBar` (setup progress), `Stepper` (number field with −/+), `SidePicker` (Away / Home pill). |
 | `src/components/RosterParts.tsx` | v0.7.2 `RowMenu` (⋮ row menu on a `<details>`) and `Monogram` (two-letter team mark, `initials()`). |
+| `src/components/StatsViews.tsx` | v0.8.0 `StatsScreen`: This game (the existing box score), Season and Games, plus a past game's detail. Pure figures come from `src/domain/library.ts`. |
 
 ## Tokens
 | Group | Names |
@@ -23,7 +24,7 @@ Established in UX Phase 1 (release v0.7.0, branch feature/ux-design-system), ext
 | Status | `--out --out-bg --out-line · --safe --safe-ink --safe-bg --safe-line · --amber --amber-ink --amber-bg --amber-line --amber-soft` |
 | Focus / disabled | `--focus · --disabled-bg --disabled-ink --disabled-line` |
 | Coed tag | `--cat-f-bg --cat-f-line --cat-f-ink` |
-| Feature (dark; the live scoreboard only) | `--feature --feature-ink --feature-muted --feature-line --feature-raised --feature-out` |
+| Feature (dark; the live scoreboard and, from v0.8.0, the season summary) | `--feature --feature-ink --feature-muted --feature-line --feature-raised --feature-out` |
 | Elevation | `--shadow-card --shadow-thumb --shadow-overlay --shadow-nav` |
 | Radius | `--radius-xs 6 · --radius-sm 10 · --radius-md 12 · --radius-lg 16 · --radius-pill` |
 | Spacing | `--space-1 4 · -2 8 · -3 12 · -4 16 · -5 20 · -6 24 · -8 32 · -10 40` |
@@ -53,11 +54,18 @@ Setup, teams and lineups (v0.7.2):
 - Identity: `.monogram`, `.team-identity` (beside Our team), `.team-card` (saved team, Teams list), `.team-heading` (quick setup summary).
 - Large text: `.section-heading:has(> button)` wraps; `.rule-summary` is a size container (status chips move under their value below 16em). Row menus sit above the sticky bar and the bottom bar (z-index 11); `html:has(.sticky-actions)` sets `scroll-padding-bottom`.
 
+Stats and the game library (v0.8.0):
+- `StatsScreen` opens on **This game** (the unchanged `StatsView`, heading *Batting statistics*); `.seg.side-pill.stats-tabs` (group *Stats views*) switches to **Season** and **Games**. From Setup (no game in progress) only Season and Games are shown, under a *Season stats and past games* panel with ← Back to setup.
+- `.season-card`: the season summary on the dark feature surface (team · year, stat label, four KPIs in a `dl.season-kpis`, runs line). This and `.scoreboard` are the only dark cards.
+- `.search-field` (label + search input), `.chip-row` of `.chip` toggles (`aria-pressed`), `.metric-chips` for the leader measure.
+- `.leader-list` (rank, `.jersey-badge`, name, decorative `.leader-bar`, value). It is a size container: below 17em the bar moves under the name and the badge is dropped.
+- `.game-list` of `.game-row` buttons (`.result-mark` W / L / T / •, matchup, date and detail, score). Below 16em of its own text the score moves under the matchup. `.game-detail-line`, `table.line-score` and `table.season-table` reuse the table primitives.
+
 ## Conventions
-See `.kiro/steering/design-system.md` (rules 1–10). Inputs keep `font-size: 16px` (iOS zoom).
+See `.kiro/steering/design-system.md` (rules 1–11). Inputs keep `font-size: 16px` (iOS zoom).
 
 ## Screen ownership of remaining literals
-v0.7.2 converted the Review sheet's spacing and type values that equal a token (19 values, no visual change) and wrote every new setup, roster, teams and More rule with tokens. Older Setup / Confirm rules keep a few px values without an exact token (6, 10, 14 px). Stats and tables follow in v0.8.0. The scoring screen was done in v0.7.1; its remaining px values are field geometry and compact half-steps, commented in styles.css.
+v0.7.2 converted the Review sheet's spacing and type values that equal a token (19 values, no visual change) and wrote every new setup, roster, teams and More rule with tokens. Older Setup / Confirm rules keep a few px values without an exact token (6, 10, 14 px). v0.8.0 wrote every Stats rule with tokens; the shared table rules keep their v0.6 px padding. The scoring screen was done in v0.7.1; its remaining px values are field geometry and compact half-steps, commented in styles.css.
 
 ## Dark mode (not implemented)
 Add one `:root[data-theme="dark"] { … }` (or `@media (prefers-color-scheme: dark)`) block to `src/tokens.css` that overrides the same names, then change `color-scheme`. No rule in styles.css should need to change.
@@ -68,7 +76,7 @@ Add one `:root[data-theme="dark"] { … }` (or `@media (prefers-color-scheme: da
 | v0.7.0 Look | Design system (UX Phase 1) | presentation only |
 | v0.7.1 Scoring | Live scoring (Phase 2) plus the bottom navigation bar | presentation only |
 | v0.7.2 Setup and lineup | Teams, lineup and game setup (Phase 3 and the rest of Phase 4); Teams and More in the bottom bar | presentation only |
-| v0.8.0 Stats | Statistics (Phase 5) plus a local game library (past games), as in Milestone B of docs/roadmap.md | storage schema change |
+| v0.8.0 Stats | Statistics (Phase 5) plus a local game library (past games), as in Milestone B of docs/roadmap.md | storage change: new library records (no database upgrade) |
 | v0.9.0 | First release on real internet infrastructure (Milestone C) | outside the UX plan |
 
 Patch version (0.7.x) = presentation only; minor version (0.8.0) = a storage or data-model change.

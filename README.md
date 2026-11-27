@@ -1,84 +1,144 @@
-# Diamond Ledger — Slowpitch Scorekeeper v0.5 (speed + field fixes)
+# Diamond Ledger: Slowpitch Scorekeeper
 
-A real, editable React / TypeScript PWA for **one scorekeeper, one browser profile, one device and one active game slot**. v0.5 applies Giovanni's v0.4 field feedback (19 Nov 2026) on top of the v0.4 league-aware build (*Slowpitch Scorekeeper — v0.4 Design Plan*). It is not a managed app, cloud service or league-certified scorebook. No GitHub push, deployment, Supabase connection or remote-machine change was made.
+A phone-first web app for scoring slowpitch softball games. It is built for one scorekeeper on one device and works offline. Built with React, TypeScript and Vite, it installs as a Progressive Web App (PWA).
 
-**Start here:** [EVALUATE-v0.5.md](EVALUATE-v0.5.md): install, run, and a 25–30 minute scripted evaluation (one scenario per feedback item).
-- Feedback → change → evidence: [docs/v0.5-traceability.md](docs/v0.5-traceability.md)
-- Which actions open a confirm screen, and why: [docs/v0.5-confirm-audit.md](docs/v0.5-confirm-audit.md)
-- Rulebook research (SPN, NSA, USA Softball, USSSA, MLB scoring): [docs/research/rules-research-2026-11-20.md](docs/research/rules-research-2026-11-20.md)
-- Validation commands and results: [docs/validation-v0.5.md](docs/validation-v0.5.md)
+**Current release: v0.8.0.** Everything stays on the device: there is no server and no sign-in. No licence has been chosen yet ([see Licence](#licence)).
 
-## What changed in v0.5
+## What it does
 
-| Area | v0.5 behaviour |
-| --- | --- |
-| Sacrifice fly | **Derived, not a button.** Fewer than 2 out + an outfield catch + a run that counts = SF (no AB, RBI), even if another runner is thrown out or doubled off on the play. Pop-ups default to an infield catch (no SF). |
-| LDP | Removed as a button and a stat. **Fly out / Line out / Pop out** Review offers each runner *Holds / base / Home* or **Thrown out advancing / Doubled off / Left early · appeal**, with third-out timing (time play) when it matters. |
-| Confirm screens | **K, BB, HR(F), HR(I) never confirm.** Outs confirm only with a runner on and fewer than two out; hits only with runners on. Review defaults save in one tap (runners pre-marked *on the hit*; forced runners move up on a ground out). Every saved play shows **Edit / Undo**. Full table: [confirm audit](docs/v0.5-confirm-audit.md). |
-| Fence HR limit | Enforced for **both** teams (live and Quick Score). The opponent fence HR is one tap with its runs (*Solo / 2-run / 3-run / Grand slam*). An over-limit ball is a batter out, or umpire-allowed with a note. |
-| Opponent half | Starts in **live** tracking (+1 Run, +OUT, Fence HR…, +2/+3/+4 runs). Quick Score is one tap at the start. The opponent panel sits **above** a one-line *Due up for us*. |
-| Coed | A **Coed game** switch on the lineup card with **M / F** on every player (required). Confirm Game has *Coed / Not coed* plus three rulebook presets for the woman after a walked man: she chooses (NSA/USSSA), two-out choice (USA Softball), must bat (SPN). Her walk = BB, 0 AB. |
-| Stats | **2B and 3B** columns added (credited hit bases); LDP column removed. |
-| Last inning | **Call last inning** button under the inning label: one tap for *this* or *next* inning; reason optional. |
-| Compatibility | Schema 4 / `diamond-v4` in its own database `diamond-ledger-v4`. v0.4 (schema 3) games open **read-only** through a frozen copy of the v0.4 engine; v0.3 games through the frozen v0.3 engine. Older databases are never written. |
+- **Set up a game** in three stages: Game, Format and Lineup. Saved teams and rosters fill in the players.
+- **Score each plate appearance** in one or two taps. The app moves the runners and counts the outs, runs and RBIs. It asks you to confirm only when a play could go more than one way.
+- **Apply league rules:** run caps, fence home-run limits for both teams, mercy, time limits, last inning, and coed batting and walk rules.
+- **Track the opponent** play by play, or as one quick score per inning.
+- **Review the game** in the stats, the scorebook and the undo for the latest play.
+- **Look back over the season.** Every game is kept in a library on the device. Stats shows season totals, leaders and a searchable list of past games.
+- **Export** stats and play-by-play as CSV files, or the whole game as a JSON backup. A backup can be restored later.
 
-Everything else from v0.4 (league profiles and snapshots, ROE switch, HR(F) vs HR(I), RBI policy, lineup slots and absences, timer, mercy, End Game, scorebook, LIFO undo, strict/provisional exports, offline shell) carries forward. See [docs/history/EVALUATE-v0.4.md](docs/history/EVALUATE-v0.4.md) and [docs/v0.4-traceability.md](docs/v0.4-traceability.md).
+## Quick start
 
-## Run it (Node 22.13+)
+You need Node 22.13 or later.
 
-```sh
-cd slowpitch-scorekeeper-v0.5
-npm install
-npm test            # 85 frozen v0.3 + 40 frozen v0.4 + 58 v0.5 tests (183)
-npm run typecheck
-npm run build
-npm run preview     # production build with offline shell
-```
-
-### Browser regression suite (51 checks)
-Runs the real-browser walkthrough (phone viewport, Chromium) against the production preview. CI runs it on every push and pull request; if any check fails, the job fails and `browser-regression-diagnostics` (screenshots, `results.json`, logs) is attached to the run.
 ```sh
 npm ci
-npx playwright install chromium     # once per machine (Linux CI uses --with-deps)
-npm run build
-npx vite preview --host 127.0.0.1 --port 4173 --strictPort &
-SHOTS=browser-evidence \
-LEGACY_JSON=tests/fixtures/legacy-v03-schema2.json \
-V04_JSON=tests/fixtures/v04-schema3.json \
-node scripts/browser-smoke.mjs      # expect "51/51 browser checks passed"; exit code 1 on any failure
-kill %1                             # stop the preview server
-```
-Pass both fixture variables: the older-database checks only run when they are set, so the full 51 need them. Screenshots and `results.json` go to `$SHOTS` (default `browser-evidence/`, git-ignored). `APP_URL`, `CHROMIUM` and `PLAYWRIGHT_MODULE` override the URL, browser binary and Playwright location.
-
-Expanded browser coverage (functional workflows, dialog accessibility and visual regression) is documented in [tests/browser/README.md](tests/browser/README.md): `npm run test:e2e` and, in the pinned CI image, `npm run test:visual`.
-
-See [EVALUATE-v0.5.md](EVALUATE-v0.5.md) for the origin/port rule that keeps your older games visible (read-only), the optional browser smoke test, and the rule decisions still to confirm.
-
-## Architecture
-
-```text
-src/domain/types.ts       Schema-4 contracts (snapshots, slots, groups, knowledge, events)
-src/domain/profiles.ts    Draft seed profiles, field status, snapshot resolution + fingerprints
-src/domain/fence.ts       Fence budget predicate, gate and headroom for BOTH teams
-src/domain/lineup.ts      Stable slots, availability, Now/On-deck/In-hole, next eligible turn
-src/domain/coed.ts        BB2 trigger and durable coed entitlement
-src/domain/rules.ts       Shared legality, award resolver, causes, RBI defaults, validation
-src/domain/engine.ts      diamond-v4 transition / replay, needsConfirmation, derived SF, game control, narrative
-src/domain/review.ts      Pure Review-play edits, caught-ball runner outs, inline causes, exact preview
-src/domain/export.ts      Strict/provisional stats, activity, play-by-play, innings, raw JSON
-src/domain/dispatch.ts    Schema dispatch: 4 → v0.5; 3 → frozen v0.4; 1/2 → frozen v0.3 (both read-only)
-src/frozen/v03/           Frozen v0.3 domain + storage (type-only annotations; emitted JS identical)
-src/frozen/v04/           Frozen v0.4 domain + storage (verbatim; one import path adjusted)
-src/storage/              v4 database, read-only readers for the v0.4 and v0.3 databases, save controller, restore
-src/components/           Setup + Confirm Game, scoring screen, Review play, panels, dialog
-tests/v03/                Original 85 v0.3 tests, run against the frozen copy
-tests/v04/                v0.4 acceptance tests, run against the frozen v0.4 copy
-tests/v05/                v0.5 feedback + confirm-audit tests, and the v0.4 suites retargeted at v0.5 (reg-*)
-scripts/browser-smoke.mjs Optional real-browser smoke test (Playwright + Chromium)
+npm run dev        # development server; open the address it prints
+npm test           # engine and storage tests
+npm run build      # typecheck, then a production build in dist/
+npm run preview    # the production build with offline support, at http://localhost:4173
 ```
 
-## Bounded scope
+> **Your games live in this browser, at this exact address.** The browser keeps them separately for each host and port. Clearing site data deletes them, including the game library. Before you clear data, switch browsers or change the address, export a JSON backup from **More** (one game) or from **Stats → Games** (each past game).
 
-Local‑first only: no Supabase, sync, collaboration, courtesy runners, positional error stats, arbitrary historical edits, redo or extras/tie‑breaker engine. Interference, obstruction, missed‑base / fourth‑out appeals and dropped‑fly sacrifice variants remain unsupported and must not be disguised as a supported hit or out. League profiles are drafts built from your feedback, not verified rulebooks. **No licence has been selected.** Older documents in `docs/` (v0.1–v0.4) are historical.
+## How it works
 
-`python3 scripts/package-source.py` rebuilds `../slowpitch-scorekeeper-v0.5.zip` (sole root `slowpitch-scorekeeper-v0.5/`, deterministic metadata, no dependencies/build output/secrets).
+```mermaid
+flowchart LR
+  UI["Screens<br/>src/components"] -- "each tap is an event" --> ENG["Scoring engine<br/>src/domain"]
+  ENG -- "score, bases, outs, stats" --> UI
+  UI --> SAVE["Save controller<br/>src/storage"]
+  SAVE --> DB[("Browser database<br/>diamond-ledger-v4<br/>active game + game library")]
+  DB -- "past games, replayed" --> LIB["Season figures<br/>src/domain/library.ts"]
+  LIB --> UI
+  OLD[("Databases from older versions")] -- "read-only" --> FROZEN["Frozen older engines<br/>src/frozen"]
+  FROZEN --> UI
+  SW["Service worker"] -. "caches the app for offline use" .-> UI
+```
+
+The design rests on seven ideas:
+
+1. **A game is a list of events.** Each tap adds an event, such as "single, runner from first to third". The engine replays the list to work out the score, bases, outs and stats. Undo removes the latest event, and nothing is changed in place. Every number can therefore be traced back to the plays that produced it.
+2. **The rules are plain code.** `src/domain/` contains no screen or storage code, so the rules are tested quickly in Node without a browser.
+3. **Each game keeps the rules it started with.** League settings are copied into the game when it starts, so a later profile change never rewrites a finished game.
+4. **Old games stay readable.** A change to the saved format gets a new database. The previous engine is kept, unchanged, in `src/frozen/`. Older games open read-only, and older databases are never written to.
+5. **Season figures are never stored.** Each save also refreshes the game's copy in the library, in the same database transaction. Season totals and leaders are recomputed by replaying those games, so they can never drift from the box scores.
+6. **Offline first.** The service worker caches the app and its self-hosted fonts, and the app makes no network calls.
+7. **The look is defined once.** Colours, type, spacing, corner radius and touch sizes are design tokens in `src/tokens.css`. `src/styles.css` uses only those tokens. See [docs/ux/design-system.md](docs/ux/design-system.md).
+
+### Where things are
+
+| Path | Contents |
+| --- | --- |
+| `src/domain/` | Rules and engine: types, engine, rules, review, lineup, coed, fence, profiles, teams, export, library (season figures). `dispatch.ts` picks the engine for each saved game. |
+| `src/storage/` | Browser database, saving (with a guard against two open tabs), the game library, restore, and read-only readers for older databases |
+| `src/components/` | Screens: Setup, Scoring, Review play, Stats (This game, Season, Games), Scorebook, Teams, dialogs, bottom bar |
+| `src/frozen/v03`, `src/frozen/v04` | Engines from older versions. **Do not edit.** |
+| `src/tokens.css`, `src/styles.css`, `src/assets/fonts/` | Design tokens, styles, and self-hosted Inter and Barlow Condensed |
+| `src/sw.template.js`, `src/offline.ts` | Offline support (service worker) |
+| `tests/v03` … `tests/v08` | Unit tests (Node's built-in test runner) |
+| `tests/browser/` | Playwright functional and visual tests, plus screenshot baselines ([README](tests/browser/README.md)) |
+| `scripts/browser-smoke.mjs` | 51-step browser walkthrough |
+| `.github/workflows/` | CI (`ci.yml`) and the manual screenshot-baseline workflow |
+| `docs/` | Scoring audit, rule research, design system, and visual change notes for each release. Older material is in `docs/history/`. |
+| `.kiro/steering/` | Rules for AI coding assistants: scope control and the design system |
+
+## Quality gates
+
+GitHub Actions runs every gate on every push and pull request. A test that is skipped or flaky counts as a failure.
+
+| Gate | Command | v0.8.0 count | Where it runs |
+| --- | --- | --- | --- |
+| Typecheck and build | `npm run build` | – | Anywhere |
+| Unit tests | `npm test` | 248 | Anywhere |
+| Browser walkthrough | `node scripts/browser-smoke.mjs` | 51 | Anywhere ([how](tests/browser/README.md)) |
+| Functional tests | `npm run test:e2e` | 293 | Anywhere |
+| Visual tests | `npm run test:visual` | 82 screenshots | **CI container only** |
+
+**Why visual tests run only in CI:** text renders slightly differently on each operating system, so the screenshots are compared only inside one pinned container (`mcr.microsoft.com/playwright:v1.65.1-noble`). They cover two phone sizes (390×844 and 360×800) and 200% text size. To update them, run the **Update visual baselines (manual)** workflow, or push a branch named `baseline/<anything>`. Either way it produces the images but never commits them: review each image, then commit only the ones you meant to change.
+
+## How changes ship
+
+- **Small releases.** Each release has its own branch and pull request, is merged with a merge commit and is tagged `vX.Y.Z`. Squash merges and force-pushes are not used. Every commit can therefore be reverted on its own.
+- **Version numbers carry meaning.** A patch release (such as 0.7.2) changes only presentation. A minor release (such as 0.8.0) changes what is saved.
+- **A person signs off twice.** First, the screenshot differences are reviewed and approved before any baseline is updated. Then the merge is approved separately.
+- **Maintainer tooling:** the owner prepares each release as a tested patch series, applied by a script that checks the exact starting commit, runs every gate and waits for both approvals. That tooling lives outside this repository. Forks do not need it: a pull request with green CI is enough.
+
+## Project timeline
+
+| State | Version | What it delivered |
+| --- | --- | --- |
+| Prior | v0.1–v0.3 | Prototype: replayable engine, undo, offline support, exports |
+| Prior | v0.4 | League rules: profiles, run caps, fence home-run limits, lineup slots, timer, mercy |
+| Prior | v0.5 | Field-test fixes: derived sacrifice fly, fewer confirm screens, coed rules, live opponent scoring |
+| Prior | v0.6 | Saved teams and rosters, quick setup, browser test suites in CI |
+| Prior | v0.7.0–v0.7.2 | A modern look, presentation only: design system and fonts (0.7.0); dark scoreboard and bottom bar (0.7.1); three-stage setup, compact roster rows, Teams and More (0.7.2) |
+| **Current** | **v0.8.0** | **Stats and a game library:** This game, Season (summary, leaders, filters, season batting) and Games (search, results, past box scores). Every game is now kept on the device, not just the active one. |
+| Next | v0.8.x | Fixes and refinements from field use (not yet planned) |
+| Future | v0.9.0 | First release on real internet infrastructure: hosting, sign-in, sync and backups. None of it is designed yet. |
+
+## Forking this repository
+
+**Read first**
+
+- No licence has been chosen, so all rights are reserved by default. Ask the owner before you reuse, modify or publish this code. The bundled fonts are under the SIL Open Font License (`src/assets/fonts/`).
+- The league profiles are drafts based on one league's feedback, not verified rulebooks. Do not use this app for official league records.
+
+**If you forked an earlier version (prior state)**
+
+- Before you upgrade, export a JSON backup and keep the same address. Games from v0.5 onward use the current format and open normally. Games from v0.3 and v0.4 open read-only; nothing is converted or lost.
+- v0.8.0 adds the game library without a database upgrade. It starts with the game in the active slot; earlier games join it when you restore their backups. Going back to v0.7.2 is safe: it ignores the library.
+- From v0.7.2 on, the exports, **Set up a new game** and **Restore** controls are under **More**, and **Teams** is in the bottom bar. If your fork has its own browser tests, update their navigation. The helpers in `tests/browser/support.ts` show how.
+- Catch up one tag at a time: `v0.6.0` → `v0.7.0` → `v0.7.1` → `v0.7.2` → `v0.8.0`. If you changed the look, regenerate the screenshot baselines through the workflow rather than merging PNG files by hand.
+
+**If you build on the current state**
+
+- Keep every gate green. After a deliberate visual change the visual job fails as expected; regenerate the baselines and commit only the screens you meant to change.
+- Never edit `src/frozen/`, and never write to an older database.
+- Put rule changes in `src/domain/` with unit tests, and keep presentation changes out of the engine.
+- Use the design tokens; colours, sizes and spacing are never hard-coded.
+- Season figures belong in `src/domain/library.ts` (pure and unit-tested). Library records are written only by `saveGame`, in the same transaction as the active slot.
+- To change the shape of saved games, follow the existing pattern: a new schema number and a new database, with the previous engine frozen as read-only behind `dispatch.ts`, plus a fixture of the old format and tests for it.
+- To host it, serve `dist/` from any static host over HTTPS; offline support needs HTTPS or localhost. Each device keeps its own games, because nothing syncs.
+
+**If you plan for the future state**
+
+- v0.9.0 will add a server, but no hosting, sign-in or sync technology has been chosen. Keep network code out of `src/domain/` so the engine stays pure and a sync layer can sit beside `src/storage/`.
+
+## Known limits
+
+- One device and one game in progress at a time, no sync or sharing
+- The library has no single-file export or import yet: back up past games one at a time from **Stats → Games**
+- Not supported: interference, obstruction, missed-base appeals, courtesy runners, fielding-error stats, tie-breaker extra innings, and editing any play except the latest (by undo)
+- CI tests in Chromium only; Safari on iPhone is checked by hand
+
+## Licence
+
+No licence has been selected, so all rights are reserved. Inter and Barlow Condensed are under the SIL Open Font License 1.1; see `src/assets/fonts/`.
