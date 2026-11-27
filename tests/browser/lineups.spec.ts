@@ -2,7 +2,7 @@
 // is driven through the real screens and read back from real IndexedDB.
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { dialog, storedGame, tap } from './support.ts';
+import { dialog, storedGame, tap, gameTab } from './support.ts';
 import { batters, bench, names, openSetup, startGame, toConfirm } from './setup-helpers.ts';
 import { teamsExportJson } from '../../src/domain/teams.ts';
 import type { Team } from '../../src/domain/teams.ts';
@@ -76,7 +76,7 @@ test.describe('Reordering and bench moves (temporary until saved)', () => {
     expect(game.config.roster.map(p => p.id)).toEqual(['a', 'c', 'd', 'f', 'e', 'b']); // batters in order, then the bench
     expect(await storedTeams(page)).toEqual(before);
     page.once('dialog', d => void d.accept());
-    await tap(page, 'Set up a new game'); await pick(page);
+    await gameTab(page, 'More').click(); await tap(page, 'Set up a new game'); await pick(page);
     expect(await lineupNames(page), 'a new game starts from the saved lineup, not the last game').toEqual(['Ann', 'Bo', 'Cy', 'Di', 'Ed', 'Flo']);
   });
 });
@@ -201,7 +201,7 @@ test.describe('Games, substitutions and history', () => {
     const snapshot = { roster: played.config.roster, lineup: played.config.lineup, events: played.events.length };
     // Edit the team heavily from the next game's setup, without starting it.
     page.once('dialog', d => void d.accept());
-    await tap(page, 'Set up a new game'); await pick(page);
+    await gameTab(page, 'More').click(); await tap(page, 'Set up a new game'); await pick(page);
     await up(page, 'Di'); await toBench(page, 'Ann');
     await page.getByText('Save this lineup').click(); await tap(page, 'Save as default lineup');
     await expect(note(page).filter({ hasText: 'Saved as the default' })).toBeVisible();

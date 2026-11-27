@@ -6,11 +6,14 @@ import { activityCsv, inningsCsv, playByPlayCsv, statsCsv } from '../../src/doma
 import { backup, exec, fixture, pendingGame, play } from './fixtures.ts';
 import { gameTab, halfStat, openGame, score, storedEventCount, tap } from './support.ts';
 
+/** v0.7.2: exports, "Set up a new game" and Restore live in the More view during a game. */
+const toMore = async (page: Page) => { if (await page.getByRole('navigation', { name: 'Game views' }).count()) await gameTab(page, 'More').click(); };
 async function download(page: Page, button: string): Promise<{ name: string; text: string }> {
+  await toMore(page);
   const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: button, exact: true }).click()]);
   return { name: d.suggestedFilename(), text: readFileSync(await d.path(), 'utf8') };
 }
-const restoreInput = (page: Page) => page.locator('input[type=file]');
+const restoreInput = (page: Page) => ({ setInputFiles: async (f: Parameters<ReturnType<Page['locator']>['setInputFiles']>[0]) => { await toMore(page); await page.locator('input[type=file]').setInputFiles(f); } });
 const file = (name: string, text: string) => ({ name, mimeType: 'application/json', buffer: Buffer.from(text) });
 
 test.describe('Export', () => {
@@ -52,6 +55,7 @@ test.describe('Export', () => {
   test('strict stats export is blocked while credit is pending, with the reason shown; the provisional export is labelled incomplete', async ({ page }) => {
     const state = pendingGame();
     await openGame(page, state);
+    await toMore(page);
     await tap(page, 'Strict stats CSV');
     await expect(page.getByRole('alert')).toContainText('Strict statistics are blocked: 1 pending credit entry');
     const provisional = await download(page, 'Provisional stats CSV');
@@ -77,7 +81,7 @@ test.describe('Restore', () => {
     await openGame(page, play(play(fixture(), '1B'), 'K'));
     const backupFile = await download(page, 'Raw JSON backup');
     page.once('dialog', d => { expect(d.message()).toContain('Set up a new game?'); void d.accept(); });
-    await tap(page, 'Set up a new game');
+    await gameTab(page, 'More').click(); await tap(page, 'Set up a new game');
     await expect(page.getByRole('heading', { name: '1 · Set up your game' })).toBeVisible();
     await restoreInput(page).setInputFiles(file('round-trip.json', backupFile.text));
     await expect(page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();

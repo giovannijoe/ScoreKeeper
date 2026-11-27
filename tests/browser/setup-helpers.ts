@@ -1,7 +1,7 @@
 // Shared Setup / Confirm Game screen helpers for the setup and confirm-game specs.
 import { expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { tap } from './support.ts';
+import { tap, gameTab } from './support.ts';
 import { teamsExportJson } from '../../src/domain/teams.ts';
 import type { Team } from '../../src/domain/teams.ts';
 export const batters = (page: Page) => page.locator('section', { has: page.getByRole('heading', { name: 'Batting order', exact: true }) }).locator('ol.roster-list > li');
@@ -63,6 +63,6 @@ export async function returningUser(page: Page, opts: { preset?: string; side?: 
   await tap(page, 'Start game →');
   await expect(page.getByText('● Saved on this device')).toBeVisible();
   page.once('dialog', d => void d.accept());
-  await tap(page, 'Set up a new game');
+  await gameTab(page, 'More').click(); await tap(page, 'Set up a new game');
   await expect(page.getByText('Quick setup', { exact: true })).toBeVisible();
 }

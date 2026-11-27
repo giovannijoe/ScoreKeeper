@@ -889,14 +889,17 @@ footer {
   bottom: 0;
   z-index: 10;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: var(--space-1);
   padding: var(--space-1) max(var(--space-3), calc((100% - 640px) / 2)) calc(var(--space-1) + env(safe-area-inset-bottom));
+  container: nav / inline-size;
+  font-size: var(--text-2xs);
   background: var(--panel);
   border-top: 1px solid var(--line);
   box-shadow: var(--shadow-nav);
 }
 .bottom-nav button {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -914,12 +917,24 @@ footer {
 .nav-icon {
   display: grid;
   place-items: center;
-  width: 56px;
+  width: min(56px, 100%);
   height: 26px;
   border-radius: var(--radius-pill);
 }
 .nav-label {
   line-height: var(--leading-snug);
+  white-space: nowrap;
+}
+/* v0.7.2 five views: when large text no longer fits five labels across (about 5.5em each), the bar shows icons only and the
+   labels stay as the buttons' accessible names (the iOS tab bar pattern at accessibility text sizes). */
+@container nav (max-width: 28em) {
+  .nav-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+  }
 }
 .bottom-nav button[aria-pressed="true"] {
   color: var(--accent);
@@ -1870,4 +1885,10 @@ button,
 }
 .completion .facts {
   grid-template-columns: repeat(auto-fit, minmax(6.875rem, 1fr));
+}
+
+/* v0.7.2 Setup: the backup picker below the setup form (it moved into the More view during a game). */
+.restore-section {
+  text-align: center;
+  margin: var(--space-5) 0;
 }

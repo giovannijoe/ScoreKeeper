@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { importBackup } from '../../src/domain/export.ts';
 import type { GameConfig } from '../../src/domain/types.ts';
 import type { Team } from '../../src/domain/teams.ts';
-import { halfStat, storedGame, storedProfiles, tap } from './support.ts';
+import { halfStat, storedGame, storedProfiles, tap, gameTab } from './support.ts';
 import { batters, bench, names, openSetup, returningUser, SLUGGERS, startGame, toConfirm } from './setup-helpers.ts';
 
 const summary = (page: Page) => page.getByRole('region', { name: 'Game summary' });
@@ -28,7 +28,7 @@ async function startQuick(page: Page, opponent = 'Owls', date = '2026-11-25'): P
 async function reloadToNewGame(page: Page): Promise<void> {
   await page.reload();
   await expect(page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
-  page.once('dialog', d => void d.accept()); await tap(page, 'Set up a new game');
+  page.once('dialog', d => void d.accept()); await gameTab(page, 'More').click(); await tap(page, 'Set up a new game');
 }
 const withoutId = (c: GameConfig) => { const { id: _id, ...rest } = c; return rest; };
 
@@ -89,7 +89,7 @@ test.describe('Quick setup · returning user', () => {
     expect(await storedTeams(page)).toEqual(teamsBefore);
     expect(await storedProfiles(page)).toEqual(profilesBefore);
     // Next time starts again from the saved default lineup, not from this game's changes.
-    page.once('dialog', d => void d.accept()); await tap(page, 'Set up a new game');
+    page.once('dialog', d => void d.accept()); await gameTab(page, 'More').click(); await tap(page, 'Set up a new game');
     expect(await lineupNames(page)).toEqual(['Bo', 'Ann', 'Cy', 'Di']);
   });
 
@@ -113,7 +113,7 @@ test.describe('Quick setup · returning user', () => {
     await startQuick(page, 'Hawks');
     const g = await storedGame(page);
     expect(g.config).toMatchObject({ teamName: 'Owls B', opponent: 'Hawks' }); expect(g.config.roster.map(p => p.id)).toEqual(['o1', 'o2']);
-    page.once('dialog', d => void d.accept()); await tap(page, 'Set up a new game');
+    page.once('dialog', d => void d.accept()); await gameTab(page, 'More').click(); await tap(page, 'Set up a new game');
     await expect(summary(page)).toContainText('Owls B');
   });
 
@@ -143,7 +143,7 @@ test.describe('Quick setup · returning user', () => {
     await returningUser(page);
     await startQuick(page, 'Owls', '2026-11-25');
     const quick = (await storedGame(page)).config;
-    page.once('dialog', d => void d.accept()); await tap(page, 'Set up a new game');
+    page.once('dialog', d => void d.accept()); await gameTab(page, 'More').click(); await tap(page, 'Set up a new game');
     await page.getByLabel('Opponent').fill('Owls'); await page.getByLabel('Game date').fill('2026-11-25');
     await toConfirm(page);
     await expect(page.getByLabel('League profile').locator('option:checked')).toHaveText(/^Friday Rec · v1/);
@@ -164,6 +164,7 @@ test.describe('Quick setup · returning user', () => {
     expect(await halfStat(page, 0)).toBe('0/3');
     await tap(page, /^1B/);
     const saved = await storedGame(page);
+    await gameTab(page, 'More').click();
     const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Raw JSON backup', exact: true }).click()]);
     const restored = importBackup(readFileSync((await d.path())!, 'utf8'));
     expect(restored.ok).toBe(true);
@@ -177,7 +178,7 @@ test.describe('Quick setup · when it does not apply', () => {
     await expect(page.getByText('League-aware scoring.')).toBeVisible();
     await expect(page.getByText('Quick setup', { exact: true })).toHaveCount(0);
     await toConfirm(page); await startGame(page);
-    page.once('dialog', d => void d.accept()); await tap(page, 'Set up a new game');
+    page.once('dialog', d => void d.accept()); await gameTab(page, 'More').click(); await tap(page, 'Set up a new game');
     await expect(page.getByText('League-aware scoring.')).toBeVisible();
     await expect(page.getByText('Quick setup', { exact: true })).toHaveCount(0);
     expect(await lineupNames(page)).toHaveLength(10);

@@ -31,7 +31,7 @@ export async function score(page: Page): Promise<{ us: string; them: string }> {
 }
 export const halfStat = (page: Page, index: 0 | 1 | 2): Promise<string> => page.locator('.half-summary .value').nth(index).innerText();
 export const savedBar = (page: Page): Locator => page.locator('.saved-play-bar');
-export const gameTab = (page: Page, name: 'Score' | 'Stats' | 'Scorebook') => page.getByRole('navigation', { name: 'Game views' }).getByRole('button', { name, exact: true });
+export const gameTab = (page: Page, name: 'Score' | 'Stats' | 'Scorebook' | 'Teams' | 'More') => page.getByRole('navigation', { name: 'Game views' }).getByRole('button', { name, exact: true });
 /** Read the persisted active game straight from IndexedDB (proves a change was saved, not only displayed). */
 export async function storedEventCount(page: Page): Promise<number> {
   return page.evaluate(() => new Promise<number>((resolve, reject) => {

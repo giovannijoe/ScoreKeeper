@@ -6,9 +6,11 @@ import type { RuleCategory } from '../domain/types.ts';
 import { newId } from '../newId.ts';
 
 /** Team Management (v0.6): create / edit / delete saved teams and their rosters, plus JSON export / import. Storage is owned by App. */
-export function Teams({ teams, busy, message, onSave, onDelete, onExport, onImport, onBack }: {
+export function Teams({ teams, busy, message, onSave, onDelete, onExport, onImport, onBack, backLabel = '← Back to setup', inGame = false }: {
   teams: Team[]; busy: boolean; message: string;
   onSave: (team: Team) => Promise<boolean>; onDelete: (team: Team) => Promise<boolean>; onExport: () => void; onImport: (file: File | undefined) => void; onBack: () => void;
+  /** v0.7.2: Teams is also a bottom-bar view during a game. Saved teams are separate from the active game, which keeps its own roster copy. */
+  backLabel?: string; inGame?: boolean;
 }) {
   const [draft, setDraft] = useState<{ team: Team; isNew: boolean } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<Team | null>(null);
@@ -51,8 +53,8 @@ export function Teams({ teams, busy, message, onSave, onDelete, onExport, onImpo
     setNewName(''); setDraft({ team, isNew: true });
   };
   return <section className="panel" aria-label="Teams and rosters">
-    <div className="section-heading"><h2>Teams &amp; rosters</h2><button type="button" className="quiet small" onClick={onBack}>← Back to setup</button></div>
-    <p className="muted">Saved on this device only. Use export to move your teams to another browser.</p>
+    <div className="section-heading"><h2>Teams &amp; rosters</h2><button type="button" className="quiet small" onClick={onBack}>{backLabel}</button></div>
+    <p className="muted">Saved on this device only. Use export to move your teams to another browser.{inGame ? ' Changes here never change the game in progress: it keeps its own copy of the roster.' : ''}</p>
     {message && <p className="info" role="status">{message}</p>}
     {teams.length === 0 ? <p className="muted">No saved teams yet.</p> : <ul className="summary-list" aria-label="Saved teams">{teams.map(t => <li key={t.teamId} className="team-row">
       <div><strong>{t.name}</strong><span className="muted"> · {activePlayers(t).length} active / {t.players.length} players</span></div>

@@ -61,6 +61,8 @@ const SCREENS: Screen[] = [
   { name: 'stats', build: () => play(play(withBases(fixture(), 0b001), 'HRI'), 'K'), prepare: async p => { await gameTab(p, 'Stats').click(); }, shot: 'full' },
   { name: 'scorebook', build: () => play(play(withBases(fixture(), 0b001), 'HRI'), 'K'), prepare: async p => { await gameTab(p, 'Scorebook').click(); }, shot: 'full', large: true },
   { name: 'scorebook-pending-credit', build: pendingGame, prepare: async p => { await gameTab(p, 'Scorebook').click(); }, shot: 'full' },
+  // v0.7.2: the More view (exports, new game, backup file), reached from the bottom bar.
+  { name: 'more', build: () => play(fixture(), 'K'), prepare: async p => { await gameTab(p, 'More').click(); await expect(p.getByRole('region', { name: 'Keep your scorebook' })).toBeVisible(); }, shot: 'full', large: true },
   { name: 'game-final', build: () => exec(exec(play(fixture({ innings: 1 }), 'HRI'), { type: 'endHalf', reason: 'early', note: 'agreed' }), { type: 'endHalf', reason: 'early', note: 'agreed' }), shot: 'full' },
   { name: 'teams', build: () => null, prepare: async p => { await teamsScreen(p); }, shot: 'full' },
   { name: 'team-edit', build: () => null, prepare: async p => { await teamsScreen(p); await tap(p, 'Edit Sluggers'); await expect(p.getByRole('region', { name: 'Edit team' })).toBeVisible(); }, shot: 'full', large: true },

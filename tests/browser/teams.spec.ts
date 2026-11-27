@@ -3,7 +3,7 @@
 import { expect, test } from '@playwright/test';
 import type { Browser, Page } from '@playwright/test';
 import { backup, fixture } from './fixtures.ts';
-import { dialog, score, storedGame, tap } from './support.ts';
+import { dialog, score, storedGame, tap, gameTab } from './support.ts';
 import { batters, bench, names, openSetup, startGame, toConfirm } from './setup-helpers.ts';
 import { parseTeamsImport } from '../../src/domain/teams.ts';
 import type { Team } from '../../src/domain/teams.ts';
@@ -180,7 +180,7 @@ test.describe('Saved team in game setup', () => {
     expect((await storedTeams(page))[0].players[0].name, 'edits made in Setup stay in that game').toBe('Ann');
     // Rename Ann in the team, then play a second game.
     page.once('dialog', d => void d.accept());
-    await tap(page, 'Set up a new game');
+    await gameTab(page, 'More').click(); await tap(page, 'Set up a new game');
     await expect(page.getByRole('heading', { name: '1 · Set up your game' })).toBeVisible();
     await openTeams(page); await tap(page, 'Edit Sluggers');
     await page.getByLabel('Player 1 name').fill('Annie');
@@ -280,7 +280,7 @@ test.describe('Upgrade from v0.5 data', () => {
     expect(info.profiles).toHaveLength(1);
     // Teams work on the upgraded database, and the active game record stays until a new game is actually started.
     page.once('dialog', d => void d.accept());
-    await tap(page, 'Set up a new game');
+    await gameTab(page, 'More').click(); await tap(page, 'Set up a new game');
     await openTeams(page); await makeSluggers(page);
     expect((await storedTeams(page)).map(t => t.name)).toEqual(['Sluggers']);
     expect((await storedGame(page)).events.length).toBe(state.events.length);
