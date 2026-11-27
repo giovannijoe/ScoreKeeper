@@ -1059,12 +1059,12 @@ footer {
 }
 .review-sheet button,
 .review-sheet summary {
-  min-height: 44px;
-  min-width: 44px;
-  font-size: 1rem;
+  min-height: var(--tap-min);
+  min-width: var(--tap-min);
+  font-size: var(--text-md);
 }
 .review-sheet button {
-  padding: 8px 10px;
+  padding: var(--space-2) 10px;
 }
 .review-header {
   padding: max(10px, env(safe-area-inset-top)) 14px 8px;
@@ -1080,7 +1080,7 @@ footer {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .review-title h2 {
   margin: 0;
@@ -1091,7 +1091,7 @@ footer {
   line-height: 1.4;
 }
 .review-content {
-  padding: 8px 14px 16px;
+  padding: var(--space-2) 14px var(--space-4);
   overflow-y: auto;
   overscroll-behavior: contain;
   min-height: 0;
@@ -1105,7 +1105,7 @@ footer {
   align-items: baseline;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 4px 10px;
+  gap: var(--space-1) 10px;
   margin-bottom: 6px;
 }
 .review-actor-name > div {
@@ -1122,11 +1122,11 @@ footer {
 .review-destinations {
   display: grid;
   grid-template-columns: repeat(5, minmax(44px, 1fr));
-  gap: 4px;
+  gap: var(--space-1);
 }
 .review-destinations button {
   position: relative;
-  padding: .9rem 2px 8px;
+  padding: .9rem 2px var(--space-2);
   background: var(--control-bg);
   border: 1px solid var(--line-strong);
   color: var(--ink);
@@ -1153,7 +1153,7 @@ footer {
 }
 .review-fixed {
   margin: 0;
-  min-height: 44px;
+  min-height: var(--tap-min);
   padding: 10px 0;
 }
 .review-fixed.is-out {
@@ -1203,7 +1203,7 @@ footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
 }
 /* v0.5.1 touch target: "Edit" sat 0-1px under the OUT destination button. A 6px gap keeps the two targets apart. */
 .review-destinations + .review-summary {
@@ -1215,8 +1215,8 @@ footer {
 .review-options {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin: 8px 0;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
 }
 .review-options > button {
   flex: 1 1 100px;
@@ -1226,18 +1226,18 @@ footer {
   color: var(--on-fill);
 }
 .review-detail h4 {
-  font-size: 1rem;
-  margin: 16px 0 6px;
+  font-size: var(--text-md);
+  margin: var(--space-4) 0 6px;
 }
 .review-section {
-  padding: 12px 0 0;
+  padding: var(--space-3) 0 0;
   border-top: 1px solid var(--line);
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 .review-error,
 .review-failure {
-  padding: 10px 12px;
-  margin: 8px 0 0;
+  padding: 10px var(--space-3);
+  margin: var(--space-2) 0 0;
   color: var(--out);
   background: var(--out-bg);
   border-radius: var(--radius-md);
