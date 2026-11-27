@@ -2,7 +2,7 @@
 // then loaded into the app through the real "Restore / open JSON backup" control (no app code is bypassed or mocked).
 import { createGame } from '../../src/domain/engine.ts';
 import { backupJson } from '../../src/domain/export.ts';
-import type { GameState } from '../../src/domain/types.ts';
+import type { GameState, Outcome } from '../../src/domain/types.ts';
 import { reviewRuling } from '../../src/domain/review.ts';
 import { draftFor, exec as execAction, makeConfig, play as playOutcome, withBases } from '../v05/helpers.ts';
 import type { Build } from '../v05/helpers.ts';
@@ -42,3 +42,24 @@ export function pendingGame(): GameState {
   const ruled = reviewRuling(s, d.p, reviewRuling(s, d.p, d.d, { note: 'Over limit: batter out, runner returns' }), { countEffect: 'unresolved' });
   return execAction(s, ruled.action, d.eventId);
 }
+
+/** v0.8.0 game library: a finished game with fixed id, opponent, date and side. Each inning: our listed plays then strikeouts to three outs; the opponent's runs by Quick Score. */
+export interface SeasonGameSpec { id: string; opponent: string; date: string; side: 'home' | 'away'; ours: Outcome[][]; theirs: number[]; build?: Build }
+export function seasonGame(spec: SeasonGameSpec): GameState {
+  const base = fixture({ innings: spec.ours.length, ...spec.build });
+  const created = createGame({ ...base.config, id: spec.id, opponent: spec.opponent, date: spec.date, side: spec.side });
+  if (!created.ok) throw new Error(created.error.message);
+  let s = created.state;
+  const ourHalf = (i: number) => { for (const o of spec.ours[i]) { if (s.view.stopReason || (s.view.outs ?? 0) >= 3) break; s = play(s, o); } s = finishOurHalf(s); };
+  for (let i = 0; i < spec.ours.length && s.view.status === 'active'; i++) {
+    if (spec.side === 'away') { ourHalf(i); if (s.view.status === 'active') s = quick(s, spec.theirs[i], 0); }
+    else { s = quick(s, spec.theirs[i], 0); if (s.view.status === 'active') ourHalf(i); }
+  }
+  return s;
+}
+/** Three finished games (2 wins, 1 loss) for the Season and Games views, oldest first. */
+export const SEASON_GAMES: SeasonGameSpec[] = [
+  { id: 'season-1', opponent: 'Riverside Rally', date: '2026-11-04', side: 'home', ours: [['1B', '2B', 'HRI'], ['HRI', 'BB', '1B', '1B'], ['1B', 'groundout']], theirs: [1, 0, 1] },
+  { id: 'season-2', opponent: 'Lakeview Lumber', date: '2026-11-08', side: 'away', ours: [['1B', '1B', '3B', 'HRI'], ['BB', '2B'], ['1B']], theirs: [1, 0, 2] },
+  { id: 'season-3', opponent: 'Harbour Hawks', date: '2026-11-12', side: 'home', ours: [['2B', '1B', '1B'], ['K', 'HRI'], ['BB', 'BB', '1B']], theirs: [3, 2, 1] },
+];

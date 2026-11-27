@@ -3,8 +3,8 @@
 // "Update visual baselines" workflow in the pinned Playwright container image; they are never updated automatically.
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { exec, finishOurHalf, fixture, mercyGame, pendingGame, play } from './fixtures.ts';
-import { dialog, freezeClock, gameTab, openGame, START, tap } from './support.ts';
+import { exec, finishOurHalf, fixture, mercyGame, pendingGame, play, SEASON_GAMES, seasonGame } from './fixtures.ts';
+import { dialog, freezeClock, gameTab, openGame, restoreDuringGame, START, tap } from './support.ts';
 import { withBases } from '../v05/helpers.ts';
 import { OWLS, returningUser, SLUGGERS } from './setup-helpers.ts';
 import { teamsExportJson } from '../../src/domain/teams.ts';
@@ -37,6 +37,13 @@ async function teamsScreen(page: Page) {
   await page.getByLabel('Import teams (JSON)').setInputFiles({ name: 'teams.json', mimeType: 'application/json', buffer: Buffer.from(teamsExportJson([SLUGGERS, OWLS], '2026-11-01T10:00:00.000Z')) });
   await expect(page.getByRole('status').filter({ hasText: /Imported/ })).toBeVisible();
 }
+/** v0.8.0: three finished games in the library and an in-progress game in the active slot (the "stats" screen's game), restored in turn. */
+async function statsLibrary(page: Page, view: 'Season' | 'Games') {
+  for (const g of [...SEASON_GAMES.slice(1).map(seasonGame), play(play(withBases(fixture(), 0b001), 'HRI'), 'K')]) await restoreDuringGame(page, g);
+  await gameTab(page, 'Stats').click();
+  await page.getByRole('group', { name: 'Stats views' }).getByRole('button', { name: view, exact: true }).click();
+  await expect(page.locator(view === 'Season' ? '.season-card' : '.game-list')).toBeVisible();
+}
 const SCREENS: Screen[] = [
   { name: 'setup', build: () => null, shot: 'full', large: true },
   { name: 'confirm-game', build: () => null, prepare: async p => { await p.getByLabel('Opponent').fill('Northside Owls'); await tap(p, 'Next · confirm league rules →'); await expect(p.getByText('Confirm game rules')).toBeVisible(); }, shot: 'full' },
@@ -59,6 +66,9 @@ const SCREENS: Screen[] = [
   { name: 'dialog-end-half-early', build: () => play(fixture(), 'K'), prepare: async p => { await tap(p, /End half early/); await expect(dialog(p)).toBeVisible(); }, shot: 'viewport' },
   { name: 'dialog-last-inning', build: () => fixture({ innings: 5 }), prepare: async p => { await tap(p, 'Call last inning'); await expect(dialog(p)).toBeVisible(); }, shot: 'viewport' },
   { name: 'stats', build: () => play(play(withBases(fixture(), 0b001), 'HRI'), 'K'), prepare: async p => { await gameTab(p, 'Stats').click(); }, shot: 'full' },
+  // v0.8.0: Season (summary, filters, leaders, season batting, recent games) and Games (the game library).
+  { name: 'stats-season', build: () => seasonGame(SEASON_GAMES[0]), prepare: async p => { await statsLibrary(p, 'Season'); }, shot: 'full', large: true },
+  { name: 'stats-games', build: () => seasonGame(SEASON_GAMES[0]), prepare: async p => { await statsLibrary(p, 'Games'); }, shot: 'full' },
   { name: 'scorebook', build: () => play(play(withBases(fixture(), 0b001), 'HRI'), 'K'), prepare: async p => { await gameTab(p, 'Scorebook').click(); }, shot: 'full', large: true },
   { name: 'scorebook-pending-credit', build: pendingGame, prepare: async p => { await gameTab(p, 'Scorebook').click(); }, shot: 'full' },
   // v0.7.2: the More view (exports, new game, backup file), reached from the bottom bar.
