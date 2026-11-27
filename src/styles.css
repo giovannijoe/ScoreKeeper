@@ -2276,3 +2276,22 @@ button,
   height: 2rem;
   font-size: var(--text-md);
 }
+/* v0.7.2 large text: a heading's side button (← Back, Undo latest unit) moves under the heading instead of breaking its words. */
+.section-heading:has(> button) {
+  flex-wrap: wrap;
+}
+/* v0.7.2 large text on Confirm Game: when the rule summary is narrower than 18em of its own text, each status chip moves under its
+   value instead of pushing the page sideways. */
+.rule-summary {
+  container: rule-summary / inline-size;
+}
+@container rule-summary (max-width: 18em) {
+  .rule-summary li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rule-summary .status-chip {
+    grid-column: 1;
+    grid-row: 3;
+    justify-self: start;
+  }
+}
