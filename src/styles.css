@@ -2107,3 +2107,172 @@ button,
 .hero h1 {
   font-size: var(--display-sm);
 }
+
+/* v0.7.2 compact roster rows (Setup batting order and bench, team editor): slot, jersey badge, name, ⋮ menu; M / F and Active on a
+   second line when shown. Overrides the earlier three-column .roster-list li grid. */
+.roster-list .roster-row {
+  grid-template-columns: 1.5rem 3.25rem minmax(0, 1fr) var(--tap-min);
+  gap: var(--space-1) var(--space-2);
+  margin: 0;
+  padding: var(--space-1) 0;
+  border-bottom: 1px solid var(--line);
+}
+.roster-list .roster-row:last-child {
+  border-bottom: 0;
+}
+.roster-row .jersey {
+  min-width: 0;
+  padding: var(--space-2) var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--soft);
+  border-color: transparent;
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+.roster-row .player-name {
+  min-width: 0;
+  padding-left: var(--space-2);
+  background: transparent;
+  border-color: transparent;
+  font-weight: var(--weight-semibold);
+}
+@media (hover: hover) {
+  .roster-row .player-name:hover,
+  .roster-row .jersey:hover {
+    border-color: var(--line-strong);
+  }
+}
+.roster-row .player-name:focus,
+.roster-row .jersey:focus {
+  border-color: var(--line-strong);
+  background: var(--control-bg);
+}
+.roster-row .row-extra {
+  grid-column: 2 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  padding-bottom: var(--space-1);
+}
+.row-menu {
+  position: relative;
+  justify-self: end;
+}
+.row-menu > summary {
+  display: grid;
+  place-items: center;
+  width: var(--tap-min);
+  height: var(--tap-min);
+  border-radius: var(--radius-pill);
+  list-style: none;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-heavy);
+}
+.row-menu > summary::-webkit-details-marker {
+  display: none;
+}
+.row-menu[open] > summary {
+  background: var(--sunken);
+  color: var(--ink);
+}
+@media (hover: hover) {
+  .row-menu > summary:hover {
+    background: var(--soft);
+  }
+}
+.row-menu-list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + var(--space-1));
+  z-index: 6;
+  display: grid;
+  min-width: min(16rem, 80vw);
+  padding: var(--space-1);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-overlay);
+}
+.row-menu-list > button {
+  justify-content: flex-start;
+  min-height: var(--tap-min);
+  padding: var(--space-2) var(--space-3);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  font-weight: var(--weight-semibold);
+  text-align: left;
+}
+.row-menu-list > button:not(:disabled):hover {
+  background: var(--soft);
+}
+.row-menu-list > .menu-danger {
+  color: var(--out);
+}
+/* Team identity: a monogram beside the team name (Setup, Teams list, quick setup summary). */
+.monogram {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: var(--radius-md);
+  background: var(--accent);
+  color: var(--on-fill);
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  letter-spacing: var(--tracking-display);
+}
+.team-identity {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+.team-identity > label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.team-identity > .monogram {
+  margin-bottom: 2px;
+}
+.team-card {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.team-card > div {
+  min-width: 0;
+}
+.rule-field > .team-card .muted {
+  display: block;
+}
+.team-row > .team-card {
+  flex: 1 1 12rem;
+}
+.team-row .button-row > button {
+  flex: 0 0 auto;
+}
+.form-grid > .team-identity {
+  grid-column: 1 / -1;
+}
+.team-card .muted {
+  font-size: var(--text-sm);
+}
+.rule-field > .team-card {
+  margin: var(--space-3) 0;
+}
+.team-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.team-heading > .monogram {
+  width: 2rem;
+  height: 2rem;
+  font-size: var(--text-md);
+}

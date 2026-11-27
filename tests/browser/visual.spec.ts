@@ -64,6 +64,8 @@ const SCREENS: Screen[] = [
   // v0.7.2: the More view (exports, new game, backup file), reached from the bottom bar.
   { name: 'more', build: () => play(fixture(), 'K'), prepare: async p => { await gameTab(p, 'More').click(); await expect(p.getByRole('region', { name: 'Keep your scorebook' })).toBeVisible(); }, shot: 'full', large: true },
   { name: 'game-final', build: () => exec(exec(play(fixture({ innings: 1 }), 'HRI'), { type: 'endHalf', reason: 'early', note: 'agreed' }), { type: 'endHalf', reason: 'early', note: 'agreed' }), shot: 'full' },
+  // v0.7.2: a roster row's ⋮ menu, open (Move up / down, bench, Remove).
+  { name: 'setup-row-menu', build: () => null, prepare: async p => { await p.locator('details.row-menu', { has: p.getByRole('button', { name: 'Remove Giovanni', includeHidden: true }) }).locator('summary').click(); await expect(p.getByRole('button', { name: 'Remove Giovanni' })).toBeVisible(); }, shot: 'full' },
   { name: 'teams', build: () => null, prepare: async p => { await teamsScreen(p); }, shot: 'full' },
   { name: 'team-edit', build: () => null, prepare: async p => { await teamsScreen(p); await tap(p, 'Edit Sluggers'); await expect(p.getByRole('region', { name: 'Edit team' })).toBeVisible(); }, shot: 'full', large: true },
 ];

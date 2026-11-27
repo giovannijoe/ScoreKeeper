@@ -158,8 +158,19 @@ for (const viewport of VIEWPORTS) {
 
     test('Setup: roster move up/down buttons', async ({ page }) => {
       await reach(page, null);
-      const hits = await measure(page, '.roster-list');
-      const moves = hits.filter(h => /Move .* (up|down)/.test(h.label));
+      // v0.7.2: each roster row has a ⋮ menu (a summary) holding Move up / down, bench and Remove. The menus are measured closed,
+      // then every row's menu is opened in turn and its Move buttons are measured exactly as before.
+      const menus = (await measure(page, '.roster-list')).filter(h => h.label.startsWith('summary'));
+      expect(menus.length, "one ⋮ menu per batting-order row").toBeGreaterThanOrEqual(10);
+      for (const m of menus) { expect.soft(m.w, m.label).toBeGreaterThanOrEqual(MIN - TOLERANCE); expect.soft(m.h, m.label).toBeGreaterThanOrEqual(MIN - TOLERANCE); }
+      expect(menus.every(m => m.selfHit)).toBe(true);
+      const moves: Hit[] = [];
+      const summaries = page.locator('.roster-list details.row-menu > summary');
+      for (let i = 0; i < await summaries.count(); i++) {
+        await summaries.nth(i).click();
+        moves.push(...(await measure(page, '.roster-list details.row-menu[open]')).filter(h => /Move .* (up|down)/.test(h.label)));
+        await page.keyboard.press('Escape'); // an open menu covers the rows below it, as a real popup does
+      }
       expect(moves.length).toBeGreaterThan(10);
       for (const m of moves) expect.soft(m.w, m.label).toBeGreaterThanOrEqual(MIN - TOLERANCE);
       expect(moves.every(m => m.selfHit)).toBe(true);

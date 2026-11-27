@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { importBackup } from '../../src/domain/export.ts';
 import type { GameConfig } from '../../src/domain/types.ts';
 import type { Team } from '../../src/domain/teams.ts';
-import { halfStat, storedGame, storedProfiles, tap, gameTab } from './support.ts';
+import { halfStat, storedGame, storedProfiles, tap, gameTab, rowAction } from './support.ts';
 import { batters, bench, names, openSetup, returningUser, SLUGGERS, startGame, toConfirm, sideButton } from './setup-helpers.ts';
 
 const summary = (page: Page) => page.getByRole('region', { name: 'Game summary' });
@@ -80,9 +80,9 @@ test.describe('Quick setup · returning user', () => {
   test('final lineup adjustments apply to this game only: the saved team, lineup and profile are unchanged', async ({ page }) => {
     await returningUser(page);
     const teamsBefore = await storedTeams(page), profilesBefore = await storedProfiles(page);
-    await page.getByRole('button', { name: 'Move Di up' }).click();
-    await page.getByRole('button', { name: 'Move Bo to bench' }).click();
-    await page.getByRole('button', { name: 'Move Flo to batting order' }).click();
+    await rowAction(page, 'Move Di up');
+    await rowAction(page, 'Move Bo to bench');
+    await rowAction(page, 'Move Flo to batting order');
     await expect(summary(page)).toContainText('4 batting · 2 on the bench');
     await startQuick(page);
     expect((await storedGame(page)).config.lineup.map(l => l.playerId)).toEqual(['a', 'd', 'c', 'f']);
@@ -128,13 +128,13 @@ test.describe('Quick setup · returning user', () => {
     await expect(summary(page).locator('.notice')).toContainText('Coed: tap M or F for Guest');
     await quickStart(page).click();
     await expect(page.getByRole('alert')).toContainText('Coed game: tap M or F for Guest.');
-    for (const n of ['Bo', 'Ann', 'Cy', 'Di']) await page.getByRole('button', { name: `Remove ${n}` }).click();
+    for (const n of ['Bo', 'Ann', 'Cy', 'Di']) await rowAction(page, `Remove ${n}`);
     await quickStart(page).click();
     await expect(page.getByRole('alert')).toContainText('Add at least one batter.');
     expect((await storedGame(page)).config.id).toBe(before.config.id);
     // Fixing everything starts the game.
     await bench(page).nth(2).getByRole('button', { name: 'M', exact: true }).click();
-    await page.getByRole('button', { name: 'Move Guest to batting order' }).click();
+    await rowAction(page, 'Move Guest to batting order');
     await startQuick(page);
     expect((await storedGame(page)).config.roster.find(p => p.name === 'Guest')).toMatchObject({ category: 'M' });
   });

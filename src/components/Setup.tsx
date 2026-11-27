@@ -11,6 +11,7 @@ import type { FenceMode, FieldStatus, GameConfig, GameplayRules, Player, RuleCat
 
 import { newId } from '../newId.ts';
 import { SidePicker, StepBar, Stepper } from './SetupParts.tsx';
+import { Monogram, RowMenu } from './RosterParts.tsx';
 
 const uid = () => newId();
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -21,17 +22,19 @@ function Roster({ title, players, onChange, note, coed, across }: { title: strin
   const move = (i: number, step: number) => { const next = [...players]; [next[i], next[i + step]] = [next[i + step], next[i]]; onChange(next); };
   const edit = (id: string, change: Partial<Player>) => onChange(players.map(p => p.id === id ? { ...p, ...change } : p));
   return <section><div className="section-heading"><h2>{title}</h2><span className="muted">{note}</span></div>
-    <ol className="roster-list">{players.map((p, i) => <li key={p.id}>
+    {/* v0.7.2 compact rows: slot, jersey badge, name and a ⋮ menu (move up / down, bench, remove). M / F sits on a second line in coed games. */}
+    <ol className="roster-list">{players.map((p, i) => <li key={p.id} className="roster-row">
       <span className="order-number">{i + 1}</span>
-      <input aria-label={`${title} ${i + 1} name`} value={p.name} maxLength={100} required onChange={e => edit(p.id, { name: e.target.value })} />
-      <input className="jersey" aria-label={`${title} ${i + 1} number`} value={p.number} maxLength={12} onChange={e => edit(p.id, { number: e.target.value })} />
-      <div className="row-actions">
-        {coed && <span className="mf-toggle" role="group" aria-label={`${p.name || 'Player'}: male or female (coed walk rule)`}>{(['M', 'F'] as RuleCategory[]).map(cat => <button type="button" key={cat} className={`mf-btn${p.category === cat ? ' on' : ''}${!p.category ? ' missing' : ''}`} aria-pressed={p.category === cat} onClick={() => edit(p.id, { category: cat })}>{cat}</button>)}</span>}
-        <button type="button" className="small quiet" aria-label={`Move ${p.name} up`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
-        <button type="button" className="small quiet" aria-label={`Move ${p.name} down`} disabled={i === players.length - 1} onClick={() => move(i, 1)}>↓</button>
-        {across && <button type="button" className="small quiet" aria-label={`Move ${p.name || 'player'} ${across.aria}`} onClick={() => across.onMove(p)}>{across.label}</button>}
-        <button type="button" className="small quiet" aria-label={`Remove ${p.name}`} onClick={() => onChange(players.filter(x => x.id !== p.id))}>Remove</button>
-      </div></li>)}</ol>
+      <input className="jersey" aria-label={`${title} ${i + 1} number`} value={p.number} maxLength={12} placeholder="#" onChange={e => edit(p.id, { number: e.target.value })} />
+      <input className="player-name" aria-label={`${title} ${i + 1} name`} value={p.name} maxLength={100} required placeholder="Name" onChange={e => edit(p.id, { name: e.target.value })} />
+      <RowMenu label={`${p.name || 'Player'}: move or remove`}>
+        <button type="button" aria-label={`Move ${p.name} up`} disabled={i === 0} onClick={() => move(i, -1)}><span aria-hidden="true">↑</span> Move {p.name || 'player'} up</button>
+        <button type="button" aria-label={`Move ${p.name} down`} disabled={i === players.length - 1} onClick={() => move(i, 1)}><span aria-hidden="true">↓</span> Move {p.name || 'player'} down</button>
+        {across && <button type="button" aria-label={`Move ${p.name || 'player'} ${across.aria}`} onClick={() => across.onMove(p)}><span aria-hidden="true">⇄</span> Move {p.name || 'player'} {across.aria}</button>}
+        <button type="button" className="menu-danger" aria-label={`Remove ${p.name}`} onClick={() => onChange(players.filter(x => x.id !== p.id))}><span aria-hidden="true">✕</span> Remove {p.name || 'player'}</button>
+      </RowMenu>
+      {coed && <div className="row-extra"><span className="mf-toggle" role="group" aria-label={`${p.name || 'Player'}: male or female (coed walk rule)`}>{(['M', 'F'] as RuleCategory[]).map(cat => <button type="button" key={cat} className={`mf-btn${p.category === cat ? ' on' : ''}${!p.category ? ' missing' : ''}`} aria-pressed={p.category === cat} onClick={() => edit(p.id, { category: cat })}>{cat}</button>)}</span></div>}
+      </li>)}</ol>
     <button type="button" className="secondary" onClick={() => onChange([...players, { id: uid(), name: '', number: '' }])}>+ Add {title === 'Batting order' ? 'batter' : 'bench player'}</button></section>;
 }
 export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManageTeams, onSaveTeam, quick, profiles = [], globals, onQuickStart }: {
@@ -109,7 +112,7 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
   // v0.7.2: switches (styled checkboxes, same labels and names), text first and the switch at the end of the row.
   const openLastField = <label className="check switch"><span>Scheduled final inning is open (no run cap; outs still apply)</span><input type="checkbox" name="openLast" checked={openLast} onChange={e => setOpenLast(e.target.checked)} /></label>;
   const coedField = <label className="check coed-switch switch"><span><strong>Coed game</strong> — mark each player M or F. A walked man ahead of a woman takes two bases; she then takes first base or bats (per your league).</span><input type="checkbox" checked={coed} onChange={e => setCoed(e.target.checked)} /></label>;
-  const teamField = <label>Our team<input name="teamName" value={teamName} onChange={e => setTeamName(e.target.value)} maxLength={100} required /></label>;
+  const teamField = <div className="team-identity"><Monogram name={teamName} /><label>Our team<input name="teamName" value={teamName} onChange={e => setTeamName(e.target.value)} maxLength={100} required /></label></div>;
   const primaryFields = <>
     <label>Opponent<input name="opponent" defaultValue={initial?.opponent ?? ''} placeholder="e.g. Northside Owls" maxLength={100} required /></label>
     <label>Game date<input type="date" name="date" defaultValue={initial?.date ?? today()} required /></label>
@@ -118,6 +121,7 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
   const savedTeamBlock = onManageTeams && <div className="rule-field"><label>Saved team<select value={savedTeam} onChange={e => loadTeam(e.target.value)}><option value="">Enter players below</option>{teams.map(t => <option key={t.teamId} value={t.teamId}>{t.name} · {activePlayers(t).length} active</option>)}</select></label>
     <p className="muted">Choosing a team fills the batting order and bench from its saved lineup. Changes made below apply to this game only.</p>
     {team && <>
+      <div className="team-card"><Monogram name={team.name} /><div><strong>{team.name}</strong><span className="muted">Saved team · {lineup.length} batting · {bench.length} on the bench</span></div></div>
       <label>Lineup<select value={lineupChoice} onChange={e => chooseLineup(e.target.value)}><option value="default">{team.defaultLineup ? 'Default lineup' : 'All active players (no default saved)'}</option>{(team.presets ?? []).map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
       <div className="button-row"><button type="button" className="secondary small" onClick={() => chooseLineup(lineupChoice)}>Reset to saved lineup</button>{team.presets?.some(x => x.id === lineupChoice) && <button type="button" className="secondary small" disabled={busy} onClick={() => void deletePreset()}>Delete this preset</button>}</div>
       <details><summary>Save this lineup</summary>
@@ -140,7 +144,7 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
       <p className="muted">Starting from your last game. Enter this game’s details, check the lineup, and start.</p>
       <div className="form-grid">{primaryFields}</div>
       {sideField}
-      <section className="rule-field" aria-label="Game summary"><header><h3>{teamName || 'Our team'}</h3><span className="badge">{lineupLabel(team, lineupChoice)}</span></header>
+      <section className="rule-field" aria-label="Game summary"><header><h3 className="team-heading"><Monogram name={teamName} />{teamName || 'Our team'}</h3><span className="badge">{lineupLabel(team, lineupChoice)}</span></header>
         <ul className="rule-summary">
           <li><span className="rule-name">Players</span><strong>{lineup.length} batting · {bench.length} on the bench</strong></li>
           <li><span className="rule-name">Coed</span><strong>{coed ? 'Coed game' : 'Not coed'}</strong></li>

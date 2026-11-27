@@ -2,7 +2,7 @@
 // is driven through the real screens and read back from real IndexedDB.
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { dialog, storedGame, tap, gameTab } from './support.ts';
+import { dialog, storedGame, tap, gameTab, rowAction } from './support.ts';
 import { batters, bench, names, openSetup, startGame, toConfirm } from './setup-helpers.ts';
 import { teamsExportJson } from '../../src/domain/teams.ts';
 import type { Team } from '../../src/domain/teams.ts';
@@ -27,9 +27,9 @@ const storedTeams = (page: Page): Promise<Team[]> => page.evaluate(() => new Pro
   open.onerror = () => reject(open.error);
   open.onsuccess = () => { const get = open.result.transaction('teams', 'readonly').objectStore('teams').getAll(); get.onsuccess = () => { open.result.close(); resolve(get.result as never); }; };
 }));
-const toBench = (page: Page, name: string) => page.getByRole('button', { name: `Move ${name} to bench` }).click();
-const toBatting = (page: Page, name: string) => page.getByRole('button', { name: `Move ${name} to batting order` }).click();
-const up = (page: Page, name: string) => page.getByRole('button', { name: `Move ${name} up` }).click();
+const toBench = (page: Page, name: string) => rowAction(page, `Move ${name} to bench`);
+const toBatting = (page: Page, name: string) => rowAction(page, `Move ${name} to batting order`);
+const up = (page: Page, name: string) => rowAction(page, `Move ${name} up`);
 const lineupNames = (page: Page) => names(batters(page)); const benchNames = (page: Page) => names(bench(page));
 const note = (page: Page) => page.locator('p.info[role=status]');
 const rosterOf = async (page: Page) => (await storedTeams(page))[0].players;
@@ -149,7 +149,7 @@ test.describe('Default lineup and presets', () => {
     await tap(page, 'Save as default lineup');
     await expect(note(page)).toContainText('1 player added only for this game was left out');
     expect((await storedTeams(page))[0].defaultLineup).toEqual({ lineup: ['a', 'b', 'c', 'd', 'e', 'f'], bench: [] });
-    for (const n of ['Ann', 'Bo', 'Cy', 'Di', 'Ed', 'Flo', 'Guest']) await page.getByRole('button', { name: `Remove ${n}` }).click();
+    for (const n of ['Ann', 'Bo', 'Cy', 'Di', 'Ed', 'Flo', 'Guest']) await rowAction(page, `Remove ${n}`);
     await tap(page, 'Save as default lineup');
     await expect(note(page)).toContainText('Put at least one saved player in the batting order first.');
   });
@@ -161,7 +161,7 @@ test.describe('Default lineup and presets', () => {
     await expect(note(page).filter({ hasText: 'Saved as the default' })).toBeVisible();
     await tap(page, 'Manage teams & rosters'); await tap(page, 'Edit Sluggers');
     await page.getByLabel('Player 1 name').fill('Annie');       // rename Ann
-    await page.getByRole('button', { name: 'Remove player 2' }).click(); // remove Bo
+    await rowAction(page, 'Remove player 2'); // remove Bo
     await tap(page, '+ Add player');
     await page.getByLabel('Player 7 name').fill('Hal'); await page.getByLabel('Player 7 number').fill('8');
     await tap(page, 'Save team'); await tap(page, '← Back to setup');
@@ -207,7 +207,7 @@ test.describe('Games, substitutions and history', () => {
     await expect(note(page).filter({ hasText: 'Saved as the default' })).toBeVisible();
     await tap(page, 'Manage teams & rosters'); await tap(page, 'Edit Sluggers');
     await page.getByLabel('Player 1 name').fill('Annie'); await page.getByLabel('Player 1 number').fill('77');
-    await page.getByRole('button', { name: 'Remove player 3' }).click();
+    await rowAction(page, 'Remove player 3');
     await tap(page, 'Save team');
     const team = (await storedTeams(page))[0];
     expect(team.players[0]).toMatchObject({ name: 'Annie', number: '77' });
