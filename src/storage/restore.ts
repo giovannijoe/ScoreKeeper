@@ -5,7 +5,9 @@ import type { OperationLock } from './operationLock.ts';
 import { StaleStorageError } from './persistence.ts';
 
 interface RestoreContext {
-  lock: OperationLock; isStale: () => boolean; getCurrent: () => GameState | null; confirmReplace: () => boolean;
+  lock: OperationLock; isStale: () => boolean; getCurrent: () => GameState | null; confirmReplace: (incoming: GameState) => boolean;
+  /** v0.8.0: asked for every game backup before it is saved; false cancels (for example when it would replace newer plays in the game library). */
+  confirmLibrary?: (incoming: GameState) => Promise<boolean>;
   accept: (state: GameState) => void; persist: (state: GameState) => Promise<void>; openLegacy: (loaded: ReadOnlyLoaded, json: string) => void | Promise<void>;
   error: (message: string) => void; busy: (value: boolean) => void;
 }
@@ -21,7 +23,8 @@ export async function restoreFile(file: { size: number; text: () => Promise<stri
     const result = importAny(text);
     if (!result.ok) throw new Error(`Backup rejected without changing game: ${result.message}`);
     if (result.loaded.kind !== 'v4') { context.error(''); await context.openLegacy(result.loaded, text); return; }
-    if (context.getCurrent() && !context.confirmReplace()) return;
+    if (context.getCurrent() && !context.confirmReplace(result.loaded.state)) return;
+    if (context.confirmLibrary && !(await context.confirmLibrary(result.loaded.state))) return;
     if (!context.lock.owns(token) || context.isStale()) throw new StaleStorageError();
     context.error(''); context.accept(result.loaded.state); await context.persist(result.loaded.state);
   } catch (error) { context.error(error instanceof Error ? error.message : 'Backup could not be read.'); }

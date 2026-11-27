@@ -75,3 +75,24 @@ export async function storedProfiles(page: Page): Promise<{ profileId: string; v
     open.onsuccess = () => { const get = open.result.transaction('profiles', 'readonly').objectStore('profiles').getAll(); get.onsuccess = () => { open.result.close(); resolve(get.result as never); }; };
   }));
 }
+/** The game id in the active slot, read from IndexedDB. */
+export async function storedActiveId(page: Page): Promise<string> {
+  return page.evaluate(() => new Promise<string>((resolve, reject) => {
+    const open = indexedDB.open('diamond-ledger-v4');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => { const get = open.result.transaction('snapshots', 'readonly').objectStore('snapshots').get('active'); get.onsuccess = () => { open.result.close(); resolve(JSON.parse(get.result.json).config.id); }; };
+  }));
+}
+/** v0.8.0: restore another backup during a game (More → Restore, accepting the replace prompt). The replaced game stays in the library. */
+export async function restoreDuringGame(page: Page, state: GameState): Promise<void> {
+  await gameTab(page, 'More').click();
+  page.once('dialog', d => { void d.accept(); });
+  await page.locator('input[type=file]').setInputFiles({ name: `${state.config.id}.json`, mimeType: 'application/json', buffer: Buffer.from(backup(state)) });
+  await expect.poll(() => storedActiveId(page)).toBe(state.config.id);
+  await expect(page.getByText('● Saved on this device')).toBeVisible();
+}
+/** v0.8.0: a library of the given finished games plus `active` in the active slot (each restored in turn, oldest first). */
+export async function openWithLibrary(page: Page, games: readonly GameState[], active: GameState): Promise<void> {
+  await openGame(page, games[0] ?? active);
+  for (const g of [...games.slice(1), ...(games.length ? [active] : [])]) await restoreDuringGame(page, g);
+}

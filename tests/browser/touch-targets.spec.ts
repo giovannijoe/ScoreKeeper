@@ -3,8 +3,8 @@
 // count and any neighbouring element that steals taps shows up. Runs at three phone sizes. Target: about 44 x 44 CSS px.
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { finishOurHalf, fixture, play } from './fixtures.ts';
-import { dialog, freezeClock, openGame, tap } from './support.ts';
+import { finishOurHalf, fixture, play, SEASON_GAMES, seasonGame } from './fixtures.ts';
+import { dialog, freezeClock, openGame, openWithLibrary, tap } from './support.ts';
 import { withBases } from '../v05/helpers.ts';
 import type { GameState } from '../../src/domain/types.ts';
 
@@ -191,6 +191,23 @@ for (const viewport of VIEWPORTS) {
       for (const m of moves) expect.soft(m.w, m.label).toBeGreaterThanOrEqual(MIN - TOLERANCE);
       expect(moves.every(m => m.selfHit)).toBe(true);
       void play;
+    });
+
+    // v0.8.0: the Stats views (Season: search, filter and measure chips, recent games; Games: chips and game rows; a past game's actions).
+    test('Stats: Season and Games views, and a past game', async ({ page }) => {
+      await freezeClock(page);
+      await openWithLibrary(page, SEASON_GAMES.map(seasonGame), play(fixture(), 'K'));
+      await page.getByRole('navigation', { name: 'Game views' }).getByRole('button', { name: 'Stats', exact: true }).click();
+      await tap(page, 'Season', { exact: true });
+      const season = await expectTouchable(page, 'main');
+      for (const name of ['This game', 'Games', 'Name or number', 'All players', 'Min 10 PA', 'Last 5 games', 'AVG', 'RBI', 'All games →']) expect(season.some(h => h.label.includes(name)), name).toBe(true);
+      expect(season.filter(h => h.label.startsWith('button.game-row')).length, 'three recent games').toBe(3);
+      await tap(page, 'Games', { exact: true });
+      const games = await expectTouchable(page, 'main');
+      expect(games.filter(h => h.label.startsWith('button.game-row')).length).toBe(4);
+      await tap(page, /^vs Harbour Hawks/);
+      const detail = await expectTouchable(page, 'main');
+      for (const name of ['← All games', 'Download JSON backup', 'Remove from library']) expect(detail.some(h => h.label.includes(name)), name).toBe(true);
     });
   });
 }

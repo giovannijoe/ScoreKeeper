@@ -1,0 +1,162 @@
+// v0.8.0 game library and season statistics. Pure data rules (no storage, no UI).
+// Each saved game is the same schema-4 backup JSON the app already writes; the library adds a small summary beside it so the list
+// can be shown without replaying every game. Season figures are always recomputed from the replayed games, never stored.
+import { officialProjection } from './export.ts';
+import { rates, zeroStats } from './engine.ts';
+import type { RateValue } from './engine.ts';
+import { STAT_FIELDS } from './export.ts';
+import type { GameState, PlayerStats, RuleCategory, Side } from './types.ts';
+
+export const LIBRARY_KIND = 'diamond-ledger-library-1';
+/** Library records share the 'snapshots' store with the active slot ('active'); their keys never collide with it. */
+export const libraryKey = (gameId: string): string => `game:${gameId}`;
+export type GameResult = 'W' | 'L' | 'T' | 'live';
+export interface LibrarySummary {
+  gameId: string; teamName: string; opponent: string; date: string; side: Side;
+  status: 'active' | 'complete'; us: number; them: number; result: GameResult; detail: string; statLabel: 'strict' | 'custom';
+}
+export interface LibraryRecord extends LibrarySummary { kind: typeof LIBRARY_KIND; savedAt: string; json: string }
+
+/** The official score when the game was ended by a call (a reverted score counts as called); otherwise the score on the board. */
+export function finalScore(state: GameState): { us: number; them: number } {
+  const ended = state.view.control.ended;
+  return ended ? { us: ended.official.us, them: ended.official.opponent } : { us: state.view.score.us, them: state.view.score.opponent };
+}
+export function summarize(state: GameState): LibrarySummary {
+  const c = state.config, v = state.view, { us, them } = finalScore(state), done = v.status === 'complete';
+  return {
+    gameId: c.id, teamName: c.teamName, opponent: c.opponent, date: c.date, side: c.side, status: v.status, us, them,
+    result: !done ? 'live' : us > them ? 'W' : us < them ? 'L' : 'T',
+    detail: done ? (v.completionReason ?? 'Final') : `In progress · ${v.half === 'top' ? 'top' : 'bottom'} ${v.inning}`,
+    statLabel: c.stat.label,
+  };
+}
+export function libraryRecord(state: GameState, json: string, savedAt: string): LibraryRecord {
+  return { kind: LIBRARY_KIND, ...summarize(state), savedAt, json };
+}
+const isText = (x: unknown): x is string => typeof x === 'string';
+const isCount = (x: unknown): x is number => Number.isSafeInteger(x) && (x as number) >= 0;
+/** Anything that is not a well-formed library record (including the 'active' slot record) reads as null and is skipped. */
+export function readLibraryRecord(raw: unknown): LibraryRecord | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (r.kind !== LIBRARY_KIND || ![r.gameId, r.teamName, r.opponent, r.date, r.detail, r.savedAt, r.json].every(isText)) return null;
+  if (!isCount(r.us) || !isCount(r.them) || (r.side !== 'home' && r.side !== 'away') || (r.status !== 'active' && r.status !== 'complete')) return null;
+  if (!['W', 'L', 'T', 'live'].includes(r.result as string) || (r.statLabel !== 'strict' && r.statLabel !== 'custom')) return null;
+  return r as unknown as LibraryRecord;
+}
+
+/** A game the Stats views can use: its replayed state and whether it is the game in the active slot. */
+export interface LibraryGame { summary: LibrarySummary; state: GameState; current: boolean; savedAt: string }
+/** Newest first: by game date, then by when it was last saved. */
+export function sortGames(games: readonly LibraryGame[]): LibraryGame[] {
+  return [...games].sort((a, b) => b.summary.date.localeCompare(a.summary.date) || b.savedAt.localeCompare(a.savedAt) || a.summary.gameId.localeCompare(b.summary.gameId));
+}
+
+const norm = (s: string) => s.trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
+/** A season is one of our team names in one calendar year (from the game date). */
+export interface Season { key: string; teamName: string; year: string; games: number }
+export const seasonKey = (teamName: string, date: string): string => `${norm(teamName)}|${date.slice(0, 4)}`;
+export function seasons(games: readonly LibraryGame[]): Season[] {
+  const map = new Map<string, Season>();
+  for (const g of sortGames(games)) {
+    const key = seasonKey(g.summary.teamName, g.summary.date), found = map.get(key);
+    if (found) found.games++; else map.set(key, { key, teamName: g.summary.teamName.trim(), year: g.summary.date.slice(0, 4), games: 1 });
+  }
+  return [...map.values()];
+}
+
+export interface SeasonFilter { search: string; minPA: number; women: boolean; lastN: number | null }
+export const NO_FILTER: SeasonFilter = { search: '', minPA: 0, women: false, lastN: null };
+export interface SeasonLine {
+  key: string; name: string; number: string; category?: RuleCategory; games: number; stats: PlayerStats; pending: boolean;
+  AVG: RateValue; OBP: RateValue; SLG: RateValue; HR: number;
+}
+export interface SeasonKpis { games: number; finished: number; wins: number; losses: number; ties: number; live: number; runsFor: number; runsAgainst: number; runsPerGame: number | null; teamAVG: RateValue; teamOBP: RateValue }
+export interface SeasonView {
+  season: Season; games: LibraryGame[]; kpis: SeasonKpis; label: 'strict' | 'custom' | 'mixed'; pendingGames: number;
+  players: SeasonLine[]; allPlayers: number; hasCoed: boolean;
+}
+
+/** Pending credit that counts toward the official figures (a reverted game ignores pending entries after its cut-off inning). */
+function pendingFor(state: GameState): ReadonlyArray<{ playerId: string }> {
+  const ended = state.view.control.ended;
+  return ended?.treatment === 'revert' ? state.view.pending.filter(p => p.inning <= ended.officialCutoff) : state.view.pending;
+}
+
+/** One person across games = the same name and jersey number (case and spacing ignored). Player ids are not used: Setup's sample rows
+ *  keep fixed ids however they are renamed, so an id can belong to different people in different games. A renamed or renumbered
+ *  player therefore starts a new season line. */
+export const personKey = (name: string, number: string): string => `${norm(name)}#${number.trim()}`;
+
+export function seasonView(all: readonly LibraryGame[], key: string, filter: SeasonFilter = NO_FILTER): SeasonView | null {
+  const season = seasons(all).find(s => s.key === key);
+  if (!season) return null;
+  let games = sortGames(all.filter(g => seasonKey(g.summary.teamName, g.summary.date) === key));
+  if (filter.lastN !== null) games = games.slice(0, filter.lastN);
+  const lines = new Map<string, SeasonLine>();
+  const kpis: SeasonKpis = { games: games.length, finished: 0, wins: 0, losses: 0, ties: 0, live: 0, runsFor: 0, runsAgainst: 0, runsPerGame: null, teamAVG: 0, teamOBP: 0 };
+  const team = zeroStats(); let pendingGames = 0, hasCoed = false;
+  // Oldest first, so each player's name, number and M/F come from their most recent game.
+  for (const g of [...games].reverse()) {
+    const s = g.summary, { stats } = officialProjection(g.state), pending = pendingFor(g.state);
+    if (s.result === 'W') kpis.wins++; else if (s.result === 'L') kpis.losses++; else if (s.result === 'T') kpis.ties++; else kpis.live++;
+    // Runs, like the record, come from finished games only: a game in progress would make Runs / G move with every play.
+    if (s.result !== 'live') { kpis.finished++; kpis.runsFor += s.us; kpis.runsAgainst += s.them; }
+    if (pending.length) pendingGames++;
+    if (g.state.config.league.gameplay.coed.enabled) hasCoed = true;
+    for (const p of g.state.config.roster) {
+      const st = stats[p.id]; if (!st) continue;
+      for (const f of STAT_FIELDS) team[f] += st[f];
+      if (st.PA === 0 && !pending.some(x => x.playerId === p.id)) continue;
+      const k = personKey(p.name, p.number), line = lines.get(k) ?? { key: k, name: '', number: '', games: 0, stats: zeroStats(), pending: false, AVG: 0, OBP: 0, SLG: 0, HR: 0 };
+      line.name = p.name; line.number = p.number; if (p.category) line.category = p.category; else delete line.category;
+      line.games++;
+      for (const f of STAT_FIELDS) line.stats[f] += st[f];
+      if (pending.some(x => x.playerId === p.id)) line.pending = true;
+      lines.set(k, line);
+    }
+  }
+  for (const line of lines.values()) { const r = rates(line.stats); line.AVG = r.AVG; line.OBP = r.OBP; line.SLG = r.SLG; line.HR = line.stats.HR_F + line.stats.HR_I; }
+  const tr = rates(team);
+  kpis.teamAVG = tr.AVG; kpis.teamOBP = tr.OBP;
+  kpis.runsPerGame = kpis.finished ? kpis.runsFor / kpis.finished : null;
+  const labels = new Set(games.map(g => g.summary.statLabel));
+  const q = norm(filter.search);
+  const players = [...lines.values()]
+    .filter(l => !q || norm(l.name).includes(q) || l.number.trim() === q)
+    .filter(l => l.stats.PA >= filter.minPA)
+    .filter(l => !filter.women || l.category === 'F')
+    .sort((a, b) => a.name.localeCompare(b.name) || a.number.localeCompare(b.number));
+  return { season, games, kpis, label: labels.size > 1 ? 'mixed' : labels.has('custom') ? 'custom' : 'strict', pendingGames, players, allPlayers: lines.size, hasCoed };
+}
+
+export type LeaderMetric = 'AVG' | 'OBP' | 'H' | 'R' | 'RBI' | 'HR';
+export const LEADER_METRICS: readonly LeaderMetric[] = ['AVG', 'OBP', 'H', 'R', 'RBI', 'HR'];
+export const leaderValue = (l: SeasonLine, m: LeaderMetric): number => m === 'AVG' || m === 'OBP' ? (l[m] ?? 0) : m === 'HR' ? l.HR : l.stats[m];
+/** Top players for one measure. Rates need at least one at-bat (AVG) or one plate appearance (OBP); counts need at least one. Ties keep name order. */
+export function leaders(lines: readonly SeasonLine[], metric: LeaderMetric, n = 5): { line: SeasonLine; value: number }[] {
+  const eligible = lines.filter(l => metric === 'AVG' ? l.stats.AB > 0 : metric === 'OBP' ? l.stats.AB + l.stats.BB + l.stats.SF > 0 : leaderValue(l, metric) > 0);
+  return eligible.map(line => ({ line, value: leaderValue(line, metric) })).sort((a, b) => b.value - a.value || a.line.name.localeCompare(b.line.name)).slice(0, n);
+}
+export const formatLeader = (value: number, metric: LeaderMetric): string => metric === 'AVG' || metric === 'OBP' ? formatRate(value) : String(value);
+/** Baseball style: .375, 1.000. */
+export function formatRate(value: RateValue): string {
+  if (value === null) return '…';
+  const text = value.toFixed(3);
+  return text.startsWith('0') ? text.slice(1) : text;
+}
+
+export type GamesFilter = 'all' | 'W' | 'L' | 'live';
+export function filterGames(games: readonly LibraryGame[], search: string, filter: GamesFilter): LibraryGame[] {
+  const q = norm(search);
+  return sortGames(games).filter(g => (filter === 'all' || g.summary.result === filter)
+    && (!q || norm(g.summary.opponent).includes(q) || norm(g.summary.teamName).includes(q) || g.summary.date.includes(q)));
+}
+/** True when `next` continues `previous`: the same events in the same order, possibly followed by more (the event log is append-only;
+ *  undo appends too). A backup that is not a continuation of the saved copy would replace plays the device has. */
+export function isContinuation(previous: readonly { id: string }[], next: readonly { id: string }[]): boolean {
+  return next.length >= previous.length && previous.every((e, i) => next[i].id === e.id);
+}
+/** "vs Northside Owls" at home, "@ Northside Owls" away. */
+export const matchup = (s: Pick<LibrarySummary, 'side' | 'opponent'>): string => `${s.side === 'home' ? 'vs' : '@'} ${s.opponent}`;
