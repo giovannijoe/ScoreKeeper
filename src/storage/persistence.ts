@@ -7,6 +7,8 @@ import { QUICK_PREFS_KEY, readQuickPrefs } from '../domain/quickSetup.ts';
 import type { QuickPrefs } from '../domain/quickSetup.ts';
 import type { MergePlan, Team } from '../domain/teams.ts';
 import type { GameState } from '../domain/types.ts';
+import { libraryKey, libraryRecord, readLibraryRecord } from '../domain/library.ts';
+import type { LibraryRecord } from '../domain/library.ts';
 
 export const DB_NAME = 'diamond-ledger-v4';
 // DB version 2 (v0.6) adds the 'teams' store. Upgrading only creates the missing store; existing records are never touched.
@@ -65,7 +67,10 @@ export async function loadGame(): Promise<{ state: GameState | null; revision: n
     tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('Unable to read local game.'));
   });
 }
-/** One durable transaction with revision compare-and-set. */
+/** One durable transaction with revision compare-and-set.
+ *  v0.8.0: the same transaction also keeps the game library current. The saved game gets (or refreshes) its library copy, and a
+ *  different game being replaced in the active slot keeps its latest copy there, so starting a new game or restoring a backup never
+ *  loses the previous one. Library records sit in the same store under 'game:<id>' keys: no database upgrade, and older versions ignore them. */
 export async function saveGame(state: GameState, expectedRevision: number): Promise<number> {
   const db = await database(); const json = backupJson(state);
   return new Promise((resolve, reject) => {
@@ -74,13 +79,37 @@ export async function saveGame(state: GameState, expectedRevision: number): Prom
     request.onsuccess = () => {
       try {
         const previous = request.result as Stored | undefined;
-        if (previous !== undefined) validateStored(previous);
+        const before = previous !== undefined ? validateStored(previous) : undefined;
         if ((previous?.revision ?? 0) !== expectedRevision) throw new StaleStorageError();
+        const savedAt = new Date().toISOString();
+        if (before && previous && before.config.id !== state.config.id) store.put(libraryRecord(before, previous.json, savedAt), libraryKey(before.config.id));
+        store.put(libraryRecord(state, json, savedAt), libraryKey(state.config.id));
         store.put({ revision: expectedRevision + 1, json } satisfies Stored, 'active');
       } catch (error) { failure = error instanceof Error ? error : new Error('Save failed.'); tx.abort(); }
     };
     tx.oncomplete = () => resolve(expectedRevision + 1);
     tx.onabort = tx.onerror = () => reject(failure ?? tx.error ?? new Error('Save failed. Your latest game is NOT saved.'));
+  });
+}
+/** v0.8.0 game library: every game saved on this device since v0.8.0 (unreadable records are skipped, never repaired). */
+export async function listLibrary(): Promise<LibraryRecord[]> {
+  return (await readAll<unknown>('snapshots')).map(readLibraryRecord).filter((r): r is LibraryRecord => r !== null);
+}
+export class LibraryRemoveError extends Error {}
+/** Removes one game's library copy. The game in the active slot cannot be removed (start or restore another game first). */
+export async function removeFromLibrary(gameId: string): Promise<void> {
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('snapshots', 'readwrite'), store = tx.objectStore('snapshots'), request = store.get('active');
+    let failure: Error | undefined;
+    request.onsuccess = () => {
+      const active = request.result as Stored | undefined;
+      let activeId: unknown;
+      try { activeId = active ? JSON.parse(active.json)?.config?.id : undefined; } catch { activeId = undefined; }
+      if (activeId === gameId) { failure = new LibraryRemoveError('This game is still in the active slot (it is replaced when you start or restore another game), so it cannot be removed yet.'); tx.abort(); return; }
+      store.delete(libraryKey(gameId));
+    };
+    tx.oncomplete = () => resolve(); tx.onabort = tx.onerror = () => reject(failure ?? tx.error ?? new Error('Game not removed.'));
   });
 }
 export async function listProfiles(): Promise<LeagueProfile[]> { return readAll<LeagueProfile>('profiles'); }
