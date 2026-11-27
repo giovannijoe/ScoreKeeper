@@ -36,7 +36,7 @@ import type { OfflineStatus } from './offline.ts';
 import { newId } from './newId.ts';
 
 const id = (): string => newId();
-export const BUILD = 'v0.7.1';
+export const BUILD = 'v0.7.2';
 function download(name: string, text: string, type: string) {
   const url = URL.createObjectURL(new Blob([text], { type })); const anchor = document.createElement('a');
   anchor.href = url; anchor.download = name; anchor.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
