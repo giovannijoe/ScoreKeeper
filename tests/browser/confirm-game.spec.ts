@@ -14,22 +14,23 @@ async function confirmScreen(page: Page, profile?: string) {
   await openRules(page); // these specs exercise the detailed editor
 }
 test.describe('Confirm game · league profiles', () => {
-  test('the four seed profiles are listed (draft, never certified) and choosing one loads its rules', async ({ page }) => {
+  test('the built-in profiles are listed (draft, never certified) and choosing one loads its rules', async ({ page }) => {
     await confirmScreen(page);
     await expect(profileSelect(page).locator('option')).toHaveText([
-      'Generic baseline (v0.3-compatible) · v1 · draft', 'MLS Scarb Sat · v1 · partly confirmed', 'Other league “match-and (=)” · v1 · draft', 'Sunday Nigh Lights (SNL) · v1 · draft']);
+      'Generic baseline (no association) · v1 · draft', 'MLS Coed · v1 · partly confirmed', 'MLS Mens · v1 · partly confirmed', 'NSA template · v1 · draft',
+      'SNL (Sunday Night Lights) · v1 · draft', 'SPN template · v1 · draft', 'USSSA template · v1 · draft', 'Whitby Coed · v1 · draft']);
     await expect(page.locator('.info').first()).toContainText('never an official rulebook');
-    await profileSelect(page).selectOption({ label: 'MLS Scarb Sat · v1 · partly confirmed' });
+    await profileSelect(page).selectOption({ label: 'MLS Coed · v1 · partly confirmed' });
     await expect(page.getByRole('group', { name: 'Fence mode' }).getByRole('button', { name: 'Match, then lead by K' })).toHaveAttribute('aria-pressed', 'true');
     await expect(section(page, 'Mercy / run-ahead').getByLabel('Mercy / run-ahead enabled')).toBeChecked();
     await expect(section(page, 'Mercy / run-ahead').getByLabel('Lead of at least')).toHaveValue('12');
     await expect(section(page, 'Mercy / run-ahead').getByLabel('After inning')).toHaveValue('5');
-    await profileSelect(page).selectOption({ label: 'Sunday Nigh Lights (SNL) · v1 · draft' });
+    await profileSelect(page).selectOption({ label: 'SNL (Sunday Night Lights) · v1 · draft' });
     await expect(page.getByRole('group', { name: 'Fence mode' }).getByRole('button', { name: 'No fence (N/A)' })).toHaveAttribute('aria-pressed', 'true');
     await expect(section(page, 'Mercy / run-ahead').getByLabel('Mercy / run-ahead enabled')).not.toBeChecked();
   });
   test('Start is blocked until ROE is chosen for this game; the saved game records the profile and the choice', async ({ page }) => {
-    await confirmScreen(page, 'MLS Scarb Sat · v1 · partly confirmed');
+    await confirmScreen(page, 'MLS Coed · v1 · partly confirmed');
     await expect(page.getByRole('alert').filter({ hasText: 'Before Start:' })).toContainText('Choose whether ROE is enabled for this game');
     await expect(page.getByRole('button', { name: 'Start game →' })).toBeDisabled();
     await page.getByRole('group', { name: 'ROE for this game' }).getByRole('button', { name: 'ROE ON' }).click();
@@ -37,12 +38,12 @@ test.describe('Confirm game · league profiles', () => {
     await tap(page, 'Start game →');
     await expect(page.getByText('● Saved on this device')).toBeVisible();
     const saved = await storedGame(page);
-    expect(saved.config.league).toMatchObject({ profileId: 'seed-mls', profileVersion: 1, profileName: 'MLS Scarb Sat' });
+    expect(saved.config.league).toMatchObject({ profileId: 'seed-mls-coed', profileVersion: 1, profileName: 'MLS Coed' });
     expect(saved.config.league.gameplay.roeEnabled).toBe(true);
     expect(saved.events).toHaveLength(0);
   });
   test('Save as new profile clones the edited rules: it is listed and selected, saved on the device, survives a reload, and the seed is untouched', async ({ page }) => {
-    await confirmScreen(page, 'MLS Scarb Sat · v1 · partly confirmed');
+    await confirmScreen(page, 'MLS Coed · v1 · partly confirmed');
     await section(page, 'Scheduled innings').getByLabel('Run cap / half').fill('8');
     await section(page, 'Mercy / run-ahead').getByLabel('Lead of at least').fill('10');
     await page.getByText('Save these rules as a profile version').click();
@@ -62,13 +63,13 @@ test.describe('Confirm game · league profiles', () => {
     await openSetup(page);
     await toConfirm(page);
     await openRules(page); // v0.6: the detailed editor is behind Edit rules
-    await expect(profileSelect(page).locator('option')).toHaveCount(5);
+    await expect(profileSelect(page).locator('option')).toHaveCount(9); // 8 built-in + the new one
     await profileSelect(page).selectOption({ label: 'Friday Rec · v1 · partly confirmed' });
     await expect(profileSelect(page).locator('option:checked')).toHaveText(/^Friday Rec/);
     await expect(section(page, 'Scheduled innings').getByLabel('Run cap / half')).toHaveValue('8');
     await expect(section(page, 'Mercy / run-ahead').getByLabel('Lead of at least')).toHaveValue('10');
     // The seed profile still has its own values.
-    await profileSelect(page).selectOption({ label: 'MLS Scarb Sat · v1 · partly confirmed' });
+    await profileSelect(page).selectOption({ label: 'MLS Coed · v1 · partly confirmed' });
     await expect(section(page, 'Mercy / run-ahead').getByLabel('Lead of at least')).toHaveValue('12');
     // A game started from the clone carries the clone's identity and values.
     await profileSelect(page).selectOption({ label: 'Friday Rec · v1 · partly confirmed' });
@@ -80,17 +81,17 @@ test.describe('Confirm game · league profiles', () => {
     expect(saved.config.league.gameplay.mercy.threshold).toBe(10);
   });
   test('Save as vN+1 adds a new version of the profile and keeps the old one available', async ({ page }) => {
-    await confirmScreen(page, 'Generic baseline (v0.3-compatible) · v1 · draft');
+    await confirmScreen(page, 'Generic baseline (no association) · v1 · draft');
     await section(page, 'Scheduled innings').getByLabel('Run cap / half').fill('6');
     await page.getByText('Save these rules as a profile version').click();
-    await tap(page, 'Save as Generic baseline (v0.3-compatible) v2');
-    await expect(page.getByRole('status').filter({ hasText: 'Saved Generic baseline (v0.3-compatible) v2.' })).toBeVisible();
+    await tap(page, 'Save as Generic baseline (no association) v2');
+    await expect(page.getByRole('status').filter({ hasText: 'Saved Generic baseline (no association) v2.' })).toBeVisible();
     await expect(profileSelect(page).locator('option:checked')).toHaveText(/v2/);
     const stored = await storedProfiles(page);
     expect(stored.map(p => [p.profileId, p.version])).toEqual([['seed-generic', 2]]);
     expect(stored[0].gameplay.runCap).toBe(6);
     // Version 1 (the built-in seed) is still selectable and still has the original blank cap.
-    await profileSelect(page).selectOption({ label: 'Generic baseline (v0.3-compatible) · v1 · draft' });
+    await profileSelect(page).selectOption({ label: 'Generic baseline (no association) · v1 · draft' });
     await expect(section(page, 'Scheduled innings').getByLabel('Run cap / half')).toHaveValue('5');
   });
 });

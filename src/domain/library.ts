@@ -1,7 +1,7 @@
 // v0.8.0 game library and season statistics. Pure data rules (no storage, no UI).
 // Each saved game is the same schema-4 backup JSON the app already writes; the library adds a small summary beside it so the list
 // can be shown without replaying every game. Season figures are always recomputed from the replayed games, never stored.
-import { officialProjection } from './export.ts';
+import { csvCell, officialProjection } from './export.ts';
 import { rates, zeroStats } from './engine.ts';
 import type { RateValue } from './engine.ts';
 import { STAT_FIELDS } from './export.ts';
@@ -160,3 +160,68 @@ export function isContinuation(previous: readonly { id: string }[], next: readon
 }
 /** "vs Northside Owls" at home, "@ Northside Owls" away. */
 export const matchup = (s: Pick<LibrarySummary, 'side' | 'opponent'>): string => `${s.side === 'home' ? 'vs' : '@'} ${s.opponent}`;
+
+// ---- v0.8.1: one file for every saved game (back up and move the whole library) ----
+export const LIBRARY_EXPORT_KIND = 'diamond-ledger-games-1';
+export interface LibraryExportGame { gameId: string; savedAt: string; json: string }
+/** Every library copy in one JSON file. Each game is the same backup JSON a single-game backup holds. */
+export function libraryExportJson(records: readonly Pick<LibraryRecord, 'gameId' | 'savedAt' | 'json'>[], exportedAt: string): string {
+  const games: LibraryExportGame[] = [...records].sort((a, b) => a.gameId.localeCompare(b.gameId)).map(r => ({ gameId: r.gameId, savedAt: r.savedAt, json: r.json }));
+  return JSON.stringify({ kind: LIBRARY_EXPORT_KIND, exportedAt, games }, null, 2);
+}
+export interface ParsedLibraryGame { state: GameState; json: string; savedAt: string }
+/** Reads an all-games file. Every game must replay; a single game's backup file is accepted too. Nothing is trusted that does not replay. */
+export function parseLibraryImport(text: string, replay: (json: string) => { ok: true; state: GameState } | { ok: false; error: { message: string } }, now: string): { ok: true; games: ParsedLibraryGame[] } | { ok: false; error: string } {
+  let raw: unknown;
+  try { raw = JSON.parse(text); } catch { return { ok: false, error: 'This file is not a games backup: it is not valid JSON.' }; }
+  const list: { json: string; savedAt: string }[] = [];
+  if (raw && typeof raw === 'object' && (raw as { kind?: unknown }).kind === LIBRARY_EXPORT_KIND) {
+    const games = (raw as { games?: unknown }).games;
+    if (!Array.isArray(games)) return { ok: false, error: 'This games backup has no game list.' };
+    for (const g of games) {
+      if (!g || typeof g !== 'object' || typeof (g as LibraryExportGame).json !== 'string') return { ok: false, error: 'A game in this backup is unreadable. Nothing was imported.' };
+      list.push({ json: (g as LibraryExportGame).json, savedAt: typeof (g as LibraryExportGame).savedAt === 'string' ? (g as LibraryExportGame).savedAt : now });
+    }
+  } else list.push({ json: text, savedAt: now });
+  const out: ParsedLibraryGame[] = [];
+  for (const [i, g] of list.entries()) {
+    const r = replay(g.json);
+    if (!r.ok) return { ok: false, error: list.length === 1 ? `This file is not a game or games backup: ${r.error.message}` : `Game ${i + 1} in this backup does not replay (${r.error.message}). Nothing was imported.` };
+    out.push({ state: r.state, json: g.json, savedAt: g.savedAt });
+  }
+  if (new Set(out.map(g => g.state.config.id)).size !== out.length) return { ok: false, error: 'This backup lists the same game twice. Nothing was imported.' };
+  return { ok: true, games: out };
+}
+export interface LibraryImportResult { added: number; updated: number; unchanged: number; kept: number; skippedActive: number }
+/** What importing one game does to the library copy this device holds. 'kept': the device copy has plays the file does not, so it stays. */
+export function importDecision(existing: readonly { id: string }[] | null, incoming: readonly { id: string }[]): 'add' | 'update' | 'unchanged' | 'kept' {
+  if (!existing) return 'add';
+  if (existing.length === incoming.length && isContinuation(existing, incoming)) return 'unchanged';
+  return isContinuation(existing, incoming) ? 'update' : 'kept';
+}
+
+// ---- v0.8.1: the games the Stats views and exports use, and the season stats CSV ----
+/** Every saved game, replayed, plus the game in memory (always the newest copy of itself). Unreadable records are counted, never repaired. */
+export function libraryGames(records: readonly Pick<LibraryRecord, 'gameId' | 'json' | 'savedAt'>[] | null, current: GameState | null, replay: (json: string) => { ok: true; state: GameState } | { ok: false }): { games: LibraryGame[]; unreadable: number } {
+  const list: LibraryGame[] = []; let bad = 0;
+  for (const r of records ?? []) {
+    if (current && r.gameId === current.config.id) continue;
+    const replayed = replay(r.json);
+    if (replayed.ok) list.push({ summary: summarize(replayed.state), state: replayed.state, current: false, savedAt: r.savedAt }); else bad++;
+  }
+  if (current) list.push({ summary: summarize(current), state: current, current: true, savedAt: '9999' });
+  return { games: sortGames(list), unreadable: bad };
+}
+/** Season batting as a spreadsheet: one row per player (same person = same name and number), the team record above it. */
+export function seasonCsv(view: SeasonView): string {
+  const k = view.kpis, rate = (v: RateValue) => formatRate(v);
+  const rows: (string | number)[][] = [
+    ['SEASON STATISTICS', view.season.teamName, view.season.year],
+    ['Games', k.games, 'Record', `${k.wins}-${k.losses}${k.ties ? `-${k.ties}` : ''}`, 'Statistics', view.label === 'mixed' ? 'Mixed strict and custom' : view.label === 'custom' ? 'Custom' : 'Strict'],
+    ...(view.pendingGames ? [['Incomplete', `${view.pendingGames} game${view.pendingGames === 1 ? '' : 's'} with pending credit (marked …)`]] : []),
+    [],
+    ['Player', '#', 'G', 'PA', 'AB', 'H', '2B', '3B', 'HR', 'R', 'RBI', 'BB', 'SF', 'AVG', 'OBP', 'SLG'],
+    ...view.players.map(l => [`${l.name}${l.pending ? ' …' : ''}`, l.number, l.games, l.stats.PA, l.stats.AB, l.stats.H, l.stats['2B'], l.stats['3B'], l.HR, l.stats.R, l.stats.RBI, l.stats.BB, l.stats.SF, rate(l.AVG), rate(l.OBP), rate(l.SLG)]),
+  ];
+  return '\uFEFF' + rows.map(r => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
+}

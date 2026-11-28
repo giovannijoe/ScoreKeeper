@@ -1747,14 +1747,14 @@ button,
   }
 }
 .scoring .field {
-  height: 140px;
+  height: 120px;
   max-width: 240px;
 }
 .scoring .diamond {
-  width: 70px;
-  height: 70px;
-  left: calc(50% - 35px);
-  top: 32px;
+  width: 60px;
+  height: 60px;
+  left: calc(50% - 30px);
+  top: 26px;
 }
 .scoring .base {
   width: auto;
@@ -1769,7 +1769,7 @@ button,
 }
 .scoring .base-1,
 .scoring .base-3 {
-  top: 46px;
+  top: 38px;
 }
 .scoring .home-plate {
   font-size: var(--text-xl);
@@ -1798,6 +1798,24 @@ button,
 .scoring .upcoming li.hole .who {
   font-size: var(--text-sm);
 }
+/* v0.8.1: On deck and In the hole take one line each (label, then name), so the whole play grid fits above the bottom bar. */
+.scoring .upcoming li.deck,
+.scoring .upcoming li.hole {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--space-2);
+}
+.scoring .upcoming li.deck .slot-label,
+.scoring .upcoming li.hole .slot-label {
+  flex: none;
+  min-width: 4.5em;
+}
+.scoring .upcoming li.deck .who,
+.scoring .upcoming li.hole .who {
+  flex: 1 1 0%;
+  min-width: 0;
+}
 
 /* The batter strip's wrapper steps aside so Manage lineup spans the full width under the diamond and the strip. */
 .scoring .field-lineup > div:last-child {
@@ -1811,7 +1829,7 @@ button,
   font-size: var(--text-sm);
 }
 .play-group + .play-group {
-  margin-top: var(--space-2);
+  margin-top: var(--space-1);
 }
 .play-group-label {
   margin: 0 0 var(--space-1);
@@ -1822,7 +1840,7 @@ button,
   color: var(--muted);
 }
 .scoring .play-grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 /* Large text: two columns, so every label still fits its button without breaking a word. */
 @container scoring (max-width: 18em) {
@@ -1834,13 +1852,24 @@ button,
   }
 }
 .scoring .play {
-  min-height: var(--tap);
-  padding: 6px var(--space-1);
+  min-height: var(--tap-min);
+  padding: 3px 2px;
   font-size: var(--text-md);
   line-height: var(--leading-snug);
 }
 .scoring .play small {
-  margin-top: 1px;
+  margin-top: 0;
+  font-size: var(--text-2xs);
+}
+/* v0.8.1: a locked button's short reason stays on one line where it can. */
+.scoring .play:disabled small {
+  font-size: var(--text-3xs);
+  line-height: 1.15;
+}
+/* v0.8.1: HR(F) over the fence limit stays tappable; its note says what a tap records. */
+.scoring .play.over-limit small {
+  color: var(--out);
+  font-weight: var(--weight-heavy);
 }
 .scoring .grid-stack {
   margin-top: var(--space-3);
@@ -2094,18 +2123,13 @@ button,
 html:has(.sticky-actions) {
   scroll-padding-bottom: 7rem;
 }
-.setup-form > .sticky-actions {
+.setup-form > .sticky-actions,
+.setup-form > div > .sticky-actions {
   margin: var(--space-3) 0 0;
   padding: var(--space-3) 0 calc(var(--space-3) + env(safe-area-inset-bottom));
   background: var(--bg);
   border-top: 0;
   border-radius: 0;
-}
-.hero {
-  padding: var(--space-4) var(--space-5);
-}
-.hero h1 {
-  font-size: var(--display-sm);
 }
 
 /* v0.7.2 compact roster rows (Setup batting order and bench, team editor): slot, jersey badge, name, ⋮ menu; M / F and Active on a
@@ -2119,6 +2143,41 @@ html:has(.sticky-actions) {
 }
 .roster-list .roster-row:last-child {
   border-bottom: 0;
+}
+/* v0.8.1: a drag grip leads each row (drag it, or focus it and use the arrow keys). */
+.roster-list .roster-row.has-grip {
+  grid-template-columns: var(--tap-min) 1.25rem 3.25rem minmax(0, 1fr) var(--tap-min);
+  gap: var(--space-1);
+}
+.roster-row.has-grip .row-extra {
+  grid-column: 3 / -1;
+}
+.drag-handle {
+  display: grid;
+  place-items: center;
+  width: var(--tap-min);
+  min-width: var(--tap-min);
+  height: var(--tap-min);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-lg);
+  cursor: grab;
+  touch-action: none;
+}
+.drag-handle:active {
+  cursor: grabbing;
+}
+.roster-row.dragging {
+  background: var(--accent-soft);
+  border-radius: var(--radius-sm);
+}
+.roster-row.drop-before {
+  box-shadow: inset 0 3px 0 var(--accent);
+}
+.roster-row.drop-after {
+  box-shadow: inset 0 -3px 0 var(--accent);
 }
 .roster-row .jersey {
   min-width: 0;
@@ -2555,4 +2614,19 @@ html:has(.sticky-actions) {
   .game-row:hover {
     background: var(--soft);
   }
+}
+
+/* v0.8.1 Setup pages: "Team" and Manage teams share the first row of the Game page; two actions stack in the sticky footer. */
+.your-team {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-3);
+}
+.your-team > label {
+  flex: 1 1 12rem;
+}
+.sticky-actions > button + button {
+  margin-top: var(--space-2);
 }

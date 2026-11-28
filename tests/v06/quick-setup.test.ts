@@ -4,7 +4,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { basicsProblems, configFrom, initialGameplay, lineupLabel, pickProfile, profileKey, quickPlan, quickStartLineup, readQuickPrefs } from '../../src/domain/quickSetup.ts';
 import type { GameBasics, QuickPrefs } from '../../src/domain/quickSetup.ts';
-import { GLOBAL_DEFAULTS, resolveSnapshots, SEED_PROFILES, verifySnapshotHashes } from '../../src/domain/profiles.ts';
+import { GLOBAL_DEFAULTS, resolveSnapshots, verifySnapshotHashes } from '../../src/domain/profiles.ts';
+// v0.8.1: these tests keep the built-in profiles they were written for (frozen v0.8.0 copy).
+import { V080_SEED_PROFILES as SEED_PROFILES } from '../fixtures/seed-profiles-v0.8.0.ts';
 import type { LeagueProfile } from '../../src/domain/profiles.ts';
 import type { Team } from '../../src/domain/teams.ts';
 import { createGame } from '../../src/domain/engine.ts';

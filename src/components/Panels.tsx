@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { isOurHalf, latestActiveEvent, mercyOffer, pendingFieldsFor, rates, undoneIds } from '../domain/engine.ts';
-import { fencePreview, FIELD_LABELS, RULE_FIELDS } from '../domain/profiles.ts';
+import { fencePreview, FIELD_LABELS, RULE_FIELDS, statusOf } from '../domain/profiles.ts';
 import { unknownFenceHalves } from '../domain/fence.ts';
 import { playerById, playerName, upcoming } from '../domain/lineup.ts';
 import { officialProjection, policyLine, STAT_FIELDS, STAT_LABELS } from '../domain/export.ts';
@@ -21,7 +21,7 @@ export function LineupManager({ state, disabled, run, onClose }: { state: GameSt
   const reentry = (pid: string) => v.departed.includes(pid);
   const g = c.league.gameplay;
   return <Dialog title="Manage lineup" onClose={onClose}>
-    <p className="muted">Stable batting slots. Substitutions take effect for future turns; runners on base keep their identity and earlier statistics never move. Re-entry: {g.reentry}. Absent batters: {g.absence.policy}{g.absence.policy === 'auto-out' ? ` (${g.absence.repeat})` : ''}. Marking a slot unavailable adds no out.</p>
+    <p className="muted">A substitute bats from the slot’s next turn; runners and earlier statistics stay as they are. Re-entry: {g.reentry}. Absent batters: {g.absence.policy}{g.absence.policy === 'auto-out' ? ` (${g.absence.repeat})` : ''}.</p>
     <ol className="book-list">{c.lineup.map((slot, i) => { const pid = v.membership[slot.slotId], p = playerById(c, pid), available = v.availability[slot.slotId]?.available !== false, due = i === v.cursor && isOurHalf(c, v);
       return <li key={slot.slotId}><div><p><strong>{i + 1}. {p?.name}</strong> #{p?.number}{g.coed.enabled && p?.category ? ` · ${p.category}-rule` : ''}{due ? ' · NOW' : ''}{onBase.has(pid) ? ' · on base' : ''}</p>
         <div className="labels">{available ? <span className="badge safe">AVAILABLE</span> : <span className="badge amber">UNAVAILABLE{v.availability[slot.slotId]?.reason ? ` · ${v.availability[slot.slotId].reason}` : ''}</span>}{(v.autoOuts[slot.slotId] ?? 0) > 0 && <span className="badge out">AUTO-OUTS {v.autoOuts[slot.slotId]}</span>}</div>
@@ -33,10 +33,10 @@ export function LineupManager({ state, disabled, run, onClose }: { state: GameSt
         {editing === `avail-${slot.slotId}` && <div className="rule-field"><label>Reason (optional)<input value={reason} maxLength={100} onChange={e => setReason(e.target.value)} placeholder="e.g. late, injured" /></label><div className="button-row"><button className="primary" disabled={disabled} onClick={() => void run({ type: 'availability', slotId: slot.slotId, available: false, ...(reason.trim() ? { reason: reason.trim() } : {}) }).then(ok => { if (ok) { setEditing(null); setReason(''); } })}>Mark unavailable</button><button className="secondary" onClick={() => setEditing(null)}>Cancel</button></div></div>}
       </div><div style={{ display: 'grid', gap: 6 }}><button className="secondary small" disabled={disabled || state.view.status !== 'active'} onClick={() => { setEditing(slot.slotId); setReplacement(''); setNote(''); }}>Replace</button>
         {available ? <button className="secondary small" disabled={disabled || state.view.status !== 'active'} onClick={() => setEditing(`avail-${slot.slotId}`)}>Unavailable</button> : <button className="secondary small" disabled={disabled} onClick={() => void run({ type: 'availability', slotId: slot.slotId, available: true })}>Available</button>}</div></li>; })}</ol>
-    <p className="muted">Bench: {c.roster.filter(p => !active.has(p.id)).map(p => `${p.name} #${p.number}`).join(', ') || 'none'}. Courtesy / pinch runners remain unsupported.</p>
+    <p className="muted">Bench: {c.roster.filter(p => !active.has(p.id)).map(p => `${p.name} #${p.number}`).join(', ') || 'none'}. Courtesy runners are not supported.</p>
   </Dialog>;
 }
-export function GameControls({ state, disabled, run, onClose, now, initialEnd }: { state: GameState; disabled: boolean; run: Run; onClose: () => void; now: number; initialEnd?: GameEndReason }) {
+export function GameControls({ state, disabled, run, onClose, now, initialEnd, onSave, onDiscard }: { state: GameState; disabled: boolean; run: Run; onClose: () => void; now: number; initialEnd?: GameEndReason; onSave?: () => void; onDiscard?: () => void }) {
   const c = state.config, v = state.view, g = c.league.gameplay, t = v.control.timer, remaining = timerRemainingMs(t, now);
   const [scope, setScope] = useState<'current' | 'next'>('next'), [open, setOpen] = useState(g.openLastInning), [declReason, setDeclReason] = useState('');
   const [adjust, setAdjust] = useState(5), [adjustReason, setAdjustReason] = useState('');
@@ -45,7 +45,8 @@ export function GameControls({ state, disabled, run, onClose, now, initialEnd }:
   const mercy = mercyOffer(c, v), unknown = unknownFenceHalves(v), active = v.status === 'active';
   const target = v.inning + (scope === 'next' ? 1 : 0);
   return <Dialog title="Game controls" onClose={onClose}>
-    <section className="rule-field"><header><h3>Rules for this game</h3><span className="badge">{c.league.hash}</span></header><p className="muted">{policyLine(state)}</p><details><summary>Field status</summary><ul className="summary-list">{RULE_FIELDS.map(f => <li key={f}>{FIELD_LABELS[f]}: <span className={`status-chip ${c.league.fieldStatus[f]}`}>{c.league.fieldStatus[f]}</span>{c.league.valueOrigins[f] === 'override' ? ' · changed for this game' : ''}</li>)}</ul><p className="muted">{fencePreview(g)}</p></details></section>
+    {onSave && <section className="rule-field" aria-label="Save this game"><header><h3>Save this game</h3></header><p className="muted">Every play is saved on this device as you go. A game file is a copy you can keep or open on another device.</p><button className="secondary full" onClick={onSave}>Save game file (JSON)</button></section>}
+    <section className="rule-field"><header><h3>Rules for this game</h3><span className="badge">{c.league.hash}</span></header><p className="muted">{policyLine(state)}</p><details><summary>Field status</summary><ul className="summary-list">{RULE_FIELDS.map(f => <li key={f}>{FIELD_LABELS[f]}: <span className={`status-chip ${statusOf(c.league.fieldStatus, f)}`}>{statusOf(c.league.fieldStatus, f)}</span>{c.league.valueOrigins[f] === 'override' ? ' · changed for this game' : ''}</li>)}</ul><p className="muted">{fencePreview(g)}</p></details></section>
     {active && <section className="rule-field"><header><h3>Umpire called last inning</h3>{v.control.declared && <span className="badge">Declared: inning {v.control.declared.inning}</span>}</header>
       <div className="seg"><button className="secondary" aria-pressed={scope === 'current'} onClick={() => setScope('current')}>Current whole inning ({v.inning})</button><button className="secondary" aria-pressed={scope === 'next'} onClick={() => setScope('next')}>Next whole inning ({v.inning + 1})</button></div>
       <label className="check"><input type="checkbox" checked={open} onChange={e => setOpen(e.target.checked)} />Open (no run cap; outs, fence limits and mercy still apply)</label>
@@ -71,6 +72,7 @@ export function GameControls({ state, disabled, run, onClose, now, initialEnd }:
       <label>Reason / umpire decision{endReason === 'mercy' ? ' (optional)' : ' (required)'}<input value={endNote} maxLength={300} onChange={e => setEndNote(e.target.value)} /></label>
       {(v.pending.length > 0 || unknown.length > 0) && <p className="notice">Warnings: {v.pending.length ? `${v.pending.length} pending statistical credit(s). ` : ''}{unknown.length ? `${unknown.length} unknown fence count(s).` : ''} The score can still be finalized; statistics stay labeled incomplete.</p>}
       <button className="danger full big" disabled={disabled || !treatment || (endReason !== 'mercy' && !endNote.trim()) || (endReason === 'mercy' && !mercy)} onClick={() => void run({ type: 'endGame', reason: endReason, treatment: treatment as 'actual' | 'revert', ...(endNote.trim() ? { note: endNote.trim() } : {}) }).then(ok => { if (ok) onClose(); })}>End Game</button></section>}
+    {onDiscard && <section className="rule-field danger-zone" aria-label="Discard this game"><header><h3>Discard this game</h3></header><p className="muted">For a test or throwaway game: deletes it from this device. It is not counted in your stats.</p><button className="danger full" disabled={disabled} onClick={onDiscard}>Discard this game</button></section>}
   </Dialog>;
 }
 function PendingResolver({ state, disabled, run }: { state: GameState; disabled: boolean; run: Run }) {
@@ -89,7 +91,8 @@ export function Scorebook({ state, disabled, run }: { state: GameState; disabled
   const units = state.events.filter(e => e.action.type !== 'undo').map(e => state.units[e.id]).filter(Boolean);
   const groups: { key: string; inning: number; half: string; side: string; items: typeof units }[] = [];
   for (const u of units) { const key = `${u.inning}-${u.half}`; let g = groups.at(-1); if (!g || g.key !== key) { g = { key, inning: u.inning, half: u.half, side: u.side, items: [] }; groups.push(g); } g.items.push(u); }
-  const isControl = (kind: string) => !['play', 'group', 'opponentRun', 'opponentOut', 'quickScore', 'absentOut', 'runnerOut'].includes(kind);
+  // v0.8.1: an opponent fence HR is a scoring entry, not a control entry (it showed grey before).
+  const isControl = (kind: string) => !['play', 'group', 'opponentRun', 'opponentOut', 'opponentFence', 'quickScore', 'absentOut', 'runnerOut'].includes(kind);
   return <section className="panel"><div className="section-heading"><h2>Scorebook</h2><span className="badge">{state.config.stat.label.toUpperCase()} stats</span></div>
     <p className="muted">Chronological, in plain terms. Only the latest active unit can be undone (reverse order); older units say “Undo later events first”. Undone entries stay in the history, struck through. No redo.</p>
     {state.view.customLabels.length > 0 && <p className="info">Custom scoring used in this game: {state.view.customLabels.join(', ')}.</p>}
@@ -106,7 +109,7 @@ export function StatsView({ state }: { state: GameState }) {
   const { stats, label } = officialProjection(state);
   const cols: (keyof PlayerStats)[] = [...STAT_FIELDS];
   return <section className="panel"><div className="section-heading"><h2>Batting statistics</h2><span className={`badge${state.config.stat.label === 'custom' ? ' amber' : ''}`}>{state.config.stat.label.toUpperCase()}</span></div>
-    <p className="muted">{label[0].toUpperCase() + label.slice(1)}. 2B / 3B = doubles / triples credited. BB2 is the coed two-base walk (counted once in BB, never a double). HR = HR(F) + HR(I). SF is derived (run scores after an outfield catch with fewer than two out) and has no AB; OBP = (H+BB)/(AB+BB+SF). Pending cells show “…”: unknown is not zero.</p>
+    <p className="muted">{label[0].toUpperCase() + label.slice(1)}. HR = HR(F) + HR(I). BB2 is the coed two-base walk (counted once in BB). SF = sacrifice fly (no at-bat). OBP = (H+BB)/(AB+BB+SF). “…” = credit still pending.</p>
     {state.view.pending.length > 0 && <p className="notice">{state.view.pending.length} pending credit entr{state.view.pending.length === 1 ? 'y' : 'ies'}: box score is INCOMPLETE. Resolve in the Scorebook; strict CSV export is blocked until then.</p>}
     <div className="table-scroll"><table><thead><tr><th>Player</th>{cols.map(c => <th key={c}>{STAT_LABELS[c as (typeof STAT_FIELDS)[number]]}</th>)}<th>AVG</th><th>OBP</th><th>SLG</th></tr></thead><tbody>{state.config.roster.map(p => { const s = stats[p.id], pend = pendingFieldsFor(state.view, p.id), r = rates(s, pend);
       return <tr key={p.id}><th>{p.name} <span className="muted">#{p.number}</span></th>{cols.map(c => <td key={c}>{pend.has(c as CreditField) ? `${s[c]}…` : s[c]}</td>)}<td>{fmt(r.AVG)}</td><td>{fmt(r.OBP)}</td><td>{fmt(r.SLG)}</td></tr>; })}</tbody></table></div></section>;

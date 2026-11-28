@@ -134,21 +134,23 @@ test.describe('v0.8.0 Stats views', () => {
     await expect(page.getByRole('button', { name: 'Record' })).toHaveCount(0); // nothing to score here
   });
 
-  test('Remove from library asks first; declining keeps it, accepting removes it for good; the current game has no Remove', async ({ page }) => {
+  test('Discard game asks first; declining keeps it, accepting removes it for good (v0.8.1: renamed from Remove from library)', async ({ page }) => {
     await library(page); await view(page, 'Games').click();
     await tap(page, /^vs Riverside Rally/);
-    page.once('dialog', d => { expect(d.message()).toContain('Remove vs Riverside Rally'); void d.dismiss(); });
-    await tap(page, 'Remove from library');
+    page.once('dialog', d => { expect(d.message()).toContain('Discard vs Riverside Rally'); void d.dismiss(); });
+    await tap(page, 'Discard game');
     await expect(page.getByRole('heading', { name: 'vs Riverside Rally' })).toBeVisible();
     expect(await idbLibrary(page)).toContain('game:season-1');
     page.once('dialog', d => { void d.accept(); });
-    await tap(page, 'Remove from library');
+    await tap(page, 'Discard game');
     await expect(page.locator('.game-list .game-row')).toHaveCount(3);
     expect(await idbLibrary(page)).not.toContain('game:season-1');
     await page.reload(); await gameTab(page, 'Stats').click(); await view(page, 'Games').click();
     await expect(page.locator('.game-list .game-row')).toHaveCount(3);
     await tap(page, /^@ Northside Owls/);
-    await expect(page.getByRole('button', { name: 'Remove from library' })).toHaveCount(0);
+    page.once('dialog', d => { expect(d.message()).toContain('not counted in your stats'); void d.dismiss(); }); // v0.8.1: the current game can be discarded too
+    await tap(page, 'Discard game');
+    expect(await idbLibrary(page)).toContain(`game:${current().config.id}`);
     await tap(page, 'Open in This game');
     await expect(view(page, 'This game')).toHaveAttribute('aria-pressed', 'true');
   });
@@ -169,20 +171,19 @@ test.describe('v0.8.0 library from Setup', () => {
     await freezeClock(page); await openGame(page, current());
     page.once('dialog', d => { expect(d.message()).toContain('stays in Stats → Games'); void d.accept(); });
     await gameTab(page, 'More').click(); await tap(page, 'Set up a new game');
-    await expect(page.getByRole('heading', { name: '1 · Set up your game' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
     await tap(page, 'Season stats and past games (1)');
     await expect(page.getByRole('group', { name: 'Stats views' }).getByRole('button')).toHaveText(['Season', 'Games']);
     await expect(page.getByRole('region', { name: 'Season summary' })).toContainText('Sunday Sluggers · 2026 season');
     await view(page, 'Games').click(); await tap(page, /^@ Northside Owls/);
-    await expect(page.getByRole('button', { name: 'Remove from library' })).toHaveCount(0); // still in the active slot until another game replaces it
-    await expect(page.getByText('This game is still in the active slot.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Discard game' })).toBeVisible(); // v0.8.1: the game left in the slot can be discarded too
     await tap(page, '← Back to setup');
-    await expect(page.getByRole('heading', { name: '1 · Set up your game' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
   });
 
   test('a fresh device shows no library button on Setup', async ({ page }) => {
     await freezeClock(page); await page.goto('./');
-    await expect(page.getByRole('heading', { name: '1 · Set up your game' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
     await expect(page.getByRole('button', { name: /Season stats and past games/ })).toHaveCount(0);
   });
 
@@ -248,9 +249,9 @@ test.describe('v0.8.0 restoring an older copy of a saved game', () => {
       return messages;
     };
     const first = await restoreOlder('dismiss');
-    expect(first[0]).toContain('Replace the active v0.5 game?');
-    expect(first[1]).toContain('This backup is not the latest copy of vs Riverside Rally (2026-11-04)');
-    expect(first[1]).toContain(`has ${finished.events.length} recorded events and is final; the backup has ${older.events.length}`);
+    expect(first[0]).toContain('Replace the game in progress?');
+    expect(first[1]).toContain('This file is not the latest copy of vs Riverside Rally (2026-11-04)');
+    expect(first[1]).toContain(`has ${finished.events.length} recorded events and is final; the file has ${older.events.length}`);
     await expect.poll(() => storedActiveId(page)).toBe('fixture-game'); // cancelled: nothing changed
     await restoreOlder('accept');
     await expect.poll(() => storedActiveId(page)).toBe('season-1');
@@ -263,7 +264,7 @@ test.describe('v0.8.0 restoring an older copy of a saved game', () => {
     page.once('dialog', d => { message = d.message(); void d.dismiss(); });
     await gameTab(page, 'More').click();
     await page.locator('input[type=file]').setInputFiles({ name: 'same.json', mimeType: 'application/json', buffer: Buffer.from(backup(fixture())) });
-    await expect.poll(() => message).toContain('Replace the active v0.5 game? This backup is a copy of the same game');
+    await expect.poll(() => message).toContain('Replace the game in progress? This file is a copy of the same game');
   });
 });
 

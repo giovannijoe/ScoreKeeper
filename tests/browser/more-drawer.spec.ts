@@ -76,7 +76,7 @@ test.describe('More · umpire-confirmed legal fence HR', () => {
   const gated = () => play(play(fixture({ profile: 'seed-mls' }), 'HR'), 'HR');
   test('is offered only while the automatic fence limit blocks HR(F)', async ({ page }) => {
     await openGame(page, gated());
-    await expect(page.getByRole('button', { name: /^HR\(F\)/ })).toBeDisabled();
+    await expect(page.locator('#why-HR'), 'v0.8.1: HR(F) stays tappable and says it is over the limit').toHaveText('Over limit · umpire');
     await openMore(page);
     await expect(more(page).getByRole('button', { name: 'Umpire-confirmed legal fence HR' })).toBeEnabled();
     await expect(more(page)).toContainText('HR(F):');
@@ -115,7 +115,7 @@ test.describe('More · umpire-confirmed legal fence HR', () => {
     await gameTab(page, 'Scorebook').click();
     await expect(page.getByText(/Chris — fence HR/)).toBeVisible();
   });
-  test('Cancel saves nothing and leaves HR(F) gated', async ({ page }) => {
+  test('Cancel saves nothing and leaves HR(F) over the limit', async ({ page }) => {
     await openGame(page, gated());
     const before = await storedEventCount(page);
     await openMore(page);
@@ -125,7 +125,7 @@ test.describe('More · umpire-confirmed legal fence HR', () => {
     await expect(dialog(page)).toHaveCount(0);
     expect(await storedEventCount(page)).toBe(before);
     expect(await score(page)).toEqual({ us: '2', them: '0' });
-    await expect(page.getByRole('button', { name: /^HR\(F\)/ })).toBeDisabled();
+    await expect(page.locator('#why-HR')).toHaveText('Over limit · umpire');
   });
 });
 test.describe('More · tagged out between plays', () => {

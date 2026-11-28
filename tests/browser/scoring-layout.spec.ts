@@ -64,6 +64,23 @@ test.describe('v0.7.1 scoring layout', () => {
         expect(box.y + box.height, `play button ${i + 1} ends above the bottom bar`).toBeLessThanOrEqual(bar.y);
       }
     });
+    test('v0.8.1: after a saved play (Undo bar showing) all 14 play buttons are still on screen above the bottom bar', async ({ page }) => {
+      await freezeClock(page);
+      await openGame(page, withBases(fixture({ innings: 5 }), 0b101));
+      await tap(page, /^K/);
+      await expect(page.locator('.saved-play-bar')).toBeVisible();
+      await page.evaluate(() => document.fonts.ready);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      const bar = (await page.getByRole('navigation', { name: 'Game views' }).boundingBox())!;
+      const plays = page.locator('button.play');
+      await expect(plays).toHaveCount(14);
+      for (let i = 0; i < 14; i++) {
+        const box = (await plays.nth(i).boundingBox())!;
+        expect(box.y, `play button ${i + 1} starts on screen`).toBeGreaterThanOrEqual(0);
+        expect(box.y + box.height, `play button ${i + 1} ends above the bottom bar`).toBeLessThanOrEqual(bar.y);
+        expect(box.height, `play button ${i + 1} stays a thumb-sized target`).toBeGreaterThanOrEqual(44);
+      }
+    });
   });
 
   test.describe('at 360 x 800 with 200 % text', () => {

@@ -58,7 +58,7 @@ async function expectTouchable(page: Page, root?: string) {
 const reach = async (page: Page, state: GameState | null) => {
   await freezeClock(page);
   if (state) await openGame(page, state);
-  else { await page.goto('./'); await expect(page.getByRole('heading', { name: '1 · Set up your game' })).toBeVisible(); }
+  else { await page.goto('./'); await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible(); }
 };
 
 for (const viewport of VIEWPORTS) {
@@ -158,24 +158,30 @@ for (const viewport of VIEWPORTS) {
     });
 
     // v0.7.2: the controls that moved to the More view keep the 44 px check they had on the Score screen; the new Setup controls get one.
-    test('More view: exports, Undo latest unit, Set up a new game, Restore', async ({ page }) => {
+    test('More view: exports, Set up a new game, Restore', async ({ page }) => {
       await reach(page, play(fixture(), 'K'));
       await page.getByRole('navigation', { name: 'Game views' }).getByRole('button', { name: 'More', exact: true }).click();
       const hits = await expectTouchable(page, 'main');
-      expect(hits.filter(h => /CSV|JSON backup|Set up a new game|Undo latest unit/.test(h.label)).length).toBeGreaterThanOrEqual(8);
+      expect(hits.filter(h => /CSV|Back up all games|Set up a new game/.test(h.label)).length).toBeGreaterThanOrEqual(6); // v0.8.1: Export view
     });
 
     test('Setup: steppers, Away / Home, switches, ⋮ menus and the sticky Next', async ({ page }) => {
       await reach(page, null);
       const hits = await expectTouchable(page, 'main');
-      for (const name of ['Fewer innings', 'More innings', 'Lower run cap', 'Higher run cap', 'Away · bat top', 'Home · bat bottom', 'Next · confirm league rules →']) expect(hits.some(h => h.label.includes(name)), name).toBe(true);
-      expect(hits.filter(h => h.label.startsWith('summary')).length, 'one ⋮ per lineup and bench row').toBe(11);
+      for (const name of ['Fewer innings', 'More innings', 'Lower run cap', 'Higher run cap', 'Away · bat top', 'Home · bat bottom', 'Next · lineup →']) expect(hits.some(h => h.label.includes(name)), name).toBe(true);
+      // v0.8.1: the rosters, their ⋮ menus and drag grips, and Next to League rules are on the Lineup page.
+      await page.getByRole('button', { name: 'Next · lineup →' }).click();
+      const lineup = await expectTouchable(page, 'main');
+      expect(lineup.some(h => h.label.includes('Next · confirm league rules →')), 'Next · confirm league rules →').toBe(true);
+      expect(lineup.filter(h => h.label.startsWith('summary')).length, 'one ⋮ per lineup and bench row').toBe(11);
+      expect(lineup.filter(h => h.label.includes('to reorder')).length, 'one drag grip per lineup and bench row').toBe(11);
     });
 
     test('Setup: roster move up/down buttons', async ({ page }) => {
       await reach(page, null);
       // v0.7.2: each roster row has a ⋮ menu (a summary) holding Move up / down, bench and Remove. The menus are measured closed,
       // then every row's menu is opened in turn and its Move buttons are measured exactly as before.
+      await page.getByRole('button', { name: 'Next · lineup →' }).click(); // v0.8.1: the rosters are on the Lineup page
       const menus = (await measure(page, '.roster-list')).filter(h => h.label.startsWith('summary'));
       expect(menus.length, "one ⋮ menu per batting-order row").toBeGreaterThanOrEqual(10);
       for (const m of menus) { expect.soft(m.w, m.label).toBeGreaterThanOrEqual(MIN - TOLERANCE); expect.soft(m.h, m.label).toBeGreaterThanOrEqual(MIN - TOLERANCE); }
@@ -207,7 +213,7 @@ for (const viewport of VIEWPORTS) {
       expect(games.filter(h => h.label.startsWith('button.game-row')).length).toBe(4);
       await tap(page, /^vs Harbour Hawks/);
       const detail = await expectTouchable(page, 'main');
-      for (const name of ['← All games', 'Download JSON backup', 'Remove from library']) expect(detail.some(h => h.label.includes(name)), name).toBe(true);
+      for (const name of ['← All games', 'Download JSON backup', 'Discard game']) expect(detail.some(h => h.label.includes(name)), name).toBe(true);
     });
   });
 }

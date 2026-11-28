@@ -46,7 +46,7 @@ async function statsLibrary(page: Page, view: 'Season' | 'Games') {
 }
 const SCREENS: Screen[] = [
   { name: 'setup', build: () => null, shot: 'full', large: true },
-  { name: 'confirm-game', build: () => null, prepare: async p => { await p.getByLabel('Opponent').fill('Northside Owls'); await tap(p, 'Next · confirm league rules →'); await expect(p.getByText('Confirm game rules')).toBeVisible(); }, shot: 'full' },
+  { name: 'confirm-game', build: () => null, prepare: async p => { await p.getByLabel('Opponent').fill('Northside Owls'); await tap(p, 'Next · lineup →'); await tap(p, 'Next · confirm league rules →'); await expect(p.getByText('3 · League rules')).toBeVisible(); }, shot: 'full' },
   // v0.6: New Game for a returning user (saved team, saved profile with ROE). Built through the real screens, then captured from the top.
   { name: 'quick-setup', build: () => null, prepare: async p => { await returningUser(p); }, shot: 'full', large: true },
   { name: 'score-our-half-empty', build: () => fixture({ innings: 5 }), shot: 'full', large: true },
@@ -72,10 +72,13 @@ const SCREENS: Screen[] = [
   { name: 'scorebook', build: () => play(play(withBases(fixture(), 0b001), 'HRI'), 'K'), prepare: async p => { await gameTab(p, 'Scorebook').click(); }, shot: 'full', large: true },
   { name: 'scorebook-pending-credit', build: pendingGame, prepare: async p => { await gameTab(p, 'Scorebook').click(); }, shot: 'full' },
   // v0.7.2: the More view (exports, new game, backup file), reached from the bottom bar.
-  { name: 'more', build: () => play(fixture(), 'K'), prepare: async p => { await gameTab(p, 'More').click(); await expect(p.getByRole('region', { name: 'Keep your scorebook' })).toBeVisible(); }, shot: 'full', large: true },
+  { name: 'more', build: () => play(fixture(), 'K'), prepare: async p => { await gameTab(p, 'More').click(); await expect(p.getByRole('region', { name: 'Export' })).toBeVisible(); }, shot: 'full', large: true },
   { name: 'game-final', build: () => exec(exec(play(fixture({ innings: 1 }), 'HRI'), { type: 'endHalf', reason: 'early', note: 'agreed' }), { type: 'endHalf', reason: 'early', note: 'agreed' }), shot: 'full' },
   // v0.7.2: a roster row's ⋮ menu, open (Move up / down, bench, Remove).
-  { name: 'setup-row-menu', build: () => null, prepare: async p => { await p.locator('details.row-menu', { has: p.getByRole('button', { name: 'Remove Giovanni', includeHidden: true }) }).locator('summary').click(); await expect(p.getByRole('button', { name: 'Remove Giovanni' })).toBeVisible(); }, shot: 'full' },
+  // v0.8.1: the Lineup page (rosters with drag grips), and HR(F) over the fence limit in a league where that is an out.
+  { name: 'setup-lineup', build: () => null, prepare: async p => { await tap(p, 'Next · lineup →'); await expect(p.getByRole('heading', { name: '2 · Lineup' })).toBeVisible(); }, shot: 'full', large: true },
+  { name: 'score-over-limit', build: () => play(fixture({ gameplay: g => ({ ...g, fence: { ...g.fence, mode: 'fixed', total: 1, penalty: 'dead-ball-out' } }) }), 'HR'), shot: 'full' },
+  { name: 'setup-row-menu', build: () => null, prepare: async p => { await tap(p, 'Next · lineup →'); await p.locator('details.row-menu', { has: p.getByRole('button', { name: 'Remove Giovanni', includeHidden: true }) }).locator('summary').click(); await expect(p.getByRole('button', { name: 'Remove Giovanni' })).toBeVisible(); }, shot: 'full' },
   { name: 'teams', build: () => null, prepare: async p => { await teamsScreen(p); }, shot: 'full' },
   { name: 'team-edit', build: () => null, prepare: async p => { await teamsScreen(p); await tap(p, 'Edit Sluggers'); await expect(p.getByRole('region', { name: 'Edit team' })).toBeVisible(); }, shot: 'full', large: true },
 ];
@@ -86,7 +89,7 @@ for (const screen of SCREENS) {
     test(name, async ({ page }) => {
       const state = screen.build();
       if (state) await open(page, state);
-      else { await freezeClock(page); await page.clock.pauseAt(new Date(START.getTime() + 1000)); await page.goto('./'); await expect(page.getByRole('heading', { name: '1 · Set up your game' })).toBeVisible(); }
+      else { await freezeClock(page); await page.clock.pauseAt(new Date(START.getTime() + 1000)); await page.goto('./'); await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible(); }
       await screen.prepare?.(page);
       if (large) await largeText(page);
       await (screen.shot === 'full' ? fullPage : viewport)(page, name);

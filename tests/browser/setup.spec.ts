@@ -2,7 +2,7 @@
 // Nothing is restored from a backup here: every game in this file is created through the real Setup → Confirm → Start screens.
 import { expect, test } from '@playwright/test';
 import { dialog, storedGame, tap, rowAction } from './support.ts';
-import { batters, bench, names, openSetup, startGame, toConfirm } from './setup-helpers.ts';
+import { batters, bench, names, openSetup, startGame, toConfirm, toLineup, coedOn } from './setup-helpers.ts';
 const SAMPLE = ['Mike', 'Giovanni', 'Chris', 'Alex', 'Taylor', 'Jordan', 'Sam', 'Riley', 'Morgan', 'Casey'];
 test.describe('Setup · roster editing', () => {
   test('starts with the 10-batter sample lineup and one bench player', async ({ page }) => {
@@ -58,14 +58,14 @@ test.describe('Setup · roster editing', () => {
     await expect(dialog(page).locator('ol.book-list > li').nth(2)).toContainText('3. Alex #18');
   });
   test('Add batter and Add bench player append a blank row; a blank name blocks Next, a filled one is saved at the end of the order and the bench', async ({ page }) => {
-    await openSetup(page);
+    await openSetup(page); await toLineup(page);
     await page.getByRole('button', { name: '+ Add batter' }).click();
     await page.getByRole('button', { name: '+ Add bench player' }).click();
     await expect(batters(page)).toHaveCount(11);
     await expect(bench(page)).toHaveCount(2);
-    await tap(page, 'Next · confirm league rules →');
+    await toLineup(page); await tap(page, 'Next · confirm league rules →');
     // The blank name field is `required`: the browser blocks the submit, so Setup stays on screen with that field flagged.
-    await expect(page.getByRole('heading', { name: '1 · Set up your game' }), 'a rejected form stays on Setup').toBeVisible();
+    await expect(page.getByRole('heading', { name: '2 · Lineup' }), 'a rejected form stays on Setup').toBeVisible();
     await expect(page.getByLabel('Batting order 11 name')).toHaveJSProperty('validity.valueMissing', true);
     await page.getByLabel('Batting order 11 name').fill('Dana');
     await page.getByLabel('Batting order 11 number').fill('77');
@@ -95,8 +95,8 @@ test.describe('Setup · roster editing', () => {
     const expected = ['Giovanni', 'Chris', 'Taylor', 'Alex', 'Jordan', 'Sam', 'Riley', 'Morgan', 'Casey', 'Dana'];
     expect(await names(batters(page))).toEqual(expected);
     await toConfirm(page);
-    await page.getByRole('button', { name: '← Back' }).click();
-    await expect(page.getByRole('heading', { name: '1 · Set up your game' })).toBeVisible();
+    await page.getByRole('button', { name: '← Lineup' }).click();
+    await expect(page.getByRole('heading', { name: '2 · Lineup' })).toBeVisible(); // v0.8.1: Back from League rules lands on the Lineup page
     expect(await names(batters(page))).toEqual(expected);
     expect(await names(bench(page))).toEqual(['Pat']);
     await expect(page.getByLabel('Opponent')).toHaveValue('Northside Owls');
@@ -110,13 +110,13 @@ test.describe('Setup · roster editing', () => {
   test('an empty batting order is rejected', async ({ page }) => {
     await openSetup(page);
     for (const n of SAMPLE) await rowAction(page, `Remove ${n}`);
-    await tap(page, 'Next · confirm league rules →');
+    await toLineup(page); await tap(page, 'Next · confirm league rules →');
     await expect(page.getByRole('alert')).toHaveText('Add at least one batter.');
   });
   test('coed: the M / F mark stays with the player through reorder and removal, and every player must be marked', async ({ page }) => {
     await openSetup(page);
-    await page.getByLabel(/Coed game/).check();
-    await tap(page, 'Next · confirm league rules →');
+    await coedOn(page);
+    await toLineup(page); await tap(page, 'Next · confirm league rules →');
     await expect(page.getByRole('alert')).toContainText('Coed game: tap M or F for Mike, Giovanni, Chris');
     const mark = async (name: string, cat: 'M' | 'F') => page.getByRole('group', { name: `${name}: male or female (coed walk rule)` }).getByRole('button', { name: cat, exact: true }).click();
     for (const n of [...SAMPLE, 'Pat']) await mark(n, n === 'Giovanni' || n === 'Taylor' ? 'F' : 'M');

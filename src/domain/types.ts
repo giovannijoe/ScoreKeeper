@@ -35,8 +35,12 @@ export interface GameplayRules {
   innings: number; runCap: number; openLastInning: boolean; fence: FenceRules; roeEnabled: boolean;
   absence: AbsenceRules; reentry: 'allowed' | 'not-allowed' | 'unconfirmed'; coed: CoedRules; time: TimeRules; mercy: MercyRules;
   calledScore: 'actual' | 'revert' | 'unconfirmed';
+  /** v0.8.1: which catch can be a sacrifice fly. Absent on games started before v0.8.1, which keep the outfield-only rule they were scored with. */
+  sacFly?: SacFlyRule;
 }
-export type RuleField = 'innings' | 'runCap' | 'openLastInning' | 'fence' | 'fenceCount' | 'fencePenalty' | 'roe' | 'extraErrorRbi' | 'absence' | 'reentry' | 'coed' | 'time' | 'mercy' | 'calledScore';
+/** 'outfield': an outfielder's catch only (official scoring 9.08(d)). 'any-fielder': any fielder's catch (SPN, USSSA). */
+export type SacFlyRule = 'outfield' | 'any-fielder';
+export type RuleField = 'innings' | 'runCap' | 'openLastInning' | 'fence' | 'fenceCount' | 'fencePenalty' | 'roe' | 'extraErrorRbi' | 'absence' | 'reentry' | 'coed' | 'time' | 'mercy' | 'calledScore' | 'sacFly';
 export type ValueOrigin = 'profile' | 'global' | 'override';
 export interface RuleSnapshot {
   profileId: string; profileVersion: number; profileName: string; provenance: string;

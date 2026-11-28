@@ -132,8 +132,8 @@ test.describe('Game controls · End Game', () => {
     await expect(page.getByRole('region', { name: 'Scoring' })).toHaveCount(0);
     await gameTab(page, 'Scorebook').click();
     await expect(page.getByText('Game ended — Umpire decision. Official score 1–0. Storm')).toBeVisible();
+    await gameTab(page, 'Score').click(); // v0.8.1: the Final panel (with Reopen) is on the Score view only
     await page.getByRole('button', { name: 'Reopen' }).click();
-    await gameTab(page, 'Score').click();
     await expect(page.getByRole('region', { name: 'Scoring' })).toBeVisible();
     await expect(page.getByText('Final', { exact: true })).toHaveCount(0);
   });
@@ -178,7 +178,7 @@ test.describe('Game controls · rules summary', () => {
     await openGame(page, fixture({ profile: 'seed-mls' }));
     await openControls(page);
     await expect(dialog(page).getByRole('heading', { name: 'Rules for this game' })).toBeVisible();
-    await expect(dialog(page)).toContainText('MLS Scarb Sat v1');
+    await expect(dialog(page)).toContainText('MLS Scarb Sat v1'); // a stored v0.8.0-era game keeps the profile it started with
     await dialog(page).getByText('Field status').click();
     await expect(dialog(page).locator('.summary-list li').filter({ hasText: 'Mercy / run-ahead' })).toContainText('confirmed');
     await expect(dialog(page).getByRole('heading', { name: 'Fence counts' })).toBeVisible();

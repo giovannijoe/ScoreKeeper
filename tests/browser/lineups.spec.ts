@@ -3,7 +3,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { dialog, storedGame, tap, gameTab, rowAction } from './support.ts';
-import { batters, bench, names, openSetup, startGame, toConfirm } from './setup-helpers.ts';
+import { batters, bench, names, openSetup, startGame, toConfirm, toLineup, coedOn } from './setup-helpers.ts';
 import { teamsExportJson } from '../../src/domain/teams.ts';
 import type { Team } from '../../src/domain/teams.ts';
 
@@ -21,7 +21,7 @@ async function seed(page: Page, teams: Team[] = [SLUGGERS]): Promise<void> {
   await expect(page.getByRole('status').filter({ hasText: /Imported/ })).toBeVisible();
   await tap(page, '← Back to setup');
 }
-const pick = (page: Page) => page.getByLabel('Saved team').selectOption({ label: OPTION });
+const pick = async (page: Page) => { if (await page.getByRole('heading', { name: '2 · Lineup' }).isVisible()) await tap(page, '← Game'); await page.getByLabel('Playing for').selectOption({ label: OPTION }); await toLineup(page); }; // v0.8.1: team on the Game page, rosters on Lineup
 const storedTeams = (page: Page): Promise<Team[]> => page.evaluate(() => new Promise((resolve, reject) => {
   const open = indexedDB.open('diamond-ledger-v4');
   open.onerror = () => reject(open.error);
@@ -41,7 +41,7 @@ test.describe('Lineup selection', () => {
     expect(await benchNames(page)).toEqual([]);
     await expect(page.getByLabel('Lineup')).toContainText('All active players (no default saved)');
     await expect(batters(page).nth(3).locator('input.jersey')).toHaveValue('9');
-    await page.getByRole('checkbox', { name: /Coed game/ }).check();
+    await tap(page, '← Game'); await coedOn(page); await toLineup(page);
     await expect(batters(page).nth(0).getByRole('button', { name: 'F', pressed: true })).toBeVisible();
     await expect(batters(page).nth(1).getByRole('button', { name: 'M', pressed: true })).toBeVisible();
     await toConfirm(page); await startGame(page); // coed is satisfied without tapping a single M/F
@@ -98,7 +98,7 @@ test.describe('Default lineup and presets', () => {
     expect(await lineupNames(page)).toEqual(['Ann', 'Di', 'Bo', 'Cy']);
     expect(await benchNames(page)).toEqual(['Ed', 'Flo']);
     await expect(batters(page).nth(1).locator('input.jersey')).toHaveValue('9');
-    await page.getByRole('checkbox', { name: /Coed game/ }).check();
+    await coedOn(page);
     await expect(batters(page).nth(1).getByRole('button', { name: 'F', pressed: true })).toBeVisible();
     await expect(bench(page).nth(1).getByRole('button', { name: 'F', pressed: true })).toBeVisible();
   });
@@ -224,7 +224,7 @@ test.describe('Lineup setup on small phones', () => {
     test(`reorder and bench controls are at least 44px and nothing overflows with coed on at ${size.width}x${size.height}`, async ({ page }) => {
       await page.setViewportSize(size);
       await seed(page); await pick(page);
-      await page.getByRole('checkbox', { name: /Coed game/ }).check();
+      await coedOn(page);
       await toBench(page, 'Flo');
       const bad = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('ol.roster-list button, ol.roster-list input, [aria-label="Saved team"], summary')]
         .filter(e => e.getClientRects().length > 0).map(e => ({ label: e.getAttribute('aria-label') ?? e.textContent?.trim(), h: Math.round(e.getBoundingClientRect().height), w: Math.round(e.getBoundingClientRect().width) }))

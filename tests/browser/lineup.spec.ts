@@ -174,7 +174,7 @@ test.describe('Unavailable batters', () => {
   test('Manage lineup is also reachable from the opponent half ("Lineup")', async ({ page }) => {
     await openGame(page, exec(fixture(), { type: 'endHalf', reason: 'early', note: 'agreed' }));
     await tap(page, 'Lineup');
-    await expect(dialog(page)).toContainText('Stable batting slots.');
+    await expect(dialog(page)).toContainText('A substitute bats from the slot’s next turn');
     await closeDialog(page);
   });
 });

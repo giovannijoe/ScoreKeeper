@@ -1,9 +1,13 @@
-import type { CoedRules, FieldStatus, GameplayRules, RuleField, RuleSnapshot, StatSnapshot, ValueOrigin } from './types.ts';
+import type { CoedRules, FieldStatus, GameplayRules, RuleField, RuleSnapshot, SacFlyRule, StatSnapshot, ValueOrigin } from './types.ts';
 
 /** Profile gameplay may leave basic play values to the setup form (null = review the scorer's setup values). */
 export type ProfileGameplay = Omit<GameplayRules, 'innings' | 'runCap' | 'openLastInning'> & { innings: number | null; runCap: number | null; openLastInning: boolean | null };
+/** v0.8.1: the softball association a league's rules are modelled on. */
+export type Association = 'NSA' | 'SPN' | 'USSSA';
 export interface LeagueProfile {
   profileId: string; version: number; name: string; provenance: string; status: 'draft' | 'partly-confirmed';
+  /** v0.8.1: the association this league is based on. Absent on profiles saved before v0.8.1 ("not set"). */
+  basedOn?: Association;
   gameplay: ProfileGameplay; extraErrorRbi: 'inherit' | 'on' | 'off';
   fieldStatus: Record<RuleField, FieldStatus>; notes: Partial<Record<RuleField, string>>; savedAt?: string;
   /** v0.6: true only when the scorer explicitly chose ROE ON/OFF before saving this version. Absent on seeds and on versions saved before v0.6. */
@@ -11,12 +15,17 @@ export interface LeagueProfile {
 }
 export interface GlobalDefaults { extraErrorRbi: boolean }
 export const GLOBAL_DEFAULTS: GlobalDefaults = Object.freeze({ extraErrorRbi: true });
-export const RULE_FIELDS: readonly RuleField[] = ['innings', 'runCap', 'openLastInning', 'fence', 'fenceCount', 'fencePenalty', 'roe', 'extraErrorRbi', 'absence', 'reentry', 'coed', 'time', 'mercy', 'calledScore'];
+export const RULE_FIELDS: readonly RuleField[] = ['innings', 'runCap', 'openLastInning', 'fence', 'fenceCount', 'fencePenalty', 'roe', 'extraErrorRbi', 'absence', 'reentry', 'coed', 'time', 'mercy', 'calledScore', 'sacFly'];
 export const FIELD_LABELS: Record<RuleField, string> = {
   innings: 'Scheduled innings', runCap: 'Ordinary half run cap', openLastInning: 'Scheduled final inning open', fence: 'Fence HR limit mode',
   fenceCount: 'Fence count basis / scope', fencePenalty: 'Excess fence penalty', roe: 'ROE availability', extraErrorRbi: 'Extra throw/error RBI after a hit',
   absence: 'Absent batter policy', reentry: 'Substitution re-entry', coed: 'Coed game (M/F walk rule)', time: 'Time limit', mercy: 'Mercy / run-ahead', calledScore: 'Called / unfinished game score',
+  sacFly: 'Sacrifice fly',
 };
+/** Rule-confidence status of one field. Profiles saved and games started before v0.8.1 have no sacrifice-fly status: it reads as unconfirmed. */
+export const statusOf = (fieldStatus: Partial<Record<RuleField, FieldStatus>>, field: RuleField): FieldStatus => fieldStatus[field] ?? 'unconfirmed';
+/** Every field present (a profile saved before v0.8.1 gains an unconfirmed sacrifice-fly status). Values are never changed. */
+export const withAllStatus = (fieldStatus: Partial<Record<RuleField, FieldStatus>>): Record<RuleField, FieldStatus> => Object.fromEntries(RULE_FIELDS.map(f => [f, statusOf(fieldStatus, f)])) as Record<RuleField, FieldStatus>;
 const allStatus = (status: FieldStatus): Record<RuleField, FieldStatus> => Object.fromEntries(RULE_FIELDS.map(f => [f, status])) as Record<RuleField, FieldStatus>;
 const baseGameplay = (): ProfileGameplay => ({
   innings: null, runCap: null, openLastInning: null,
@@ -25,34 +34,6 @@ const baseGameplay = (): ProfileGameplay => ({
   coed: { enabled: false, trigger: 'male-before-female', femaleOptionOuts: [0, 1, 2] }, time: { minutes: null, expiry: 'finish-inning' },
   mercy: { enabled: false, threshold: null, afterInning: null, homeLeadAfterTop: false, homeBattingEnds: false }, calledScore: 'unconfirmed',
 });
-/** Draft seeds. Names and supplied facts come from Giovanni's feedback; nothing here is a verified league rulebook. */
-export const SEED_PROFILES: readonly LeagueProfile[] = Object.freeze([
-  {
-    profileId: 'seed-snl', version: 1, name: 'Sunday Nigh Lights (SNL)', provenance: 'User-supplied draft seed (v0.4 design plan §3.3). No fence; fence limits N/A.', status: 'draft',
-    gameplay: { ...baseGameplay(), fence: { ...baseGameplay().fence, mode: 'none' } }, extraErrorRbi: 'inherit',
-    fieldStatus: { ...allStatus('unconfirmed'), fence: 'confirmed', fenceCount: 'confirmed', fencePenalty: 'confirmed', roe: 'proposed', extraErrorRbi: 'proposed' },
-    notes: { fence: 'No fence: HR(F) is not applicable. HR(I) remains a live-ball option.', innings: 'Review the setup values; no SNL innings/cap was supplied.' },
-  },
-  {
-    profileId: 'seed-mls', version: 1, name: 'MLS Scarb Sat', provenance: 'User-supplied draft seed (v0.4 design plan §3.3). Fence matching 2+1; mercy 12 runs after 5.', status: 'partly-confirmed',
-    gameplay: { ...baseGameplay(), fence: { ...baseGameplay().fence, mode: 'match', initial: 2, lead: 1 }, mercy: { enabled: true, threshold: 12, afterInning: 5, homeLeadAfterTop: false, homeBattingEnds: false } },
-    extraErrorRbi: 'inherit',
-    fieldStatus: { ...allStatus('unconfirmed'), fence: 'confirmed', fenceCount: 'proposed', mercy: 'confirmed', roe: 'proposed', extraErrorRbi: 'proposed' },
-    notes: { fence: 'Each team may hit two credited fence HRs; a team at two waits until both have two; then a team may lead by at most one.', fenceCount: 'Game-cumulative scope and credited-HR count basis are proposed, not confirmed.', fencePenalty: 'Excess-ball penalty not supplied: use the manual umpire ruling.', mercy: '12-run lead after 5 supplied. Home-turn details unconfirmed: the home team keeps its turn by default.' },
-  },
-  {
-    profileId: 'seed-generic', version: 1, name: 'Generic baseline (v0.3-compatible)', provenance: 'Clone of the v0.3 manual setup. Not a named league rulebook.', status: 'draft',
-    gameplay: baseGameplay(), extraErrorRbi: 'inherit', fieldStatus: { ...allStatus('proposed'), absence: 'unconfirmed', reentry: 'unconfirmed', fencePenalty: 'unconfirmed', calledScore: 'unconfirmed' },
-    notes: { fence: 'Select no-fence / unlimited / fixed / matching explicitly; the template name certifies nothing.' },
-  },
-  {
-    profileId: 'seed-match-equal', version: 1, name: 'Other league “match-and (=)”', provenance: 'Only the user label “match-and (=)” is known.', status: 'draft',
-    gameplay: { ...baseGameplay(), fence: { ...baseGameplay().fence, mode: 'unconfirmed', label: 'match-and (=)' } }, extraErrorRbi: 'inherit',
-    fieldStatus: allStatus('unconfirmed'),
-    notes: { fence: "'=' is not translated into zero lead, fixed two, or any formula. Confirm answers at 0/0, 1/0, N/(N−1), N/N and (N+1)/N, then select fixed or matching." },
-  },
-] satisfies LeagueProfile[]);
-
 /** v0.5 coed presets. Rulebooks differ on the woman who follows a walked man (research 2026-11-20); in all of them the man takes two bases and other runners move only if forced. */
 export type CoedPreset = 'choose' | 'two-outs' | 'must-bat';
 export const COED_PRESETS: Record<CoedPreset, { label: string; source: string; outs: number[] }> = {
@@ -60,6 +41,66 @@ export const COED_PRESETS: Record<CoedPreset, { label: string; source: string; o
   'two-outs': { label: 'She bats — except with two out she may choose', source: 'USA Softball Rule 8 Sec. 1 (coed)', outs: [2] },
   'must-bat': { label: 'She must bat', source: 'SPN Rule 10 Sec. 3', outs: [] },
 };
+/** v0.8.1: the walk options offered when editing rules (USA Softball's two-out option stays readable for games that used it). */
+export const COED_CHOICES: readonly CoedPreset[] = ['choose', 'must-bat'];
+/** v0.8.1 association templates. Each supplies the rules a league inherits unless it overrides them. Sources: research 2026-11-20 and
+ *  Giovanni's league notes. The NSA sacrifice-fly rule has not been checked against the NSA rulebook, so it stays outfield-only and unconfirmed. */
+export const ASSOCIATIONS: Record<Association, { name: string; coed: 'choose' | 'must-bat'; sacFly: SacFlyRule; sacFlyKnown: boolean; summary: string }> = {
+  NSA: { name: 'NSA', coed: 'choose', sacFly: 'outfield', sacFlyKnown: false, summary: 'Coed: she chooses to walk or bat. Over-limit fence HR: batter out. Sacrifice fly: outfield catch (not yet checked).' },
+  SPN: { name: 'SPN', coed: 'must-bat', sacFly: 'any-fielder', sacFlyKnown: true, summary: 'Coed: she must bat. Over-limit fence HR: batter out. Sacrifice fly: any fielder’s catch.' },
+  USSSA: { name: 'USSSA', coed: 'choose', sacFly: 'any-fielder', sacFlyKnown: true, summary: 'Coed: she chooses to walk or bat. Over-limit fence HR: batter out. Sacrifice fly: any fielder’s catch.' },
+};
+export const ASSOCIATION_KEYS = Object.keys(ASSOCIATIONS) as Association[];
+/** The rules a league inherits from its association: the coed walk option, the over-limit fence penalty and the sacrifice-fly rule. Other values stay. */
+export function applyAssociation<G extends Pick<GameplayRules, 'coed' | 'fence' | 'sacFly'>>(g: G, association: Association): G {
+  const a = ASSOCIATIONS[association];
+  return { ...g, coed: { ...g.coed, trigger: 'male-before-female', femaleOptionOuts: [...COED_PRESETS[a.coed].outs] }, fence: { ...g.fence, penalty: 'dead-ball-out' }, sacFly: a.sacFly };
+}
+/** Statuses an association supplies: confirmed only where the association's rule is known. */
+export const associationStatus = (association: Association): Partial<Record<RuleField, FieldStatus>> => ({ coed: 'confirmed', fencePenalty: 'confirmed', sacFly: ASSOCIATIONS[association].sacFlyKnown ? 'confirmed' : 'unconfirmed' });
+const template = (association: Association): LeagueProfile => ({
+  profileId: `seed-${association.toLowerCase()}`, version: 1, name: `${association} template`, basedOn: association, status: 'draft',
+  provenance: `${association} rules as a starting point for a league. Edit the rules and save them under your league’s name.`,
+  gameplay: applyAssociation(baseGameplay(), association), extraErrorRbi: 'inherit',
+  fieldStatus: { ...allStatus('unconfirmed'), ...associationStatus(association), roe: 'proposed', extraErrorRbi: 'proposed' },
+  notes: { fence: 'Set your league’s fence home-run limit.' },
+});
+const MLS_FENCE = { mode: 'match' as const, initial: 2, lead: 1 }, MLS_MERCY = { enabled: true, threshold: 12, afterInning: 5, homeLeadAfterTop: false, homeBattingEnds: false };
+const MLS_NOTES = { fence: 'Each team may hit two fence HRs. A team at two waits until both teams have two; after that a team may lead by at most one.', fenceCount: 'Counted across the game (proposed, not confirmed).' };
+/** Built-in profiles (v0.8.1 ids are new, so they never collide with a version a user saved of a v0.8.0 built-in, such as seed-mls@2): Giovanni's leagues, each based on its association, and the three association templates. Nothing here is an official rulebook. */
+export const SEED_PROFILES: readonly LeagueProfile[] = Object.freeze([
+  {
+    profileId: 'seed-snl-spn', version: 1, name: 'SNL (Sunday Night Lights)', basedOn: 'SPN', provenance: 'Men’s league based on SPN. No fence, so fence home runs do not apply.', status: 'draft',
+    gameplay: { ...applyAssociation(baseGameplay(), 'SPN'), fence: { ...applyAssociation(baseGameplay(), 'SPN').fence, mode: 'none' } }, extraErrorRbi: 'inherit',
+    fieldStatus: { ...allStatus('unconfirmed'), ...associationStatus('SPN'), fence: 'confirmed', fenceCount: 'confirmed', roe: 'proposed', extraErrorRbi: 'proposed' },
+    notes: { fence: 'No fence: HR(F) does not apply. HR(I) is still available.', innings: 'No innings or run cap supplied: check the setup values.' },
+  },
+  {
+    profileId: 'seed-mls-coed', version: 1, name: 'MLS Coed', basedOn: 'NSA', provenance: 'Coed league based on NSA. Fence HRs: 2, then up 1. Mercy: 12 runs after 5 innings.', status: 'partly-confirmed',
+    gameplay: { ...applyAssociation(baseGameplay(), 'NSA'), fence: { ...applyAssociation(baseGameplay(), 'NSA').fence, ...MLS_FENCE }, mercy: MLS_MERCY }, extraErrorRbi: 'inherit',
+    fieldStatus: { ...allStatus('unconfirmed'), ...associationStatus('NSA'), fence: 'confirmed', fenceCount: 'proposed', mercy: 'confirmed', roe: 'proposed', extraErrorRbi: 'proposed' },
+    notes: MLS_NOTES,
+  },
+  {
+    profileId: 'seed-mls-mens', version: 1, name: 'MLS Mens', basedOn: 'NSA', provenance: 'Men’s league based on NSA. Fence HRs: 2, then up 1. Mercy: 12 runs after 5 innings.', status: 'partly-confirmed',
+    gameplay: { ...applyAssociation(baseGameplay(), 'NSA'), fence: { ...applyAssociation(baseGameplay(), 'NSA').fence, ...MLS_FENCE }, mercy: MLS_MERCY }, extraErrorRbi: 'inherit',
+    fieldStatus: { ...allStatus('unconfirmed'), ...associationStatus('NSA'), fence: 'confirmed', fenceCount: 'proposed', mercy: 'confirmed', roe: 'proposed', extraErrorRbi: 'proposed' },
+    notes: MLS_NOTES,
+  },
+  {
+    profileId: 'seed-whitby', version: 1, name: 'Whitby Coed', basedOn: 'NSA', provenance: 'Coed league based on NSA. Its own limits have not been supplied yet.', status: 'draft',
+    gameplay: applyAssociation(baseGameplay(), 'NSA'), extraErrorRbi: 'inherit',
+    fieldStatus: { ...allStatus('unconfirmed'), ...associationStatus('NSA'), roe: 'proposed', extraErrorRbi: 'proposed' },
+    notes: { fence: 'Fence home-run limit not supplied: set it under Edit rules.' },
+  },
+  template('NSA'), template('SPN'), template('USSSA'),
+  {
+    profileId: 'seed-generic', version: 1, name: 'Generic baseline (no association)', provenance: 'Every rule set by hand. Not based on an association.', status: 'draft',
+    gameplay: baseGameplay(), extraErrorRbi: 'inherit', fieldStatus: { ...allStatus('proposed'), absence: 'unconfirmed', reentry: 'unconfirmed', fencePenalty: 'unconfirmed', calledScore: 'unconfirmed', sacFly: 'unconfirmed' },
+    notes: { fence: 'Choose no fence, unlimited, fixed or matching.' },
+  },
+] satisfies LeagueProfile[]);
+
 export function coedPreset(c: CoedRules): CoedPreset | 'custom' {
   const key = (Object.keys(COED_PRESETS) as CoedPreset[]).find(k => stableJson(COED_PRESETS[k].outs) === stableJson([...c.femaleOptionOuts].sort()));
   return key && c.trigger === 'male-before-female' ? key : 'custom';
@@ -95,6 +136,7 @@ export function gameplayProblems(g: GameplayRules): string[] {
   if (g.mercy.enabled && (!intIn(g.mercy.threshold, 1, 99) || !intIn(g.mercy.afterInning, 1, 12))) p.push('Mercy needs a run threshold and the inning after which it applies.');
   if (!['actual', 'revert', 'unconfirmed'].includes(g.calledScore)) p.push('Called-score treatment is invalid.');
   if (typeof g.roeEnabled !== 'boolean') p.push('Choose whether ROE is enabled for this game.');
+  if (g.sacFly !== undefined && !['outfield', 'any-fielder'].includes(g.sacFly)) p.push('Sacrifice-fly rule is invalid.');
   return p;
 }
 export interface ResolveInput { profile: LeagueProfile; gameplay: GameplayRules; extraErrorRbiSelection: 'inherit' | 'on' | 'off'; globals: GlobalDefaults }
@@ -112,6 +154,7 @@ export function resolveSnapshots({ profile, gameplay, extraErrorRbiSelection, gl
     extraErrorRbi: extraErrorRbiSelection === 'inherit' ? 'global' : extraErrorRbiSelection === profile.extraErrorRbi ? 'profile' : 'override',
     absence: origin('absence', g.absence, pg.absence), reentry: origin('reentry', g.reentry, pg.reentry), coed: origin('coed', g.coed, pg.coed),
     time: origin('time', g.time, pg.time), mercy: origin('mercy', g.mercy, pg.mercy), calledScore: origin('calledScore', g.calledScore, pg.calledScore),
+    sacFly: origin('sacFly', g.sacFly ?? 'outfield', pg.sacFly ?? 'outfield'),
   };
   const league0 = { profileId: profile.profileId, profileVersion: profile.version, profileName: profile.name, provenance: profile.provenance, fieldStatus: { ...profile.fieldStatus }, valueOrigins, gameplay: g };
   const league: RuleSnapshot = { ...league0, hash: fingerprint(league0) };
@@ -164,7 +207,7 @@ const fenceShort = (f: GameplayRules['fence']): string => {
 };
 /** One plain-language line per rule, with the rule-confidence status shown beside it. Values are what the game will use; status never changes them. */
 export function ruleRows(g: GameplayRules, status: Record<RuleField, FieldStatus>, extraLabel: string): RuleRow[] {
-  const row = (field: RuleField, value: string): RuleRow => ({ field, label: FIELD_LABELS[field], value, status: status[field] });
+  const row = (field: RuleField, value: string): RuleRow => ({ field, label: FIELD_LABELS[field], value, status: statusOf(status, field) });
   const absence = g.absence.policy === 'skip' ? 'Skip the slot' : g.absence.policy === 'auto-out' ? `Auto-out (${g.absence.repeat === 'once' ? 'once per slot' : 'each turn'})` : 'Umpire decides each time';
   const reentry = { allowed: 'Allowed', 'not-allowed': 'Not allowed', unconfirmed: 'Not known: umpire check each time' }[g.reentry];
   const called = { actual: 'Keep the observed score', revert: 'Revert to last full inning', unconfirmed: 'Not known: choose at End Game' }[g.calledScore];
@@ -172,7 +215,8 @@ export function ruleRows(g: GameplayRules, status: Record<RuleField, FieldStatus
     row('innings', `${g.innings} innings`), row('runCap', `${g.runCap} runs per half${g.openLastInning ? ', final inning open' : ''}`),
     row('fence', fenceShort(g.fence)),
     row('absence', absence), row('reentry', reentry),
-    row('coed', g.coed.enabled ? 'Coed' : 'Not coed'),
+    row('coed', g.coed.enabled ? `Coed · ${g.coed.femaleOptionOuts.length === 0 ? 'she must bat' : g.coed.femaleOptionOuts.length === 3 ? 'she chooses: walk or bat' : 'she may choose with two out'}` : 'Not coed'),
+    row('sacFly', (g.sacFly ?? 'outfield') === 'any-fielder' ? 'Any fielder’s catch' : 'Outfielder’s catch only'),
     row('time', g.time.minutes ? `${g.time.minutes} min` : 'Not set: no timer'),
     row('mercy', g.mercy.enabled ? `${g.mercy.threshold}-run lead after inning ${g.mercy.afterInning}` : 'Off'),
     row('calledScore', called),
@@ -195,5 +239,5 @@ export function unresolvedRules(g: GameplayRules): UnresolvedRule[] {
 export function assumedRules(g: GameplayRules, status: Record<RuleField, FieldStatus>): { field: RuleField; label: string; value: string }[] {
   const flagged = new Set(unresolvedRules(g).map(r => r.field));
   const candidates: [RuleField, string][] = [['coed', g.coed.enabled ? 'coed' : 'not coed'], ['time', g.time.minutes ? `${g.time.minutes} min` : 'no time limit'], ['mercy', g.mercy.enabled ? 'mercy on' : 'no mercy rule'], ['fenceCount', g.fence.mode === 'none' ? 'no fence' : `fence counted ${g.fence.scope === 'game' ? 'across the game' : 'per inning'}`]];
-  return candidates.filter(([f]) => status[f] === 'unconfirmed' && !flagged.has(f)).map(([field, value]) => ({ field, label: FIELD_LABELS[field], value }));
+  return candidates.filter(([f]) => statusOf(status, f) === 'unconfirmed' && !flagged.has(f)).map(([field, value]) => ({ field, label: FIELD_LABELS[field], value }));
 }

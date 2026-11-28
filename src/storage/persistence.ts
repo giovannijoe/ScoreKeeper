@@ -7,14 +7,15 @@ import { QUICK_PREFS_KEY, readQuickPrefs } from '../domain/quickSetup.ts';
 import type { QuickPrefs } from '../domain/quickSetup.ts';
 import type { MergePlan, Team } from '../domain/teams.ts';
 import type { GameState } from '../domain/types.ts';
-import { libraryKey, libraryRecord, readLibraryRecord } from '../domain/library.ts';
-import type { LibraryRecord } from '../domain/library.ts';
+import { importDecision, libraryKey, libraryRecord, readLibraryRecord } from '../domain/library.ts';
+import type { LibraryImportResult, LibraryRecord, ParsedLibraryGame } from '../domain/library.ts';
 
 export const DB_NAME = 'diamond-ledger-v4';
 // DB version 2 (v0.6) adds the 'teams' store. Upgrading only creates the missing store; existing records are never touched.
 const DB_VERSION = 2;
 const STORES = ['snapshots', 'profiles', 'archive', 'settings', 'teams'] as const;
-interface Stored { revision: number; json: string }
+/** The active slot. v0.8.1: after Discard it holds `json: null` with a higher revision, so the revision never goes back (the stale-tab checks rely on that). */
+interface Stored { revision: number; json: string | null }
 export interface ArchiveEntry { checksum: string; schema: number; capturedAt: string; json: string; source: string }
 export class StaleStorageError extends Error {
   constructor() { super('Another tab saved a newer game. This session is read-only: export your unsaved backup, then reload.'); }
@@ -61,6 +62,7 @@ export async function loadGame(): Promise<{ state: GameState | null; revision: n
     request.onsuccess = () => {
       const stored = request.result as Stored | undefined;
       if (stored === undefined) return;
+      if (stored && stored.json === null && Number.isSafeInteger(stored.revision) && stored.revision >= 1) { result = { state: null, revision: stored.revision }; return; } // discarded
       try { result = { state: validateStored(stored), revision: stored.revision }; } catch (error) { tx.abort(); reject(error); }
     };
     tx.oncomplete = () => resolve(result);
@@ -79,10 +81,10 @@ export async function saveGame(state: GameState, expectedRevision: number): Prom
     request.onsuccess = () => {
       try {
         const previous = request.result as Stored | undefined;
-        const before = previous !== undefined ? validateStored(previous) : undefined;
+        const before = previous !== undefined && previous.json !== null ? validateStored(previous) : undefined;
         if ((previous?.revision ?? 0) !== expectedRevision) throw new StaleStorageError();
         const savedAt = new Date().toISOString();
-        if (before && previous && before.config.id !== state.config.id) store.put(libraryRecord(before, previous.json, savedAt), libraryKey(before.config.id));
+        if (before && previous?.json && before.config.id !== state.config.id) store.put(libraryRecord(before, previous.json, savedAt), libraryKey(before.config.id));
         store.put(libraryRecord(state, json, savedAt), libraryKey(state.config.id));
         store.put({ revision: expectedRevision + 1, json } satisfies Stored, 'active');
       } catch (error) { failure = error instanceof Error ? error : new Error('Save failed.'); tx.abort(); }
@@ -105,11 +107,61 @@ export async function removeFromLibrary(gameId: string): Promise<void> {
     request.onsuccess = () => {
       const active = request.result as Stored | undefined;
       let activeId: unknown;
-      try { activeId = active ? JSON.parse(active.json)?.config?.id : undefined; } catch { activeId = undefined; }
-      if (activeId === gameId) { failure = new LibraryRemoveError('This game is still in the active slot (it is replaced when you start or restore another game), so it cannot be removed yet.'); tx.abort(); return; }
+      try { activeId = active?.json ? JSON.parse(active.json)?.config?.id : undefined; } catch { activeId = undefined; }
+      if (activeId === gameId) { failure = new LibraryRemoveError('This is the game open on this device. Discard it from the Game menu instead.'); tx.abort(); return; }
       store.delete(libraryKey(gameId));
     };
     tx.oncomplete = () => resolve(); tx.onabort = tx.onerror = () => reject(failure ?? tx.error ?? new Error('Game not removed.'));
+  });
+}
+/** v0.8.1 Discard: deletes a game from this device. Its library copy goes, and when it is the game in the active slot the slot is emptied
+ *  too (compare-and-set on the slot's revision, so a game another tab saved since is never deleted). The emptied slot keeps a higher
+ *  revision, never a lower one. Returns the slot's new revision when it was emptied, else null. */
+export async function discardGame(gameId: string, expectedRevision: number): Promise<number | null> {
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('snapshots', 'readwrite'), store = tx.objectStore('snapshots'), request = store.get('active');
+    let failure: Error | undefined, cleared: number | null = null;
+    request.onsuccess = () => {
+      const active = request.result as Stored | undefined;
+      let activeId: unknown;
+      try { activeId = active?.json ? JSON.parse(active.json)?.config?.id : undefined; } catch { activeId = undefined; }
+      if (activeId === gameId) {
+        if (active!.revision !== expectedRevision) { failure = new StaleStorageError(); tx.abort(); return; }
+        cleared = expectedRevision + 1; store.put({ revision: cleared, json: null } satisfies Stored, 'active');
+      }
+      store.delete(libraryKey(gameId));
+    };
+    tx.oncomplete = () => resolve(cleared); tx.onabort = tx.onerror = () => reject(failure ?? tx.error ?? new Error('Game not discarded.'));
+  });
+}
+/** v0.8.1: adds the games of an all-games backup to the library in one transaction. A game this device does not have is added; a newer
+ *  copy of one it has replaces it; a copy that would drop plays the device has is kept as it is. The active slot is never written:
+ *  the game in it is restored through Restore, which asks first. */
+export async function importLibrary(games: readonly ParsedLibraryGame[]): Promise<LibraryImportResult> {
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('snapshots', 'readwrite'), store = tx.objectStore('snapshots'), result: LibraryImportResult = { added: 0, updated: 0, unchanged: 0, kept: 0, skippedActive: 0 };
+    const activeRequest = store.get('active');
+    activeRequest.onsuccess = () => {
+      const active = activeRequest.result as Stored | undefined;
+      let activeId: unknown;
+      try { activeId = active?.json ? JSON.parse(active.json)?.config?.id : undefined; } catch { activeId = undefined; }
+      for (const g of games) {
+        const key = libraryKey(g.state.config.id);
+        if (g.state.config.id === activeId) { result.skippedActive += 1; continue; }
+        const get = store.get(key);
+        get.onsuccess = () => {
+          const existing = readLibraryRecord(get.result);
+          let events: { id: string }[] | null = null;
+          if (existing) { try { events = JSON.parse(existing.json).events ?? []; } catch { events = []; } }
+          const decision = importDecision(events, g.state.events);
+          if (decision === 'add' || decision === 'update') store.put(libraryRecord(g.state, g.json, g.savedAt), key);
+          result[decision === 'add' ? 'added' : decision === 'update' ? 'updated' : decision === 'unchanged' ? 'unchanged' : 'kept'] += 1;
+        };
+      }
+    };
+    tx.oncomplete = () => resolve(result); tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('Games not imported.'));
   });
 }
 export async function listProfiles(): Promise<LeagueProfile[]> { return readAll<LeagueProfile>('profiles'); }

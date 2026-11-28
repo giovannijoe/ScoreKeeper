@@ -5,7 +5,7 @@ import { storedGame, tap, gameTab } from './support.ts';
 import { openRules, openSetup, toConfirm } from './setup-helpers.ts';
 import type { LeagueProfile } from '../../src/domain/profiles.ts';
 
-const GENERIC = 'Generic baseline (v0.3-compatible) · v1 · draft', MLS = 'MLS Scarb Sat · v1 · partly confirmed', MATCH = 'Other league “match-and (=)” · v1 · draft';
+const GENERIC = 'Generic baseline (no association) · v1 · draft', MLS = 'MLS Coed · v1 · partly confirmed';
 const profileSelect = (page: Page) => page.getByLabel('League profile');
 const roeGroup = (page: Page) => page.getByRole('group', { name: 'ROE for this game' });
 const start = (page: Page) => page.getByRole('button', { name: 'Start game →' });
@@ -24,7 +24,7 @@ async function confirm(page: Page, profile?: string): Promise<void> {
 async function nextGame(page: Page): Promise<void> {
   page.once('dialog', d => void d.accept());
   await gameTab(page, 'More').click(); await tap(page, 'Set up a new game');
-  await expect(page.getByRole('heading', { name: '1 · Set up your game' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
   await page.getByLabel('Opponent').fill('Owls'); await toConfirm(page);
 }
 async function saveAsNew(page: Page, name: string): Promise<void> {
@@ -68,7 +68,7 @@ test.describe('Compact Confirm Game', () => {
     expect(g.config.league.gameplay.mercy.threshold).toBe(9); expect(g.config.rules.runCap).toBe(8);
     expect(g.config.league.valueOrigins.mercy).toBe('override');
     expect(g.config.league.fieldStatus.fence).toBe('confirmed');   // rule-confidence metadata travels with the snapshot
-    expect(g.config.league.provenance).toContain('Fence matching 2+1');
+    expect(g.config.league.provenance).toContain('Fence HRs: 2, then up 1');
   });
 });
 
@@ -125,7 +125,7 @@ test.describe('ROE inheritance', () => {
   });
 
   test('a profile saved by v0.5 (no flag, ROE stored as true) is not trusted: ROE is asked once, then remembered when saved again', async ({ page }) => {
-    await page.goto('./'); await expect(page.getByRole('heading', { name: '1 · Set up your game' })).toBeVisible();
+    await page.goto('./'); await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
     await page.evaluate(() => new Promise<void>((resolve, reject) => {
       const open = indexedDB.open('diamond-ledger-v4');
       open.onerror = () => reject(open.error);
@@ -180,10 +180,16 @@ test.describe('Unresolved rules', () => {
     await expect(unresolved(page)).not.toContainText('Fence HR limit mode');
     await expect(summary(page)).toContainText('Umpire decides each time'); await expect(summary(page)).toContainText('Not known: umpire check each time');
     await profileSelect(page).selectOption({ label: MLS });
-    await expect(unresolved(page)).toContainText('Excess fence penalty');
-    await profileSelect(page).selectOption({ label: MATCH });
+    await expect(unresolved(page)).not.toContainText('Excess fence penalty'); // v0.8.1: MLS is based on NSA, where an over-limit fence HR is an out
+    // v0.8.1: no built-in profile has an undefined fence rule any more; enter one by hand.
+    await profileSelect(page).selectOption({ label: GENERIC });
+    await openRules(page);
+    await page.getByRole('group', { name: 'Fence mode' }).getByRole('button', { name: 'Unconfirmed named mode' }).click();
+    await page.getByLabel('League’s own label').fill('match-and (=)');
+    await page.getByRole('button', { name: 'Done editing rules' }).click();
     await expect(unresolved(page)).toContainText('“match-and (=)” is not defined');
     await expect(summary(page)).toContainText('“match-and (=)” (not defined)');
+    await profileSelect(page).selectOption({ label: 'Whitby Coed · v1 · draft' }); // its own limits are not supplied yet: mostly unconfirmed
     await expect(page.getByLabel('Rules not confirmed with your league')).toContainText('mercy / run-ahead — no mercy rule');
   });
 
@@ -234,8 +240,8 @@ test.describe('Snapshots stay frozen', () => {
     await page.getByRole('region', { name: 'Mercy / run-ahead' }).getByLabel('Lead of at least').fill('5');
     await roeGroup(page).getByRole('button', { name: 'ROE OFF' }).click();
     await page.getByText('Save these rules as a profile version').click();
-    await tap(page, 'Save as MLS Scarb Sat v2');
-    await expect(page.getByRole('status').filter({ hasText: 'Saved MLS Scarb Sat v2.' })).toBeVisible();
+    await tap(page, 'Save as MLS Coed v2');
+    await expect(page.getByRole('status').filter({ hasText: 'Saved MLS Coed v2.' })).toBeVisible();
     const after = (await storedGame(page)).config;
     expect(after).toEqual(before);
     expect(after.league.gameplay.mercy.threshold).toBe(12); expect(after.league.profileVersion).toBe(1);
@@ -246,7 +252,7 @@ test.describe('Compact Confirm Game on small phones', () => {
   for (const size of [{ width: 360, height: 800 }, { width: 390, height: 844 }]) {
     test(`summary, ROE and Edit rules are tappable and nothing overflows at ${size.width}x${size.height}`, async ({ page }) => {
       await page.setViewportSize(size);
-      await confirm(page, MATCH);
+      await confirm(page, 'Whitby Coed · v1 · draft');
       const bad = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('main button, main select, main summary')].filter(e => e.getClientRects().length > 0)
         .map(e => ({ label: e.getAttribute('aria-label') ?? e.textContent?.trim().slice(0, 30), h: Math.round(e.getBoundingClientRect().height) })).filter(c => c.h < 43));
       expect(bad).toEqual([]);

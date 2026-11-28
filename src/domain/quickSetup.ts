@@ -25,9 +25,12 @@ export function readQuickPrefs(raw: unknown): QuickPrefs | null {
   if ((side !== 'home' && side !== 'away') || !int(innings, 1, 12) || !int(runCap, 1, 99) || typeof openLastInning !== 'boolean' || typeof coed !== 'boolean') return null;
   return { teamId, lineupChoice, profileKey: key, side, innings, runCap, openLastInning, coed };
 }
+/** v0.8.1 replaced two built-in profiles with new ids. A remembered choice of the old one (never saved under its own name) moves to its replacement. */
+const RETIRED_BUILT_INS: Readonly<Record<string, string>> = { 'seed-mls': 'seed-mls-coed', 'seed-snl': 'seed-snl-spn' };
 /** The remembered profile: the newest saved version of the same profile id (so a later "Save as vN+1" is picked up), else the normal default. */
 export function pickProfile(profiles: readonly LeagueProfile[], key?: string): LeagueProfile {
-  const id = key?.slice(0, key.lastIndexOf('@'));
+  let id = key?.slice(0, key.lastIndexOf('@'));
+  if (id && !profiles.some(p => p.profileId === id) && RETIRED_BUILT_INS[id]) id = RETIRED_BUILT_INS[id];
   const same = id ? profiles.filter(p => p.profileId === id).sort((a, b) => b.version - a.version) : [];
   return same[0] ?? defaultProfile(profiles);
 }

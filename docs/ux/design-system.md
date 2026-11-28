@@ -65,7 +65,7 @@ Stats and the game library (v0.8.0):
 See `.kiro/steering/design-system.md` (rules 1–11). Inputs keep `font-size: 16px` (iOS zoom).
 
 ## Screen ownership of remaining literals
-v0.7.2 converted the Review sheet's spacing and type values that equal a token (19 values, no visual change) and wrote every new setup, roster, teams and More rule with tokens. Older Setup / Confirm rules keep a few px values without an exact token (6, 10, 14 px). v0.8.0 wrote every Stats rule with tokens; the shared table rules keep their v0.6 px padding. The scoring screen was done in v0.7.1; its remaining px values are field geometry and compact half-steps, commented in styles.css.
+v0.7.2 converted the Review sheet's spacing and type values that equal a token (19 values, no visual change) and wrote every new setup, roster, teams and More rule with tokens. Older Setup / Confirm rules keep a few px values without an exact token (6, 10, 14 px). v0.8.0 wrote every Stats rule with tokens; the shared table rules keep their v0.6 px padding. The scoring screen was done in v0.7.1; its remaining px values are field geometry and compact half-steps, commented in styles.css. v0.8.1 wrote the drag grip, Setup pages and Export rules with tokens.
 
 ## Dark mode (not implemented)
 Add one `:root[data-theme="dark"] { … }` (or `@media (prefers-color-scheme: dark)`) block to `src/tokens.css` that overrides the same names, then change `color-scheme`. No rule in styles.css should need to change.
@@ -77,9 +77,10 @@ Add one `:root[data-theme="dark"] { … }` (or `@media (prefers-color-scheme: da
 | v0.7.1 Scoring | Live scoring (Phase 2) plus the bottom navigation bar | presentation only |
 | v0.7.2 Setup and lineup | Teams, lineup and game setup (Phase 3 and the rest of Phase 4); Teams and More in the bottom bar | presentation only |
 | v0.8.0 Stats | Statistics (Phase 5) plus a local game library (past games), as in Milestone B of docs/roadmap.md | storage change: new library records (no database upgrade) |
+| v0.8.1 Field feedback | Leagues based on an association; HR never locked; smaller play grid; Discard; all-games backup; Game and Lineup pages with drag to reorder; Export view; plain-language text | optional rule fields (no database upgrade) |
 | v0.9.0 | First release on real internet infrastructure (Milestone C) | outside the UX plan |
 
-Patch version (0.7.x) = presentation only; minor version (0.8.0) = a storage or data-model change.
+Patch version (0.7.x) = presentation only; minor version (0.8.0) = a storage or data-model change. v0.8.1 adds only optional fields and stays in 0.8.x, because v0.9 is reserved for internet infrastructure.
 
 ## Visual change process (every release)
 1. Changes arrive as a pre-verified release kit: a git patch series (one commit per change class), exact expectations (base commit, tree hash, changed paths, test counts, which screenshots must / may / must not change) and scripts (`release.sh preflight | apply | test | publish | approve | merge`). The kit author has already run the unit, functional and walkthrough suites on the patched tree.

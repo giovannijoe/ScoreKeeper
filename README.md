@@ -2,17 +2,17 @@
 
 A phone-first web app for scoring slowpitch softball games. It is built for one scorekeeper on one device and works offline. Built with React, TypeScript and Vite, it installs as a Progressive Web App (PWA).
 
-**Current release: v0.8.0.** Everything stays on the device: there is no server and no sign-in. No licence has been chosen yet ([see Licence](#licence)).
+**Current release: v0.8.1.** Everything stays on the device: there is no server and no sign-in. No licence has been chosen yet ([see Licence](#licence)).
 
 ## What it does
 
-- **Set up a game** in three stages: Game, Format and Lineup. Saved teams and rosters fill in the players.
+- **Set up a game** on three pages: Game, Lineup and League rules. Pick which saved team you are playing for first; drag players to reorder the lineup.
 - **Score each plate appearance** in one or two taps. The app moves the runners and counts the outs, runs and RBIs. It asks you to confirm only when a play could go more than one way.
-- **Apply league rules:** run caps, fence home-run limits for both teams, mercy, time limits, last inning, and coed batting and walk rules.
+- **Apply league rules:** each league is based on an association (NSA, SPN or USSSA) and adds its own limits: run caps, fence home-run limits for both teams (an over-limit home run is recorded as an out in one tap), mercy, time limits, last inning, coed walk rules and the sacrifice-fly rule.
 - **Track the opponent** play by play, or as one quick score per inning.
 - **Review the game** in the stats, the scorebook and the undo for the latest play.
 - **Look back over the season.** Every game is kept in a library on the device. Stats shows season totals, leaders and a searchable list of past games.
-- **Export** stats and play-by-play as CSV files, or the whole game as a JSON backup. A backup can be restored later.
+- **Export** a game's stats, play-by-play or innings, or a season's stats, as CSV. Save a game as a file from the Game menu, back up every game as one file, and restore or import them later. A throwaway game can be discarded.
 
 ## Quick start
 
@@ -26,7 +26,7 @@ npm run build      # typecheck, then a production build in dist/
 npm run preview    # the production build with offline support, at http://localhost:4173
 ```
 
-> **Your games live in this browser, at this exact address.** The browser keeps them separately for each host and port. Clearing site data deletes them, including the game library. Before you clear data, switch browsers or change the address, export a JSON backup from **More** (one game) or from **Stats → Games** (each past game).
+> **Your games live in this browser, at this exact address.** The browser keeps them separately for each host and port. Clearing site data deletes them, including the game library. Before you clear data, switch browsers or change the address, back up every game as one file from **More → Export** or **Stats → Games**.
 
 ## How it works
 
@@ -74,20 +74,20 @@ The design rests on seven ideas:
 
 GitHub Actions runs every gate on every push and pull request. A test that is skipped or flaky counts as a failure.
 
-| Gate | Command | v0.8.0 count | Where it runs |
+| Gate | Command | v0.8.1 count | Where it runs |
 | --- | --- | --- | --- |
 | Typecheck and build | `npm run build` | – | Anywhere |
-| Unit tests | `npm test` | 248 | Anywhere |
+| Unit tests | `npm test` | 266 | Anywhere |
 | Browser walkthrough | `node scripts/browser-smoke.mjs` | 51 | Anywhere ([how](tests/browser/README.md)) |
-| Functional tests | `npm run test:e2e` | 293 | Anywhere |
-| Visual tests | `npm run test:visual` | 82 screenshots | **CI container only** |
+| Functional tests | `npm run test:e2e` | 312 | Anywhere |
+| Visual tests | `npm run test:visual` | 88 screenshots | **CI container only** |
 
 **Why visual tests run only in CI:** text renders slightly differently on each operating system, so the screenshots are compared only inside one pinned container (`mcr.microsoft.com/playwright:v1.65.1-noble`). They cover two phone sizes (390×844 and 360×800) and 200% text size. To update them, run the **Update visual baselines (manual)** workflow, or push a branch named `baseline/<anything>`. Either way it produces the images but never commits them: review each image, then commit only the ones you meant to change.
 
 ## How changes ship
 
 - **Small releases.** Each release has its own branch and pull request, is merged with a merge commit and is tagged `vX.Y.Z`. Squash merges and force-pushes are not used. Every commit can therefore be reverted on its own.
-- **Version numbers carry meaning.** A patch release (such as 0.7.2) changes only presentation. A minor release (such as 0.8.0) changes what is saved.
+- **Version numbers carry meaning.** A patch release (such as 0.7.2) changes only presentation. A minor release (such as 0.8.0) changes what is saved. v0.8.1 adds only optional saved fields; 0.9 is kept for the first release on real internet infrastructure.
 - **A person signs off twice.** First, the screenshot differences are reviewed and approved before any baseline is updated. Then the merge is approved separately.
 - **Maintainer tooling:** the owner prepares each release as a tested patch series, applied by a script that checks the exact starting commit, runs every gate and waits for both approvals. That tooling lives outside this repository. Forks do not need it: a pull request with green CI is enough.
 
@@ -100,8 +100,9 @@ GitHub Actions runs every gate on every push and pull request. A test that is sk
 | Prior | v0.5 | Field-test fixes: derived sacrifice fly, fewer confirm screens, coed rules, live opponent scoring |
 | Prior | v0.6 | Saved teams and rosters, quick setup, browser test suites in CI |
 | Prior | v0.7.0–v0.7.2 | A modern look, presentation only: design system and fonts (0.7.0); dark scoreboard and bottom bar (0.7.1); three-stage setup, compact roster rows, Teams and More (0.7.2) |
-| **Current** | **v0.8.0** | **Stats and a game library:** This game, Season (summary, leaders, filters, season batting) and Games (search, results, past box scores). Every game is now kept on the device, not just the active one. |
-| Next | v0.8.x | Fixes and refinements from field use (not yet planned) |
+| Prior | v0.8.0 | Stats and a game library: This game, Season and Games. Every game is kept on the device, not just the active one. |
+| **Current** | **v0.8.1** | **Field feedback:** leagues based on NSA / SPN / USSSA (your leagues built in); HR never locked; a smaller play grid with the scoreboard on Score only; Discard; one-file backup of every game; Game and Lineup pages with drag to reorder; an Export view; plain-language text |
+| Next | v0.8.x | Rules found in field use (editing an earlier play, courtesy runners, tie-breakers), if needed before v0.9 |
 | Future | v0.9.0 | First release on real internet infrastructure: hosting, sign-in, sync and backups. None of it is designed yet. |
 
 ## Forking this repository
@@ -116,7 +117,9 @@ GitHub Actions runs every gate on every push and pull request. A test that is sk
 - Before you upgrade, export a JSON backup and keep the same address. Games from v0.5 onward use the current format and open normally. Games from v0.3 and v0.4 open read-only; nothing is converted or lost.
 - v0.8.0 adds the game library without a database upgrade. It starts with the game in the active slot; earlier games join it when you restore their backups. Going back to v0.7.2 is safe: it ignores the library.
 - From v0.7.2 on, the exports, **Set up a new game** and **Restore** controls are under **More**, and **Teams** is in the bottom bar. If your fork has its own browser tests, update their navigation. The helpers in `tests/browser/support.ts` show how.
-- Catch up one tag at a time: `v0.6.0` → `v0.7.0` → `v0.7.1` → `v0.7.2` → `v0.8.0`. If you changed the look, regenerate the screenshot baselines through the workflow rather than merging PNG files by hand.
+- v0.8.1 replaces the built-in league profiles and adds two optional fields (a profile's association, a game's sacrifice-fly rule). Saved games replay exactly as before. Your own saved profiles stay; they show "No association" until you pick one under Edit rules.
+- Setup is now a Game page and a Lineup page in one form. If your fork has browser tests, use `toLineup()` and `coedOn()` from `tests/browser/setup-helpers.ts`; the scoreboard is on the Score view only, and `score()` in `support.ts` opens it.
+- Catch up one tag at a time: `v0.6.0` → `v0.7.0` → `v0.7.1` → `v0.7.2` → `v0.8.0` → `v0.8.1`. If you changed the look, regenerate the screenshot baselines through the workflow rather than merging PNG files by hand.
 
 **If you build on the current state**
 
@@ -124,7 +127,8 @@ GitHub Actions runs every gate on every push and pull request. A test that is sk
 - Never edit `src/frozen/`, and never write to an older database.
 - Put rule changes in `src/domain/` with unit tests, and keep presentation changes out of the engine.
 - Use the design tokens; colours, sizes and spacing are never hard-coded.
-- Season figures belong in `src/domain/library.ts` (pure and unit-tested). Library records are written only by `saveGame`, in the same transaction as the active slot.
+- Season figures belong in `src/domain/library.ts` (pure and unit-tested). Library records are written by `saveGame` (in the same transaction as the active slot) and `importLibrary`, and deleted by `discardGame`.
+- What an association implies lives in `ASSOCIATIONS` / `applyAssociation` (`src/domain/profiles.ts`); what a tap on HR(F) over the limit records lives in `src/domain/overLimit.ts`.
 - To change the shape of saved games, follow the existing pattern: a new schema number and a new database, with the previous engine frozen as read-only behind `dispatch.ts`, plus a fixture of the old format and tests for it.
 - To host it, serve `dist/` from any static host over HTTPS; offline support needs HTTPS or localhost. Each device keeps its own games, because nothing syncs.
 
@@ -135,7 +139,8 @@ GitHub Actions runs every gate on every push and pull request. A test that is sk
 ## Known limits
 
 - One device and one game in progress at a time, no sync or sharing
-- The library has no single-file export or import yet: back up past games one at a time from **Stats → Games**
+- Drag to reorder is for the lineup before a game; during a game, substitutions go through Manage lineup
+- The NSA sacrifice-fly rule is set to an outfielder's catch until it is checked against the NSA rulebook
 - Not supported: interference, obstruction, missed-base appeals, courtesy runners, fielding-error stats, tie-breaker extra innings, and editing any play except the latest (by undo)
 - CI tests in Chromium only; Safari on iPhone is checked by hand
 

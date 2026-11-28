@@ -192,7 +192,7 @@ test.describe('Review · over-limit fence HR ruling (More → umpire ruling)', (
     await dialog(page).getByRole('button', { name: 'Unresolved — reconcile later' }).click();
     await tap(page, /^Save umpire fence ruling/);
     await expect(fenceRow(page)).toContainText('NEEDS REVIEW');
-    await expect(page.getByRole('button', { name: /^HR\(F\)/ })).toBeDisabled();
+    await expect(page.locator('#why-HR'), 'v0.8.1: HR(F) stays tappable and says why it needs the umpire').toHaveText('NEEDS REVIEW');
     await tap(page, 'Game ⋯');
     const card = dialog(page).locator('.pending-card');
     await expect(card).toContainText('Sunday Sluggers · top 1: count unknown');

@@ -8,7 +8,7 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { exec, fixture, play } from './fixtures.ts';
 import { freezeClock, gameTab, openGame, storedEventCount, storedGame, tap } from './support.ts';
-import { openSetup, OWLS, returningUser, sideButton, SLUGGERS, startGame, toConfirm } from './setup-helpers.ts';
+import { openSetup, OWLS, returningUser, sideButton, SLUGGERS, startGame, toConfirm, coedOn, toLineup } from './setup-helpers.ts';
 import { teamsExportJson } from '../../src/domain/teams.ts';
 
 const steps = (page: Page) => page.getByRole('list', { name: 'Setup steps' }).getByRole('listitem');
@@ -64,7 +64,7 @@ test.describe('v0.7.2 setup', () => {
     await tap(page, 'Higher run cap');
     await expect(cap).toHaveValue('6');
     await expect(page.locator('.mf-toggle')).toHaveCount(0);
-    await page.getByRole('checkbox', { name: /Coed game/ }).check();
+    await coedOn(page);
     await expect(page.locator('.mf-toggle'), 'coed shows M / F on every lineup and bench row').toHaveCount(11);
     await page.getByRole('checkbox', { name: /Coed game/ }).uncheck();
     await toConfirm(page);
@@ -75,7 +75,7 @@ test.describe('v0.7.2 setup', () => {
   });
 
   test('Next stays on screen while scrolling the setup form at 390 x 844', async ({ page }) => {
-    await openSetup(page);
+    await openSetup(page); await toLineup(page);
     const height = page.viewportSize()!.height;
     for (const y of [0, 900, 1800]) {
       await page.evaluate(top => window.scrollTo(0, top), y);
@@ -88,7 +88,7 @@ test.describe('v0.7.2 setup', () => {
 
 test.describe('v0.7.2 roster rows', () => {
   test('the ⋮ menu holds Move up / down, bench and Remove; one menu is open at a time; Escape and a tap outside close it', async ({ page }) => {
-    await openSetup(page);
+    await openSetup(page); await toLineup(page);
     const giovanni = menuOf(page, 'Giovanni');
     await giovanni.locator('summary').click();
     for (const name of ['Move Giovanni up', 'Move Giovanni down', 'Move Giovanni to bench', 'Remove Giovanni']) {
@@ -107,7 +107,7 @@ test.describe('v0.7.2 roster rows', () => {
   });
 
   test('a menu action applies and closes the menu; focus returns to that row\'s ⋮; the row keeps its own number', async ({ page }) => {
-    await openSetup(page);
+    await openSetup(page); await toLineup(page);
     await menuOf(page, 'Giovanni').locator('summary').click();
     await page.getByRole('button', { name: 'Move Giovanni up', exact: true }).click();
     await expect(openMenus(page)).toHaveCount(0);
@@ -128,19 +128,19 @@ test.describe('v0.7.2 bottom bar', () => {
   test('five views; the exports, Set up a new game and Restore are in More, not on the Score view', async ({ page }) => {
     await openGame(page, play(fixture(), 'K'));
     await expect(page.getByRole('navigation', { name: 'Game views' }).getByRole('button')).toHaveText(['Score', 'Stats', 'Scorebook', 'Teams', 'More']);
-    await expect(page.getByRole('region', { name: 'Keep your scorebook' })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Export' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Set up a new game' })).toHaveCount(0);
     await gameTab(page, 'More').click();
     await expect(gameTab(page, 'More')).toHaveAttribute('aria-pressed', 'true');
-    for (const name of ['Strict stats CSV', 'Provisional stats CSV', 'Activity CSV', 'Play-by-play CSV', 'Innings CSV', 'Raw JSON backup', 'Set up a new game']) await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
+    for (const name of ['Batting stats CSV', 'Play-by-play CSV', 'Innings CSV', 'Season stats CSV', 'Back up all games', 'Set up a new game']) await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
     await expect(page.locator('input[type=file]')).toHaveCount(1);
   });
 
   test('a finished game links to More (backups, exports, new game)', async ({ page }) => {
     await openGame(page, exec(exec(play(fixture({ innings: 1 }), 'HRI'), { type: 'endHalf', reason: 'early', note: 'agreed' }), { type: 'endHalf', reason: 'early', note: 'agreed' }));
-    await tap(page, 'Back up, export or start a new game →');
+    await tap(page, 'Export or start a new game →');
     await expect(gameTab(page, 'More')).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByRole('region', { name: 'Keep your scorebook' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Export' })).toBeVisible();
   });
 
   test('Teams during a game: importing teams never changes the game in progress', async ({ page }) => {
@@ -160,7 +160,7 @@ test.describe('v0.7.2 bottom bar', () => {
 type Screen = { name: string; open: (page: Page) => Promise<void> };
 const SCREENS: Screen[] = [
   { name: 'Setup (new user)', open: openSetup },
-  { name: 'Setup, coed, row menu open', open: async p => { await openSetup(p); await p.getByRole('checkbox', { name: /Coed game/ }).check(); await menuOf(p, 'Giovanni').locator('summary').click(); } },
+  { name: 'Setup, coed, row menu open', open: async p => { await openSetup(p); await coedOn(p); await tap(p, 'Next · lineup →'); await menuOf(p, 'Giovanni').locator('summary').click(); } },
   { name: 'Quick setup', open: async p => { await returningUser(p); } },
   { name: 'Confirm Game', open: async p => { await openSetup(p); await toConfirm(p); } },
   { name: 'Teams', open: async p => { await openSetup(p); await tap(p, 'Manage teams & rosters'); await importTwoTeams(p); await expect(p.getByRole('status').filter({ hasText: /Imported/ })).toBeVisible(); } },

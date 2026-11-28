@@ -1,6 +1,6 @@
 import { confirmationAction, editDestination, reconcileOrders } from './controller.ts';
 import { availableActions, capFor, proposePlay, transition } from './engine.ts';
-import { baseNumber, canReorderOut, causeChoices, defaultRbi, destinationOptions, forceActive, groundForceDP, hitCreditOptions, HIT_BASES, isCaught, needsCause as ruleNeedsCause, sacFlyEligible, timingRunOptions, TIMING_KINDS, validatePlayRules } from './rules.ts';
+import { baseNumber, canReorderOut, causeChoices, defaultRbi, destinationOptions, forceActive, groundForceDP, hitCreditOptions, HIT_BASES, isCaught, needsCause as ruleNeedsCause, sacFlyEligible, sacFlyRuleOf, timingRunOptions, TIMING_KINDS, validatePlayRules } from './rules.ts';
 import type { AdvanceCause, AppealKind, Base, CaughtBy, CaughtKind, CountEffect, Destination, GameState, Movement, Outcome, Participant, PlayAction, PlayProposal } from './types.ts';
 
 export interface ReviewDraft { action: PlayAction; timingAcknowledgment?: string; validationError?: string | null }
@@ -169,7 +169,7 @@ export function reviewCaught(state: GameState, proposal: PlayProposal, draft: Re
   const caughtBy = changes.caughtBy ?? (changes.caughtKind ? (changes.caughtKind === 'pop' ? 'infield' : 'outfield') : draft.action.caughtBy ?? 'outfield');
   const next = finishEdit(state, proposal, draft, { ...draft.action, caughtKind, caughtBy });
   // Sacrifice-fly RBI is fixed; an infield catch makes RBI an editable judgment again (default YES).
-  return sacFlyEligible(state.view.outs ?? 0, next.action) ? finishEdit(state, proposal, next, { ...next.action, movements: next.action.movements.map(m => m.to === 'home' ? { ...m, rbi: true } : m) }) : next;
+  return sacFlyEligible(state.view.outs ?? 0, next.action, sacFlyRuleOf(state.config)) ? finishEdit(state, proposal, next, { ...next.action, movements: next.action.movements.map(m => m.to === 'home' ? { ...m, rbi: true } : m) }) : next;
 }
 export type CaughtOutChoice = 'thrown-out' | AppealKind;
 export const CAUGHT_OUT_LABELS: Record<CaughtOutChoice, { label: string; help: string }> = {
@@ -270,7 +270,7 @@ export function reviewPreview(state: GameState, proposal: PlayProposal, draft: R
   const pendingStats = result.state.view.pending.length > state.view.pending.length;
   const sacFly = after.SF > before.SF;
   if (sacFly) reasons.push('SACRIFICE FLY (no AB)');
-  else if (isCaught(draft.action.outcome) && ids.length && draft.action.caughtBy === 'infield' && (state.view.outs ?? 0) < 2) reasons.push('infield catch: AB, not a sac fly');
+  else if (isCaught(draft.action.outcome) && ids.length && draft.action.caughtBy === 'infield' && sacFlyRuleOf(state.config) === 'outfield' && (state.view.outs ?? 0) < 2) reasons.push('infield catch: AB, not a sac fly');
   return { crossed, credited: ids.length, outs: (result.state.view.outs ?? 0) - (state.view.outs ?? 0), creditedRunIds: ids, rbi: after.RBI - before.RBI, hitBases, pendingStats, sacFly,
     summary: `Crossed ${crossed} · Credited ${ids.length}${reasons.length ? ` · ${reasons.join(' · ')}` : ''}` };
 }

@@ -2,7 +2,7 @@ import type {
   Action, Activity, Base, Command, ControlAction, CreditField, EndReason, GameConfig, GameEvent, GameState, GroupChild, InningScore,
   CaughtKind, Movement, Outcome, Participant, PendingCredit, PlayAction, PlayerStats, PlayProposal, ReplayResult, Runner, TransitionResult, UnitSummary, ViewState,
 } from './types.ts';
-import { awardDestinations, availableActions, capFor, defaultRbi, groundForceDP, HIT_BASES, isCaught, isOurHalf, requiredBatterKind, sacFlyEligible, TIMING_KINDS, validatePlayRules } from './rules.ts';
+import { awardDestinations, availableActions, capFor, defaultRbi, groundForceDP, HIT_BASES, isCaught, isOurHalf, requiredBatterKind, sacFlyEligible, sacFlyRuleOf, TIMING_KINDS, validatePlayRules } from './rules.ts';
 import { bbAward, entitlementAfterBB2 } from './coed.ts';
 import { absenceTreatment, allUnavailable, currentBatterId, dueSlot, isAvailable, playerName } from './lineup.ts';
 import { allowanceCount as allowanceCountFor, fenceGate, fenceHalf, fenceHeadroom } from './fence.ts';
@@ -221,7 +221,7 @@ function applyPlay(config: GameConfig, view: MutableView, id: string, action: Pl
   if (clampWinner) limit = Math.min(limit, Math.max(0, view.score.opponent - view.score.us + 1));
   const credited = countable.slice(0, limit);
   // v0.5: a sacrifice fly is derived, never chosen: < 2 out before the play, outfield catch, and a run actually counts (another runner retired on the play does not remove it).
-  const sacFly = sacFlyEligible(outsBefore, action) && credited.length > 0;
+  const sacFly = sacFlyEligible(outsBefore, action, sacFlyRuleOf(config)) && credited.length > 0;
   let hit = HIT_BASES[action.outcome] ?? 0;
   if (clampWinner && hit && credited.length > view.score.opponent - view.score.us) {
     const winning = list.find(p => p.runner.id === credited.at(-1))!;
@@ -291,7 +291,7 @@ function applyPlay(config: GameConfig, view: MutableView, id: string, action: Pl
   const batterMove = action.movements.find(m => m.runnerId === list[0].runner.id)!;
   let head = `${name(batterId)} — ${action.outcome === 'BB' ? action.elected ? 'coed walk (chose first base)' : action.award === 2 ? 'two-base walk (coed BB2)' : 'walk' : action.outcome === 'airout' ? CAUGHT_TEXT[action.caughtKind ?? 'fly'] : OUTCOME_TEXT[action.outcome]}`;
   if (sacFly) head += ' — sacrifice fly';
-  else if (action.outcome === 'airout' && action.caughtBy === 'infield' && credited.length && outsBefore < 2) head += ' (infield catch: not a sacrifice fly)';
+  else if (action.outcome === 'airout' && action.caughtBy === 'infield' && sacFlyRuleOf(config) === 'outfield' && credited.length && outsBefore < 2) head += ' (infield catch: not a sacrifice fly)';
   if (action.outcome === 'HR' && action.umpireOverride) head += ' (umpire-confirmed)';
   if (HIT_BASES[action.outcome] && hit && hit < HIT_BASES[action.outcome]!) head += ` (credited as ${['', 'single', 'double', 'triple'][hit]} — winning-run limit)`;
   const parts: string[] = [];

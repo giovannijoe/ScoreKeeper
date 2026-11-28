@@ -27,6 +27,10 @@ Each spec builds a deterministic game with the real engine (`fixtures.ts`, fixed
 | `end-half-early` | End Half Early dialog and its effects |
 | `review-play` | Fielder's choice, double plays and out sequencing, runner movement, RBI and hit credit |
 | `scorebook` | Last-in-first-out undo, UNDONE history, resolving pending statistical credit |
+| `scoring-v081` | v0.8.1: HR(F) never locked (automatic out, or the umpire ruling), the regrouped play buttons, the scoreboard on the Score view only, opponent fence HR in the Scorebook |
+| `league-association` | v0.8.1: leagues based on NSA / SPN / USSSA and the rules they inherit; a new league saved from one |
+| `lineup-moves` | v0.8.1: Move to the top / bottom, drag to reorder (mouse and arrow keys), Playing for on the Game page, the team editor's moves |
+| `discard-backup` | v0.8.1: Discard (in progress and finished), all-games backup and import, the Export view, Save game file in the Game menu, the Team and season picker |
 | `stats-library` | v0.8.0 Stats: This game / Season / Games, season sums against each game's box score, leaders, filters, the game library (kept on new game and restore, remove, download), 200 % text |
 | `export-restore` | Every CSV and the JSON backup (compared with the engine's own output), restore, replace confirmation, rejected files, read-only older backups |
 | `teams` | v0.6 Team Management: team and roster CRUD, persistence across reload, saved team into game setup (player ids, no slot ids on screen), JSON export / import between browsers, touch sizes, v0.5 database upgrade |
@@ -43,6 +47,8 @@ Each spec builds a deterministic game with the real engine (`fixtures.ts`, fixed
 | `scoring-layout` | v0.7.1 live scoring layout: at 390×844 the 12 hit and out buttons sit above the bottom bar without scrolling; at 360×800 with 200 % text no word is broken across lines and nothing scrolls sideways on 13 scoring screens and dialogs |
 | `setup-layout` | v0.7.2 setup and lineup layout (16 tests): progress bar, Away / Home pill, clamped steppers and coed switch start a real game; sticky Next stays on screen; roster ⋮ menus (actions, focus back on ⋮, one open at a time, Escape / tap outside); five-view bottom bar with exports, new game and restore in More, and a link to More from a finished game; Teams during a game never changes the game; no broken word or sideways scroll at 200 % text on 7 setup, teams and More screens |
 | `touch-targets` | Mobile touch targets at 360×800, 390×844 and 412×915: probes `elementFromPoint` to measure the real tappable area (about 44 × 44) of every control on the Score, Opponent, Review, dialog and Setup screens, and that no control is overlapped |
+
+* **v0.8.1 navigation in tests:** Setup has a Game page and a Lineup page in one form; `toLineup()` and `coedOn()` (setup-helpers.ts) move between them and `rowAction()` opens the Lineup page first. The scoreboard is on the Score view only: `score()` (support.ts) opens it. The game file is saved from Game ⋯ (*Save game file (JSON)*); CSVs are under More → Export.
 
 ## Visual regression (`visual.spec.ts`)
 
