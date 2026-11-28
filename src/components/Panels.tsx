@@ -89,7 +89,8 @@ export function Scorebook({ state, disabled, run }: { state: GameState; disabled
   const units = state.events.filter(e => e.action.type !== 'undo').map(e => state.units[e.id]).filter(Boolean);
   const groups: { key: string; inning: number; half: string; side: string; items: typeof units }[] = [];
   for (const u of units) { const key = `${u.inning}-${u.half}`; let g = groups.at(-1); if (!g || g.key !== key) { g = { key, inning: u.inning, half: u.half, side: u.side, items: [] }; groups.push(g); } g.items.push(u); }
-  const isControl = (kind: string) => !['play', 'group', 'opponentRun', 'opponentOut', 'quickScore', 'absentOut', 'runnerOut'].includes(kind);
+  // v0.8.1: an opponent fence HR is a scoring entry, not a control entry (it showed grey before).
+  const isControl = (kind: string) => !['play', 'group', 'opponentRun', 'opponentOut', 'opponentFence', 'quickScore', 'absentOut', 'runnerOut'].includes(kind);
   return <section className="panel"><div className="section-heading"><h2>Scorebook</h2><span className="badge">{state.config.stat.label.toUpperCase()} stats</span></div>
     <p className="muted">Chronological, in plain terms. Only the latest active unit can be undone (reverse order); older units say “Undo later events first”. Undone entries stay in the history, struck through. No redo.</p>
     {state.view.customLabels.length > 0 && <p className="info">Custom scoring used in this game: {state.view.customLabels.join(', ')}.</p>}

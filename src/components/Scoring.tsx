@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { availableActions, capFor, isOurHalf, mercyOffer, opponentWalkoffMargin } from '../domain/engine.ts';
 import { allowanceCount, fenceGate, fenceHalf, fenceHeadroom } from '../domain/fence.ts';
 import { absenceTreatment, allUnavailable, dueSlot, playerById, playerName, upcoming } from '../domain/lineup.ts';
+import { fenceTap } from '../domain/overLimit.ts';
 import type { Action, CaughtKind, GameState, Outcome, TimerState } from '../domain/types.ts';
 
 export function timerRemainingMs(t: TimerState, now: number): number | null {
@@ -62,7 +63,7 @@ export function FieldAndLineup({ state, onManage }: { state: GameState; onManage
   return <div className="field-lineup">
     <div className="field" aria-label="Bases">
       <div className="diamond" aria-hidden="true" />{([1, 2, 3] as const).map(base => { const r = v.bases[base]; const p = r && playerById(c, r.playerId); return <div className={`base base-${base}${r ? ' occupied' : ''}`} key={base}><span>{base}B</span><strong>{p ? p.name : 'Empty'}</strong></div>; })}<div className="home-plate" aria-hidden="true">⌂</div></div>
-    <div><ol className="upcoming" aria-label="Batting order: now, on deck, in the hole">{strip.map((u, i) => { const p = playerById(c, u.playerId); return <li key={u.slotId + i} className={cls[i]}><span className="slot-label">{labels[i]}</span><span className="who">{p?.name} <span className="muted">#{p?.number} · slot {u.order}</span>{c.league.gameplay.coed.enabled && p?.category && <span className={`mf mf-${p.category}`} aria-label={p.category === 'F' ? 'female' : 'male'}>{p.category}</span>}</span>{u.marker && <span className="marker">{u.marker}</span>}</li>; })}</ol>
+    <div><ol className="upcoming" aria-label="Batting order: now, on deck, in the hole">{strip.map((u, i) => { const p = playerById(c, u.playerId); return <li key={u.slotId + i} className={cls[i]}><span className="slot-label">{labels[i]}</span><span className="who">{p?.name} <span className="muted">#{p?.number}{i === 0 ? ` · slot ${u.order}` : ''}</span>{c.league.gameplay.coed.enabled && p?.category && <span className={`mf mf-${p.category}`} aria-label={p.category === 'F' ? 'female' : 'male'}>{p.category}</span>}</span>{u.marker && <span className="marker">{u.marker}</span>}</li>; })}</ol>
       <button className="secondary full" onClick={onManage}>Manage lineup / substitutes</button></div>
   </div>;
 }
@@ -75,18 +76,24 @@ type GridKey = Outcome | 'fly' | 'line' | 'pop';
 const GRID: [GridKey, string, string][] = [['1B', '1B', 'Single'], ['2B', '2B', 'Double'], ['3B', '3B', 'Triple'], ['HR', 'HR(F)', 'Fence HR'], ['HRI', 'HR(I)', 'Inside park'], ['BB', 'BB', 'Walk'],
   ['K', 'K', 'Strikeout'], ['fly', 'Fly out', 'Caught fly'], ['line', 'Line out', 'Caught liner'], ['pop', 'Pop out', 'Infield pop-up'], ['groundout', 'Ground out', 'Thrown out'], ['GIDP', 'GIDP', 'Ground DP'], ['FC', 'FC', 'Fielder’s choice'], ['ROE', 'ROE', 'Reached on error']];
 const outcomeOf = (k: GridKey): Outcome => k === 'fly' || k === 'line' || k === 'pop' ? 'airout' : k;
-/** v0.7.1: the same 14 buttons, in the same order, shown in three labelled groups. */
-const GROUPS: [string, GridKey[]][] = [['Hits & walks', ['1B', '2B', '3B', 'HR', 'HRI', 'BB']], ['Outs', ['K', 'fly', 'line', 'pop', 'groundout', 'GIDP']], ['Other plays', ['FC', 'ROE']]];
+/** v0.8.1: the same 14 buttons in two labelled groups. FC is an out; ROE joins the plays where the batter reaches base. */
+const GROUPS: [string, GridKey[]][] = [['Hits, walks & errors', ['1B', '2B', '3B', 'HR', 'HRI', 'BB', 'ROE']], ['Outs', ['K', 'fly', 'line', 'pop', 'groundout', 'GIDP', 'FC']]];
+const OUTISH: readonly Outcome[] = ['airout', 'groundout', 'K', 'GIDP', 'FC'];
 const SHORT_WHY: Partial<Record<Outcome, (s: GameState) => string>> = {
-  HR: s => s.config.league.gameplay.fence.mode === 'none' ? 'No fence · N/A' : fenceGate(s.config, s.view).short, ROE: s => s.config.league.gameplay.roeEnabled ? 'Unavailable' : 'Not enabled this game',
-  FC: () => 'Needs a runner', GIDP: () => 'Runner on 1B, < 2 outs',
+  HR: s => s.config.league.gameplay.fence.mode === 'none' ? 'No fence' : fenceGate(s.config, s.view).short, ROE: s => s.config.league.gameplay.roeEnabled ? 'Unavailable' : 'Off',
+  FC: () => 'Needs a runner', GIDP: s => (s.view.outs ?? 0) >= 2 ? 'Two out' : 'Needs 1B',
 };
 export type PickOptions = { umpireOverride?: boolean; caught?: CaughtKind };
-export function PlayGrid({ state, disabled, onPick, extra }: { state: GameState; disabled: boolean; onPick: (o: Outcome, options?: PickOptions) => void; extra?: ReactNode }) {
+/** v0.8.1: HR(F) is never locked by the fence limit. Over the limit, onOverLimit records what the league says happens (an out, or the umpire's ruling). */
+export function PlayGrid({ state, disabled, onPick, onOverLimit, extra }: { state: GameState; disabled: boolean; onPick: (o: Outcome, options?: PickOptions) => void; onOverLimit?: () => void; extra?: ReactNode }) {
   const options = availableActions(state), override = availableActions(state, { umpireOverride: true }).find(a => a.value === 'HR')!;
-  const runners = Object.values(state.view.bases), groupId = useId();
-  const button = ([k, short, long]: [GridKey, string, string]) => { const o = outcomeOf(k), e = options.find(a => a.value === o)!; const isOut = ['airout', 'groundout', 'K', 'GIDP'].includes(o);
-    return <button key={k} className={`play${['1B', '2B', '3B', 'HR', 'HRI', 'BB'].includes(o) ? ' hit' : isOut ? ' outish' : ''}`} disabled={disabled || !e.enabled} aria-describedby={`why-${k}`} onClick={() => onPick(o, o === 'airout' ? { caught: k as CaughtKind } : {})}><strong>{short}{!e.enabled ? ' 🔒' : ''}</strong><small id={`why-${k}`}>{e.enabled ? long : SHORT_WHY[o]?.(state) ?? 'Unavailable'}</small></button>; };
+  const runners = Object.values(state.view.bases), groupId = useId(), tap = onOverLimit ? fenceTap(state) : null;
+  const button = ([k, short, long]: [GridKey, string, string]) => { const o = outcomeOf(k), e = options.find(a => a.value === o)!;
+    const over = o === 'HR' && (tap?.kind === 'out' || tap?.kind === 'umpire'), enabled = e.enabled || over;
+    const gate = o === 'HR' ? fenceGate(state.config, state.view) : null;
+    const note = over ? (tap?.kind === 'out' ? 'Over limit · out' : gate && (gate.status === 'blocked' || gate.status === 'wait') ? 'Over limit · umpire' : gate?.short ?? '') : e.enabled ? long : SHORT_WHY[o]?.(state) ?? 'Unavailable';
+    // v0.8.1: the full name ("Single", "Caught fly") is read out but not shown, so the buttons stay small; a reason or an over-limit note is shown.
+    return <button key={k} className={`play${['1B', '2B', '3B', 'HR', 'HRI', 'BB'].includes(o) ? ' hit' : OUTISH.includes(o) ? ' outish' : ''}${over ? ' over-limit' : ''}`} disabled={disabled || !enabled} aria-describedby={`why-${k}`} onClick={() => over ? onOverLimit?.() : onPick(o, o === 'airout' ? { caught: k as CaughtKind } : {})}><strong>{short}{!enabled ? ' 🔒' : ''}</strong><small id={`why-${k}`} className={e.enabled && !over ? 'sr-only' : undefined}>{note}</small></button>; };
   return <div>
     {GROUPS.map(([title, keys], i) => <div key={title} className="play-group" role="group" aria-labelledby={`${groupId}-${i}`}><p className="play-group-label" id={`${groupId}-${i}`}>{title}</p>
       <div className="play-grid">{GRID.filter(g => keys.includes(g[0])).map(button)}</div></div>)}

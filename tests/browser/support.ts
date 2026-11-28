@@ -26,6 +26,8 @@ export const dialog = (page: Page): Locator => page.getByRole('dialog');
 export const tap = (page: Page, name: string | RegExp, options: { exact?: boolean } = {}): Promise<void> => page.getByRole('button', { name, ...options }).first().click();
 /** Scoreboard numbers from the header (home team order is always Us then Them). */
 export async function score(page: Page): Promise<{ us: string; them: string }> {
+  // v0.8.1: the scoreboard is on the Score view only; read it there.
+  if (await page.locator('.scoreline').count() === 0 && await page.getByRole('navigation', { name: 'Game views' }).count()) await gameTab(page, 'Score').click();
   const values = await page.locator('.scoreline strong').allInnerTexts();
   return { us: values[0], them: values[1] };
 }

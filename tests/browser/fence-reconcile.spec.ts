@@ -7,6 +7,9 @@ import { dialog, gameTab, openGame, storedEventCount, storedGame, tap } from './
 import type { GameState } from '../../src/domain/types.ts';
 const fenceRow = (page: Page) => page.locator('.rule-row').first();
 const hrF = (page: Page) => page.getByRole('button', { name: /^HR\(F\)/ });
+// v0.8.1: HR(F) is never locked. A legal fence HR reads "Fence HR"; when the limit or an unknown count gates it, the button shows why and a tap asks for the umpire's ruling.
+const expectLegal = async (page: Page) => { await expect(hrF(page)).toBeEnabled(); await expect(page.locator('#why-HR')).toHaveText('Fence HR'); };
+const expectGated = async (page: Page, note: string | RegExp) => { await expect(hrF(page)).toBeEnabled(); await expect(page.locator('#why-HR')).toHaveText(note); };
 const fenceSection = (page: Page) => dialog(page).locator('section.rule-field', { has: page.getByRole('heading', { name: 'Fence counts' }) });
 const openControls = async (page: Page) => { await tap(page, 'Game ⋯'); await expect(dialog(page)).toBeVisible(); };
 const closeControls = async (page: Page) => { await page.getByRole('button', { name: 'Cancel and close' }).click(); await expect(dialog(page)).toHaveCount(0); };
@@ -23,11 +26,10 @@ const reconcile = async (page: Page, count: string, source: string) => {
   await card.getByRole('button', { name: 'Reconcile count' }).click();
 };
 test.describe('Fence counts · reconciliation', () => {
-  test('an unknown opponent count shows NEEDS REVIEW, gates HR(F), and leaves every other play available', async ({ page }) => {
+  test('an unknown opponent count shows NEEDS REVIEW, gates HR(F) to an umpire ruling, and leaves every other play available', async ({ page }) => {
     await openGame(page, unknownOpponent());
     await expect(fenceRow(page)).toContainText('Fence HR · Us 0 / Northside Owls ? · NEEDS REVIEW');
-    await expect(hrF(page)).toBeDisabled();
-    await expect(page.locator('#why-HR')).toHaveText('NEEDS REVIEW');
+    await expectGated(page, 'NEEDS REVIEW');
     await expect(page.getByRole('button', { name: /^HR\(I\)/ })).toBeEnabled();
     await expect(page.getByRole('button', { name: /^1B/ })).toBeEnabled();
     await fenceRow(page).getByRole('button', { name: 'Why?' }).click();
@@ -58,7 +60,7 @@ test.describe('Fence counts · reconciliation', () => {
     expect(await storedEventCount(page)).toBe(before + 1);
     await closeControls(page);
     await expect(fenceRow(page)).toContainText('Fence HR · Us 0 / Northside Owls 1 · INITIAL ALLOWANCE');
-    await expect(hrF(page)).toBeEnabled();
+    await expectLegal(page);
     const saved = await storedGame(page);
     expect(saved.events.at(-1)!.action).toMatchObject({ type: 'fenceReconcile', side: 'opponent', inning: 1, half: 'bottom', count: 1, note: 'opponent scorer' });
     expect(saved.view.fence.find(f => f.side === 'opponent')).toMatchObject({ allowance: 1, credited: 1 });
@@ -76,7 +78,7 @@ test.describe('Fence counts · reconciliation', () => {
     await expect(fenceSection(page).locator('.badge')).toHaveText('1 unknown');
     expect(await storedEventCount(page)).toBe(before);
     await closeControls(page);
-    await expect(hrF(page)).toBeDisabled();
+    await expectGated(page, 'NEEDS REVIEW');
   });
   test('the reconciled value decides the matching rule: us 2 / them 2 allows the next HR(F); us 2 / them 1 makes us wait', async ({ page }) => {
     await openGame(page, unknownOpponent(2));
@@ -85,14 +87,14 @@ test.describe('Fence counts · reconciliation', () => {
     await reconcile(page, '2', 'both scorers agree');
     await closeControls(page);
     await expect(fenceRow(page)).toContainText('Fence HR · Us 2 / Northside Owls 2 · MATCH PHASE');
-    await expect(hrF(page)).toBeEnabled();
+    await expectLegal(page);
   });
-  test('us 2 / them 1: both teams must reach 2 first, so HR(F) stays gray with the reason', async ({ page }) => {
+  test('us 2 / them 1: both teams must reach 2 first, so HR(F) is over the limit and shows the reason', async ({ page }) => {
     await openGame(page, unknownOpponent(2));
     await openControls(page);
     await reconcile(page, '1', 'opponent scorer');
     await closeControls(page);
-    await expect(hrF(page)).toBeDisabled();
+    await expectGated(page, 'Over limit · umpire'); // this v0.8.0-era game's over-limit penalty is not confirmed
     await expect(fenceRow(page)).toContainText('Us 2 / Northside Owls 1');
     await fenceRow(page).getByRole('button', { name: 'Why?' }).click();
     await expect(page.locator('.info[role=status]')).toContainText('both teams must reach 2 before either may hit another fence HR');
@@ -102,12 +104,12 @@ test.describe('Fence counts · reconciliation', () => {
     await openControls(page);
     await reconcile(page, '1', 'opponent scorer');
     await closeControls(page);
-    await expect(hrF(page)).toBeEnabled();
+    await expectLegal(page);
     await gameTab(page, 'Scorebook').click();
     await page.getByRole('button', { name: /^Undo: Fence count reconciled/ }).click();
     await gameTab(page, 'Score').click();
     await expect(fenceRow(page)).toContainText('NEEDS REVIEW');
-    await expect(hrF(page)).toBeDisabled();
+    await expectGated(page, 'NEEDS REVIEW');
     expect((await storedGame(page)).view.fence.find(f => f.side === 'opponent')).toMatchObject({ allowance: null });
   });
   test('several unknown halves are listed separately and reconciled one at a time', async ({ page }) => {

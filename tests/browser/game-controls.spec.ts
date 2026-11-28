@@ -132,8 +132,8 @@ test.describe('Game controls · End Game', () => {
     await expect(page.getByRole('region', { name: 'Scoring' })).toHaveCount(0);
     await gameTab(page, 'Scorebook').click();
     await expect(page.getByText('Game ended — Umpire decision. Official score 1–0. Storm')).toBeVisible();
+    await gameTab(page, 'Score').click(); // v0.8.1: the Final panel (with Reopen) is on the Score view only
     await page.getByRole('button', { name: 'Reopen' }).click();
-    await gameTab(page, 'Score').click();
     await expect(page.getByRole('region', { name: 'Scoring' })).toBeVisible();
     await expect(page.getByText('Final', { exact: true })).toHaveCount(0);
   });
