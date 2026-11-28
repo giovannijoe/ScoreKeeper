@@ -105,7 +105,7 @@ export function PlayGrid({ state, disabled, onPick, onOverLimit, extra }: { stat
         {!options.find(a => a.value === 'HR')!.enabled && override.enabled && <button className="secondary" disabled={disabled} onClick={() => onPick('HR', { umpireOverride: true })}>Umpire-confirmed legal fence HR</button>}
       </div>
       {runners.length > 0 && extra}
-      <p className="muted">Interference, obstruction, missed-base / fourth-out appeals and courtesy runners are unsupported: do not disguise them as a supported hit or out.</p></details>
+      <p className="muted">Not supported: interference, obstruction, appeals and courtesy runners. Record the umpire’s ruling in a note.</p></details>
   </div>;
 }
 /** Grid stays visible but gray and inert underneath the large completion panel. */
@@ -126,13 +126,12 @@ export function CompletionPanel({ state, disabled, onConfirm, onUndo, onEndGame 
     {mercy && <div className="offer-card"><strong>{mercy}</strong><button className="primary full" disabled={disabled} onClick={() => onEndGame('mercy')}>End Game — mercy</button></div>}
     <button className="primary full big" disabled={disabled} onClick={onConfirm}>Confirm End Half{endsGame ? ' · ends the game' : ''} →</button>
     <button className="secondary full" disabled={disabled} onClick={onUndo}>↶ Undo latest action unit</button>
-    <p className="muted">Nothing advances until you confirm. Scorebook, lineup and backups stay available.</p>
   </section>;
 }
 export function DueTurnCard({ state, disabled, run }: { state: GameState; disabled: boolean; run: (a: Action) => Promise<boolean> }) {
   const c = state.config, v = state.view, slot = dueSlot(c, v), name = playerName(c, v.membership[slot.slotId]);
   const treatment = absenceTreatment(c, v, slot.slotId), [note, setNote] = useState('');
-  if (allUnavailable(c, v)) return <div className="due-card" role="alert"><strong>Every lineup slot is unavailable.</strong><p>Resolve the lineup (mark someone available or substitute) or record an umpire end of half / game. No outs are synthesized.</p></div>;
+  if (allUnavailable(c, v)) return <div className="due-card" role="alert"><strong>Every lineup slot is unavailable.</strong><p>Mark someone available or substitute (Manage lineup), or end the half or game on the umpire’s call.</p></div>;
   const g = c.league.gameplay.absence;
   return <div className="due-card" role="region" aria-label="Absent batter due"><h3>{name} (slot {v.cursor + 1}) is due but unavailable</h3>
     <p>{v.availability[slot.slotId]?.reason ? `Reason: ${v.availability[slot.slotId].reason}. ` : ''}{treatment === 'skip' ? 'Profile: skip — no PA, no AB, no out.' : treatment === 'auto-out' ? `Profile: auto-out (${g.repeat === 'once' ? 'once per slot' : 'each due turn'}); ${g.stat === 'pending' ? 'player PA/AB pending until attribution is confirmed' : 'team-only, player PA 0 / AB 0'}.` : 'Absence policy unresolved: record the umpire’s ruling.'}</p>
@@ -168,14 +167,14 @@ export function OpponentHalf({ state, disabled, run }: { state: GameState; disab
       {gate.enabled || overriding ? <div className="hr-kinds">{HR_KINDS.map(([n, label]) => <button key={n} className="primary" disabled={disabled || (overriding && !override.trim())} onClick={() => hr(n)}>{label}</button>)}</div>
         : <><p className="notice" role="status">{gate.reason}</p><button className="danger full" disabled={disabled} onClick={() => void run({ type: 'opponentOut', reason: 'over-limit-hr' }).then(ok => { if (ok) closePicker(); })}>Over-limit HR → batter OUT</button></>}
       {!gate.enabled && <details open={showOverride} onToggle={e => setShowOverride((e.target as HTMLDetailsElement).open)}><summary>Umpire allowed it anyway</summary><label>Umpire’s decision (required)<input value={override} maxLength={300} onChange={e => setOverride(e.target.value)} placeholder="e.g. Umpire ruled the count was 1–2" /></label></details>}
-      <p className="muted">Adds the fence HR and its runs in one tap. Unknown counts are never treated as zero.</p></section>}
+</section>}
     {fenced && <p className="muted">{c.opponent} fence HRs this half: {half?.credited ?? 0}.</p>}</div>;
-  return <div className="opponent-score"><div className="section-heading"><span className="badge">QUICK SCORE</span>{fresh && !stopped && <button className="quiet small" disabled={disabled} onClick={() => void run({ type: 'opponentMode', mode: 'live' })}>Track live instead</button>}</div><h3>{c.opponent}: final runs this half</h3><p>Outs are <strong>UNTRACKED</strong>, never invented. One entry saves runs{fenced ? ' and the fence-HR count together' : ''}.</p>
+  return <div className="opponent-score"><div className="section-heading"><span className="badge">QUICK SCORE</span>{fresh && !stopped && <button className="quiet small" disabled={disabled} onClick={() => void run({ type: 'opponentMode', mode: 'live' })}>Track live instead</button>}</div><h3>{c.opponent}: final runs this half</h3><p>Outs are <strong>UNTRACKED</strong>, never invented. One entry saves the runs{fenced ? ' and fence HRs' : ''}.</p>
     <label>Final runs<input className="big-number" type="number" min={0} max={cap ?? 999} value={runs} disabled={disabled || stopped} onChange={e => setRuns(Math.max(0, Number(e.target.value)))} /></label>
     {fenced && <section aria-label="Opponent fence HR count"><p><strong>Fence HR count this half:</strong> {fence === 'unset' ? 'not recorded yet — choose one' : fence === 'unknown' ? 'NOT RECORDED (unknown — not zero)' : fence}{headroom !== null ? <span className="muted"> · limit allows at most {headroom} more</span> : null}</p>
       <div className="seg"><button type="button" className="secondary" aria-pressed={fence === 0} disabled={disabled || stopped} onClick={() => setFence(0)}>0 (confirmed none)</button>{[1, 2, 3].map(n => <button type="button" key={n} className="secondary" aria-pressed={fence === n} disabled={disabled || stopped || n > runs || (headroom !== null && n > headroom)} onClick={() => setFence(n)}>{n}</button>)}<button type="button" className="secondary" aria-pressed={fence === 'unknown'} disabled={disabled || stopped} onClick={() => setFence('unknown')}>Not recorded</button></div>
       {typeof fence === 'number' && fence > runs && <p className="error">A credited fence HR scores at least the batter: count cannot exceed runs.</p>}
       {typeof fence === 'number' && headroom !== null && fence > headroom && <p className="error">Over the fence-HR limit: an over-limit ball is an out, not a home run.</p>}
-      <p className="muted">Runs never establish a fence count. Unknown blocks only automated matching fence-HR decisions until reconciled.</p></section>}
+</section>}
     <button className="primary full big" disabled={disabled || stopped || !fenceValid || (fenced && fence === 'unset')} onClick={() => void run({ type: 'quickScore', runs, fenceHR: !fenced || fence === 'unknown' || fence === 'unset' ? null : fence }).then(ok => { if (ok) { setRuns(0); setFence('unset'); } })}>Record final half</button></div>;
 }

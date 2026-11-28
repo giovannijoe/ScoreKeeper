@@ -128,19 +128,19 @@ test.describe('v0.7.2 bottom bar', () => {
   test('five views; the exports, Set up a new game and Restore are in More, not on the Score view', async ({ page }) => {
     await openGame(page, play(fixture(), 'K'));
     await expect(page.getByRole('navigation', { name: 'Game views' }).getByRole('button')).toHaveText(['Score', 'Stats', 'Scorebook', 'Teams', 'More']);
-    await expect(page.getByRole('region', { name: 'Keep your scorebook' })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Export' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Set up a new game' })).toHaveCount(0);
     await gameTab(page, 'More').click();
     await expect(gameTab(page, 'More')).toHaveAttribute('aria-pressed', 'true');
-    for (const name of ['Strict stats CSV', 'Provisional stats CSV', 'Activity CSV', 'Play-by-play CSV', 'Innings CSV', 'Raw JSON backup', 'Set up a new game']) await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
+    for (const name of ['Batting stats CSV', 'Play-by-play CSV', 'Innings CSV', 'Season stats CSV', 'Back up all games', 'Set up a new game']) await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
     await expect(page.locator('input[type=file]')).toHaveCount(1);
   });
 
   test('a finished game links to More (backups, exports, new game)', async ({ page }) => {
     await openGame(page, exec(exec(play(fixture({ innings: 1 }), 'HRI'), { type: 'endHalf', reason: 'early', note: 'agreed' }), { type: 'endHalf', reason: 'early', note: 'agreed' }));
-    await tap(page, 'Back up, export or start a new game →');
+    await tap(page, 'Export or start a new game →');
     await expect(gameTab(page, 'More')).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByRole('region', { name: 'Keep your scorebook' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Export' })).toBeVisible();
   });
 
   test('Teams during a game: importing teams never changes the game in progress', async ({ page }) => {

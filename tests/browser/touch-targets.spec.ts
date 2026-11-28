@@ -158,11 +158,11 @@ for (const viewport of VIEWPORTS) {
     });
 
     // v0.7.2: the controls that moved to the More view keep the 44 px check they had on the Score screen; the new Setup controls get one.
-    test('More view: exports, Undo latest unit, Set up a new game, Restore', async ({ page }) => {
+    test('More view: exports, Set up a new game, Restore', async ({ page }) => {
       await reach(page, play(fixture(), 'K'));
       await page.getByRole('navigation', { name: 'Game views' }).getByRole('button', { name: 'More', exact: true }).click();
       const hits = await expectTouchable(page, 'main');
-      expect(hits.filter(h => /CSV|JSON backup|Set up a new game|Undo latest unit/.test(h.label)).length).toBeGreaterThanOrEqual(8);
+      expect(hits.filter(h => /CSV|Back up all games|Set up a new game/.test(h.label)).length).toBeGreaterThanOrEqual(6); // v0.8.1: Export view
     });
 
     test('Setup: steppers, Away / Home, switches, ⋮ menus and the sticky Next', async ({ page }) => {

@@ -24,7 +24,7 @@ import type { Basics } from './components/Setup.tsx';
 import { CoedPrompt, CompletionPanel, DueTurnCard, DueUp, FieldAndLineup, InertGrid, OpponentHalf, PlayGrid, ScoreHeader, timeOffer, useClock } from './components/Scoring.tsx';
 import { GameControls, LegacyView, LineupManager, Scorebook } from './components/Panels.tsx';
 import { StatsScreen } from './components/StatsViews.tsx';
-import { isContinuation, libraryExportJson, matchup, parseLibraryImport } from './domain/library.ts';
+import { isContinuation, libraryExportJson, libraryGames, matchup, parseLibraryImport, seasonCsv, seasonKey, seasonView } from './domain/library.ts';
 import type { LibraryRecord } from './domain/library.ts';
 import { SaveController } from './storage/saveController.ts';
 import { OperationLock } from './storage/operationLock.ts';
@@ -209,13 +209,13 @@ export default function App() {
     let events: { id: string }[] = [];
     try { events = JSON.parse(saved.json).events ?? []; } catch { return true; }
     if (isContinuation(events, incoming.events)) return true;
-    return window.confirm(`This backup is not the latest copy of ${matchup(saved)} (${saved.date}). The copy in Stats → Games has ${events.length} recorded events${saved.status === 'complete' ? ' and is final' : ''}; the backup has ${incoming.events.length}. Restoring replaces that copy. Cancel, then download it from Stats → Games first if you may need it. Restore this backup anyway?`);
+    return window.confirm(`This file is not the latest copy of ${matchup(saved)} (${saved.date}). The copy in Stats → Games has ${events.length} recorded events${saved.status === 'complete' ? ' and is final' : ''}; the file has ${incoming.events.length}. Restoring replaces that copy. Cancel, then download it from Stats → Games first if you may need it. Restore this file anyway?`);
   };
   const restore = (file: File | undefined) => restoreFile(file, {
     lock: busyRef.current, isStale: () => staleRef.current || !!saves.current.pending, getCurrent: () => gameRef.current,
     confirmReplace: incoming => window.confirm(incoming.config.id === gameRef.current?.config.id
-      ? 'Replace the active v0.5 game? This backup is a copy of the same game: the game in progress, and its copy in Stats → Games, become the backup’s version. Download its JSON backup first if you need to keep the current one.'
-      : 'Replace the active v0.5 game? It stays in Stats → Games on this device; download its JSON backup if you also want a file copy.'),
+      ? 'Replace the game in progress? This file is a copy of the same game: the game, and its copy in Stats → Games, become the file’s version. Save a game file first (Game ⋯) if you need the current one.'
+      : 'Replace the game in progress? It stays in Stats → Games.'),
     confirmLibrary: confirmLibraryCopy,
     accept: state => { accept(state); setPending(null); setDialog(null); setSavedPlay(null); setBasics(null); setTab('score'); }, persist: async state => { await persist(state); },
     openLegacy, error: setError, busy: setBusy,
@@ -270,6 +270,17 @@ export default function App() {
     } catch (e) { setError(e instanceof Error ? e.message : 'Games not imported.'); }
   };
   const downloadGame = (state: GameState) => download(`diamond-ledger-${state.config.date}-${state.config.opponent.replace(/[^A-Za-z0-9]+/gu, '-').replace(/^-|-$/gu, '') || 'game'}.json`, backupJson(state), 'application/json');
+  const downloadCsv = (name: string, csv: string) => download(name, csv, 'text/csv;charset=utf-8');
+  /** v0.8.1 Export → Season stats: this game's team and year, from every saved game. */
+  const exportSeason = async () => {
+    if (!game) return;
+    try {
+      const { games } = libraryGames(await listLibrary(), game, importBackup), view = seasonView(games, seasonKey(game.config.teamName, game.config.date));
+      if (view) downloadCsv(`season-stats-${game.config.teamName.replace(/[^A-Za-z0-9]+/gu, '-').replace(/^-|-$/gu, '') || 'team'}-${game.config.date.slice(0, 4)}.csv`, seasonCsv(view));
+    } catch (e) { setError(e instanceof Error ? e.message : 'Season stats not exported.'); }
+  };
+  /** v0.8.1: one batting-stats export. Strict when every credit is known; otherwise the provisional file, which says it is incomplete. */
+  const exportBatting = () => { if (!game) return; const strict = statsCsv(game, 'strict'); if (strict.ok) download('batting-stats.csv', strict.csv, 'text/csv;charset=utf-8'); else exportStats('provisional'); };
   const updateGlobals = (g: GlobalDefaults) => { setGlobals(g); void saveGlobals(g).catch(() => setError('Global default not saved.')); };
   const legacyDownload = (l: LegacyLoaded) => (kind: 'json' | 'stats' | 'innings') => {
     if (kind === 'json') { download(`diamond-ledger-schema${l.schema}-previous-version.json`, l.json, 'application/json'); return; }
@@ -286,10 +297,10 @@ export default function App() {
   const dueUnavailable = !!game && ours && activeGame && !stopped && !isAvailable(game.view, dueSlot(game.config, game.view).slotId);
   const mercy = game && activeGame && !stopped ? mercyOffer(game.config, game.view) : null;
   const time = game ? timeOffer(game, now) : null;
-  const legacyBanner = legacySlots.length > 0 && <div className="info" role="status">{legacySlots.map(slot => <div key={slot.source}><strong>Previous-version game found in this browser ({slot.kind === 'v3' ? 'v0.4' : 'v0.1–v0.3'}, schema {slot.schema}).</strong> It stays untouched in its original storage; v0.5 opens it read-only. <div className="button-row"><button className="secondary small" onClick={() => setLegacyView(slot)}>View read-only</button><button className="secondary small" onClick={() => legacyDownload(slot)('json')}>Download its JSON</button></div></div>)}</div>;
+  const legacyBanner = legacySlots.length > 0 && <div className="info" role="status">{legacySlots.map(slot => <div key={slot.source}><strong>Previous-version game found in this browser ({slot.kind === 'v3' ? 'v0.4' : 'v0.1–v0.3'}, schema {slot.schema}).</strong> It is kept as it was and opens read-only. <div className="button-row"><button className="secondary small" onClick={() => setLegacyView(slot)}>View read-only</button><button className="secondary small" onClick={() => legacyDownload(slot)('json')}>Download its JSON</button></div></div>)}</div>;
   const showNav = !loading && !legacyView && !!game;
   /** Restore / open a backup file: on Setup below the form, during a game in the More view (v0.7.2). */
-  const restorePicker = <><label className="secondary file-picker">Restore / open JSON backup<input type="file" accept="application/json,.json" disabled={disabled || !!saves.current.pending} onChange={e => { void restore(e.target.files?.[0]); e.target.value = ''; }} /></label><p className="muted">A v0.5 backup (schema 4) restores the active game. v0.4 (schema 3) and older (schema 1/2) backups open read-only. Invalid or unknown files are rejected without changing anything.</p></>;
+  const restorePicker = <><label className="secondary file-picker">Restore / open JSON backup<input type="file" accept="application/json,.json" disabled={disabled || !!saves.current.pending} onChange={e => { void restore(e.target.files?.[0]); e.target.value = ''; }} /></label><p className="muted">Opens a game file saved from this app. Files from versions before v0.5 open read-only.</p></>;
   return <div className={`app${showNav ? ' has-nav' : ''}`}><header className="app-header"><a className="brand" href="./"><span className="brand-mark" aria-hidden="true">◆</span> DIAMOND <strong>LEDGER</strong></a>
       {game ? <div className="header-actions"><button className="secondary small" onClick={() => { setEndPreset(undefined); setDialog('controls'); }}>Game ⋯</button></div> : <span className="badge">{BUILD} · LEAGUE-AWARE</span>}</header>
     <div className="status-strip" role="status"><span className={`status-pill ${saveStatus === 'failed' || stale ? 'status-bad' : game && saveStatus === 'saved' ? 'is-ok' : ''}`}>{stale ? '◼ Read-only · storage conflict' : saveStatus === 'saving' ? '◌ Saving locally…' : saveStatus === 'failed' ? '● NOT SAVED' : game ? '● Saved on this device' : '● Local-only scorebook'}</span><span className={`status-pill ${offline.ready ? 'is-ok' : 'is-warn'}`}>{offline.ready ? '✓ ' : '○ '}{offline.message}</span></div>
@@ -299,14 +310,14 @@ export default function App() {
     {(saveStatus === 'failed' || stale) && <div className="notice"><strong>{stale ? 'Scoring blocked to protect local data.' : saves.current.pending ? 'Accepted once but not saved. Scoring is locked; retry this exact state.' : 'Latest state may be unsaved.'}</strong> Export a JSON backup before closing. {game && <button className="small secondary" onClick={() => download(BACKUP_NAME, backupJson(game), 'application/json')}>Backup now</button>}{!stale && game && <button className="small secondary" disabled={busy} onClick={() => void retry()}>Retry save</button>}{stale && <button className="small secondary" onClick={() => window.location.reload()}>Reload latest</button>}</div>}
     <main>{loading ? <section className="panel"><h1>Opening your scorebook…</h1></section>
       : legacyView ? <LegacyView schema={legacyView.schema} state={legacyView.state} onClose={() => setLegacyView(null)} onDownload={legacyDownload(legacyView)} />
-      : !game && statsOpen ? <StatsScreen game={null} slotId={slotId} records={library} busy={disabled} onRemove={removeGame} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onBack={() => setStatsOpen(false)} />
+      : !game && statsOpen ? <StatsScreen game={null} slotId={slotId} records={library} busy={disabled} onRemove={removeGame} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onDownloadCsv={downloadCsv} onBack={() => setStatsOpen(false)} />
       : !game ? (basics ? <ConfirmGame basics={basics} profiles={profiles} globals={globals} busy={disabled} onBack={() => { setSetupDraft(basics); setBasics(null); }} onStart={config => void start(config, basics)} preferredProfile={basics.profileKey ?? quickPrefs?.profileKey} onSaveProfile={saveProfile} onSaveGlobals={updateGlobals} /> : <>{teamsOpen && <Teams teams={teams} busy={disabled} message={teamsMessage} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { setTeamsOpen(false); setTeamsMessage(''); }} />}
         {/* Setup stays mounted (only hidden) while Teams is open, so nothing typed into the game form is lost. */}
         <div hidden={teamsOpen}><Setup busy={disabled} onNext={setBasics} legacyBanner={legacyBanner} initial={setupDraft} teams={teams} onManageTeams={() => { setTeamsMessage(''); setTeamsOpen(true); }} onSaveTeam={saveTeamRecord} quick={quickPrefs} profiles={profiles} globals={globals} onQuickStart={(config, b) => void start(config, b)} /></div></>)
       : <>
         {/* v0.8.1: the scoreboard belongs to the Score view only; the other views use the whole screen. */}
         {tab === 'score' && <ScoreHeader state={game} now={now} clockSuspect={suspect} disabled={scoringDisabled} onLastInning={activeGame ? () => setDialog('last') : undefined} onWhyFence={() => setInfo(fenceGate(game.config, game.view, ours ? 'us' : 'opponent').reason)} />}
-        {tab === 'score' && !activeGame && <section className="panel"><span className="eyebrow">Final</span><h2>{game.view.completionReason}</h2>{game.view.control.ended && <p>Official score {game.view.control.ended.official.us}–{game.view.control.ended.official.opponent}{game.view.control.ended.treatment === 'revert' ? ` (reverted to inning ${game.view.control.ended.officialCutoff}; observed ${game.view.score.us}–${game.view.score.opponent})` : ''}.</p>}<div className="button-row"><button className="secondary" disabled={scoringDisabled || !latest} onClick={() => latest && void run({ type: 'undo', targetId: latest.id })}>↶ Reopen / undo latest</button><button className="secondary" onClick={() => setTab('more')}>Back up, export or start a new game →</button></div></section>}
+        {tab === 'score' && !activeGame && <section className="panel"><span className="eyebrow">Final</span><h2>{game.view.completionReason}</h2>{game.view.control.ended && <p>Official score {game.view.control.ended.official.us}–{game.view.control.ended.official.opponent}{game.view.control.ended.treatment === 'revert' ? ` (reverted to inning ${game.view.control.ended.officialCutoff}; observed ${game.view.score.us}–${game.view.score.opponent})` : ''}.</p>}<div className="button-row"><button className="secondary" disabled={scoringDisabled || !latest} onClick={() => latest && void run({ type: 'undo', targetId: latest.id })}>↶ Reopen / undo latest</button><button className="secondary" onClick={() => setTab('more')}>Export or start a new game →</button></div></section>}
         {tab === 'score' && savedPlay && latest?.id === savedPlay && game.units[savedPlay] && <div className="saved-play-bar" role="status"><span>✓ {game.units[savedPlay].text}</span><span className="saved-actions">{latest.action.type === 'play' && !['K', 'BB', 'HR'].includes(latest.action.outcome) && <button className="secondary small" disabled={scoringDisabled} onClick={() => editSaved(savedPlay)}>Edit</button>}<button className="secondary small" disabled={scoringDisabled} onClick={() => void run({ type: 'undo', targetId: savedPlay })}>↶ Undo</button></span></div>}
         {tab === 'score' && activeGame && <section className="panel scoring" aria-label="Scoring">
           {(mercy || time?.reached) && !stopped && <div className="offer-card" role="status"><strong>{mercy ?? time?.text}</strong>{(mercy || time?.offer) && <button className="primary full" disabled={scoringDisabled} onClick={() => { setEndPreset(mercy ? 'mercy' : 'time'); setDialog('controls'); }}>End Game — {mercy ? 'mercy' : 'time'}</button>}{!mercy && time && !time.offer && <p className="muted">No automatic end: the umpire decides.</p>}</div>}
@@ -321,29 +332,39 @@ export default function App() {
             <DueUp state={game} onManage={() => setDialog('lineup')} /></>}
           {!stopped && (ours || game.view.opponentMode === 'live') && <button className="quiet full" disabled={scoringDisabled} onClick={() => { setEarlyNote(''); setDialog('early'); }}>End half early · reason required</button>}
         </section>}
-        {tab === 'stats' && <StatsScreen game={game} records={library} busy={disabled} onRemove={removeGame} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} />}
+        {tab === 'stats' && <StatsScreen game={game} records={library} busy={disabled} onRemove={removeGame} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onDownloadCsv={downloadCsv} />}
         {tab === 'book' && <Scorebook state={game} disabled={scoringDisabled} run={run} />}
         {tab === 'score' && <div className="game-meta"><span>{BUILD} · {game.config.date} · We are {game.config.side} · {game.config.league.profileName} v{game.config.league.profileVersion}{game.config.league.gameplay.coed.enabled ? ' · coed' : ''}</span><span>{game.config.stat.label.toUpperCase()} stats · ROE {game.config.league.gameplay.roeEnabled ? 'ON' : 'OFF'}</span></div>}
         {tab === 'teams' && <Teams teams={teams} busy={disabled} message={teamsMessage} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { setTab('score'); setTeamsMessage(''); }} backLabel="← Back to score" inGame />}
         {tab === 'more' && <>
-        <section className="panel" aria-label="Keep your scorebook"><div className="section-heading"><h2>Keep your scorebook</h2><button className="secondary small" disabled={scoringDisabled || !latest} onClick={() => latest && void run({ type: 'undo', targetId: latest.id })}>↶ Undo latest unit</button></div>
-          <div className="button-row"><button className="secondary" onClick={() => exportStats('strict')}>Strict stats CSV</button><button className="secondary" onClick={() => exportStats('provisional')}>Provisional stats CSV</button><button className="secondary" onClick={() => download('activity.csv', activityCsv(game), 'text/csv;charset=utf-8')}>Activity CSV</button>
-            <button className="secondary" onClick={() => download('play-by-play.csv', playByPlayCsv(game), 'text/csv;charset=utf-8')}>Play-by-play CSV</button><button className="secondary" onClick={() => download('innings.csv', inningsCsv(game), 'text/csv;charset=utf-8')}>Innings CSV</button><button className="secondary" onClick={() => download(BACKUP_NAME, backupJson(game), 'application/json')}>Raw JSON backup</button></div>
-          <p className="muted">Browser-local only; “Saved” means a local transaction, not a cloud backup. v0.5 uses its own database; earlier versions’ storage is never written.</p>
+        {/* v0.8.1: Export holds what a scorer takes away: this game, the season, every game. Saving a game file is in the Game menu. */}
+        <section className="panel" aria-label="Export"><h2>Export</h2>
+          <h3 className="export-heading">This game</h3>
+          <div className="button-row"><button className="secondary" onClick={exportBatting}>Batting stats CSV</button><button className="secondary" onClick={() => download('play-by-play.csv', playByPlayCsv(game), 'text/csv;charset=utf-8')}>Play-by-play CSV</button><button className="secondary" onClick={() => download('innings.csv', inningsCsv(game), 'text/csv;charset=utf-8')}>Innings CSV</button></div>
+          <h3 className="export-heading">Season</h3>
+          <div className="button-row"><button className="secondary" onClick={() => void exportSeason()}>Season stats CSV</button><button className="secondary" onClick={() => void exportAll()}>Back up all games</button></div>
+          <details><summary>More formats</summary><div className="button-row"><button className="secondary" onClick={() => exportStats('provisional')}>Provisional stats CSV</button><button className="secondary" onClick={() => download('activity.csv', activityCsv(game), 'text/csv;charset=utf-8')}>Activity CSV</button></div>
+            <p className="muted">Provisional stats include plays whose credit is still pending. Activity lists coed walks, absences and other non-batting entries.</p></details>
           {legacySlots.map(slot => <button key={slot.source} className="quiet" onClick={() => setLegacyView(slot)}>View {slot.kind === 'v3' ? 'v0.4' : 'previous-version'} game (read-only)</button>)}
         </section>
-        <section className="panel" aria-labelledby="game-file-heading"><h2 id="game-file-heading">New game or backup file</h2>
-          <button className="secondary full" disabled={disabled || !!saves.current.pending || saveStatus === 'failed'} onClick={() => { if (busyRef.current.locked || staleRef.current || saves.current.pending) return; if (window.confirm('Set up a new game? The active slot is replaced only when you press Start; this game stays in Stats → Games on this device.')) { gameRef.current = null; setGame(null); setTab('score'); setPending(null); setBasics(null); } }}>Set up a new game</button>
+        <section className="panel" aria-labelledby="game-file-heading"><h2 id="game-file-heading">New game or game file</h2>
+          <button className="secondary full" disabled={disabled || !!saves.current.pending || saveStatus === 'failed'} onClick={() => { if (busyRef.current.locked || staleRef.current || saves.current.pending) return; if (window.confirm('Set up a new game? This game stays in Stats → Games.')) { gameRef.current = null; setGame(null); setTab('score'); setPending(null); setBasics(null); } }}>Set up a new game</button>
           {restorePicker}
         </section></>}
       </>}
       {!loading && !legacyView && !game && !statsOpen && <section className="restore-section">{library && library.length > 0 && <button className="secondary full library-link" onClick={() => setStatsOpen(true)}>Season stats and past games ({library.length})</button>}{restorePicker}</section>}
     </main>
     {showNav && <BottomNav tab={tab} onChange={setTab} />}
-    <footer>Diamond Ledger {BUILD}. One scorekeeper, one browser profile, one device. <strong>Not league-certified.</strong> Draft league profiles are local and partly confirmed at best.</footer>
+    {/* v0.8.1: the development-era footer gave way to one "About" box with what matters while scoring. */}
+    <footer><details className="about"><summary>About Diamond Ledger {BUILD}</summary><ul>
+      <li><strong>Not league-certified.</strong> League rules here are your own drafts: confirm them with your league.</li>
+      <li>Games are saved in this browser on this device. Back up all games now and then (More → Export).</li>
+      <li>Coed games need M or F for every player.</li>
+      <li>Not supported: interference, obstruction, appeals and courtesy runners. Record the umpire’s ruling in a note.</li>
+    </ul></details></footer>
     {pending && game && <ReviewPlay pending={pending} busy={busy} acceptedId={saves.current.pending?.eventId ?? null} stale={stale} failure={error} onConfirm={pending.editOf ? (action, eventId) => replacePlay(pending.editOf!.id, action, eventId) : run} onRetry={retry} onBackup={() => download(BACKUP_NAME, backupJson(gameRef.current!), 'application/json')} onCancel={() => setPending(null)} />}
     {dialog === 'lineup' && game && <LineupManager state={game} disabled={scoringDisabled} run={run} onClose={() => setDialog(null)} />}
-    {dialog === 'controls' && game && <GameControls state={game} disabled={scoringDisabled} run={run} now={now} initialEnd={endPreset} onClose={() => setDialog(null)} onDiscard={() => void discard(game.config.id, `this game (${game.config.teamName} ${game.config.side === 'home' ? 'vs' : '@'} ${game.config.opponent}, ${game.config.date})`)} />}
+    {dialog === 'controls' && game && <GameControls state={game} disabled={scoringDisabled} run={run} now={now} initialEnd={endPreset} onClose={() => setDialog(null)} onSave={() => download(BACKUP_NAME, backupJson(game), 'application/json')} onDiscard={() => void discard(game.config.id, `this game (${game.config.teamName} ${game.config.side === 'home' ? 'vs' : '@'} ${game.config.opponent}, ${game.config.date})`)} />}
     {dialog === 'last' && game && <LastInningDialog state={game} disabled={scoringDisabled} run={run} onClose={() => setDialog(null)} />}
     {dialog === 'early' && game && <Dialog title="End half early" onClose={() => setDialog(null)}><p>{game.view.half === 'top' ? 'Top' : 'Bottom'} {game.view.inning} · {game.view.halfRuns} runs · {game.view.outs === null ? 'outs untracked' : `${game.view.outs} outs`}. Ending before three outs or the cap needs a reason.</p><label>Why is this half ending early?<textarea value={earlyNote} maxLength={300} placeholder="e.g. umpire called time; agreed half ended" onChange={e => setEarlyNote(e.target.value)} /></label><div className="button-row"><button className="secondary" onClick={() => setDialog(null)}>Keep half open</button><button className="primary" disabled={scoringDisabled || !earlyNote.trim()} onClick={() => void run({ type: 'endHalf', reason: 'early', note: earlyNote.trim() }).then(ok => { if (ok) setDialog(null); })}>Confirm end</button></div></Dialog>}
   </div>;

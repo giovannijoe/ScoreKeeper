@@ -66,7 +66,7 @@ export async function returningUser(page: Page, opts: { preset?: string; side?: 
   await openSetup(page);
   await importTeams(page);
   await page.getByLabel('Playing for').selectOption({ label: 'Sluggers · 6 active' });
-  if (opts.preset) { await toLineup(page); await page.getByLabel('Lineup').selectOption({ label: opts.preset }); await tap(page, '← Game'); }
+  if (opts.preset) { await toLineup(page); await page.getByRole('combobox', { name: /^Lineup/ }).selectOption({ label: opts.preset }); await tap(page, '← Game'); }
   await sideButton(page, opts.side ?? 'home').click();
   await page.getByRole('checkbox', { name: /Coed game/ }).check();
   await toConfirm(page);

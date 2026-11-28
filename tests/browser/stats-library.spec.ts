@@ -249,9 +249,9 @@ test.describe('v0.8.0 restoring an older copy of a saved game', () => {
       return messages;
     };
     const first = await restoreOlder('dismiss');
-    expect(first[0]).toContain('Replace the active v0.5 game?');
-    expect(first[1]).toContain('This backup is not the latest copy of vs Riverside Rally (2026-11-04)');
-    expect(first[1]).toContain(`has ${finished.events.length} recorded events and is final; the backup has ${older.events.length}`);
+    expect(first[0]).toContain('Replace the game in progress?');
+    expect(first[1]).toContain('This file is not the latest copy of vs Riverside Rally (2026-11-04)');
+    expect(first[1]).toContain(`has ${finished.events.length} recorded events and is final; the file has ${older.events.length}`);
     await expect.poll(() => storedActiveId(page)).toBe('fixture-game'); // cancelled: nothing changed
     await restoreOlder('accept');
     await expect.poll(() => storedActiveId(page)).toBe('season-1');
@@ -264,7 +264,7 @@ test.describe('v0.8.0 restoring an older copy of a saved game', () => {
     page.once('dialog', d => { message = d.message(); void d.dismiss(); });
     await gameTab(page, 'More').click();
     await page.locator('input[type=file]').setInputFiles({ name: 'same.json', mimeType: 'application/json', buffer: Buffer.from(backup(fixture())) });
-    await expect.poll(() => message).toContain('Replace the active v0.5 game? This backup is a copy of the same game');
+    await expect.poll(() => message).toContain('Replace the game in progress? This file is a copy of the same game');
   });
 });
 

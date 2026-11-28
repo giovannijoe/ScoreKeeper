@@ -68,3 +68,40 @@ test.describe('All games in one file', () => {
     await fresh.close();
   });
 });
+
+test.describe('v0.8.1 Export and Game menu', () => {
+  test('Game ⋯ saves the game file; More → Export offers this game, the season and every game', async ({ page }) => {
+    await freezeClock(page);
+    await openWithLibrary(page, SEASON_GAMES.slice(0, 2).map(seasonGame), play(fixture(), 'K'));
+    await openControls(page);
+    const [file] = await Promise.all([page.waitForEvent('download'), dialog(page).getByRole('button', { name: 'Save game file (JSON)' }).click()]);
+    expect(file.suggestedFilename()).toBe('diamond-ledger-v0.5-backup.json');
+    await dialog(page).getByRole('button', { name: 'Cancel and close' }).click();
+    await gameTab(page, 'More').click();
+    const exportView = page.getByRole('region', { name: 'Export' });
+    await expect(exportView.getByRole('button')).toHaveText(['Batting stats CSV', 'Play-by-play CSV', 'Innings CSV', 'Season stats CSV', 'Back up all games']);
+    const [season] = await Promise.all([page.waitForEvent('download'), exportView.getByRole('button', { name: 'Season stats CSV' }).click()]);
+    expect(season.suggestedFilename()).toBe('season-stats-Sunday-Sluggers-2026.csv');
+    const csv = readFileSync((await season.path())!, 'utf8');
+    expect(csv.startsWith('\uFEFF"SEASON STATISTICS","Sunday Sluggers","2026"')).toBe(true);
+    expect(csv).toContain('"Player","#","G","PA","AB","H","2B","3B","HR","R","RBI","BB","SF","AVG","OBP","SLG"');
+    await expect(page.getByText('Keep your scorebook')).toHaveCount(0);
+    await expect(page.getByText(/schema 4|v0\.5 uses its own database/)).toHaveCount(0);
+  });
+
+  test('Stats: one Team and season picker for every view; choosing another team from This game opens its Season', async ({ page }) => {
+    await freezeClock(page);
+    const base = seasonGame(SEASON_GAMES[0]), otherTeam = { ...base, config: { ...base.config, id: 'other-team', teamName: 'Thursday Owls' } };
+    await openWithLibrary(page, [seasonGame(SEASON_GAMES[0]), otherTeam], play(fixture(), 'K'));
+    await gameTab(page, 'Stats').click();
+    const picker = page.getByLabel('Team and season');
+    await expect(picker.locator('option')).toHaveText([/^Sunday Sluggers · 2026/, /^Thursday Owls · 2026/]);
+    await expect(picker.locator('option:checked')).toHaveText(/^Sunday Sluggers/, { useInnerText: true });
+    await expect(view(page, 'This game')).toHaveAttribute('aria-pressed', 'true');
+    await picker.selectOption({ label: 'Thursday Owls · 2026 (1 game)' });
+    await expect(view(page, 'Season')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('region', { name: 'Season summary' })).toContainText('Thursday Owls · 2026 season');
+    await view(page, 'Games').click();
+    await expect(page.locator('.game-list .game-row')).toHaveCount(1);
+  });
+});
