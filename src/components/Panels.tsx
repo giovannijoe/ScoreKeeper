@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { isOurHalf, latestActiveEvent, mercyOffer, pendingFieldsFor, rates, undoneIds } from '../domain/engine.ts';
-import { fencePreview, FIELD_LABELS, RULE_FIELDS } from '../domain/profiles.ts';
+import { fencePreview, FIELD_LABELS, RULE_FIELDS, statusOf } from '../domain/profiles.ts';
 import { unknownFenceHalves } from '../domain/fence.ts';
 import { playerById, playerName, upcoming } from '../domain/lineup.ts';
 import { officialProjection, policyLine, STAT_FIELDS, STAT_LABELS } from '../domain/export.ts';
@@ -45,7 +45,7 @@ export function GameControls({ state, disabled, run, onClose, now, initialEnd }:
   const mercy = mercyOffer(c, v), unknown = unknownFenceHalves(v), active = v.status === 'active';
   const target = v.inning + (scope === 'next' ? 1 : 0);
   return <Dialog title="Game controls" onClose={onClose}>
-    <section className="rule-field"><header><h3>Rules for this game</h3><span className="badge">{c.league.hash}</span></header><p className="muted">{policyLine(state)}</p><details><summary>Field status</summary><ul className="summary-list">{RULE_FIELDS.map(f => <li key={f}>{FIELD_LABELS[f]}: <span className={`status-chip ${c.league.fieldStatus[f]}`}>{c.league.fieldStatus[f]}</span>{c.league.valueOrigins[f] === 'override' ? ' · changed for this game' : ''}</li>)}</ul><p className="muted">{fencePreview(g)}</p></details></section>
+    <section className="rule-field"><header><h3>Rules for this game</h3><span className="badge">{c.league.hash}</span></header><p className="muted">{policyLine(state)}</p><details><summary>Field status</summary><ul className="summary-list">{RULE_FIELDS.map(f => <li key={f}>{FIELD_LABELS[f]}: <span className={`status-chip ${statusOf(c.league.fieldStatus, f)}`}>{statusOf(c.league.fieldStatus, f)}</span>{c.league.valueOrigins[f] === 'override' ? ' · changed for this game' : ''}</li>)}</ul><p className="muted">{fencePreview(g)}</p></details></section>
     {active && <section className="rule-field"><header><h3>Umpire called last inning</h3>{v.control.declared && <span className="badge">Declared: inning {v.control.declared.inning}</span>}</header>
       <div className="seg"><button className="secondary" aria-pressed={scope === 'current'} onClick={() => setScope('current')}>Current whole inning ({v.inning})</button><button className="secondary" aria-pressed={scope === 'next'} onClick={() => setScope('next')}>Next whole inning ({v.inning + 1})</button></div>
       <label className="check"><input type="checkbox" checked={open} onChange={e => setOpen(e.target.checked)} />Open (no run cap; outs, fence limits and mercy still apply)</label>

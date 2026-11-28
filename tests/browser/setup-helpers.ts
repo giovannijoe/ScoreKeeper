@@ -56,7 +56,7 @@ export async function returningUser(page: Page, opts: { preset?: string; side?: 
   await sideButton(page, opts.side ?? 'home').click();
   await page.getByRole('checkbox', { name: /Coed game/ }).check();
   await toConfirm(page);
-  await page.getByLabel('League profile').selectOption({ label: 'MLS Scarb Sat · v1 · partly confirmed' });
+  await page.getByLabel('League profile').selectOption({ label: 'MLS Coed · v1 · partly confirmed' });
   await page.getByRole('group', { name: 'ROE for this game' }).getByRole('button', { name: 'ROE ON' }).click();
   await page.getByText('Save these rules as a profile version').click();
   await page.getByLabel('New profile name (clone)').fill('Friday Rec');

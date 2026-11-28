@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { backupJson } from '../../src/domain/export.ts';
 import { importAny } from '../../src/domain/dispatch.ts';
-import { SEED_PROFILES } from '../../src/domain/profiles.ts';
+// v0.8.1: these tests keep the built-in profiles they were written for (frozen v0.8.0 copy).
+import { V080_SEED_PROFILES as SEED_PROFILES } from '../fixtures/seed-profiles-v0.8.0.ts';
 import { readLegacySlot, V04_DB } from '../../src/storage/legacySource.ts';
 import { SaveController } from '../../src/storage/saveController.ts';
 import { OperationLock } from '../../src/storage/operationLock.ts';

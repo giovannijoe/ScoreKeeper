@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { availableActions } from '../domain/engine.ts';
 import { bbAward } from '../domain/coed.ts';
-import { canReorderOut, causeChoices, destinationOptions, fixedRbi, groundForceDP, hitCreditOptions, HIT_BASES, isCaught, outAtOptions, outKindOptions, sacFlyEligible } from '../domain/rules.ts';
+import { canReorderOut, causeChoices, destinationOptions, fixedRbi, groundForceDP, hitCreditOptions, HIT_BASES, isCaught, outAtOptions, outKindOptions, sacFlyEligible, sacFlyRuleOf } from '../domain/rules.ts';
 import { acceptProposedCauses, reviewFromSaved, CAUGHT_OUT_LABELS, caughtOutOptions, causeLabel, createReview, destinationLabel, dpChoices, fcStatement, fixedAppealNullification, fixedDestinationRepair, kindLabel, needsCause, needsReachedObservation, proposedCause, reviewCause, reviewCaught, reviewCaughtOut, reviewControls, reviewDestination, reviewError, reviewHit, reviewMovement, reviewNote, reviewOutcome, reviewOverride, reviewPreview, reviewProposal, reviewRows, reviewRuling, reviewSequence, reviewTarget, reviewTiming, reviewTimingOptions, selectDP, timingKey, unconfirmedCauses } from '../domain/review.ts';
 import type { ReviewDraft } from '../domain/review.ts';
 import type { Action, CaughtKind, CountEffect, Eligibility, GameState, Movement, Outcome, Participant, PlayAction, PlayProposal } from '../domain/types.ts';
@@ -47,7 +47,7 @@ export function ReviewPlay({ pending, busy, acceptedId, stale, failure, onConfir
   const order = action.outOrder ?? [], third = action.movements.find(m => m.runnerId === action.thirdOut?.runnerId);
   const key = timingKey(state, p, action), timingRequired = !!key, timingAnswered = key === draft.timingAcknowledgment;
   const label = (runnerId: string) => p.participants.find(p => p.runner.id === runnerId)?.label.replace(/ · .*$/, '') ?? runnerId;
-  const sacFly = sacFlyEligible(state.view.outs ?? 0, action);
+  const sacFly = sacFlyEligible(state.view.outs ?? 0, action, sacFlyRuleOf(state.config));
   const dp = groundForceDP(p, action), homes = action.movements.filter(m => m.to === 'home'), fixed = fixedRbi(action.outcome, dp, sacFly);
   const missingCauses = unconfirmedCauses(pending.proposal, draft), proposable = missingCauses.filter(a => proposedCause(p, a, action.movements.find(m => m.runnerId === a.runner.id)!));
   const update = (runnerId: string, changes: Partial<Movement>) => setDraft(old => reviewMovement(state, pending.proposal, old, runnerId, changes));
@@ -137,7 +137,7 @@ export function ReviewPlay({ pending, busy, acceptedId, stale, failure, onConfir
           <p className="muted">Record each participant’s actual destination below. This is not a K, HR, hit or ROE. {state.config.league.gameplay.fence.penalty === 'dead-ball-out' ? 'Profile penalty: dead-ball out (AB charged).' : 'AB / H / TB (and RBI if runs count) stay PENDING until resolved in the Scorebook.'}</p></section>}
         {isCaught(action.outcome) && <section className="review-section caught-facts" aria-label="Catch"><div className="seg" role="group" aria-label="Kind of catch">{(['fly', 'line', 'pop'] as const).map(k => <button key={k} className="secondary" disabled={locked} aria-pressed={action.caughtKind === k} onClick={() => setDraft(old => reviewCaught(state, pending.proposal, old, { caughtKind: k }))}>{CAUGHT_LABELS[k]}</button>)}</div>
           <div className="seg" role="group" aria-label="Caught by"><button className="secondary" disabled={locked} aria-pressed={action.caughtBy === 'outfield'} onClick={() => setDraft(old => reviewCaught(state, pending.proposal, old, { caughtBy: 'outfield' }))}>Outfielder caught it</button><button className="secondary" disabled={locked} aria-pressed={action.caughtBy === 'infield'} onClick={() => setDraft(old => reviewCaught(state, pending.proposal, old, { caughtBy: 'infield' }))}>Infielder caught it</button></div>
-          <p className="muted">{(state.view.outs ?? 0) >= 2 ? 'The catch is the third out.' : sacFly ? 'A run scoring after this outfield catch makes it a sacrifice fly (no at-bat, RBI) — even if another runner is retired on the play.' : 'Infield catch: a run scoring after it is an RBI but not a sacrifice fly.'}</p></section>}
+          <p className="muted">{(state.view.outs ?? 0) >= 2 ? 'The catch is the third out.' : sacFly ? 'A run scoring after this catch makes it a sacrifice fly (no at-bat, RBI) — even if another runner is retired on the play.' : 'Infield catch: a run scoring after it is an RBI but not a sacrifice fly.'}</p></section>}
         <div className="review-actors">{reviewRows(p).map(actor => {
           const m = action.movements.find(m => m.runnerId === actor.runner.id)!;
           const options = destinationOptions(state, p, actor), onlyOne = options.filter(o => o.enabled).length === 1;

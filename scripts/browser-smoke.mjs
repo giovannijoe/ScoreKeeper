@@ -50,14 +50,14 @@ for (let i = 0; i < 11; i++) await rows.nth(i).getByRole('button', { name: i < 1
 await shot('02-setup-coed', true);
 await narrow('setup screen with M/F toggles');
 await button('Next · confirm league rules →').click(); await page.waitForSelector('text=Confirm game rules');
-await page.getByLabel('League profile').selectOption({ label: 'MLS Scarb Sat · v1 · partly confirmed' });
+await page.getByLabel('League profile').selectOption({ label: 'MLS Coed · v1 · partly confirmed' });
 await button('Edit rules').click();
 check('Confirm Game: coed is a single Coed / Not coed choice carried from the lineup card', await page.getByRole('group', { name: 'Coed game' }).getByRole('button', { name: 'Coed', exact: true }).getAttribute('aria-pressed') === 'true');
 check('three rulebook presets offered; default “She chooses”', await page.getByRole('button', { name: /She chooses: take first base or bat/ }).getAttribute('aria-pressed') === 'true' && await page.getByText('SPN Rule 10 Sec. 3').isVisible());
 await page.getByRole('button', { name: '← Back' }).first().click(); await page.waitForSelector('text=Set up your game');
 check('Back from Confirm Game keeps everything entered (opponent, coed, M/F)', await page.getByLabel('Opponent').inputValue() === 'Northside Owls' && await page.getByLabel(/Coed game/).isChecked() && await page.locator('.mf-btn.on').count() === 11);
 await button('Next · confirm league rules →').click(); await page.waitForSelector('text=Confirm game rules');
-await page.getByLabel('League profile').selectOption({ label: 'MLS Scarb Sat · v1 · partly confirmed' });
+await page.getByLabel('League profile').selectOption({ label: 'MLS Coed · v1 · partly confirmed' });
 await button('ROE OFF').click(); await shot('03-confirm-coed', true);
 await button('Start game →').click(); await page.waitForSelector('text=OUR HALF');
 check('lineup strip shows M/F for each batter', await page.locator('.upcoming .mf').count() === 3);

@@ -1,7 +1,9 @@
 // v0.6 Task 3: field status is metadata only; ROE inheritance; effective-rule summary; unresolved-rule reporting; snapshots stay immutable.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assumedRules, defaultProfile, gameplayProblems, GLOBAL_DEFAULTS, isUserProfile, profileGameplayDefaults, resolveSnapshots, roePreload, RULE_FIELDS, ruleRows, SEED_PROFILES, unresolvedRules, verifySnapshotHashes } from '../../src/domain/profiles.ts';
+import { assumedRules, defaultProfile, gameplayProblems, GLOBAL_DEFAULTS, isUserProfile, profileGameplayDefaults, resolveSnapshots, roePreload, RULE_FIELDS, ruleRows, unresolvedRules, verifySnapshotHashes } from '../../src/domain/profiles.ts';
+// v0.8.1: these tests keep the built-in profiles they were written for (frozen v0.8.0 copy).
+import { V080_SEED_PROFILES as SEED_PROFILES } from '../fixtures/seed-profiles-v0.8.0.ts';
 import type { LeagueProfile } from '../../src/domain/profiles.ts';
 import { createGame } from '../../src/domain/engine.ts';
 import type { FieldStatus, GameConfig, GameplayRules, RuleField } from '../../src/domain/types.ts';

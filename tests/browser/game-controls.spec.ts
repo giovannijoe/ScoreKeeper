@@ -178,7 +178,7 @@ test.describe('Game controls · rules summary', () => {
     await openGame(page, fixture({ profile: 'seed-mls' }));
     await openControls(page);
     await expect(dialog(page).getByRole('heading', { name: 'Rules for this game' })).toBeVisible();
-    await expect(dialog(page)).toContainText('MLS Scarb Sat v1');
+    await expect(dialog(page)).toContainText('MLS Scarb Sat v1'); // a stored v0.8.0-era game keeps the profile it started with
     await dialog(page).getByText('Field status').click();
     await expect(dialog(page).locator('.summary-list li').filter({ hasText: 'Mercy / run-ahead' })).toContainText('confirmed');
     await expect(dialog(page).getByRole('heading', { name: 'Fence counts' })).toBeVisible();

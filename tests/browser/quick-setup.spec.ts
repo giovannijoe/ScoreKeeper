@@ -45,7 +45,7 @@ test.describe('Quick setup · returning user', () => {
     await expect(summary(page)).toContainText('7 innings · 5 runs per half');
     await expect(summary(page)).toContainText('Friday Rec v1');
     await expect(summary(page)).toContainText('ON (saved in this profile)');
-    await expect(summary(page).getByLabel('Rules that may need an umpire ruling')).toContainText('excess fence penalty');
+    await expect(summary(page).getByLabel('Rules that may need an umpire ruling')).toContainText('absent batter policy'); // v0.8.1: MLS is based on NSA, which settles the over-limit fence penalty
     expect(await lineupNames(page)).toEqual(['Bo', 'Ann', 'Cy', 'Di']); expect(await benchNames(page)).toEqual(['Ed', 'Flo']);
     await expect(batters(page).nth(1).getByRole('button', { name: 'F', pressed: true }), 'M/F comes from the roster').toBeVisible();
     await expect(page.getByRole('heading', { name: '2 · Confirm game rules' })).toHaveCount(0);
@@ -96,14 +96,14 @@ test.describe('Quick setup · returning user', () => {
   test('any saved selection can be changed before Start: league rules, team and lineup; the new choice is remembered', async ({ page }) => {
     await returningUser(page);
     // A seed profile has no saved ROE: quick Start explains and creates nothing.
-    await page.getByLabel('League rules').selectOption({ label: 'Generic baseline (v0.3-compatible) · v1 · draft' });
-    await expect(summary(page)).toContainText('Generic baseline (v0.3-compatible) v1');
+    await page.getByLabel('League rules').selectOption({ label: 'Generic baseline (no association) · v1 · draft' });
+    await expect(summary(page)).toContainText('Generic baseline (no association) v1');
     await expect(summary(page)).toContainText('Not saved in this profile');
     await expect(summary(page).locator('.notice')).toContainText('ROE is not saved in this profile');
     const before = await storedGame(page);
     await page.getByLabel('Opponent').fill('Owls');
     await quickStart(page).click();
-    await expect(page.getByRole('alert')).toContainText('ROE is not saved in “Generic baseline (v0.3-compatible)”');
+    await expect(page.getByRole('alert')).toContainText('ROE is not saved in “Generic baseline (no association)”');
     expect((await storedGame(page)).config.id, 'nothing was created').toBe(before.config.id);
     // Back to the saved profile; switch the team and its lineup.
     await page.getByLabel('League rules').selectOption({ label: 'Friday Rec · v1 · partly confirmed' });

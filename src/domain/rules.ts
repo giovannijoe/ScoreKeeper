@@ -1,7 +1,7 @@
 import { bbAward } from './coed.ts';
 import { fenceGate } from './fence.ts';
 import { currentBatterId, dueSlot, isAvailable, playerName } from './lineup.ts';
-import type { Base, Destination, Eligibility, GameConfig, GameState, Movement, OutBase, OutKind, Outcome, Participant, PlayAction, PlayProposal, ViewState } from './types.ts';
+import type { Base, Destination, Eligibility, GameConfig, GameState, Movement, OutBase, OutKind, Outcome, Participant, PlayAction, PlayProposal, SacFlyRule, ViewState } from './types.ts';
 export type { PlayAction } from './types.ts';
 
 export const PRIMARY_OUTCOMES: readonly Outcome[] = ['1B', '2B', '3B', 'HR', 'HRI', 'BB', 'airout', 'groundout', 'K', 'GIDP', 'FC', 'ROE'];
@@ -165,9 +165,12 @@ export function defaultRbi(state: GameState, outcome: Outcome, m: Movement, dp =
   return true;
 }
 /** v0.5 sacrifice fly (official scoring 9.08(d)): fewer than two outs before the play, a ball caught by an outfielder, and a run scores.
+ *  v0.8.1: under the 'any-fielder' rule (SPN, USSSA) an infielder's catch counts too.
  *  Derived from the observed facts; another runner retired on the same play (thrown out advancing, doubled off) does not remove it. */
-export function sacFlyEligible(outsBefore: number, action: Pick<PlayAction, 'outcome' | 'caughtBy'>): boolean {
-  return action.outcome === 'airout' && action.caughtBy === 'outfield' && outsBefore < 2;
+/** The game's sacrifice-fly rule (games started before v0.8.1 have none and keep the outfield-only rule). */
+export const sacFlyRuleOf = (config: GameConfig): SacFlyRule => config.league.gameplay.sacFly ?? 'outfield';
+export function sacFlyEligible(outsBefore: number, action: Pick<PlayAction, 'outcome' | 'caughtBy'>, rule: SacFlyRule = 'outfield'): boolean {
+  return action.outcome === 'airout' && (rule === 'any-fielder' || action.caughtBy === 'outfield') && outsBefore < 2;
 }
 export function fixedRbi(outcome: Outcome, dp: boolean, sacFly = false): string | null {
   if (dp || outcome === 'GIDP') return 'No RBI · ground force DP (fixed).';
@@ -305,7 +308,7 @@ export function validatePlayRules(state: GameState, proposal: PlayProposal, acti
     if (m.outKind === 'appeal' && counted.some(id => list.find(p => p.runner.id === id)!.from < list.find(p => p.runner.id === third)!.from)) return 'A preceding runner’s tag-up appeal third out nullifies following runners’ runs, even if they crossed earlier.';
   }
   if (dp && action.movements.some(m => m.rbi)) return 'No RBI on a ground force / reverse force double play, even if recorded through FC or Ground out.';
-  if (sacFlyEligible(state.view.outs ?? 0, action) && action.movements.some(m => m.to === 'home' && !m.rbi)) return 'Sacrifice fly: every run scoring after an outfield catch carries an RBI.';
+  if (sacFlyEligible(state.view.outs ?? 0, action, sacFlyRuleOf(state.config)) && action.movements.some(m => m.to === 'home' && !m.rbi)) return 'Sacrifice fly: every run scoring after the catch carries an RBI.';
   return null;
 }
 export function groundForceDP(proposal: PlayProposal, action: PlayAction): boolean {
