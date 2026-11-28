@@ -4,21 +4,35 @@ import type { Page } from '@playwright/test';
 import { tap, gameTab } from './support.ts';
 import { teamsExportJson } from '../../src/domain/teams.ts';
 import type { Team } from '../../src/domain/teams.ts';
-export const batters = (page: Page) => page.locator('section', { has: page.getByRole('heading', { name: 'Batting order', exact: true }) }).locator('ol.roster-list > li');
-export const bench = (page: Page) => page.locator('section', { has: page.getByRole('heading', { name: 'Bench', exact: true }) }).locator('ol.roster-list > li');
+// v0.8.1: the rosters are on the Lineup page; these find them on either page (reading works while the page is hidden; tapping needs toLineup).
+export const batters = (page: Page) => page.locator('section', { has: page.getByRole('heading', { name: 'Batting order', exact: true, includeHidden: true }) }).locator('ol.roster-list > li');
+export const bench = (page: Page) => page.locator('section', { has: page.getByRole('heading', { name: 'Bench', exact: true, includeHidden: true }) }).locator('ol.roster-list > li');
 /** Names currently typed into a roster list, in on-screen order. */
 export const names = (rows: ReturnType<typeof batters>) => rows.locator('input:not(.jersey)').evaluateAll(inputs => inputs.map(i => (i as HTMLInputElement).value));
 /** v0.7.2: "We are" is an Away / Home pill (two buttons in a group) instead of a select. */
 export const sideButton = (page: Page, side: 'home' | 'away') => page.getByRole('group', { name: 'We are' }).getByRole('button', { name: side === 'home' ? 'Home · bat bottom' : 'Away · bat top' });
 export async function openSetup(page: Page): Promise<void> {
   await page.goto('./');
-  await expect(page.getByRole('heading', { name: '1 · Set up your game' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
   await page.getByLabel('Opponent').fill('Northside Owls');
   await page.getByLabel('Game date').fill('2026-11-18');
 }
+/** v0.8.1: Setup has two pages, Game then Lineup. Moves from the Game page to the Lineup page (a no-op when already there). */
+export async function toLineup(page: Page): Promise<void> {
+  if (await page.getByRole('heading', { name: '2 · Lineup' }).isVisible()) return;
+  await tap(page, 'Next · lineup →');
+  await expect(page.getByRole('heading', { name: '2 · Lineup' })).toBeVisible();
+}
+/** v0.8.1: the coed switch is on the Game page. Turns it on from either page and comes back to the Lineup page if that is where it started. */
+export async function coedOn(page: Page): Promise<void> {
+  const box = page.getByRole('checkbox', { name: /Coed game/ });
+  if (await box.isVisible()) { await box.check(); return; }
+  await tap(page, '← Game'); await box.check(); await toLineup(page);
+}
 export async function toConfirm(page: Page): Promise<void> {
+  await toLineup(page);
   await tap(page, 'Next · confirm league rules →');
-  await expect(page.getByRole('heading', { name: '2 · Confirm game rules' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '3 · League rules' })).toBeVisible();
 }
 /** Confirm screen → Start, with the one required per-game choice (ROE) made. */
 export async function startGame(page: Page): Promise<void> {
@@ -51,8 +65,8 @@ export async function importTeams(page: Page, teams: Team[] = [SLUGGERS, OWLS]):
 export async function returningUser(page: Page, opts: { preset?: string; side?: 'home' | 'away' } = {}): Promise<void> {
   await openSetup(page);
   await importTeams(page);
-  await page.getByLabel('Saved team').selectOption({ label: 'Sluggers · 6 active' });
-  if (opts.preset) await page.getByLabel('Lineup').selectOption({ label: opts.preset });
+  await page.getByLabel('Playing for').selectOption({ label: 'Sluggers · 6 active' });
+  if (opts.preset) { await toLineup(page); await page.getByLabel('Lineup').selectOption({ label: opts.preset }); await tap(page, '← Game'); }
   await sideButton(page, opts.side ?? 'home').click();
   await page.getByRole('checkbox', { name: /Coed game/ }).check();
   await toConfirm(page);

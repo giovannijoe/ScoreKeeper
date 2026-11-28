@@ -86,7 +86,7 @@ for (const screen of SCREENS) {
     test(name, async ({ page }) => {
       const state = screen.build();
       if (state) await open(page, state);
-      else { await freezeClock(page); await page.clock.pauseAt(new Date(START.getTime() + 1000)); await page.goto('./'); await expect(page.getByRole('heading', { name: '1 · Set up your game' })).toBeVisible(); }
+      else { await freezeClock(page); await page.clock.pauseAt(new Date(START.getTime() + 1000)); await page.goto('./'); await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible(); }
       await screen.prepare?.(page);
       if (large) await largeText(page);
       await (screen.shot === 'full' ? fullPage : viewport)(page, name);

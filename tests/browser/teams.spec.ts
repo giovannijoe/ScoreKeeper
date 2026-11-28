@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test';
 import type { Browser, Page } from '@playwright/test';
 import { backup, fixture } from './fixtures.ts';
 import { dialog, score, storedGame, tap, gameTab, rowAction } from './support.ts';
-import { batters, bench, names, openSetup, startGame, toConfirm } from './setup-helpers.ts';
+import { batters, bench, names, openSetup, startGame, toConfirm, coedOn, toLineup } from './setup-helpers.ts';
 import { parseTeamsImport } from '../../src/domain/teams.ts';
 import type { Team } from '../../src/domain/teams.ts';
 import { backupJson } from '../../src/domain/export.ts';
@@ -148,12 +148,12 @@ test.describe('Saved team in game setup', () => {
     await tap(page, '← Back to setup');
     await expect(page.getByLabel('Opponent'), 'what was typed before opening Teams is kept').toHaveValue('Northside Owls');
     await expect(page.getByLabel('Game date')).toHaveValue('2026-11-18');
-    await page.getByLabel('Saved team').selectOption({ label: 'Sluggers · 2 active' });
+    await page.getByLabel('Playing for').selectOption({ label: 'Sluggers · 2 active' });
     await expect(page.getByLabel('Our team')).toHaveValue('Sluggers');
     expect(await names(batters(page))).toEqual(['Ann', 'Bo']); // Cy is inactive
     expect(await names(bench(page))).toEqual([]);
     await expect(batters(page).nth(0).locator('input.jersey')).toHaveValue('7');
-    await page.getByRole('checkbox', { name: /Coed game/ }).check();
+    await coedOn(page); await toLineup(page);
     await expect(page.getByRole('button', { name: 'F', pressed: true })).toHaveCount(1);
     await expect(page.getByRole('button', { name: 'M', pressed: true })).toHaveCount(1);
     await toConfirm(page); await startGame(page);
@@ -174,19 +174,19 @@ test.describe('Saved team in game setup', () => {
     await openSetup(page); await openTeams(page); await makeSluggers(page);
     const team = (await storedTeams(page))[0];
     await tap(page, '← Back to setup');
-    await page.getByLabel('Saved team').selectOption({ label: 'Sluggers · 2 active' });
-    await batters(page).nth(0).locator('input:not(.jersey)').fill('Ann (game only)');
+    await page.getByLabel('Playing for').selectOption({ label: 'Sluggers · 2 active' });
+    await toLineup(page); await batters(page).nth(0).locator('input:not(.jersey)').fill('Ann (game only)');
     await toConfirm(page); await startGame(page);
     expect((await storedTeams(page))[0].players[0].name, 'edits made in Setup stay in that game').toBe('Ann');
     // Rename Ann in the team, then play a second game.
     page.once('dialog', d => void d.accept());
     await gameTab(page, 'More').click(); await tap(page, 'Set up a new game');
-    await expect(page.getByRole('heading', { name: '1 · Set up your game' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
     await openTeams(page); await tap(page, 'Edit Sluggers');
     await page.getByLabel('Player 1 name').fill('Annie');
     await saveTeam(page); await tap(page, '← Back to setup');
     await page.getByLabel('Opponent').fill('Owls');
-    await page.getByLabel('Saved team').selectOption({ label: 'Sluggers · 2 active' });
+    await page.getByLabel('Playing for').selectOption({ label: 'Sluggers · 2 active' });
     await toConfirm(page); await startGame(page);
     const game = await storedGame(page);
     expect(game.config.roster[0]).toMatchObject({ id: team.players[0].id, name: 'Annie', number: '7' });

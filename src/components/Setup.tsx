@@ -11,7 +11,7 @@ import type { FenceMode, FieldStatus, GameConfig, GameplayRules, Player, RuleCat
 
 import { newId } from '../newId.ts';
 import { SidePicker, StepBar, Stepper } from './SetupParts.tsx';
-import { Monogram, RowMenu } from './RosterParts.tsx';
+import { Monogram, moveItem, RowMenu, useDragReorder } from './RosterParts.tsx';
 
 const uid = () => newId();
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -19,17 +19,22 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(
 interface Basics extends GameBasics { savedTeamId?: string; lineupChoice?: string; profileKey?: string }
 const SAMPLE: Player[] = [['Mike', '12'], ['Giovanni', '24'], ['Chris', '7'], ['Alex', '18'], ['Taylor', '31'], ['Jordan', '9'], ['Sam', '42'], ['Riley', '5'], ['Morgan', '16'], ['Casey', '33']].map(([name, number]) => ({ id: `${name.toLowerCase()}-${number}`, name, number }));
 function Roster({ title, players, onChange, note, coed, across }: { title: string; players: Player[]; onChange: (p: Player[]) => void; note: string; coed: boolean; across?: { label: string; aria: string; onMove: (p: Player) => void } }) {
-  const move = (i: number, step: number) => { const next = [...players]; [next[i], next[i + step]] = [next[i + step], next[i]]; onChange(next); };
+  const move = (from: number, to: number) => onChange(moveItem(players, from, to));
   const edit = (id: string, change: Partial<Player>) => onChange(players.map(p => p.id === id ? { ...p, ...change } : p));
+  const { listRef, handle, rowClass } = useDragReorder(players.length, move);
+  const last = players.length - 1;
   return <section><div className="section-heading"><h2>{title}</h2><span className="muted">{note}</span></div>
-    {/* v0.7.2 compact rows: slot, jersey badge, name and a ⋮ menu (move up / down, bench, remove). M / F sits on a second line in coed games. */}
-    <ol className="roster-list">{players.map((p, i) => <li key={p.id} className="roster-row">
+    {/* Compact rows: drag grip, slot, jersey badge, name and a ⋮ menu (move to top / up / down / bottom, bench, remove). M / F sits on a second line in coed games. */}
+    <ol className="roster-list" ref={listRef}>{players.map((p, i) => <li key={p.id} className={`roster-row has-grip${rowClass(i)}`}>
+      <button {...handle(i, p.name || `player ${i + 1}`)}><span aria-hidden="true">⠿</span></button>
       <span className="order-number">{i + 1}</span>
       <input className="jersey" aria-label={`${title} ${i + 1} number`} value={p.number} maxLength={12} placeholder="#" onChange={e => edit(p.id, { number: e.target.value })} />
       <input className="player-name" aria-label={`${title} ${i + 1} name`} value={p.name} maxLength={100} required placeholder="Name" onChange={e => edit(p.id, { name: e.target.value })} />
       <RowMenu label={`${p.name || 'Player'}: move or remove`}>
-        <button type="button" aria-label={`Move ${p.name} up`} disabled={i === 0} onClick={() => move(i, -1)}><span aria-hidden="true">↑</span> Move {p.name || 'player'} up</button>
-        <button type="button" aria-label={`Move ${p.name} down`} disabled={i === players.length - 1} onClick={() => move(i, 1)}><span aria-hidden="true">↓</span> Move {p.name || 'player'} down</button>
+        <button type="button" aria-label={`Move ${p.name} to the top`} disabled={i === 0} onClick={() => move(i, 0)}><span aria-hidden="true">⤒</span> Move {p.name || 'player'} to the top</button>
+        <button type="button" aria-label={`Move ${p.name} up`} disabled={i === 0} onClick={() => move(i, i - 1)}><span aria-hidden="true">↑</span> Move {p.name || 'player'} up</button>
+        <button type="button" aria-label={`Move ${p.name} down`} disabled={i === last} onClick={() => move(i, i + 1)}><span aria-hidden="true">↓</span> Move {p.name || 'player'} down</button>
+        <button type="button" aria-label={`Move ${p.name} to the bottom`} disabled={i === last} onClick={() => move(i, last)}><span aria-hidden="true">⤓</span> Move {p.name || 'player'} to the bottom</button>
         {across && <button type="button" aria-label={`Move ${p.name || 'player'} ${across.aria}`} onClick={() => across.onMove(p)}><span aria-hidden="true">⇄</span> Move {p.name || 'player'} {across.aria}</button>}
         <button type="button" className="menu-danger" aria-label={`Remove ${p.name}`} onClick={() => onChange(players.filter(x => x.id !== p.id))}><span aria-hidden="true">✕</span> Remove {p.name || 'player'}</button>
       </RowMenu>
@@ -55,7 +60,8 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
   const [innings, setInnings] = useState(String(initial?.innings ?? remembered?.innings ?? 7)); const [cap, setCap] = useState(String(initial?.runCap ?? remembered?.runCap ?? 5));
   const [openLast, setOpenLast] = useState(initial?.openLastInning ?? remembered?.openLastInning ?? false);
   const [quickProfile, setQuickProfile] = useState(initial?.profileKey ?? quick?.profileKey);
-  const profile = quickMode ? pickProfile(profiles, quickProfile) : null;
+  // v0.8.1: League rules sit on the Game page for everyone (Confirm Game opens on the choice).
+  const profile = profiles.length ? pickProfile(profiles, quickProfile) : null;
   const [quickErrors, setQuickErrors] = useState<string[]>([]);
   const form = useRef<HTMLFormElement>(null);
   // v0.6: loading a saved team copies its active players (same ids, so identity carries across games) and its name. Later edits here affect only this game.
@@ -80,14 +86,23 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
     const preset = team?.presets?.find(x => x.id === lineupChoice); if (!team || !preset || !onSaveTeam) return;
     if (await onSaveTeam(withoutPreset(team, preset.id, new Date().toISOString()))) { setLineupChoice('default'); setLineupNote(`Deleted preset “${preset.name}”. The batting order below is unchanged.`); }
   };
+  // v0.8.1: two pages, Game then Lineup (League rules is the next screen). One form, so nothing typed is lost moving between them.
+  const [step, setStep] = useState<'game' | 'lineup'>(initial ? 'lineup' : 'game');
   const [error, setError] = useState(''); const [coed, setCoed] = useState(initial?.coed ?? remembered?.coed ?? false);
   /** Everything on the form as Basics. Opponent and date are uncontrolled inputs, so they are read from the form itself. */
   const currentBasics = (data: FormData): Basics => ({ teamName: String(data.get('teamName') ?? '').trim(), opponent: String(data.get('opponent') ?? '').trim(), date: String(data.get('date') ?? ''), side,
     innings: Number(innings), runCap: Number(cap), openLastInning: openLast, coed,
     lineup: lineup.map(p => ({ ...p, name: p.name.trim(), number: p.number.trim() })), bench: bench.map(p => ({ ...p, name: p.name.trim(), number: p.number.trim() })),
     savedTeamId: team ? team.teamId : '', lineupChoice: team ? lineupChoice : 'default', ...(profile ? { profileKey: profileKey(profile) } : {}) });
+  /** Problems on the Game page, checked when the game is started (its fields are hidden while the Lineup page shows; the page reopens on a problem). */
+  const gameProblem = (data: FormData): string => !String(data.get('teamName') ?? '').trim() ? 'Enter your team’s name.' : !String(data.get('opponent') ?? '').trim() ? 'Enter the opponent.'
+    : !/^\d{4}-\d{2}-\d{2}$/.test(String(data.get('date') ?? '')) ? 'Choose the game date.' : !(Number(innings) >= 1 && Number(innings) <= 12) ? 'Scheduled innings must be 1–12.' : !(Number(cap) >= 1 && Number(cap) <= 99) ? 'Run cap must be 1–99.' : '';
+  const toLineup = () => { setError(''); setStep('lineup'); window.scrollTo({ top: 0 }); };
   const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault(); const data = new FormData(event.currentTarget);
+    event.preventDefault();
+    if (step === 'game') { toLineup(); return; } // Enter on the Game page goes to the Lineup page, like Next
+    const data = new FormData(event.currentTarget);
+    const problem = gameProblem(data); if (problem) { setError(problem); setStep('game'); return; }
     const all = [...lineup, ...bench];
     if (!lineup.length) { setError('Add at least one batter.'); return; }
     if (all.some(p => !p.name.trim())) { setError('Every player needs a name.'); return; }
@@ -98,13 +113,14 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
   /** Quick Start: validate the complete effective configuration (setup + saved profile + saved ROE) and create the game without the rules screen. */
   const quickStart = () => {
     if (!form.current || !profile || !globals || !onQuickStart) return;
+    const problem = gameProblem(new FormData(form.current)); if (problem) { setQuickErrors([problem]); setStep('game'); return; }
     const b = currentBasics(new FormData(form.current)), plan = quickPlan(b, profile, globals, uid());
     setQuickErrors(plan.problems);
     if (plan.config) onQuickStart(plan.config, b);
   };
   // Live summary: the same plan as Start, with placeholder opponent and date (those are only checked when Start is tapped).
   const preview: GameBasics = { teamName, opponent: '-', date: '2000-01-01', side, innings: Number(innings), runCap: Number(cap), openLastInning: openLast, coed, lineup, bench };
-  const live = profile && globals ? quickPlan(preview, profile, globals, 'preview') : null;
+  const live = quickMode && profile && globals ? quickPlan(preview, profile, globals, 'preview') : null;
   const unmarked = [...lineup, ...bench].filter(p => !p.category);
   const basicsFields = <>
     <Stepper label="Scheduled innings" name="innings" value={innings} onChange={setInnings} min={1} max={12} less="Fewer innings" more="More innings" />
@@ -118,81 +134,74 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
     <label>Game date<input type="date" name="date" defaultValue={initial?.date ?? today()} required /></label>
     </>;
   const sideField = <SidePicker side={side} onChange={setSide} />;
-  const savedTeamBlock = onManageTeams && <div className="rule-field"><label>Saved team<select value={savedTeam} onChange={e => loadTeam(e.target.value)}><option value="">Enter players below</option>{teams.map(t => <option key={t.teamId} value={t.teamId}>{t.name} · {activePlayers(t).length} active</option>)}</select></label>
-    <p className="muted">Choosing a team fills the batting order and bench from its saved lineup. Changes made below apply to this game only.</p>
-    {team && <>
-      <div className="team-card"><Monogram name={team.name} /><div><strong>{team.name}</strong><span className="muted">Saved team · {lineup.length} batting · {bench.length} on the bench</span></div></div>
-      <label>Lineup<select value={lineupChoice} onChange={e => chooseLineup(e.target.value)}><option value="default">{team.defaultLineup ? 'Default lineup' : 'All active players (no default saved)'}</option>{(team.presets ?? []).map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
-      <div className="button-row"><button type="button" className="secondary small" onClick={() => chooseLineup(lineupChoice)}>Reset to saved lineup</button>{team.presets?.some(x => x.id === lineupChoice) && <button type="button" className="secondary small" disabled={busy} onClick={() => void deletePreset()}>Delete this preset</button>}</div>
-      <details><summary>Save this lineup</summary>
-        <p className="muted">Saves who bats where and who is on the bench. Names, numbers and M/F always come from the roster.</p>
-        <div className="button-row"><button type="button" className="secondary" disabled={busy} onClick={() => void saveLineup('default')}>Save as default lineup</button></div>
-        <label>Preset name<input value={presetName} maxLength={100} placeholder="e.g. vs lefty pitchers" onChange={e => setPresetName(e.target.value)} /></label>
-        <div className="button-row"><button type="button" className="secondary" disabled={busy} onClick={() => void saveLineup('preset')}>Save as preset</button></div></details>
-      {lineupNote && <p className="info" role="status">{lineupNote}</p>}</>}
-    <button type="button" className="secondary" onClick={onManageTeams}>Manage teams &amp; rosters</button></div>;
+  // v0.8.1: "Your team" is the first field of the Game page, so playing for another team (another league) is one choice, not a long scroll.
+  const yourTeam = <div className="your-team">
+    {teams.length > 0 && <label>Playing for<select value={savedTeam} onChange={e => loadTeam(e.target.value)}><option value="">Enter a team by hand</option>{teams.map(t => <option key={t.teamId} value={t.teamId}>{t.name} · {activePlayers(t).length} active</option>)}</select></label>}
+    {onManageTeams && <button type="button" className="secondary small" onClick={onManageTeams}>Manage teams &amp; rosters</button>}</div>;
+  const leagueField = profile && <label>League rules<select value={profileKey(profile)} onChange={e => { setQuickProfile(e.target.value); setQuickErrors([]); }}>{profiles.map(p => <option key={profileKey(p)} value={profileKey(p)}>{p.name} · v{p.version}{p.status === 'draft' ? ' · draft' : ' · partly confirmed'}</option>)}</select></label>;
+  const lineupPicker = team && <div className="rule-field">
+    <div className="team-card"><Monogram name={team.name} /><div><strong>{team.name}</strong><span className="muted">{lineup.length} batting · {bench.length} on the bench</span></div></div>
+    <label>Lineup<select value={lineupChoice} onChange={e => chooseLineup(e.target.value)}><option value="default">{team.defaultLineup ? 'Default lineup' : 'All active players (no default saved)'}</option>{(team.presets ?? []).map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+    <div className="button-row"><button type="button" className="secondary small" onClick={() => chooseLineup(lineupChoice)}>Reset to saved lineup</button>{team.presets?.some(x => x.id === lineupChoice) && <button type="button" className="secondary small" disabled={busy} onClick={() => void deletePreset()}>Delete this preset</button>}</div>
+    <details><summary>Save this lineup</summary>
+      <p className="muted">Saves the batting order and bench. Names, numbers and M/F come from the roster.</p>
+      <div className="button-row"><button type="button" className="secondary" disabled={busy} onClick={() => void saveLineup('default')}>Save as default lineup</button></div>
+      <label>Preset name<input value={presetName} maxLength={100} placeholder="e.g. vs lefty pitchers" onChange={e => setPresetName(e.target.value)} /></label>
+      <div className="button-row"><button type="button" className="secondary" disabled={busy} onClick={() => void saveLineup('preset')}>Save as preset</button></div></details>
+    {lineupNote && <p className="info" role="status">{lineupNote}</p>}</div>;
   const rosters = <>
     <Roster title="Batting order" players={lineup} onChange={setLineup} note="Stable slots" coed={coed} across={{ label: 'Bench', aria: 'to bench', onMove: p => { setLineup(lineup.filter(x => x.id !== p.id)); setBench([...bench, p]); } }} />
     <Roster title="Bench" players={bench} onChange={setBench} note="Substitutes" coed={coed} across={{ label: 'Bat', aria: 'to batting order', onMove: p => { setBench(bench.filter(x => x.id !== p.id)); setLineup([...lineup, p]); } }} />
-    {coed && <p className="muted">M / F is what you tap on the lineup card — it is never guessed from names. Every player needs one in a coed game.</p>}</>;
-  const hero = <section className="hero"><span className="eyebrow">Slowpitch · single device · v0.5</span><h1>League-aware scoring.</h1><p>Pick your league rules, confirm what is known, and keep every decision in the book.</p></section>;
-  if (quickMode && profile && live) {
-    const g = live.gameplay;
-    return <>{legacyBanner}<form ref={form} className="panel" onSubmit={submit}>
-      <div className="section-heading"><h2>1 · Set up your game</h2><span className="badge">Quick setup</span></div>
-      <StepBar at="setup" />
-      <p className="muted">Starting from your last game. Enter this game’s details, check the lineup, and start.</p>
-      <div className="form-grid">{primaryFields}</div>
-      {sideField}
-      <section className="rule-field" aria-label="Game summary"><header><h3 className="team-heading"><Monogram name={teamName} />{teamName || 'Our team'}</h3><span className="badge">{lineupLabel(team, lineupChoice)}</span></header>
-        <ul className="rule-summary">
-          <li><span className="rule-name">Players</span><strong>{lineup.length} batting · {bench.length} on the bench</strong></li>
-          <li><span className="rule-name">Coed</span><strong>{coed ? 'Coed game' : 'Not coed'}</strong></li>
-          <li><span className="rule-name">Innings and run cap</span><strong>{g.innings} innings · {g.runCap} runs per half{g.openLastInning ? ' · final inning open' : ''}</strong></li>
-          <li><span className="rule-name">League rules</span><strong>{profile.name} v{profile.version}</strong></li>
-          <li><span className="rule-name">ROE</span><strong>{live.roe === null ? 'Not saved in this profile' : `${live.roe ? 'ON' : 'OFF'} (saved in this profile)`}</strong></li>
-        </ul>
-        {(g.innings !== Number(innings) || g.runCap !== Number(cap)) && <p className="muted">Innings and run cap come from the league profile. Change them on the rules screen.</p>}
-        {live.roe === null && <p className="notice">ROE is not saved in this profile, so it must be chosen: tap <strong>Next · confirm league rules →</strong> below. Saving the rules there with ROE chosen skips this next time.</p>}
-        {coed && unmarked.length > 0 && <p className="notice">Coed: tap M or F for {unmarked.map(p => p.name || 'a new player').join(', ')}.</p>}
-        {live.unresolved.length > 0 && <p className="muted" aria-label="Rules that may need an umpire ruling">The umpire may have to rule on: {live.unresolved.map(u => u.label.toLowerCase()).join(', ')}.</p>}
-        {quickErrors.length > 0 && <div className="error" role="alert"><strong>Before Start:</strong><ul className="summary-list">{quickErrors.map(p => <li key={p}>{p}</li>)}</ul></div>}
-        <button type="button" className="primary full big" disabled={busy} onClick={quickStart}>Start game →</button>
-      </section>
-      {rosters}
-      <section aria-label="Change saved selections"><div className="section-heading"><h2>Change team, rules or settings</h2></div>
-        <p className="muted">Changes here apply to this game. Saved teams and league profiles change only when you save them.</p>
-        <div className="form-grid">{teamField}<label>League rules<select value={profileKey(profile)} onChange={e => { setQuickProfile(e.target.value); setQuickErrors([]); }}>{profiles.map(p => <option key={profileKey(p)} value={profileKey(p)}>{p.name} · v{p.version}{p.status === 'draft' ? ' · draft' : ' · partly confirmed'}</option>)}</select></label></div>
-        <div className="stepper-grid">{basicsFields}</div>
-        {openLastField}{coedField}{savedTeamBlock}</section>
-      {error && <p className="error" role="alert">{error}</p>}
-      <button className="secondary full big" disabled={busy}>Next · confirm league rules →</button>
-    </form></>;
-  }
-  return <>{legacyBanner}{hero}
-    <form ref={form} className="panel setup-form" onSubmit={submit}>
-      <h2>1 · Set up your game</h2>
-      <StepBar at="setup" />
-      <div className="setup-card"><p className="card-label">Game</p>
-        <div className="form-grid">
+    {coed && <p className="muted">Coed: tap M or F for every player.</p>}</>;
+  const plan = quickMode && profile && live ? live : null, g = plan?.gameplay;
+  const summary = plan && g && <section className="rule-field" aria-label="Game summary"><header><h3 className="team-heading"><Monogram name={teamName} />{teamName || 'Our team'}</h3><span className="badge">{lineupLabel(team, lineupChoice)}</span></header>
+    <ul className="rule-summary">
+      <li><span className="rule-name">Players</span><strong>{lineup.length} batting · {bench.length} on the bench</strong></li>
+      <li><span className="rule-name">Coed</span><strong>{coed ? 'Coed game' : 'Not coed'}</strong></li>
+      <li><span className="rule-name">Innings and run cap</span><strong>{g.innings} innings · {g.runCap} runs per half{g.openLastInning ? ' · final inning open' : ''}</strong></li>
+      <li><span className="rule-name">League rules</span><strong>{profile!.name} v{profile!.version}</strong></li>
+      <li><span className="rule-name">ROE</span><strong>{plan.roe === null ? 'Not saved in this profile' : `${plan.roe ? 'ON' : 'OFF'} (saved in this profile)`}</strong></li>
+    </ul>
+    {(g.innings !== Number(innings) || g.runCap !== Number(cap)) && <p className="muted">These league rules set the innings and run cap.</p>}
+    {plan.roe === null && <p className="notice">ROE is not saved in this profile, so choose it on the League rules page (<strong>Next</strong>). Save the rules there with ROE chosen and it is remembered.</p>}
+    {coed && unmarked.length > 0 && <p className="notice">Coed: tap M or F for {unmarked.map(p => p.name || 'a new player').join(', ')} on the Lineup page.</p>}
+    {plan.unresolved.length > 0 && <p className="muted" aria-label="Rules that may need an umpire ruling">The umpire may have to rule on: {plan.unresolved.map(u => u.label.toLowerCase()).join(', ')}.</p>}
+    {quickErrors.length > 0 && <div className="error" role="alert"><strong>Before Start:</strong><ul className="summary-list">{quickErrors.map(p => <li key={p}>{p}</li>)}</ul></div>}
+    <button type="button" className="primary full big" disabled={busy} onClick={quickStart}>Start game →</button>
+  </section>;
+  return <>{legacyBanner}
+    <form ref={form} className="panel setup-form" onSubmit={submit} noValidate>
+      <div hidden={step !== 'game'}>
+        <div className="section-heading"><h2>1 · Game</h2>{plan && <span className="badge">Quick setup</span>}</div>
+        <StepBar at="game" />
+        <div className="setup-card"><p className="card-label">Team and league</p>
+          {yourTeam}
           {teamField}
-          {primaryFields}
+          {leagueField}
         </div>
-        {sideField}
+        <div className="setup-card"><p className="card-label">This game</p>
+          <div className="form-grid">{primaryFields}</div>
+          {sideField}
+        </div>
+        <div className="setup-card"><p className="card-label">Format</p>
+          <div className="stepper-grid">{basicsFields}</div>
+          {openLastField}
+          {coedField}
+        </div>
+        {summary}
+        {step === 'game' && error && <p className="error" role="alert">{error}</p>}
+        <div className="sticky-actions"><button type="button" className={`${plan ? 'secondary' : 'primary'} full big`} disabled={busy} onClick={toLineup}>Next · lineup →</button></div>
       </div>
-      <div className="setup-card"><p className="card-label">Format</p>
-        <div className="stepper-grid">{basicsFields}</div>
-        {openLastField}
-        <p className="muted">These basic values are reviewed again on the next screen against the league profile.</p>
-        {coedField}
-      </div>
-      <div className="setup-card"><p className="card-label">Lineup</p>
-        {savedTeamBlock}
+      <div hidden={step !== 'lineup'}>
+        <div className="section-heading"><h2>2 · Lineup</h2><button type="button" className="quiet small" onClick={() => { setError(''); setStep('game'); }}>← Game</button></div>
+        <StepBar at="lineup" />
+        {lineupPicker}
         {rosters}
-      </div>
-      {error && <p className="error" role="alert">{error}</p>}
-      <div className="sticky-actions">
-        <button className="primary full big" disabled={busy}>Next · confirm league rules →</button>
+        {onManageTeams && <button type="button" className="secondary" onClick={onManageTeams}>Manage teams &amp; rosters</button>}
+        {step === 'lineup' && error && <p className="error" role="alert">{error}</p>}
+        {plan && quickErrors.length > 0 && <div className="error" role="alert"><strong>Before Start:</strong><ul className="summary-list">{quickErrors.map(p => <li key={p}>{p}</li>)}</ul></div>}
+        <div className="sticky-actions">{plan && <button type="button" className="primary full big" disabled={busy} onClick={quickStart}>Start game →</button>}
+          <button className={`${plan ? 'secondary' : 'primary'} full big`} disabled={busy}>Next · confirm league rules →</button></div>
       </div>
     </form></>;
 }
@@ -249,7 +258,7 @@ export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, 
   const roeControl = <><div className="seg" role="group" aria-label="ROE for this game"><button type="button" className="secondary" aria-pressed={roe === false} onClick={() => setRoe(false)}>ROE OFF</button><button type="button" className="secondary" aria-pressed={roe === true} onClick={() => setRoe(true)}>ROE ON</button></div>
     <p className="muted">{roe === null ? 'Not chosen yet: pick ON or OFF for this game. ' : preloaded !== null && roe === preloaded ? `Using the ROE choice saved in this profile (${preloaded ? 'ON' : 'OFF'}). Tap to change it for this game only. ` : 'Chosen for this game. Save these rules as a profile to remember it. '}When off, ROE is gray with a reason everywhere; throw/error advancement details stay available.</p></>;
   return <div className="panel">
-    <div className="section-heading"><h2>2 · Confirm game rules</h2><button className="quiet small" onClick={onBack}>← Back</button></div>
+    <div className="section-heading"><h2>3 · League rules</h2><button className="quiet small" onClick={onBack}>← Lineup</button></div>
     <StepBar at="rules" />
     <label>League profile<select value={profileKey} onChange={e => choose(e.target.value)}>{profiles.map(p => <option key={`${p.profileId}@${p.version}`} value={`${p.profileId}@${p.version}`}>{p.name} · v{p.version}{p.status === 'draft' ? ' · draft' : ' · partly confirmed'}</option>)}</select></label>
     <p className="info"><strong>{profile.status === 'draft' ? 'Draft' : 'Draft / partly confirmed'} — never an official rulebook.</strong> {profile.provenance}</p>

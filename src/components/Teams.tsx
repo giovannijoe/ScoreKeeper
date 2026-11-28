@@ -4,7 +4,7 @@ import { activePlayers, cleanTeam, createTeam, newRosterPlayer, teamProblems } f
 import type { RosterPlayer, Team } from '../domain/teams.ts';
 import type { RuleCategory } from '../domain/types.ts';
 import { newId } from '../newId.ts';
-import { Monogram, RowMenu } from './RosterParts.tsx';
+import { Monogram, moveItem, RowMenu, useDragReorder } from './RosterParts.tsx';
 
 /** Team Management (v0.6): create / edit / delete saved teams and their rosters, plus JSON export / import. Storage is owned by App. */
 export function Teams({ teams, busy, message, onSave, onDelete, onExport, onImport, onBack, backLabel = '← Back to setup', inGame = false }: {
@@ -20,8 +20,6 @@ export function Teams({ teams, busy, message, onSave, onDelete, onExport, onImpo
   if (draft) {
     const { team, isNew } = draft;
     const update = (change: Partial<Team>) => setDraft({ team: { ...team, ...change }, isNew });
-    const edit = (id: string, change: Partial<RosterPlayer>) => update({ players: team.players.map(p => p.id === id ? { ...p, ...change } : p) });
-    const move = (i: number, step: number) => { const next = [...team.players]; [next[i], next[i + step]] = [next[i + step], next[i]]; update({ players: next }); };
     const save = async () => {
       const cleaned = cleanTeam(team, nowIso()), problems = teamProblems(cleaned);
       setErrors(problems); if (problems.length) return;
@@ -32,19 +30,7 @@ export function Teams({ teams, busy, message, onSave, onDelete, onExport, onImpo
       <label>Team name<input value={team.name} maxLength={100} onChange={e => update({ name: e.target.value })} /></label>
       <div className="section-heading"><h2>Roster</h2><span className="muted">{team.players.filter(p => p.active).length} active of {team.players.length}</span></div>
       <p className="muted">Players are listed in default batting order. Inactive players stay on the roster but are not loaded into a new game. M / F is optional here and only used for coed games.</p>
-      <ol className="roster-list">{team.players.map((p, i) => <li key={p.id} className="roster-row">
-        <span className="order-number">{i + 1}</span>
-        <input className="jersey" aria-label={`Player ${i + 1} number`} value={p.number} maxLength={12} placeholder="#" onChange={e => edit(p.id, { number: e.target.value })} />
-        <input className="player-name" aria-label={`Player ${i + 1} name`} value={p.name} maxLength={100} placeholder="Name" onChange={e => edit(p.id, { name: e.target.value })} />
-        <RowMenu label={`${p.name || `Player ${i + 1}`}: move or remove`}>
-          <button type="button" aria-label={`Move player ${i + 1} up`} disabled={i === 0} onClick={() => move(i, -1)}><span aria-hidden="true">↑</span> Move player {i + 1} up</button>
-          <button type="button" aria-label={`Move player ${i + 1} down`} disabled={i === team.players.length - 1} onClick={() => move(i, 1)}><span aria-hidden="true">↓</span> Move player {i + 1} down</button>
-          <button type="button" className="menu-danger" aria-label={`Remove player ${i + 1}`} onClick={() => update({ players: team.players.filter(x => x.id !== p.id) })}><span aria-hidden="true">✕</span> Remove player {i + 1}</button>
-        </RowMenu>
-        <div className="row-extra">
-          <span className="mf-toggle" role="group" aria-label={`Player ${i + 1}: male or female (coed rule)`}>{(['M', 'F'] as RuleCategory[]).map(cat => <button type="button" key={cat} className={`mf-btn${p.category === cat ? ' on' : ''}`} aria-pressed={p.category === cat} aria-label={`Player ${i + 1} ${cat === 'M' ? 'male' : 'female'}`} onClick={() => edit(p.id, p.category === cat ? { category: undefined } : { category: cat })}>{cat}</button>)}</span>
-          <button type="button" className="secondary small" aria-pressed={p.active} aria-label={`Player ${i + 1} ${p.active ? 'active' : 'inactive'}`} onClick={() => edit(p.id, { active: !p.active })}>{p.active ? 'Active' : 'Inactive'}</button>
-        </div></li>)}</ol>
+      <TeamRosterList players={team.players} onChange={players => update({ players })} />
       <button type="button" className="secondary" onClick={() => update({ players: [...team.players, newRosterPlayer(newId())] })}>+ Add player</button>
       {errors.length > 0 && <div className="error" role="alert"><ul className="summary-list">{errors.map(e => <li key={e}>{e}</li>)}</ul></div>}
       <button type="button" className="primary full big" disabled={busy} onClick={() => void save()}>Save team</button>
@@ -74,4 +60,28 @@ export function Teams({ teams, busy, message, onSave, onDelete, onExport, onImpo
       <p>Delete <strong>{confirmDelete.name}</strong> and its {confirmDelete.players.length} saved {confirmDelete.players.length === 1 ? 'player' : 'players'}? Games already played keep their own copy of the roster. Export first if you may want it back.</p>
       <div className="button-row"><button type="button" className="secondary" onClick={() => setConfirmDelete(null)}>Keep team</button><button type="button" className="danger" disabled={busy} onClick={() => void onDelete(confirmDelete).then(() => setConfirmDelete(null))}>Delete team</button></div></Dialog>}
   </section>;
+}
+
+/** v0.8.1: the team editor's roster rows, with drag to reorder and Move to top / up / down / bottom. */
+function TeamRosterList({ players, onChange }: { players: RosterPlayer[]; onChange: (players: RosterPlayer[]) => void }) {
+  const edit = (id: string, change: Partial<RosterPlayer>) => onChange(players.map(p => p.id === id ? { ...p, ...change } : p));
+  const move = (from: number, to: number) => onChange(moveItem(players, from, to));
+  const { listRef, handle, rowClass } = useDragReorder(players.length, move);
+  const last = players.length - 1;
+  return <ol className="roster-list" ref={listRef}>{players.map((p, i) => <li key={p.id} className={`roster-row has-grip${rowClass(i)}`}>
+        <button {...handle(i, p.name || `player ${i + 1}`)}><span aria-hidden="true">⠿</span></button>
+        <span className="order-number">{i + 1}</span>
+        <input className="jersey" aria-label={`Player ${i + 1} number`} value={p.number} maxLength={12} placeholder="#" onChange={e => edit(p.id, { number: e.target.value })} />
+        <input className="player-name" aria-label={`Player ${i + 1} name`} value={p.name} maxLength={100} placeholder="Name" onChange={e => edit(p.id, { name: e.target.value })} />
+        <RowMenu label={`${p.name || `Player ${i + 1}`}: move or remove`}>
+          <button type="button" aria-label={`Move player ${i + 1} to the top`} disabled={i === 0} onClick={() => move(i, 0)}><span aria-hidden="true">⤒</span> Move player {i + 1} to the top</button>
+          <button type="button" aria-label={`Move player ${i + 1} up`} disabled={i === 0} onClick={() => move(i, i - 1)}><span aria-hidden="true">↑</span> Move player {i + 1} up</button>
+          <button type="button" aria-label={`Move player ${i + 1} down`} disabled={i === last} onClick={() => move(i, i + 1)}><span aria-hidden="true">↓</span> Move player {i + 1} down</button>
+          <button type="button" aria-label={`Move player ${i + 1} to the bottom`} disabled={i === last} onClick={() => move(i, last)}><span aria-hidden="true">⤓</span> Move player {i + 1} to the bottom</button>
+          <button type="button" className="menu-danger" aria-label={`Remove player ${i + 1}`} onClick={() => onChange(players.filter(x => x.id !== p.id))}><span aria-hidden="true">✕</span> Remove player {i + 1}</button>
+        </RowMenu>
+        <div className="row-extra">
+          <span className="mf-toggle" role="group" aria-label={`Player ${i + 1}: male or female (coed rule)`}>{(['M', 'F'] as RuleCategory[]).map(cat => <button type="button" key={cat} className={`mf-btn${p.category === cat ? ' on' : ''}`} aria-pressed={p.category === cat} aria-label={`Player ${i + 1} ${cat === 'M' ? 'male' : 'female'}`} onClick={() => edit(p.id, p.category === cat ? { category: undefined } : { category: cat })}>{cat}</button>)}</span>
+          <button type="button" className="secondary small" aria-pressed={p.active} aria-label={`Player ${i + 1} ${p.active ? 'active' : 'inactive'}`} onClick={() => edit(p.id, { active: !p.active })}>{p.active ? 'Active' : 'Inactive'}</button>
+        </div></li>)}</ol>;
 }

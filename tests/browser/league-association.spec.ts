@@ -2,7 +2,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { storedGame, tap } from './support.ts';
-import { openRules, openSetup, toConfirm } from './setup-helpers.ts';
+import { coedOn, openRules, openSetup, toConfirm, toLineup } from './setup-helpers.ts';
 import type { LeagueProfile } from '../../src/domain/profiles.ts';
 
 const profileSelect = (page: Page) => page.getByLabel('League profile');
@@ -29,7 +29,7 @@ test.describe('League rules based on an association', () => {
 
   test('choosing an association applies its rules; a new league saved from it keeps “based on” and its own limits', async ({ page }) => {
     await openSetup(page);
-    await page.getByRole('checkbox', { name: /Coed game/ }).check();
+    await coedOn(page); await toLineup(page);
     for (const row of await page.locator('.mf-btn', { hasText: 'M' }).all()) await row.click();
     await toConfirm(page);
     await profileSelect(page).selectOption({ label: 'Generic baseline (no association) · v1 · draft' });

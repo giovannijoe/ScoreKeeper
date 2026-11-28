@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { KeyboardEvent, ReactNode } from 'react';
+import type { KeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 
 /** Two-letter team monogram: first letters of the first and last words ("Sunday Sluggers" → "SS"), or the first two letters of a one-word name. */
 export const initials = (name: string): string => {
@@ -46,4 +46,35 @@ export function RowMenu({ label, children }: { label: string; children: ReactNod
       requestAnimationFrame(() => { if (ref.current?.isConnected) ref.current.querySelector('summary')?.focus(); });
     }}>{children}</div>
   </details>;
+}
+
+/** Moves one item to a new position (the index it ends up at). */
+export function moveItem<T>(list: readonly T[], from: number, to: number): T[] {
+  const next = [...list]; const [item] = next.splice(from, 1); next.splice(Math.max(0, Math.min(to, next.length)), 0, item); return next;
+}
+/**
+ * v0.8.1 drag to reorder. Each row has a grip button: drag it with a finger or a mouse (pointer events, so it works on iPhone Safari),
+ * or focus it and use the arrow keys. While dragging, the row being moved and the place it will land are marked.
+ */
+export function useDragReorder(count: number, onMove: (from: number, to: number) => void) {
+  const listRef = useRef<HTMLOListElement>(null);
+  const [drag, setDrag] = useState<{ from: number; to: number } | null>(null);
+  /** The index the dragged row would take: the number of OTHER rows whose middle is above the pointer. */
+  const target = (from: number, y: number) => {
+    const rows = [...(listRef.current?.children ?? [])] as HTMLElement[];
+    return rows.filter((row, i) => i !== from && y > row.getBoundingClientRect().top + row.getBoundingClientRect().height / 2).length;
+  };
+  const handle = (i: number, name: string) => ({
+    type: 'button' as const, className: 'drag-handle', 'aria-label': `Drag ${name} to reorder (arrow keys also move it)`,
+    onPointerDown: (e: ReactPointerEvent<HTMLButtonElement>) => { e.preventDefault(); e.currentTarget.setPointerCapture?.(e.pointerId); setDrag({ from: i, to: i }); },
+    onPointerMove: (e: ReactPointerEvent<HTMLButtonElement>) => { if (drag) { const to = target(drag.from, e.clientY); if (to !== drag.to) setDrag({ ...drag, to }); } },
+    onPointerUp: () => { if (drag) { if (drag.to !== drag.from) onMove(drag.from, drag.to); setDrag(null); } },
+    onPointerCancel: () => setDrag(null),
+    onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) => {
+      if (e.key === 'ArrowUp' && i > 0) { e.preventDefault(); onMove(i, i - 1); }
+      if (e.key === 'ArrowDown' && i < count - 1) { e.preventDefault(); onMove(i, i + 1); }
+    },
+  });
+  const rowClass = (i: number) => !drag || drag.from === drag.to ? (drag?.from === i ? ' dragging' : '') : i === drag.from ? ' dragging' : i === drag.to ? (drag.to < drag.from ? ' drop-before' : ' drop-after') : '';
+  return { listRef, handle, rowClass };
 }

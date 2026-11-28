@@ -171,19 +171,19 @@ test.describe('v0.8.0 library from Setup', () => {
     await freezeClock(page); await openGame(page, current());
     page.once('dialog', d => { expect(d.message()).toContain('stays in Stats → Games'); void d.accept(); });
     await gameTab(page, 'More').click(); await tap(page, 'Set up a new game');
-    await expect(page.getByRole('heading', { name: '1 · Set up your game' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
     await tap(page, 'Season stats and past games (1)');
     await expect(page.getByRole('group', { name: 'Stats views' }).getByRole('button')).toHaveText(['Season', 'Games']);
     await expect(page.getByRole('region', { name: 'Season summary' })).toContainText('Sunday Sluggers · 2026 season');
     await view(page, 'Games').click(); await tap(page, /^@ Northside Owls/);
     await expect(page.getByRole('button', { name: 'Discard game' })).toBeVisible(); // v0.8.1: the game left in the slot can be discarded too
     await tap(page, '← Back to setup');
-    await expect(page.getByRole('heading', { name: '1 · Set up your game' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
   });
 
   test('a fresh device shows no library button on Setup', async ({ page }) => {
     await freezeClock(page); await page.goto('./');
-    await expect(page.getByRole('heading', { name: '1 · Set up your game' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
     await expect(page.getByRole('button', { name: /Season stats and past games/ })).toHaveCount(0);
   });
 

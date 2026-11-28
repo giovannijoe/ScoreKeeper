@@ -14,7 +14,7 @@ export async function freezeClock(page: Page, time: Date = START): Promise<void>
 /** Load a prepared game through the real Restore control, exactly as a scorekeeper would from a backup file. */
 export async function openGame(page: Page, state: GameState): Promise<void> {
   await page.goto('./');
-  await expect(page.getByRole('heading', { name: '1 · Set up your game' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
   await page.locator('input[type=file]').setInputFiles({ name: 'fixture.json', mimeType: 'application/json', buffer: Buffer.from(backup(state)) });
   await expect(page.getByText('● Saved on this device')).toBeVisible();
   await expect(page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
@@ -35,6 +35,9 @@ export const halfStat = (page: Page, index: 0 | 1 | 2): Promise<string> => page.
 export const savedBar = (page: Page): Locator => page.locator('.saved-play-bar');
 /** v0.7.2: roster row actions (move up / down, bench, remove) live in each row's ⋮ menu. Opens the menu holding the button, then taps it. */
 export async function rowAction(page: Page, name: string): Promise<void> {
+  // v0.8.1: Setup rosters are on the Lineup page; move there first when the Game page is showing.
+  const toLineup = page.getByRole('button', { name: 'Next · lineup →' });
+  if (await toLineup.isVisible()) { await toLineup.click(); await expect(page.getByRole('heading', { name: '2 · Lineup' })).toBeVisible(); }
   const menu = page.locator('details.row-menu', { has: page.getByRole('button', { name, exact: true, includeHidden: true }) }); // closed menus hide their buttons
   if (!(await menu.evaluate(d => (d as HTMLDetailsElement).open))) await menu.locator('summary').click();
   await page.getByRole('button', { name, exact: true }).click();

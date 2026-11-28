@@ -9,7 +9,7 @@ import { gameTab, halfStat, openGame, score, storedEventCount, tap } from './sup
 /** v0.7.2: exports, "Set up a new game" and Restore live in the More view during a game. */
 const toMore = async (page: Page) => {
   const nav = page.getByRole('navigation', { name: 'Game views' });
-  await expect(nav.or(page.getByRole('heading', { name: '1 · Set up your game' }))).toBeVisible(); // wait for Setup or a game, then decide
+  await expect(nav.or(page.getByRole('heading', { name: '1 · Game' }))).toBeVisible(); // wait for Setup or a game, then decide
   if (await nav.count()) await gameTab(page, 'More').click();
 };
 async function download(page: Page, button: string): Promise<{ name: string; text: string }> {
@@ -86,7 +86,7 @@ test.describe('Restore', () => {
     const backupFile = await download(page, 'Raw JSON backup');
     page.once('dialog', d => { expect(d.message()).toContain('Set up a new game?'); void d.accept(); });
     await gameTab(page, 'More').click(); await tap(page, 'Set up a new game');
-    await expect(page.getByRole('heading', { name: '1 · Set up your game' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
     await restoreInput(page).setInputFiles(file('round-trip.json', backupFile.text));
     await expect(page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
     expect(await halfStat(page, 0)).toBe('1/3');

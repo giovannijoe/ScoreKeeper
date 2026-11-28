@@ -24,7 +24,7 @@ async function confirm(page: Page, profile?: string): Promise<void> {
 async function nextGame(page: Page): Promise<void> {
   page.once('dialog', d => void d.accept());
   await gameTab(page, 'More').click(); await tap(page, 'Set up a new game');
-  await expect(page.getByRole('heading', { name: '1 · Set up your game' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
   await page.getByLabel('Opponent').fill('Owls'); await toConfirm(page);
 }
 async function saveAsNew(page: Page, name: string): Promise<void> {
@@ -125,7 +125,7 @@ test.describe('ROE inheritance', () => {
   });
 
   test('a profile saved by v0.5 (no flag, ROE stored as true) is not trusted: ROE is asked once, then remembered when saved again', async ({ page }) => {
-    await page.goto('./'); await expect(page.getByRole('heading', { name: '1 · Set up your game' })).toBeVisible();
+    await page.goto('./'); await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
     await page.evaluate(() => new Promise<void>((resolve, reject) => {
       const open = indexedDB.open('diamond-ledger-v4');
       open.onerror = () => reject(open.error);

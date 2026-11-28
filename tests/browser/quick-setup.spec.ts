@@ -6,10 +6,11 @@ import { importBackup } from '../../src/domain/export.ts';
 import type { GameConfig } from '../../src/domain/types.ts';
 import type { Team } from '../../src/domain/teams.ts';
 import { halfStat, storedGame, storedProfiles, tap, gameTab, rowAction } from './support.ts';
-import { batters, bench, names, openSetup, returningUser, SLUGGERS, startGame, toConfirm, sideButton } from './setup-helpers.ts';
+import { batters, bench, names, openSetup, returningUser, SLUGGERS, startGame, toConfirm, sideButton, toLineup } from './setup-helpers.ts';
 
 const summary = (page: Page) => page.getByRole('region', { name: 'Game summary' });
-const quickStart = (page: Page) => summary(page).getByRole('button', { name: 'Start game →' });
+// v0.8.1: Start is in the Game page summary and in the Lineup page footer; whichever page is showing.
+const quickStart = (page: Page) => page.getByRole('button', { name: 'Start game →' });
 const lineupNames = (page: Page) => names(batters(page)); const benchNames = (page: Page) => names(bench(page));
 const storedTeams = (page: Page): Promise<Team[]> => page.evaluate(() => new Promise((resolve, reject) => {
   const open = indexedDB.open('diamond-ledger-v4');
@@ -18,6 +19,7 @@ const storedTeams = (page: Page): Promise<Team[]> => page.evaluate(() => new Pro
 }));
 /** Fill the game-specific inputs, Start from the summary, and wait for the saved game. */
 async function startQuick(page: Page, opponent = 'Owls', date = '2026-11-25'): Promise<void> {
+  if (!(await page.getByLabel('Opponent').isVisible())) await tap(page, '← Game'); // v0.8.1: opponent and date are on the Game page
   await page.getByLabel('Opponent').fill(opponent);
   await page.getByLabel('Game date').fill(date);
   await quickStart(page).click();
@@ -36,7 +38,7 @@ test.describe('Quick setup · returning user', () => {
   test('opponent, date and Start are all it takes: no players, no M/F taps, no ROE confirmation', async ({ page }) => {
     await returningUser(page);
     // The game-specific inputs come first; the remembered selections are summarised.
-    await expect(page.getByRole('heading', { name: '1 · Set up your game' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
     await expect(page.getByLabel('Opponent')).toHaveValue('');
     await expect(sideButton(page, 'home')).toHaveAttribute('aria-pressed', 'true');
     await expect(summary(page)).toContainText('Sluggers'); await expect(summary(page)).toContainText('Default lineup');
@@ -47,8 +49,8 @@ test.describe('Quick setup · returning user', () => {
     await expect(summary(page)).toContainText('ON (saved in this profile)');
     await expect(summary(page).getByLabel('Rules that may need an umpire ruling')).toContainText('absent batter policy'); // v0.8.1: MLS is based on NSA, which settles the over-limit fence penalty
     expect(await lineupNames(page)).toEqual(['Bo', 'Ann', 'Cy', 'Di']); expect(await benchNames(page)).toEqual(['Ed', 'Flo']);
-    await expect(batters(page).nth(1).getByRole('button', { name: 'F', pressed: true }), 'M/F comes from the roster').toBeVisible();
-    await expect(page.getByRole('heading', { name: '2 · Confirm game rules' })).toHaveCount(0);
+    await toLineup(page); await expect(batters(page).nth(1).getByRole('button', { name: 'F', pressed: true }), 'M/F comes from the roster').toBeVisible();
+    await expect(page.getByRole('heading', { name: '3 · League rules' })).toHaveCount(0);
     const first = await storedGame(page);
     await startQuick(page);
     const g = await storedGame(page);
@@ -73,7 +75,7 @@ test.describe('Quick setup · returning user', () => {
     await expect(sideButton(page, 'away')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('checkbox', { name: /Coed game/ })).toBeChecked();
     await expect(page.getByLabel('League rules').locator('option:checked')).toHaveText(/^Friday Rec · v1/);
-    await expect(page.getByLabel('Saved team')).toHaveValue('team-sluggers');
+    await expect(page.getByLabel('Playing for')).toHaveValue('team-sluggers');
     await expect(page.getByLabel('Lineup')).toHaveValue('preset-night');
   });
 
@@ -83,6 +85,7 @@ test.describe('Quick setup · returning user', () => {
     await rowAction(page, 'Move Di up');
     await rowAction(page, 'Move Bo to bench');
     await rowAction(page, 'Move Flo to batting order');
+    await tap(page, '← Game'); // v0.8.1: the summary is on the Game page
     await expect(summary(page)).toContainText('4 batting · 2 on the bench');
     await startQuick(page);
     expect((await storedGame(page)).config.lineup.map(l => l.playerId)).toEqual(['a', 'd', 'c', 'f']);
@@ -107,7 +110,7 @@ test.describe('Quick setup · returning user', () => {
     expect((await storedGame(page)).config.id, 'nothing was created').toBe(before.config.id);
     // Back to the saved profile; switch the team and its lineup.
     await page.getByLabel('League rules').selectOption({ label: 'Friday Rec · v1 · partly confirmed' });
-    await page.getByLabel('Saved team').selectOption({ label: 'Owls B · 2 active' });
+    await page.getByLabel('Playing for').selectOption({ label: 'Owls B · 2 active' });
     await expect(summary(page)).toContainText('Owls B'); await expect(summary(page)).toContainText('2 batting · 0 on the bench');
     await expect(page.getByLabel('Our team')).toHaveValue('Owls B');
     await startQuick(page, 'Hawks');
@@ -123,9 +126,9 @@ test.describe('Quick setup · returning user', () => {
     await quickStart(page).click(); // no opponent yet
     await expect(page.getByRole('alert')).toContainText('Enter the opponent.');
     await page.getByLabel('Opponent').fill('Owls');
-    await tap(page, '+ Add bench player');
+    await toLineup(page); await tap(page, '+ Add bench player');
     await bench(page).nth(2).locator('input:not(.jersey)').fill('Guest');
-    await expect(summary(page).locator('.notice')).toContainText('Coed: tap M or F for Guest');
+    await tap(page, '← Game'); await expect(summary(page).locator('.notice')).toContainText('Coed: tap M or F for Guest'); await toLineup(page);
     await quickStart(page).click();
     await expect(page.getByRole('alert')).toContainText('Coed game: tap M or F for Guest.');
     for (const n of ['Bo', 'Ann', 'Cy', 'Di']) await rowAction(page, `Remove ${n}`);
@@ -175,11 +178,11 @@ test.describe('Quick setup · returning user', () => {
 test.describe('Quick setup · when it does not apply', () => {
   test('a new user, or one who never used a saved team, keeps the original setup screen', async ({ page }) => {
     await openSetup(page);
-    await expect(page.getByText('League-aware scoring.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Start game →' }), 'v0.8.1: the setup without remembered selections has no Start on the Game page').toHaveCount(0);
     await expect(page.getByText('Quick setup', { exact: true })).toHaveCount(0);
     await toConfirm(page); await startGame(page);
     page.once('dialog', d => void d.accept()); await gameTab(page, 'More').click(); await tap(page, 'Set up a new game');
-    await expect(page.getByText('League-aware scoring.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Start game →' }), 'v0.8.1: the setup without remembered selections has no Start on the Game page').toHaveCount(0);
     await expect(page.getByText('Quick setup', { exact: true })).toHaveCount(0);
     expect(await lineupNames(page)).toHaveLength(10);
   });
@@ -190,7 +193,7 @@ test.describe('Quick setup · when it does not apply', () => {
     await tap(page, `Delete ${SLUGGERS.name}`); await tap(page, 'Delete team');
     await expect(page.getByRole('status').filter({ hasText: `Deleted ${SLUGGERS.name}.` })).toBeVisible();
     await reloadToNewGame(page);
-    await expect(page.getByText('League-aware scoring.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Start game →' }), 'v0.8.1: the setup without remembered selections has no Start on the Game page').toHaveCount(0);
     await expect(page.getByText('Quick setup', { exact: true })).toHaveCount(0);
   });
 });

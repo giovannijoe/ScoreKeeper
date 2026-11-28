@@ -1,10 +1,9 @@
 import { useId } from 'react';
 
-/** v0.7.2 setup progress: three named stages. Game and Lineup share the setup screen (nothing typed is ever hidden on another page);
- *  League rules is the Confirm screen. No numbers, so the bar never disagrees with the screen titles "1 · Set up…" and "2 · Confirm…". */
-export function StepBar({ at }: { at: 'setup' | 'rules' }) {
-  const steps: [string, boolean][] = [['Game', at === 'setup'], ['Lineup', at === 'setup'], ['League rules', at === 'rules']];
-  return <ol className="steps" role="list" aria-label="Setup steps">{steps.map(([label, here], i) => <li key={label} className={here ? 'here' : i < 2 && at === 'rules' ? 'done' : ''} aria-current={here && (i === 0 || at === 'rules') ? 'step' : undefined}>
+/** Setup progress: three pages (v0.8.1: Game, Lineup and League rules each have their own page). The current one is marked; earlier ones are done. */
+export function StepBar({ at }: { at: 'game' | 'lineup' | 'rules' }) {
+  const steps: [string, 'game' | 'lineup' | 'rules'][] = [['Game', 'game'], ['Lineup', 'lineup'], ['League rules', 'rules']], here = steps.findIndex(x => x[1] === at);
+  return <ol className="steps" role="list" aria-label="Setup steps">{steps.map(([label], i) => <li key={label} className={i === here ? 'here' : i < here ? 'done' : ''} aria-current={i === here ? 'step' : undefined}>
     {label}</li>)}</ol>;
 }
 
