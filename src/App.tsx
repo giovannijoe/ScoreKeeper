@@ -6,7 +6,7 @@ import { shouldReviewPlay } from './domain/review.ts';
 import { fenceGate } from './domain/fence.ts';
 import { GLOBAL_DEFAULTS, SEED_PROFILES } from './domain/profiles.ts';
 import type { GlobalDefaults, LeagueProfile } from './domain/profiles.ts';
-import { activityCsv, backupJson, inningsCsv, playByPlayCsv, statsCsv } from './domain/export.ts';
+import { activityCsv, backupJson, importBackup, inningsCsv, playByPlayCsv, statsCsv } from './domain/export.ts';
 import { importAny, legacyExports, v3Exports } from './domain/dispatch.ts';
 import type { ReadOnlyLoaded } from './domain/dispatch.ts';
 import type { GameState as V3State } from './frozen/v04/domain/types.ts';
@@ -24,7 +24,7 @@ import type { Basics } from './components/Setup.tsx';
 import { CoedPrompt, CompletionPanel, DueTurnCard, DueUp, FieldAndLineup, InertGrid, OpponentHalf, PlayGrid, ScoreHeader, timeOffer, useClock } from './components/Scoring.tsx';
 import { GameControls, LegacyView, LineupManager, Scorebook } from './components/Panels.tsx';
 import { StatsScreen } from './components/StatsViews.tsx';
-import { isContinuation, matchup } from './domain/library.ts';
+import { isContinuation, libraryExportJson, matchup, parseLibraryImport } from './domain/library.ts';
 import type { LibraryRecord } from './domain/library.ts';
 import { SaveController } from './storage/saveController.ts';
 import { OperationLock } from './storage/operationLock.ts';
@@ -32,7 +32,7 @@ import { restoreFile } from './storage/restore.ts';
 import { parseTeamsImport, teamsExportJson } from './domain/teams.ts';
 import type { Team } from './domain/teams.ts';
 import type { QuickPrefs } from './domain/quickSetup.ts';
-import { captureArchive, CorruptStorageError, deleteTeam, importTeams, listLibrary, listProfiles, listTeams, removeFromLibrary, loadQuickPrefs, saveQuickPrefs, loadGame, loadGlobals, saveGame, saveGlobals, saveProfileVersion, saveTeam, StaleStorageError } from './storage/persistence.ts';
+import { captureArchive, CorruptStorageError, deleteTeam, discardGame, importLibrary, importTeams, listLibrary, listProfiles, listTeams, loadQuickPrefs, saveQuickPrefs, loadGame, loadGlobals, saveGame, saveGlobals, saveProfileVersion, saveTeam, StaleStorageError } from './storage/persistence.ts';
 import { LEGACY_DB, readLegacySlot, V04_DB } from './storage/legacySource.ts';
 import { watchOfflineStatus } from './offline.ts';
 import type { OfflineStatus } from './offline.ts';
@@ -233,9 +233,41 @@ export default function App() {
     try { const plan = await importTeams(parsed.teams); await refreshTeams(); setError(''); setTeamsMessage(`Imported ${plan.added} new, updated ${plan.updated}, left ${plan.unchanged} unchanged.`); }
     catch (e) { storageFailure(e, 'Teams not imported.'); }
   };
-  const removeGame = async (gameId: string) => {
-    try { await removeFromLibrary(gameId); await refreshLibrary(); setError(''); return true; }
-    catch (e) { setError(e instanceof Error ? e.message : 'Game not removed.'); return false; }
+  /** v0.8.1 Discard: deletes a game from this device after one confirmation — a past game, the game in progress or a finished one.
+   *  It never counts in season stats again. Another tab that still shows it becomes read-only (it would otherwise save it back). */
+  const discard = async (gameId: string, label: string): Promise<boolean> => {
+    if (busyRef.current.locked || staleRef.current || saves.current.pending) return false;
+    if (!window.confirm(`Discard ${label}? It is deleted from this device and is not counted in your stats. This cannot be undone.`)) return false;
+    const token = busyRef.current.acquire(); if (!token) return false;
+    setBusy(true);
+    try {
+      const cleared = await discardGame(gameId, revision.current);
+      if (cleared !== null) {
+        revision.current = cleared; gameRef.current = null; setGame(null); setSlotId(null); setTab('score'); setPending(null); setDialog(null); setSavedPlay(null); setBasics(null); setStatsOpen(false);
+        channel.current?.postMessage({ revision: cleared });
+      }
+      await refreshLibrary(); setError(''); setInfo(`Discarded ${label}.`);
+      return true;
+    } catch (e) {
+      if (e instanceof StaleStorageError) blockStale();
+      setError(e instanceof Error ? e.message : 'Game not discarded.'); return false;
+    } finally { if (busyRef.current.release(token)) setBusy(false); }
+  };
+  const removeGame = (gameId: string, label: string) => discard(gameId, label);
+  /** v0.8.1: every saved game in one backup file, and importing one (the game in progress is never replaced by an import). */
+  const exportAll = async () => {
+    try { const records = await listLibrary(); download(`diamond-ledger-games-${new Date().toISOString().slice(0, 10)}.json`, libraryExportJson(records, new Date().toISOString()), 'application/json'); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Games not backed up.'); }
+  };
+  const importAll = async (file: File | undefined) => {
+    if (!file) return;
+    const parsed = parseLibraryImport(await file.text(), importBackup, new Date().toISOString());
+    if (!parsed.ok) { setError(parsed.error); return; }
+    try {
+      const r = await importLibrary(parsed.games); await refreshLibrary(); setError('');
+      setInfo([`Imported ${r.added} new game${r.added === 1 ? '' : 's'}, updated ${r.updated}, ${r.unchanged} already here.`,
+        r.kept ? `${r.kept} kept as they are: this device has plays the file does not.` : '', r.skippedActive ? 'The game in progress was left as it is (use Restore to replace it).' : ''].filter(Boolean).join(' '));
+    } catch (e) { setError(e instanceof Error ? e.message : 'Games not imported.'); }
   };
   const downloadGame = (state: GameState) => download(`diamond-ledger-${state.config.date}-${state.config.opponent.replace(/[^A-Za-z0-9]+/gu, '-').replace(/^-|-$/gu, '') || 'game'}.json`, backupJson(state), 'application/json');
   const updateGlobals = (g: GlobalDefaults) => { setGlobals(g); void saveGlobals(g).catch(() => setError('Global default not saved.')); };
@@ -267,7 +299,7 @@ export default function App() {
     {(saveStatus === 'failed' || stale) && <div className="notice"><strong>{stale ? 'Scoring blocked to protect local data.' : saves.current.pending ? 'Accepted once but not saved. Scoring is locked; retry this exact state.' : 'Latest state may be unsaved.'}</strong> Export a JSON backup before closing. {game && <button className="small secondary" onClick={() => download(BACKUP_NAME, backupJson(game), 'application/json')}>Backup now</button>}{!stale && game && <button className="small secondary" disabled={busy} onClick={() => void retry()}>Retry save</button>}{stale && <button className="small secondary" onClick={() => window.location.reload()}>Reload latest</button>}</div>}
     <main>{loading ? <section className="panel"><h1>Opening your scorebook…</h1></section>
       : legacyView ? <LegacyView schema={legacyView.schema} state={legacyView.state} onClose={() => setLegacyView(null)} onDownload={legacyDownload(legacyView)} />
-      : !game && statsOpen ? <StatsScreen game={null} slotId={slotId} records={library} busy={disabled} onRemove={removeGame} onDownload={downloadGame} onBack={() => setStatsOpen(false)} />
+      : !game && statsOpen ? <StatsScreen game={null} slotId={slotId} records={library} busy={disabled} onRemove={removeGame} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onBack={() => setStatsOpen(false)} />
       : !game ? (basics ? <ConfirmGame basics={basics} profiles={profiles} globals={globals} busy={disabled} onBack={() => { setSetupDraft(basics); setBasics(null); }} onStart={config => void start(config, basics)} preferredProfile={basics.profileKey ?? quickPrefs?.profileKey} onSaveProfile={saveProfile} onSaveGlobals={updateGlobals} /> : <>{teamsOpen && <Teams teams={teams} busy={disabled} message={teamsMessage} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { setTeamsOpen(false); setTeamsMessage(''); }} />}
         {/* Setup stays mounted (only hidden) while Teams is open, so nothing typed into the game form is lost. */}
         <div hidden={teamsOpen}><Setup busy={disabled} onNext={setBasics} legacyBanner={legacyBanner} initial={setupDraft} teams={teams} onManageTeams={() => { setTeamsMessage(''); setTeamsOpen(true); }} onSaveTeam={saveTeamRecord} quick={quickPrefs} profiles={profiles} globals={globals} onQuickStart={(config, b) => void start(config, b)} /></div></>)
@@ -289,7 +321,7 @@ export default function App() {
             <DueUp state={game} onManage={() => setDialog('lineup')} /></>}
           {!stopped && (ours || game.view.opponentMode === 'live') && <button className="quiet full" disabled={scoringDisabled} onClick={() => { setEarlyNote(''); setDialog('early'); }}>End half early · reason required</button>}
         </section>}
-        {tab === 'stats' && <StatsScreen game={game} records={library} busy={disabled} onRemove={removeGame} onDownload={downloadGame} />}
+        {tab === 'stats' && <StatsScreen game={game} records={library} busy={disabled} onRemove={removeGame} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} />}
         {tab === 'book' && <Scorebook state={game} disabled={scoringDisabled} run={run} />}
         {tab === 'score' && <div className="game-meta"><span>{BUILD} · {game.config.date} · We are {game.config.side} · {game.config.league.profileName} v{game.config.league.profileVersion}{game.config.league.gameplay.coed.enabled ? ' · coed' : ''}</span><span>{game.config.stat.label.toUpperCase()} stats · ROE {game.config.league.gameplay.roeEnabled ? 'ON' : 'OFF'}</span></div>}
         {tab === 'teams' && <Teams teams={teams} busy={disabled} message={teamsMessage} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { setTab('score'); setTeamsMessage(''); }} backLabel="← Back to score" inGame />}
@@ -311,7 +343,7 @@ export default function App() {
     <footer>Diamond Ledger {BUILD}. One scorekeeper, one browser profile, one device. <strong>Not league-certified.</strong> Draft league profiles are local and partly confirmed at best.</footer>
     {pending && game && <ReviewPlay pending={pending} busy={busy} acceptedId={saves.current.pending?.eventId ?? null} stale={stale} failure={error} onConfirm={pending.editOf ? (action, eventId) => replacePlay(pending.editOf!.id, action, eventId) : run} onRetry={retry} onBackup={() => download(BACKUP_NAME, backupJson(gameRef.current!), 'application/json')} onCancel={() => setPending(null)} />}
     {dialog === 'lineup' && game && <LineupManager state={game} disabled={scoringDisabled} run={run} onClose={() => setDialog(null)} />}
-    {dialog === 'controls' && game && <GameControls state={game} disabled={scoringDisabled} run={run} now={now} initialEnd={endPreset} onClose={() => setDialog(null)} />}
+    {dialog === 'controls' && game && <GameControls state={game} disabled={scoringDisabled} run={run} now={now} initialEnd={endPreset} onClose={() => setDialog(null)} onDiscard={() => void discard(game.config.id, `this game (${game.config.teamName} ${game.config.side === 'home' ? 'vs' : '@'} ${game.config.opponent}, ${game.config.date})`)} />}
     {dialog === 'last' && game && <LastInningDialog state={game} disabled={scoringDisabled} run={run} onClose={() => setDialog(null)} />}
     {dialog === 'early' && game && <Dialog title="End half early" onClose={() => setDialog(null)}><p>{game.view.half === 'top' ? 'Top' : 'Bottom'} {game.view.inning} · {game.view.halfRuns} runs · {game.view.outs === null ? 'outs untracked' : `${game.view.outs} outs`}. Ending before three outs or the cap needs a reason.</p><label>Why is this half ending early?<textarea value={earlyNote} maxLength={300} placeholder="e.g. umpire called time; agreed half ended" onChange={e => setEarlyNote(e.target.value)} /></label><div className="button-row"><button className="secondary" onClick={() => setDialog(null)}>Keep half open</button><button className="primary" disabled={scoringDisabled || !earlyNote.trim()} onClick={() => void run({ type: 'endHalf', reason: 'early', note: earlyNote.trim() }).then(ok => { if (ok) setDialog(null); })}>Confirm end</button></div></Dialog>}
   </div>;

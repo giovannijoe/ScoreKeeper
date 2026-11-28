@@ -36,7 +36,7 @@ export function LineupManager({ state, disabled, run, onClose }: { state: GameSt
     <p className="muted">Bench: {c.roster.filter(p => !active.has(p.id)).map(p => `${p.name} #${p.number}`).join(', ') || 'none'}. Courtesy / pinch runners remain unsupported.</p>
   </Dialog>;
 }
-export function GameControls({ state, disabled, run, onClose, now, initialEnd }: { state: GameState; disabled: boolean; run: Run; onClose: () => void; now: number; initialEnd?: GameEndReason }) {
+export function GameControls({ state, disabled, run, onClose, now, initialEnd, onDiscard }: { state: GameState; disabled: boolean; run: Run; onClose: () => void; now: number; initialEnd?: GameEndReason; onDiscard?: () => void }) {
   const c = state.config, v = state.view, g = c.league.gameplay, t = v.control.timer, remaining = timerRemainingMs(t, now);
   const [scope, setScope] = useState<'current' | 'next'>('next'), [open, setOpen] = useState(g.openLastInning), [declReason, setDeclReason] = useState('');
   const [adjust, setAdjust] = useState(5), [adjustReason, setAdjustReason] = useState('');
@@ -71,6 +71,7 @@ export function GameControls({ state, disabled, run, onClose, now, initialEnd }:
       <label>Reason / umpire decision{endReason === 'mercy' ? ' (optional)' : ' (required)'}<input value={endNote} maxLength={300} onChange={e => setEndNote(e.target.value)} /></label>
       {(v.pending.length > 0 || unknown.length > 0) && <p className="notice">Warnings: {v.pending.length ? `${v.pending.length} pending statistical credit(s). ` : ''}{unknown.length ? `${unknown.length} unknown fence count(s).` : ''} The score can still be finalized; statistics stay labeled incomplete.</p>}
       <button className="danger full big" disabled={disabled || !treatment || (endReason !== 'mercy' && !endNote.trim()) || (endReason === 'mercy' && !mercy)} onClick={() => void run({ type: 'endGame', reason: endReason, treatment: treatment as 'actual' | 'revert', ...(endNote.trim() ? { note: endNote.trim() } : {}) }).then(ok => { if (ok) onClose(); })}>End Game</button></section>}
+    {onDiscard && <section className="rule-field danger-zone" aria-label="Discard this game"><header><h3>Discard this game</h3></header><p className="muted">For a test or throwaway game: deletes it from this device. It is not counted in your stats.</p><button className="danger full" disabled={disabled} onClick={onDiscard}>Discard this game</button></section>}
   </Dialog>;
 }
 function PendingResolver({ state, disabled, run }: { state: GameState; disabled: boolean; run: Run }) {
