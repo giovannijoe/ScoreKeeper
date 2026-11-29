@@ -54,3 +54,8 @@ enable_confirmations = false
 otp_length = 6
 otp_expiry = 600
 max_frequency = "1m"
+
+# Local stack only: the contract tests sign in about 25 throw-away accounts in one run. Hosted projects keep Supabase's defaults.
+[auth.rate_limit]
+sign_in_sign_ups = 150
+token_verifications = 150

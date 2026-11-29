@@ -4,7 +4,7 @@ The cloud database is Supabase PostgreSQL on the Free plan. It mirrors the exist
 format: a game is its immutable `config` plus an append-only list of play events. Statistics are never
 stored; every device replays the events with the real engine, exactly as v0.8.1 does locally.
 
-Nothing in the app uses the cloud yet. Milestone 3 adds the client.
+The client code that talks to it is described in `docs/cloud/client.md` (Milestone 3). The app's screens do not use it until Milestone 4.
 
 ## Files
 
@@ -110,6 +110,7 @@ so nothing changes in existing statistics.
 ## Running the tests
 
 - **CI:** the `database` job in `.github/workflows/ci.yml` starts a local Supabase stack on the runner,
-  applies the migrations, runs `supabase test db`, then re-applies the migrations from empty.
+  applies the migrations, runs `supabase test db`, runs the app's cloud contract tests against the stack
+  (`tests/cloud/`, see `docs/cloud/client.md`), then re-applies the migrations from empty.
 - **On a Mac with Docker Desktop (optional):** `supabase start`, then `supabase test db`.
 - **Static checks (no database):** `node scripts/check-db-conventions.mjs` and `node scripts/check-no-secrets.mjs`.

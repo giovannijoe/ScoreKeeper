@@ -113,5 +113,13 @@ jobs:
         run: supabase start
       - name: Database permission and security tests (pgTAP, including cross-team attacks)
         run: supabase test db
+      - name: Cloud contract tests (the app's sign-in and gateway against the local stack)
+        run: |
+          # The local stack's built-in development keys (not secrets of any real project). Names only are printed.
+          supabase status -o env 2>/dev/null | grep -E '^[A-Z_]+=' > "$RUNNER_TEMP/sb.env"
+          echo "Local stack variables: $(cut -d= -f1 "$RUNNER_TEMP/sb.env" | tr '\n' ' ')"
+          set -a; . "$RUNNER_TEMP/sb.env"; set +a
+          export SK_SUPABASE_URL="${API_URL}" SK_SUPABASE_KEY="${ANON_KEY}" SK_SUPABASE_ADMIN_KEY="${SERVICE_ROLE_KEY}" SK_SUPABASE_PUBLISHABLE_KEY="${PUBLISHABLE_KEY:-}"
+          node --experimental-strip-types --test tests/cloud/*.test.ts
       - name: Migrations apply cleanly from an empty database again
         run: supabase db reset
