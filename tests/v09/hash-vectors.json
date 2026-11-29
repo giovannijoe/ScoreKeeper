@@ -1,0 +1,107 @@
+{
+ "config": {
+  "schema": 4,
+  "engine": "diamond-v4",
+  "id": "g1",
+  "teamName": "Alpha",
+  "opponent": "Zed's \"Best\" — Été",
+  "date": "2026-05-01",
+  "side": "home",
+  "roster": [
+   {
+    "id": "p1",
+    "name": "Ann",
+    "number": "7"
+   },
+   {
+    "id": "p2",
+    "name": "Bob",
+    "number": "12"
+   }
+  ],
+  "lineup": [
+   {
+    "slotId": "s1",
+    "playerId": "p1"
+   },
+   {
+    "slotId": "s2",
+    "playerId": "p2"
+   }
+  ],
+  "rules": {
+   "innings": 7,
+   "coed": false
+  },
+  "policy": {
+   "rbi": "explicit"
+  },
+  "league": {
+   "name": "Thursday",
+   "hash": "abc"
+  },
+  "stat": {
+   "basis": "v4"
+  }
+ },
+ "h0": "ef83a8b331a7c99900c2875dcaadc69c96e8c149af3e2234bacace14b1f2bce9",
+ "events": [
+  {
+   "id": "e1",
+   "at": "2026-05-01T18:01:00.000Z",
+   "action": {
+    "type": "play",
+    "outcome": "1B",
+    "batterId": "p1",
+    "movements": [
+     {
+      "runnerId": "re1",
+      "to": 1,
+      "rbi": false
+     }
+    ],
+    "scoringOrder": []
+   }
+  },
+  {
+   "id": "e2",
+   "at": "2026-05-01T18:02:00.000Z",
+   "action": {
+    "type": "play",
+    "outcome": "1B",
+    "batterId": "p2",
+    "movements": [
+     {
+      "runnerId": "re2",
+      "to": 1,
+      "rbi": false
+     }
+    ],
+    "scoringOrder": []
+   }
+  },
+  {
+   "id": "e3",
+   "at": "2026-05-01T18:03:00.000Z",
+   "action": {
+    "type": "play",
+    "outcome": "1B",
+    "batterId": "p1",
+    "movements": [
+     {
+      "runnerId": "re3",
+      "to": 1,
+      "rbi": false
+     }
+    ],
+    "scoringOrder": []
+   }
+  }
+ ],
+ "chain": [
+  "ef83a8b331a7c99900c2875dcaadc69c96e8c149af3e2234bacace14b1f2bce9",
+  "c32c0b740c7a00754556fe18f1de6a7f674cdc535f6dba19c171b73ecfc113ce",
+  "a2b9f30f9ecb90a94cd6df3dd5efd7691945f9a5bb07d8909274df86dfdf36ac",
+  "720fd864857b2c3fa1e351e58d3b7a432ac1d1bb8ecf6870be9f9ff8ed3471cd"
+ ]
+}
