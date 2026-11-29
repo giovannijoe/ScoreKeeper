@@ -6,14 +6,18 @@ entered there by the owner (Giovanni). Cowork never sees, stores or types a cred
 
 | Item | Public? | Where it lives | Who enters it |
 |---|---|---|---|
-| Supabase project URL (`VITE_SUPABASE_URL`) | Public | `.env.development` / `.env.production` (Milestone 5) | Cowork commits it once you send the URL (not secret) |
-| Supabase publishable key (`sb_publishable_…`) | Public | Same files | Same |
+| Supabase project URL (`VITE_SK_CLOUD_URL`) | Public | `.env.development` / `.env.production` (Milestone 5) | Cowork commits it once you send the URL (not secret) |
+| Supabase publishable key (`VITE_SK_CLOUD_KEY`, `sb_publishable_…`) | Public | Same files | Same |
 | Supabase secret keys (`sb_secret_…`), legacy `service_role` key | **Secret** | Not used by any component. Never copied anywhere. | Nobody |
 | Database password and connection string | **Secret** | Supabase dashboard; the backup job's GitHub environment secret (Milestone 5) | You |
 | Email sender password (Gmail app password, or Resend API key) | **Secret** | Supabase dashboard → Authentication → SMTP only | You |
 | Cloudflare API token (deploy) | **Secret** | GitHub environment secret (Milestone 5) | You |
 | Google Drive token for the off-GitHub backup copy | **Secret** | GitHub environment secret (Milestone 5) | You |
 | Backup encryption | Public key in the repository; **private key offline** (password manager plus a printed copy) | Your Mac | You |
+
+With neither value set (as in every build until Milestone 5), the app is exactly v0.8.1 and makes no network
+request (`src/sync/cloud.ts`). It also refuses a plain-HTTP address (other than a local test server) and any
+`sb_secret_` key.
 
 Guards:
 

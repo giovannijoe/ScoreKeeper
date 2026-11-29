@@ -164,6 +164,23 @@ export async function importLibrary(games: readonly ParsedLibraryGame[]): Promis
     tx.oncomplete = () => resolve(result); tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('Games not imported.'));
   });
 }
+/** v0.9.0 "Use the cloud game": replaces one library copy with the cloud's version the user chose (their own version was downloaded
+ *  first). The game in the active slot is never written here: the app replaces it through its normal save, after asking. */
+export async function replaceLibraryGame(state: GameState): Promise<void> {
+  const db = await database(), json = backupJson(state);
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('snapshots', 'readwrite'), store = tx.objectStore('snapshots'), request = store.get('active');
+    let failure: Error | undefined;
+    request.onsuccess = () => {
+      const active = request.result as Stored | undefined;
+      let activeId: unknown;
+      try { activeId = active?.json ? JSON.parse(active.json)?.config?.id : undefined; } catch { activeId = undefined; }
+      if (activeId === state.config.id) { failure = new LibraryRemoveError('This is the game open on this device.'); tx.abort(); return; }
+      store.put(libraryRecord(state, json, new Date().toISOString()), libraryKey(state.config.id));
+    };
+    tx.oncomplete = () => resolve(); tx.onabort = tx.onerror = () => reject(failure ?? tx.error ?? new Error('Game not replaced.'));
+  });
+}
 export async function listProfiles(): Promise<LeagueProfile[]> { return readAll<LeagueProfile>('profiles'); }
 /** Editing creates a new version; existing versions are never overwritten (games keep their own frozen snapshot anyway). */
 export async function saveProfileVersion(profile: LeagueProfile): Promise<LeagueProfile> {

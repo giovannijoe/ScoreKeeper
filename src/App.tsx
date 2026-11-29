@@ -32,6 +32,10 @@ import { restoreFile } from './storage/restore.ts';
 import { parseTeamsImport, teamsExportJson } from './domain/teams.ts';
 import type { Team } from './domain/teams.ts';
 import type { QuickPrefs } from './domain/quickSetup.ts';
+import { replaceLibraryGame } from './storage/persistence.ts';
+import { cloudConfig } from './sync/cloud.ts';
+import type { LocalData } from './sync/engine.ts';
+import { AccountSync, cloudPill, ScoringElsewhere, useCloud } from './components/Cloud.tsx';
 import { captureArchive, CorruptStorageError, deleteTeam, discardGame, importLibrary, importTeams, listLibrary, listProfiles, listTeams, loadQuickPrefs, saveQuickPrefs, loadGame, loadGlobals, saveGame, saveGlobals, saveProfileVersion, saveTeam, StaleStorageError } from './storage/persistence.ts';
 import { LEGACY_DB, readLegacySlot, V04_DB } from './storage/legacySource.ts';
 import { watchOfflineStatus } from './offline.ts';
@@ -41,6 +45,8 @@ import { newId } from './newId.ts';
 
 const id = (): string => newId();
 export const BUILD = 'v0.8.1';
+/** v0.9.0: null unless the build was given the public cloud settings; then the app is v0.8.1 exactly (src/sync/cloud.ts). */
+const CLOUD = cloudConfig();
 function download(name: string, text: string, type: string) {
   const url = URL.createObjectURL(new Blob([text], { type })); const anchor = document.createElement('a');
   anchor.href = url; anchor.download = name; anchor.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -76,6 +82,27 @@ export default function App() {
   const [teams, setTeams] = useState<Team[]>([]); const [teamsOpen, setTeamsOpen] = useState(false); const [teamsMessage, setTeamsMessage] = useState('');
   const [globals, setGlobals] = useState<GlobalDefaults>(GLOBAL_DEFAULTS);
   const [library, setLibrary] = useState<LibraryRecord[] | null>(null); const [statsOpen, setStatsOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  /** v0.9.0 cloud sync reads and writes this device's database only through these (never the active slot). Replays are cached by file. */
+  const replays = useRef(new Map<string, GameState>());
+  const localData = useRef<LocalData>({
+    activeGame: async () => (await loadGame()).state,
+    libraryGames: async () => (await listLibrary()).flatMap(r => { const hit = replays.current.get(r.json); if (hit) return [hit]; const x = importBackup(r.json); if (!x.ok) return []; replays.current.set(r.json, x.state); return [x.state]; }),
+    importGames: async states => { await importLibrary(states.map(state => ({ state, json: backupJson(state), savedAt: new Date().toISOString() }))); },
+    replaceGame: state => replaceLibraryGame(state),
+    teams: () => listTeams(), saveTeam: team => saveTeam(team),
+    profiles: () => listProfiles(), addProfile: async profile => { await saveProfileVersion(profile); },
+  }).current;
+  const cloud = useCloud(CLOUD, localData, what => {
+    if (what === 'teams') void listTeams().then(setTeams).catch(() => {});
+    else if (what === 'profiles') void listProfiles().then(stored => setProfiles(sortProfiles([...SEED_PROFILES, ...stored]))).catch(() => {});
+    else void refreshLibrary();
+  });
+  const nudge = () => cloud?.engine?.nudge();
+  const cloudGame = game ? cloud?.snap?.games.find(g => g.gameId === game.config.id) ?? null : null;
+  /** One official scorer per game: on a cloud game this device does not hold, plays cannot be recorded (the server refuses them too). */
+  const notScorer = !!cloudGame && (cloudGame.scorer === 'other-device' || cloudGame.scorer === 'nobody');
+  const notScorerRef = useRef(false); notScorerRef.current = notScorer;
   /** The game id saved in the active slot. It stays set after “Set up a new game” until another game is started or restored. */
   const [slotId, setSlotId] = useState<string | null>(null);
   const [legacySlots, setLegacySlots] = useState<LegacyLoaded[]>([]); const [legacyView, setLegacyView] = useState<LegacyLoaded | null>(null);
@@ -126,7 +153,7 @@ export default function App() {
   }, []);
   const persist = async (state: GameState) => {
     setSaveStatus('saving');
-    try { revision.current = await saveGame(state, revision.current); setSlotId(state.config.id); setSaveStatus('saved'); channel.current?.postMessage({ revision: revision.current }); return true; }
+    try { revision.current = await saveGame(state, revision.current); setSlotId(state.config.id); setSaveStatus('saved'); channel.current?.postMessage({ revision: revision.current }); nudge(); return true; }
     catch (e) {
       setSaveStatus('failed'); setError(e instanceof Error ? e.message : 'Game NOT saved. Export a backup now.');
       if (e instanceof StaleStorageError) blockStale();
@@ -136,6 +163,7 @@ export default function App() {
   };
   const saveContext = () => ({ lock: busyRef.current, getCurrent: () => gameRef.current, isStale: () => staleRef.current, accept, persist, error: setError, busy: setBusy });
   const run = async (action: Action, eventId = id()): Promise<boolean> => {
+    if (notScorerRef.current) { setError('Scoring is on another device. Plays cannot be recorded here.'); return false; }
     setInfo('');
     const ok = await saves.current.submit(saveContext(), action, eventId, gameRef.current?.version ?? 0, new Date().toISOString());
     // The saved bar (with Undo / Edit) follows scoring units; half changes and settings do not push the next half's buttons down.
@@ -151,7 +179,7 @@ export default function App() {
     if (staleRef.current || saves.current.pending) return;
     const token = busyRef.current.acquire(); if (!token) return;
     setBusy(true);
-    try { const result = createGame(config); if (!result.ok) { setError(result.error.message); return; } setError(''); accept(result.state); setBasics(null); setSetupDraft(null); setTab('score'); if (await persist(result.state) && from) remember(config, from); }
+    try { const result = createGame(config); if (!result.ok) { setError(result.error.message); return; } setError(''); accept(result.state); setBasics(null); setSetupDraft(null); setTab('score'); if (await persist(result.state) && from) { remember(config, from); if (from.savedTeamId && cloud?.engine) await cloud.engine.assignIfCloud(config.id, from.savedTeamId).catch(() => setError('This game is saved on this device but could not be linked to its cloud team. Restart the app to retry.')); } }
     finally { if (busyRef.current.release(token)) setBusy(false); }
   };
   const pickPlay = (outcome: Outcome, options: { umpireOverride?: boolean; elected?: boolean; caught?: CaughtKind } = {}) => {
@@ -220,11 +248,11 @@ export default function App() {
     accept: state => { accept(state); setPending(null); setDialog(null); setSavedPlay(null); setBasics(null); setTab('score'); }, persist: async state => { await persist(state); },
     openLegacy, error: setError, busy: setBusy,
   });
-  const saveProfile = async (profile: LeagueProfile) => { try { const saved = await saveProfileVersion(profile); setProfiles(old => sortProfiles([...old, saved])); return saved; } catch (e) { setError(e instanceof Error ? e.message : 'Profile not saved.'); return null; } };
+  const saveProfile = async (profile: LeagueProfile) => { try { const saved = await saveProfileVersion(profile); setProfiles(old => sortProfiles([...old, saved])); nudge(); return saved; } catch (e) { setError(e instanceof Error ? e.message : 'Profile not saved.'); return null; } };
   const refreshTeams = async () => setTeams(await listTeams());
   const storageFailure = (e: unknown, fallback: string) => { setTeamsMessage(''); setError(e instanceof Error ? e.message : fallback); return false; };
-  const saveTeamRecord = async (team: Team) => { try { await saveTeam(team); await refreshTeams(); setError(''); setTeamsMessage(`Saved ${team.name}.`); return true; } catch (e) { return storageFailure(e, 'Team not saved.'); } };
-  const deleteTeamRecord = async (team: Team) => { try { await deleteTeam(team.teamId); await refreshTeams(); setError(''); setTeamsMessage(`Deleted ${team.name}.`); return true; } catch (e) { return storageFailure(e, 'Team not deleted.'); } };
+  const saveTeamRecord = async (team: Team) => { try { await saveTeam(team); await refreshTeams(); setError(''); setTeamsMessage(`Saved ${team.name}.`); nudge(); return true; } catch (e) { return storageFailure(e, 'Team not saved.'); } };
+  const deleteTeamRecord = async (team: Team) => { if (cloud?.snap?.teams.some(t => t.teamId === team.teamId)) { setTeamsMessage(''); setError(`${team.name} is shared in the cloud, so it is not deleted on one device. Owners manage it under More → Account & sync.`); return false; } try { await deleteTeam(team.teamId); await refreshTeams(); setError(''); setTeamsMessage(`Deleted ${team.name}.`); return true; } catch (e) { return storageFailure(e, 'Team not deleted.'); } };
   const exportTeams = () => download('diamond-ledger-teams.json', teamsExportJson(teams, new Date().toISOString()), 'application/json');
   const importTeamsFile = async (file: File | undefined) => {
     if (!file) return;
@@ -237,6 +265,8 @@ export default function App() {
    *  It never counts in season stats again. Another tab that still shows it becomes read-only (it would otherwise save it back). */
   const discard = async (gameId: string, label: string): Promise<boolean> => {
     if (busyRef.current.locked || staleRef.current || saves.current.pending) return false;
+    const synced = cloud?.snap?.games.find(g => g.gameId === gameId);
+    if (synced && (synced.unsynced > 0 || synced.conflict)) { setError(`${label} has plays that are not in the cloud yet. Sync, or download them under More → Account & sync, before discarding it here.`); return false; }
     if (!window.confirm(`Discard ${label}? It is deleted from this device and is not counted in your stats. This cannot be undone.`)) return false;
     const token = busyRef.current.acquire(); if (!token) return false;
     setBusy(true);
@@ -246,7 +276,7 @@ export default function App() {
         revision.current = cleared; gameRef.current = null; setGame(null); setSlotId(null); setTab('score'); setPending(null); setDialog(null); setSavedPlay(null); setBasics(null); setStatsOpen(false);
         channel.current?.postMessage({ revision: cleared });
       }
-      await refreshLibrary(); setError(''); setInfo(`Discarded ${label}.`);
+      await refreshLibrary(); setError(''); setInfo(`Discarded ${label}.`); await cloud?.engine?.forget(gameId).catch(() => {});
       return true;
     } catch (e) {
       if (e instanceof StaleStorageError) blockStale();
@@ -291,24 +321,43 @@ export default function App() {
   const exportStats = (mode: 'strict' | 'provisional') => { if (!game) return; const r = statsCsv(game, mode); if (r.ok) download(mode === 'strict' ? 'batting-stats.csv' : 'batting-stats-PROVISIONAL-INCOMPLETE.csv', r.csv, 'text/csv;charset=utf-8'); else setError(r.reason); };
   const ours = game ? isOurHalf(game.config, game.view) : false;
   const stopped = !!game?.view.stopReason, disabled = busy || stale;
-  const scoringDisabled = disabled || saveStatus === 'failed' || !!saves.current.pending;
+  const scoringDisabled = disabled || saveStatus === 'failed' || !!saves.current.pending || notScorer;
   const activeGame = game?.view.status === 'active';
   const latest = game ? latestActiveEvent(game) : undefined;
   const dueUnavailable = !!game && ours && activeGame && !stopped && !isAvailable(game.view, dueSlot(game.config, game.view).slotId);
   const mercy = game && activeGame && !stopped ? mercyOffer(game.config, game.view) : null;
   const time = game ? timeOffer(game, now) : null;
   const legacyBanner = legacySlots.length > 0 && <div className="info" role="status">{legacySlots.map(slot => <div key={slot.source}><strong>Previous-version game found in this browser ({slot.kind === 'v3' ? 'v0.4' : 'v0.1–v0.3'}, schema {slot.schema}).</strong> It is kept as it was and opens read-only. <div className="button-row"><button className="secondary small" onClick={() => setLegacyView(slot)}>View read-only</button><button className="secondary small" onClick={() => legacyDownload(slot)('json')}>Download its JSON</button></div></div>)}</div>;
-  const showNav = !loading && !legacyView && !!game;
+  const showNav = !loading && !legacyView && !!game && !accountOpen;
+  const pill = cloudPill(cloud, game?.config.id ?? null, game?.events.length);
+  /** v0.9.0: opens a cloud game for scoring or viewing in the active slot (the game open now stays in Stats → Games). */
+  const openGame = async (state: GameState): Promise<boolean> => {
+    if (staleRef.current || saves.current.pending) return false;
+    const current = gameRef.current;
+    if (current && current.config.id !== state.config.id && !window.confirm(`Open ${matchup(state.config)} (${state.config.date}) on this device? The game open now stays in Stats → Games.`)) return false;
+    const token = busyRef.current.acquire(); if (!token) return false;
+    setBusy(true);
+    try { accept(state); setPending(null); setDialog(null); setSavedPlay(null); setBasics(null); setTab('score'); setAccountOpen(false); setStatsOpen(false); return await persist(state); }
+    finally { if (busyRef.current.release(token)) setBusy(false); }
+  };
+  const become = async (mode: 'claim' | 'take-over') => {
+    if (!game || !cloud?.engine) return;
+    const r = await cloud.engine.becomeScorer(game.config.id, mode);
+    if ('reason' in r) { setError(r.reason); return; }
+    setError(''); if (await openGame(r.state)) setInfo(r.c10 ? 'This device is the scorer. The cloud is missing plays this device had uploaded: see More → Account & sync.' : 'This device is now the scorer.');
+  };
+  const accountEntry = CLOUD && <button className="secondary full" onClick={() => setAccountOpen(true)}>Account &amp; sync{cloud?.session ? '' : ' · sign in'}</button>;
   /** Restore / open a backup file: on Setup below the form, during a game in the More view (v0.7.2). */
   const restorePicker = <><label className="secondary file-picker">Restore / open JSON backup<input type="file" accept="application/json,.json" disabled={disabled || !!saves.current.pending} onChange={e => { void restore(e.target.files?.[0]); e.target.value = ''; }} /></label><p className="muted">Opens a game file saved from this app. Files from versions before v0.5 open read-only.</p></>;
   return <div className={`app${showNav ? ' has-nav' : ''}`}><header className="app-header"><a className="brand" href="./"><span className="brand-mark" aria-hidden="true">◆</span> DIAMOND <strong>LEDGER</strong></a>
       {game ? <div className="header-actions"><button className="secondary small" onClick={() => { setEndPreset(undefined); setDialog('controls'); }}>Game ⋯</button></div> : <span className="badge">{BUILD} · LEAGUE-AWARE</span>}</header>
-    <div className="status-strip" role="status"><span className={`status-pill ${saveStatus === 'failed' || stale ? 'status-bad' : game && saveStatus === 'saved' ? 'is-ok' : ''}`}>{stale ? '◼ Read-only · storage conflict' : saveStatus === 'saving' ? '◌ Saving locally…' : saveStatus === 'failed' ? '● NOT SAVED' : game ? '● Saved on this device' : '● Local-only scorebook'}</span><span className={`status-pill ${offline.ready ? 'is-ok' : 'is-warn'}`}>{offline.ready ? '✓ ' : '○ '}{offline.message}</span></div>
+    <div className="status-strip" role="status">{pill && !stale && saveStatus === 'saved' ? <span className={`status-pill ${pill.className}`}>{pill.text}</span> : <span className={`status-pill ${saveStatus === 'failed' || stale ? 'status-bad' : game && saveStatus === 'saved' ? 'is-ok' : ''}`}>{stale ? '◼ Read-only · storage conflict' : saveStatus === 'saving' ? '◌ Saving locally…' : saveStatus === 'failed' ? '● NOT SAVED' : game ? '● Saved on this device' : '● Local-only scorebook'}</span>}<span className={`status-pill ${offline.ready ? 'is-ok' : 'is-warn'}`}>{offline.ready ? '✓ ' : '○ '}{offline.message}</span></div>
     {offline.updateWaiting && <p className="notice">App update waiting. Finish scoring and back up, then close all scorekeeper tabs and reopen. Never clear site data to switch versions.</p>}
     {error && <div className="error banner" role="alert">{error}</div>}
     {info && <div className="info" role="status">{info} <button className="quiet small" onClick={() => setInfo('')}>Dismiss</button></div>}
     {(saveStatus === 'failed' || stale) && <div className="notice"><strong>{stale ? 'Scoring blocked to protect local data.' : saves.current.pending ? 'Accepted once but not saved. Scoring is locked; retry this exact state.' : 'Latest state may be unsaved.'}</strong> Export a JSON backup before closing. {game && <button className="small secondary" onClick={() => download(BACKUP_NAME, backupJson(game), 'application/json')}>Backup now</button>}{!stale && game && <button className="small secondary" disabled={busy} onClick={() => void retry()}>Retry save</button>}{stale && <button className="small secondary" onClick={() => window.location.reload()}>Reload latest</button>}</div>}
     <main>{loading ? <section className="panel"><h1>Opening your scorebook…</h1></section>
+      : accountOpen && cloud ? <AccountSync cloud={cloud} teams={teams} activeId={game?.config.id ?? null} busy={disabled} onBack={() => setAccountOpen(false)} onDownload={(name, json) => download(name, json, 'application/json')} onOpenGame={openGame} />
       : legacyView ? <LegacyView schema={legacyView.schema} state={legacyView.state} onClose={() => setLegacyView(null)} onDownload={legacyDownload(legacyView)} />
       : !game && statsOpen ? <StatsScreen game={null} slotId={slotId} records={library} busy={disabled} onRemove={removeGame} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onDownloadCsv={downloadCsv} onBack={() => setStatsOpen(false)} />
       : !game ? (basics ? <ConfirmGame basics={basics} profiles={profiles} globals={globals} busy={disabled} onBack={() => { setSetupDraft(basics); setBasics(null); }} onStart={config => void start(config, basics)} preferredProfile={basics.profileKey ?? quickPrefs?.profileKey} onSaveProfile={saveProfile} onSaveGlobals={updateGlobals} /> : <>{teamsOpen && <Teams teams={teams} busy={disabled} message={teamsMessage} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { setTeamsOpen(false); setTeamsMessage(''); }} />}
@@ -319,6 +368,7 @@ export default function App() {
         {tab === 'score' && <ScoreHeader state={game} now={now} clockSuspect={suspect} disabled={scoringDisabled} onLastInning={activeGame ? () => setDialog('last') : undefined} onWhyFence={() => setInfo(fenceGate(game.config, game.view, ours ? 'us' : 'opponent').reason)} />}
         {tab === 'score' && !activeGame && <section className="panel"><span className="eyebrow">Final</span><h2>{game.view.completionReason}</h2>{game.view.control.ended && <p>Official score {game.view.control.ended.official.us}–{game.view.control.ended.official.opponent}{game.view.control.ended.treatment === 'revert' ? ` (reverted to inning ${game.view.control.ended.officialCutoff}; observed ${game.view.score.us}–${game.view.score.opponent})` : ''}.</p>}<div className="button-row"><button className="secondary" disabled={scoringDisabled || !latest} onClick={() => latest && void run({ type: 'undo', targetId: latest.id })}>↶ Reopen / undo latest</button><button className="secondary" onClick={() => setTab('more')}>Export or start a new game →</button></div></section>}
         {tab === 'score' && savedPlay && latest?.id === savedPlay && game.units[savedPlay] && <div className="saved-play-bar" role="status"><span>✓ {game.units[savedPlay].text}</span><span className="saved-actions">{latest.action.type === 'play' && !['K', 'BB', 'HR'].includes(latest.action.outcome) && <button className="secondary small" disabled={scoringDisabled} onClick={() => editSaved(savedPlay)}>Edit</button>}<button className="secondary small" disabled={scoringDisabled} onClick={() => void run({ type: 'undo', targetId: savedPlay })}>↶ Undo</button></span></div>}
+        {tab === 'score' && notScorer && cloudGame && <ScoringElsewhere game={cloudGame} role={cloud?.engine?.role(cloudGame.teamId) ?? null} isMe={cloudGame.row?.scorer_user_id === cloud?.session?.userId} busy={disabled} onBecome={mode => void become(mode)} onLoadNewer={cloudGame.row && cloudGame.row.version > game.events.length && cloudGame.unsynced === 0 && !cloudGame.conflict ? () => void cloud!.engine!.latest(game.config.id).then(s => { if (s) void openGame(s); }).catch(e => setError(e instanceof Error ? e.message : 'Not loaded.')) : null} />}
         {tab === 'score' && activeGame && <section className="panel scoring" aria-label="Scoring">
           {(mercy || time?.reached) && !stopped && <div className="offer-card" role="status"><strong>{mercy ?? time?.text}</strong>{(mercy || time?.offer) && <button className="primary full" disabled={scoringDisabled} onClick={() => { setEndPreset(mercy ? 'mercy' : 'time'); setDialog('controls'); }}>End Game — {mercy ? 'mercy' : 'time'}</button>}{!mercy && time && !time.offer && <p className="muted">No automatic end: the umpire decides.</p>}</div>}
           {ours ? <>
@@ -347,12 +397,13 @@ export default function App() {
             <p className="muted">Provisional stats include plays whose credit is still pending. Activity lists coed walks, absences and other non-batting entries.</p></details>
           {legacySlots.map(slot => <button key={slot.source} className="quiet" onClick={() => setLegacyView(slot)}>View {slot.kind === 'v3' ? 'v0.4' : 'previous-version'} game (read-only)</button>)}
         </section>
+        {CLOUD && <section className="panel" aria-label="Account and sync entry">{accountEntry}</section>}
         <section className="panel" aria-labelledby="game-file-heading"><h2 id="game-file-heading">New game or game file</h2>
           <button className="secondary full" disabled={disabled || !!saves.current.pending || saveStatus === 'failed'} onClick={() => { if (busyRef.current.locked || staleRef.current || saves.current.pending) return; if (window.confirm('Set up a new game? This game stays in Stats → Games.')) { gameRef.current = null; setGame(null); setTab('score'); setPending(null); setBasics(null); } }}>Set up a new game</button>
           {restorePicker}
         </section></>}
       </>}
-      {!loading && !legacyView && !game && !statsOpen && <section className="restore-section">{library && library.length > 0 && <button className="secondary full library-link" onClick={() => setStatsOpen(true)}>Season stats and past games ({library.length})</button>}{restorePicker}</section>}
+      {!loading && !legacyView && !game && !statsOpen && !accountOpen && <section className="restore-section">{accountEntry}{library && library.length > 0 && <button className="secondary full library-link" onClick={() => setStatsOpen(true)}>Season stats and past games ({library.length})</button>}{restorePicker}</section>}
     </main>
     {showNav && <BottomNav tab={tab} onChange={setTab} />}
     {/* v0.8.1: the development-era footer gave way to one "About" box with what matters while scoring. */}

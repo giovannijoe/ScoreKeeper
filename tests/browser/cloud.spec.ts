@@ -1,0 +1,183 @@
+// v0.9.0 Milestone 4: offline-first cloud sync in the real app, with two (or three) browser contexts as separate devices.
+// The app build here is configured for the simulated cloud (tests/cloud-sim/server.ts: the in-memory server with the database's
+// rules behind Supabase's HTTP endpoints; see playwright.config.ts). Sign-in codes are read from the simulator instead of an inbox.
+// Covers definition-of-done items 1-8; item 9 (v0.8.1 unchanged) is every other spec, which runs the build without cloud settings.
+import { expect, test } from '@playwright/test';
+import { gameTab, tap } from './support.ts';
+
+import { activeId, allow, back, cloudEvents, CLOUD_URL, device, email, LOCAL_URL, makeTeam, nextSeq, openAccount, pill, signIn, SIM_URL, startFor, strikeout } from './cloud-support.ts';
+
+test.describe('Cloud off and signed out', () => {
+  test('the default build (no cloud settings) is v0.8.1: no Account & sync, and no request leaves the app\'s own address', async ({ page }) => {
+    const outside: string[] = []; page.on('request', r => { if (!r.url().startsWith(LOCAL_URL) && !r.url().startsWith('data:') && !r.url().startsWith('blob:')) outside.push(r.url()); });
+    await page.goto(LOCAL_URL + '/'); await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Account & sync/ })).toHaveCount(0);
+    await page.getByLabel('Opponent').fill('Owls'); await tap(page, 'Next · lineup →'); await tap(page, 'Next · confirm league rules →');
+    await page.getByRole('group', { name: 'ROE for this game' }).getByRole('button', { name: 'ROE OFF' }).click(); await tap(page, 'Start game →');
+    await strikeout(page); await expect(pill(page)).toHaveText('● Saved on this device');
+    await gameTab(page, 'More').click(); await expect(page.getByRole('button', { name: /Account & sync/ })).toHaveCount(0);
+    expect(outside).toEqual([]);
+  });
+  test('a cloud build makes no request to the cloud until someone signs in, and scores exactly as before', async ({ browser }) => {
+    const { context, page } = await device(browser);
+    const cloudCalls: string[] = []; page.on('request', r => { if (r.url().startsWith(SIM_URL)) cloudCalls.push(r.url()); });
+    await page.goto('./'); await expect(page.getByRole('button', { name: 'Account & sync · sign in' })).toBeVisible();
+    await page.getByLabel('Opponent').fill('Owls'); await tap(page, 'Next · lineup →'); await tap(page, 'Next · confirm league rules →');
+    await page.getByRole('group', { name: 'ROE for this game' }).getByRole('button', { name: 'ROE OFF' }).click(); await tap(page, 'Start game →');
+    await strikeout(page); await expect(pill(page)).toHaveText('● Saved on this device');
+    await page.reload(); await expect(pill(page)).toHaveText('● Saved on this device');
+    expect(cloudCalls).toEqual([]);
+    await context.close();
+  });
+  test('sign-in is invitation-only: an email that was not invited gets a clear refusal and no account', async ({ browser }) => {
+    const { context, page } = await device(browser);
+    await page.goto('./'); await openAccount(page);
+    await page.getByLabel('Email').fill(email('stranger')); await tap(page, 'Email me a code');
+    await expect(page.getByRole('alert')).toHaveText('This email cannot sign in. Ask your team owner for an invitation.');
+    await context.close();
+  });
+});
+
+test.describe('Two devices', () => {
+  test.describe.configure({ timeout: 180_000 });
+
+  test('definition of done 1-7: team and roster on another device, a game scored through an outage, closed, signed out and reopened, seen by a teammate with its statistics', async ({ browser }) => {
+    const owner = email('owner'), mate = email('mate'), team = `Mavs ${nextSeq()}`;
+    const a = await device(browser), b = await device(browser);
+    await allow(a.page, owner);
+    // 1. An authorized user creates a team and roster, and puts it in the cloud.
+    await signIn(a.page, owner); await makeTeam(a.page, team);
+    await openAccount(a.page);
+    await a.page.getByRole('region', { name: 'Teams in the cloud' }).getByRole('button', { name: 'Put this team in the cloud' }).click();
+    await expect(a.page.getByText(`${team} is in the cloud. You are its owner.`)).toBeVisible();
+    await expect(a.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · In the cloud · Owner`);
+    await a.page.getByRole('button', { name: 'Team access' }).click();
+    await a.page.getByLabel('Their email').fill(mate); await a.page.getByLabel('Invite as').selectOption('viewer');
+    await tap(a.page, 'Create invitation');
+    const code = await a.page.getByLabel('Code to send').inputValue(); expect(code.length).toBeGreaterThan(10);
+    // 2. The roster is visible after signing in on another authorized device.
+    await signIn(b.page, mate);
+    await b.page.getByLabel('Invitation code').fill(code); await tap(b.page, 'Join');
+    await expect(b.page.getByText('You joined the team.')).toBeVisible();
+    await expect(b.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · In the cloud · Viewer`);
+    await back(b.page);
+    await expect(b.page.getByLabel('Playing for').locator('option', { hasText: team })).toHaveCount(1);
+    // 3. A scorer creates a game; every play is saved on the device first, then in the cloud.
+    await startFor(a.page, team);
+    const gameId = await activeId(a.page);
+    await strikeout(a.page); await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
+    // 7. A temporary network outage: plays stay Local Saved, then upload by themselves when the network is back.
+    await a.context.setOffline(true);
+    await strikeout(a.page); await strikeout(a.page);
+    await expect(pill(a.page)).toHaveText('● Local Saved');
+    await openAccount(a.page);
+    await expect(a.page.getByRole('region', { name: 'Games and sync' })).toContainText('2 plays waiting to upload');
+    await back(a.page); await gameTab(a.page, 'Score').click();
+    await a.context.setOffline(false);
+    await expect(pill(a.page)).toHaveText('✓ Cloud Saved', { timeout: 20_000 });
+    expect(await cloudEvents(a.page, gameId)).toBe(3);
+    // 3 (cont.). The scorer completes the game.
+    await tap(a.page, 'Game ⋯');
+    const dlg = a.page.getByRole('dialog');
+    await dlg.getByRole('button', { name: /^Keep actual score/ }).click(); await dlg.getByLabel(/Reason \/ umpire decision \(required\)/).fill('Rain');
+    await dlg.getByRole('button', { name: 'End Game', exact: true }).click();
+    await expect(a.page.getByText('Final', { exact: true })).toBeVisible();
+    await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
+    // 4. The game survives closing the browser, signing out and reopening.
+    await a.page.close(); a.page = await a.context.newPage(); await a.page.goto('./');
+    await expect(a.page.getByText('Final', { exact: true })).toBeVisible(); await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
+    a.page.once('dialog', d => void d.accept());
+    await openAccount(a.page); await tap(a.page, 'Sign out');
+    await expect(a.page.getByRole('region', { name: 'Sign in' })).toBeVisible();
+    await back(a.page); await expect(pill(a.page)).toHaveText('● Saved on this device');
+    await a.page.reload(); await expect(a.page.getByText('Final', { exact: true })).toBeVisible();
+    // 5. An authorized teammate sees the game and its statistics.
+    await openAccount(b.page); await tap(b.page, 'Sync now'); await back(b.page);
+    await b.page.getByRole('button', { name: /^Season stats and past games/ }).click();
+    await expect(b.page.getByText(/Northside Owls/).first()).toBeVisible();
+    await b.page.getByRole('group', { name: 'Stats views' }).getByRole('button', { name: 'Season' }).click();
+    await expect(b.page.getByText('Ann').first()).toBeVisible();
+    await a.context.close(); await b.context.close();
+  });
+
+  test('definition of done 6: a signed-in user of another team cannot read or change the team\'s private data', async ({ browser }) => {
+    const owner = email('owner'), outsider = email('outsider'), team = `Sharks ${nextSeq()}`;
+    const a = await device(browser), c = await device(browser);
+    await allow(a.page, owner); await allow(c.page, outsider);
+    await signIn(a.page, owner); await makeTeam(a.page, team);
+    await openAccount(a.page); await a.page.getByRole('button', { name: 'Put this team in the cloud' }).click();
+    await expect(a.page.getByText(`${team} is in the cloud.`)).toBeVisible();
+    await startFor(a.page, team); await strikeout(a.page); await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
+    const teamId = await a.page.evaluate(() => new Promise<string>(resolve => { const o = indexedDB.open('diamond-ledger-v4'); o.onsuccess = () => { const r = o.result.transaction('teams', 'readonly').objectStore('teams').getAll(); r.onsuccess = () => resolve((r.result as { teamId: string }[])[0].teamId); }; }));
+    const gameId = await activeId(a.page);
+    await signIn(c.page, outsider);
+    await expect(c.page.getByRole('region', { name: 'Teams in the cloud' })).not.toContainText(team);
+    const probe = await c.page.evaluate(async ([sim, t, g]) => {
+      const s = JSON.parse(localStorage.getItem('scorekeeper-cloud-session-1') ?? 'null'), h = { apikey: 'x', Authorization: `Bearer ${s.accessToken}`, 'Content-Type': 'application/json' };
+      const get = async (path: string) => (await fetch(`${sim}/rest/v1/${path}`, { headers: h })).json();
+      const post = async (fn: string, body: unknown) => (await fetch(`${sim}/rest/v1/rpc/${fn}`, { method: 'POST', headers: h, body: JSON.stringify(body) })).status;
+      return {
+        teams: await get('teams?select=id'), players: await get(`team_players?select=name&team_id=eq.${t}`), games: await get(`games?select=id&team_id=eq.${t}`),
+        events: await get(`game_events?select=seq&game_id=eq.${g}&seq=gt.0&order=seq.asc&limit=1000`), config: await get(`games?select=config&id=eq.${g}`),
+        rename: await post('update_team', { p_team_id: t, p_expected_row_version: 1, p_name: 'Hacked', p_player_order: [], p_default_lineup: null, p_mutation_id: null }),
+        join: await post('take_over_scoring', { p_game_id: g, p_device_id: 'evil', p_expected_epoch: 1 }),
+      };
+    }, [SIM_URL, teamId, gameId] as const);
+    expect(probe).toEqual({ teams: [], players: [], games: [], events: [], config: [], rename: 403, join: 403 });
+    await a.context.close(); await c.context.close();
+  });
+
+  test('definition of done 8 and one scorer per game: a take-over while the first device was offline becomes a Conflict with a downloadable copy, never a silent overwrite', async ({ browser }) => {
+    const owner = email('owner'), team = `Owls ${nextSeq()}`;
+    const a = await device(browser), a2 = await device(browser);
+    await allow(a.page, owner);
+    await signIn(a.page, owner); await makeTeam(a.page, team);
+    await openAccount(a.page); await a.page.getByRole('button', { name: 'Put this team in the cloud' }).click(); await expect(a.page.getByText(`${team} is in the cloud.`)).toBeVisible();
+    await startFor(a.page, team); await strikeout(a.page); await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
+    await a.context.setOffline(true); await strikeout(a.page); await expect(pill(a.page)).toHaveText('● Local Saved');
+    // The same owner on a second device takes over scoring (the phone with the game is "lost").
+    await signIn(a2.page, owner);
+    const games = a2.page.getByRole('region', { name: 'Games and sync' });
+    await expect(games).toContainText('Scoring on another device', { timeout: 15_000 });
+    a2.page.once('dialog', d => void d.accept()); await games.getByRole('button', { name: 'Take over scoring' }).click();
+    await expect(a2.page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
+    await strikeout(a2.page); await expect(pill(a2.page)).toHaveText('✓ Cloud Saved');
+    // The first device comes back: its offline play is not forced into the cloud, and it can no longer score this game.
+    await a.context.setOffline(false);
+    await expect(pill(a.page)).toHaveText('▲ Conflict', { timeout: 20_000 });
+    await expect(a.page.getByRole('status', { name: 'Scoring authority' })).toContainText('Scoring is on another device.');
+    await expect(a.page.getByRole('button', { name: /^K\b/ })).toBeDisabled();
+    await openAccount(a.page);
+    const conflicts = a.page.getByRole('region', { name: 'Conflicts' });
+    await expect(conflicts).toContainText('Scoring was taken over by another device while this device was scoring offline.');
+    const download = a.page.waitForEvent('download'); await conflicts.getByRole('button', { name: 'Download my version' }).click();
+    const mine = JSON.parse(await (await (await download).createReadStream()).toArray().then(c => Buffer.concat(c).toString('utf8')));
+    expect(mine.events).toHaveLength(2);
+    a.page.once('dialog', d => void d.accept());
+    const second = a.page.waitForEvent('download'); await conflicts.getByRole('button', { name: 'Use the cloud game' }).click(); await second;
+    // The open game is now the cloud's copy (with the new scorer's play); this device follows it read-only.
+    await expect(a.page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
+    await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
+    await expect(a.page.getByRole('status', { name: 'Scoring authority' })).toBeVisible();
+    await openAccount(a.page); await expect(a.page.getByRole('region', { name: 'Conflicts' })).toHaveCount(0);
+    await a.context.close(); await a2.context.close();
+  });
+
+  test('a paused or unreachable cloud never signs the scorer out: plays stay Local Saved and upload when it answers again', async ({ browser }) => {
+    const owner = email('owner'), team = `Bats ${nextSeq()}`;
+    const a = await device(browser);
+    await allow(a.page, owner); await signIn(a.page, owner); await makeTeam(a.page, team);
+    await openAccount(a.page); await a.page.getByRole('button', { name: 'Put this team in the cloud' }).click(); await expect(a.page.getByText(`${team} is in the cloud.`)).toBeVisible();
+    await startFor(a.page, team); await strikeout(a.page); await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
+    await a.context.route(`${SIM_URL}/**`, r => r.fulfill({ status: 503, contentType: 'application/json', body: '{"message":"Project paused"}' }));
+    await strikeout(a.page); await strikeout(a.page);
+    await expect(pill(a.page)).toHaveText('● Local Saved');
+    await openAccount(a.page);
+    await expect(a.page.getByText('The cloud cannot be reached. Plays stay saved on this device and upload when it is back.')).toBeVisible({ timeout: 15_000 });
+    await expect(a.page.getByText(`Signed in as ${owner}`)).toBeVisible();
+    await a.context.unroute(`${SIM_URL}/**`);
+    await tap(a.page, 'Sync now'); await back(a.page);
+    await expect(pill(a.page)).toHaveText('✓ Cloud Saved', { timeout: 15_000 });
+    await a.context.close();
+  });
+});

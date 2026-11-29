@@ -1,0 +1,228 @@
+// v0.9.0 Milestone 4: Account & sync (email-code sign-in, sync status, unsynced changes, conflicts, team access, joining a team)
+// and the scoring-authority notice. Shown only when the cloud is configured (src/sync/cloud.ts); otherwise the app is v0.8.1.
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AuthClient, localSessionStorage, SESSION_KEY } from '../sync/auth.ts';
+import type { CloudConfig, Session } from '../sync/auth.ts';
+import { exclusive } from '../sync/cloud.ts';
+import { commandFailure, SyncEngine } from '../sync/engine.ts';
+import type { GameSync, LocalData, SyncSnapshot } from '../sync/engine.ts';
+import type { CloudGateway, Member, Role } from '../sync/gateway.ts';
+import { STATUS_LABEL } from '../sync/model.ts';
+import type { SyncStatus } from '../sync/model.ts';
+import { SupabaseGateway } from '../sync/supabaseGateway.ts';
+import { SyncStore } from '../sync/syncStore.ts';
+import type { ConflictCopy } from '../sync/syncStore.ts';
+import type { Team } from '../domain/teams.ts';
+import type { GameState } from '../domain/types.ts';
+import { backupJson } from '../domain/export.ts';
+
+export interface CloudApi { auth: AuthClient; session: Session | null; snap: SyncSnapshot | null; engine: SyncEngine | null; gateway: CloudGateway | null }
+
+/** Signs in, runs one SyncEngine per signed-in user while the page is visible, and stops it on sign-out. Null when the cloud is off. */
+export function useCloud(config: CloudConfig | null, local: LocalData, onLocalChange: (what: 'teams' | 'profiles' | 'games') => void): CloudApi | null {
+  const auth = useMemo(() => (config ? new AuthClient(config, localSessionStorage()) : null), [config]);
+  const store = useMemo(() => (config ? new SyncStore() : null), [config]);
+  const [session, setSession] = useState<Session | null>(() => auth?.session() ?? null);
+  const [engine, setEngine] = useState<SyncEngine | null>(null); const [gateway, setGateway] = useState<CloudGateway | null>(null);
+  const [snap, setSnap] = useState<SyncSnapshot | null>(null);
+  const localRef = useRef(local); localRef.current = local; const changeRef = useRef(onLocalChange); changeRef.current = onLocalChange;
+  useEffect(() => {
+    if (!auth) return;
+    const off = auth.onChange(setSession);
+    const other = (e: StorageEvent) => { if (e.key === SESSION_KEY) setSession(auth.session()); }; // signed in or out in another tab
+    window.addEventListener('storage', other);
+    return () => { off(); window.removeEventListener('storage', other); };
+  }, [auth]);
+  const userId = session?.userId ?? null;
+  useEffect(() => {
+    if (!auth || !store || !userId) { setEngine(null); setGateway(null); setSnap(null); return; }
+    let cancelled = false, e: SyncEngine | null = null, unsubscribe = () => {};
+    void store.deviceId().then(deviceId => {
+      if (cancelled) return;
+      const g = new SupabaseGateway(auth, deviceId);
+      e = new SyncEngine({ ctx: { gateway: g, store, userId }, local: { ...localRef.current }, exclusive, onLocalChange: w => changeRef.current(w) });
+      unsubscribe = e.subscribe(setSnap); setGateway(g); setEngine(e);
+      if (document.visibilityState !== 'hidden') e.start();
+    });
+    const wake = () => e?.nudge(0);
+    const visibility = () => { if (document.visibilityState === 'hidden') e?.stop(); else e?.start(); }; // polls only while the app is on screen
+    window.addEventListener('online', wake); document.addEventListener('visibilitychange', visibility);
+    return () => { cancelled = true; unsubscribe(); e?.stop(); window.removeEventListener('online', wake); document.removeEventListener('visibilitychange', visibility); };
+  }, [auth, store, userId]);
+  return auth ? { auth, session, snap, engine, gateway } : null;
+}
+
+const PILL: Record<SyncStatus, string> = { 'not-saved': '● NOT SAVED', conflict: '▲ Conflict', syncing: '◌ Syncing', 'local-saved': '● Local Saved', 'cloud-saved': '✓ Cloud Saved' };
+/** The first status pill in cloud mode (signed in, game in a cloud team). Null: show the v0.8.1 text. */
+export function cloudPill(cloud: CloudApi | null, gameId: string | null, localEvents?: number): { text: string; className: string } | null {
+  const g = gameId ? cloud?.snap?.games.find(x => x.gameId === gameId) : undefined;
+  if (!g) return null;
+  // The status was worked out for a different number of plays (one was just saved or undone): never claim Cloud Saved for it yet.
+  const status = g.status === 'cloud-saved' && localEvents !== undefined && g.localEvents !== null && g.localEvents !== localEvents ? 'local-saved' : g.status;
+  return { text: PILL[status], className: status === 'cloud-saved' ? 'is-ok' : status === 'conflict' ? 'status-bad' : status === 'syncing' ? '' : 'is-warn' };
+}
+
+const ROLE_LABEL: Record<Role, string> = { owner: 'Owner', scorer: 'Scorer', viewer: 'Viewer' };
+const CASE_TEXT: Record<string, string> = {
+  C2: 'A play on this device has the same id as a different play in the cloud.',
+  C3: 'The cloud has plays this device does not have, scored after this device\'s last upload.',
+  C4: 'Scoring was taken over by another device while this device was scoring offline.',
+  C6: 'This device and the cloud have different plays after a common point.',
+  C7: 'The game was discarded for the team while this device had plays not yet uploaded.',
+  C10: 'The cloud was restored to an earlier point and is missing plays this device had already uploaded.',
+  record: 'This team was changed on another device as well.',
+};
+
+/** Who is scoring the open game, and what this user may do about it. Play buttons stay disabled unless this device holds it. */
+export function ScoringElsewhere({ game, role, isMe, busy, onBecome, onLoadNewer }: { game: GameSync; role: Role | null; isMe: boolean; busy: boolean; onBecome: (mode: 'claim' | 'take-over') => void; onLoadNewer: (() => void) | null }) {
+  const canClaim = game.scorer === 'nobody' && (role === 'owner' || role === 'scorer');
+  const canTake = game.scorer === 'other-device' && (role === 'owner' || isMe);
+  return <div className="notice" role="status" aria-label="Scoring authority">
+    <strong>{game.scorer === 'nobody' ? 'Nobody is scoring this game.' : 'Scoring is on another device.'}</strong> {role === 'viewer' || role === null ? 'You can follow it here; plays cannot be recorded on this device.' : 'Plays cannot be recorded here unless this device becomes the scorer.'}
+    <div className="button-row">
+      {canClaim && <button className="secondary small" disabled={busy} onClick={() => onBecome('claim')}>Score this game</button>}
+      {canTake && <button className="secondary small" disabled={busy} onClick={() => { if (window.confirm('Take over scoring on this device? Plays the other device has not uploaded yet will not be added automatically; they stay on that device as a conflict copy.')) onBecome('take-over'); }}>Take over scoring</button>}
+      {onLoadNewer && <button className="secondary small" disabled={busy} onClick={onLoadNewer}>A newer copy is in the cloud: Load it</button>}
+    </div></div>;
+}
+
+function SignIn({ auth }: { auth: AuthClient }) {
+  const [email, setEmail] = useState(''); const [code, setCode] = useState(''); const [sent, setSent] = useState(false);
+  const [message, setMessage] = useState(''); const [working, setWorking] = useState(false);
+  const send = async () => { setWorking(true); setMessage(''); const r = await auth.sendCode(email); setWorking(false); if (r.ok) { setSent(true); setCode(''); } else setMessage(r.message); };
+  const verify = async () => { setWorking(true); setMessage(''); const r = await auth.verifyCode(email, code); setWorking(false); if (!r.ok) setMessage(r.message); };
+  return <section className="panel" aria-label="Sign in">
+    <h2>Sign in</h2>
+    <p className="muted">Sign in to keep your teams and games in the cloud and share them with your team. No password: we email you a 6-digit code. ScoreKeeper is invitation-only.</p>
+    {!sent ? <form onSubmit={e => { e.preventDefault(); void send(); }}>
+      <label>Email<input type="email" autoComplete="email" inputMode="email" value={email} maxLength={254} onChange={e => setEmail(e.target.value)} /></label>
+      <button className="primary full" disabled={working || !email.trim()}>Email me a code</button></form>
+      : <form onSubmit={e => { e.preventDefault(); void verify(); }}>
+        <p>We sent a 6-digit code to <strong>{email.trim().toLowerCase()}</strong>. It expires in an hour.</p>
+        <label>6-digit code<input autoComplete="one-time-code" inputMode="numeric" value={code} maxLength={8} onChange={e => setCode(e.target.value)} /></label>
+        <button className="primary full" disabled={working || code.replace(/\s+/g, '').length !== 6}>Sign in</button>
+        <div className="button-row"><button type="button" className="quiet small" disabled={working} onClick={() => void send()}>Send a new code</button><button type="button" className="quiet small" disabled={working} onClick={() => { setSent(false); setMessage(''); }}>Use another email</button></div></form>}
+    {message && <p className="error" role="alert">{message}</p>}
+    <p className="muted">Without signing in, everything works on this device as before.</p>
+  </section>;
+}
+
+function TeamAccess({ gateway, teamId, myId }: { gateway: CloudGateway; teamId: string; myId: string }) {
+  const [members, setMembers] = useState<Member[] | null>(null); const [message, setMessage] = useState('');
+  const [email, setEmail] = useState(''); const [role, setRole] = useState<Role>('scorer'); const [invite, setInvite] = useState<{ email: string; code: string; expires: string } | null>(null);
+  const load = async () => { try { setMembers(await gateway.listMembers(teamId)); } catch (e) { setMembers(old => old ?? []); setMessage(`Members could not be loaded. ${commandFailure(e)}`); } };
+  useEffect(() => { void load(); }, [teamId]);
+  const act = async (fn: () => Promise<{ ok: boolean; code?: string }>, done: string) => {
+    setMessage('');
+    try { const r = await fn(); setMessage(r.ok ? done : r.code === 'LAST_OWNER' ? 'A team needs at least one owner.' : `Not changed (${r.code}).`); await load(); }
+    catch (e) { setMessage(/LAST_OWNER/.test(String((e as Error).message)) ? 'A team needs at least one owner.' : commandFailure(e)); }
+  };
+  const create = async () => {
+    setMessage('');
+    try { const r = await gateway.createInvitation(teamId, email, role); if (r.ok) { setInvite({ email: email.trim().toLowerCase(), code: r.code, expires: r.expires_at.slice(0, 10) }); setEmail(''); } else setMessage(r.code === 'ALREADY_MEMBER' ? 'That email is already a member.' : `No invitation was created (${r.code}).`); }
+    catch (e) { setMessage(commandFailure(e)); }
+  };
+  return <div className="team-access">
+    <h4>Members</h4>
+    {members === null ? <p className="muted">Loading…</p> : members.length === 0 ? null : <ul className="summary-list">{members.map(m => <li key={m.user_id}>
+      <span>{m.email ?? 'Member'}{m.user_id === myId ? ' (you)' : ''}</span>{' '}
+      <label className="inline">Role<select aria-label={`Role of ${m.email ?? 'member'}`} value={m.role} onChange={e => void act(() => gateway.changeRole(teamId, m.user_id, e.target.value as Role), 'Role changed.')}>{(['owner', 'scorer', 'viewer'] as const).map(r => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select></label>
+      {m.user_id !== myId && <button className="quiet small" onClick={() => { if (window.confirm(`Remove ${m.email ?? 'this member'} from the team? Games they scored stay.`)) void act(() => gateway.removeMember(teamId, m.user_id), 'Member removed.'); }}>Remove</button>}
+    </li>)}</ul>}
+    <h4>Invite someone</h4>
+    <form onSubmit={e => { e.preventDefault(); void create(); }}>
+      <label>Their email<input type="email" value={email} maxLength={254} onChange={e => setEmail(e.target.value)} /></label>
+      <label>Invite as<select value={role} onChange={e => setRole(e.target.value as Role)}><option value="scorer">Scorer: scores games and edits the roster</option><option value="viewer">Viewer: sees games and statistics</option><option value="owner">Owner: also manages members</option></select></label>
+      <button className="secondary" disabled={!email.trim()}>Create invitation</button></form>
+    {invite && <div className="info" role="status"><p>Invitation for <strong>{invite.email}</strong>, valid until {invite.expires}. Send them this code. They open ScoreKeeper, sign in with that email, then enter the code under Join a team.</p>
+      <label>Code to send<input readOnly value={invite.code} onFocus={e => e.target.select()} /></label></div>}
+    {message && <p className="muted" role="status">{message}</p>}
+  </div>;
+}
+
+const SCORER_TEXT: Record<GameSync['scorer'], string> = { 'this-device': 'Scoring on this device', 'other-device': 'Scoring on another device', nobody: 'Nobody is scoring', unknown: '' };
+
+export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, onOpenGame }: {
+  cloud: CloudApi; teams: Team[]; activeId: string | null; busy: boolean; onBack: () => void;
+  onDownload: (name: string, json: string) => void;
+  /** Opens a game in the active slot (asks first when another game is open). */
+  onOpenGame: (state: GameState) => Promise<boolean>;
+}) {
+  const { auth, session, snap, engine, gateway } = cloud;
+  const [message, setMessage] = useState(''); const [join, setJoin] = useState(''); const [working, setWorking] = useState(false); const [access, setAccess] = useState<string | null>(null);
+  const run = async (fn: () => Promise<string | null | void>) => { setWorking(true); setMessage(''); try { const r = await fn(); if (r) setMessage(r); } catch (e) { setMessage(commandFailure(e)); } finally { setWorking(false); } };
+  const head = <div className="section-heading"><h2>Account &amp; sync</h2><button type="button" className="quiet small" onClick={onBack}>← Back</button></div>;
+  if (!session) return <>{<section className="panel" aria-label="Account and sync">{head}</section>}<SignIn auth={auth} /></>;
+  const unsyncedTotal = snap?.games.reduce((n, g) => n + g.unsynced, 0) ?? 0;
+  const signOut = () => { if (window.confirm(`Sign out on this device? Your games and teams stay on this device.${unsyncedTotal ? ` ${unsyncedTotal} plays not yet in the cloud upload after you sign in again.` : ''}`)) void (async () => { await engine?.ctx.store.clearCache(session.userId).catch(() => {}); await auth.signOut(); })(); };
+  const cloudTeams = snap?.teams ?? [], cloudIds = new Set(cloudTeams.map(t => t.teamId));
+  const localOnly = teams.filter(t => !cloudIds.has(t.teamId));
+  const phase = !snap ? 'Starting…' : snap.phase === 'syncing' ? 'Syncing…' : snap.phase === 'offline' ? (snap.message ?? 'Offline') : snap.phase === 'signed-out' ? (snap.message ?? 'Signed out') : snap.lastSyncAt ? `Last synced ${new Date(snap.lastSyncAt).toLocaleTimeString()}` : 'Not synced yet';
+  const fileName = (g: { label: string }, suffix: string) => `${g.label.replace(/[^\w-]+/g, '-').replace(/-+/g, '-').toLowerCase()}-${suffix}.json`;
+  const resolveGame = (c: ConflictCopy) => run(async () => {
+    if (!engine || !c.gameId) return null;
+    // This device's CURRENT copy is downloaded (it may hold plays scored after the conflict was found), not only the copy kept then.
+    const mine = await engineGame(cloud, c.gameId);
+    onDownload(fileName({ label: c.gameId }, 'my-version'), mine?.json ?? c.json);
+    const r = await engine.useCloudCopy(c.gameId, c.gameId === activeId, onOpenGame);
+    return typeof r === 'string' ? r : 'The cloud game is on this device now. Your version was downloaded.';
+  });
+  const become = (g: GameSync, mode: 'claim' | 'take-over') => run(async () => {
+    if (!engine) return null;
+    const r = await engine.becomeScorer(g.gameId, mode);
+    if ('reason' in r) return r.reason;
+    return (await onOpenGame(r.state)) ? (r.c10 ? 'This device is the scorer. The cloud is missing plays this device had uploaded: see Conflicts.' : 'This device is now the scorer.') : 'Not opened.';
+  });
+  return <>
+    <section className="panel" aria-label="Account and sync">{head}
+      <p>Signed in as <strong>{session.email}</strong></p>
+      <p className="muted" role="status">{phase}</p>
+      <div className="button-row"><button className="secondary" disabled={!engine || working} onClick={() => void run(async () => { await engine!.syncNow(); })}>Sync now</button><button className="quiet" onClick={signOut}>Sign out</button></div>
+      {message && <p className="info" role="status">{message}</p>}
+    </section>
+    {snap && snap.conflicts.length > 0 && <section className="panel" aria-label="Conflicts"><h3>Conflicts</h3>
+      <p className="muted">Nothing was overwritten. Choose what to keep; your version can always be downloaded and opened with Restore.</p>
+      <ul className="summary-list">{snap.conflicts.map(c => { const g = snap.games.find(x => x.gameId === c.gameId); const t = snap.teams.find(x => x.teamId === c.teamId); return <li key={c.id}>
+        <strong>{c.gameId ? (g?.label ?? 'A game') : `Team ${t?.name ?? ''}`}</strong> · {CASE_TEXT[c.case] ?? c.case}
+        <div className="button-row">
+          <button className="secondary small" onClick={() => void (async () => { const mine = c.gameId ? await engineGame(cloud, c.gameId) : null; onDownload(fileName({ label: g?.label ?? t?.name ?? 'conflict' }, 'my-version'), mine?.json ?? c.json); })()}>Download my version</button>
+          {c.gameId && <button className="secondary small" disabled={working || busy} onClick={() => { if (window.confirm('Use the cloud game on this device? Your version is downloaded first.')) void resolveGame(c); }}>Use the cloud game</button>}
+          {c.case === 'C10' && c.gameId && g && (t?.role === 'owner' || g.scorer === 'this-device') && <button className="secondary small" disabled={working} onClick={() => { if (window.confirm('Re-send this device\'s plays to the cloud? Only plays after the point the cloud still has are sent.')) void run(async () => { const s = await engineGame(cloud, c.gameId!); return s ? (await engine!.resend(c.gameId!, s.state)) ?? 'Re-sent. The game is Cloud Saved.' : 'This game is no longer on this device.'; }); }}>Re-send from this device</button>}
+          {!c.gameId && c.teamId && <button className="secondary small" disabled={working} onClick={() => { onDownload(fileName({ label: t?.name ?? 'team' }, 'my-version'), c.json); void run(() => engine!.useCloudTeam(c.teamId!)); }}>Use the cloud team</button>}
+        </div></li>; })}</ul></section>}
+    <section className="panel" aria-label="Games and sync"><h3>Games in the cloud</h3>
+      {!snap?.games.length ? <p className="muted">No games in a cloud team on this device yet. Choose a cloud team under “Playing for” when you set up a game.</p>
+        : <ul className="summary-list">{snap.games.map(g => <li key={g.gameId}>
+          <strong>{g.label}</strong> · {STATUS_LABEL[g.status]}{g.unsynced > 0 ? ` · ${g.unsynced} plays waiting to upload` : ''}{SCORER_TEXT[g.scorer] ? ` · ${SCORER_TEXT[g.scorer]}` : ''}
+          {g.problem && <p className="muted">{g.problem}</p>}
+          <div className="button-row">
+            {g.unsynced > 0 && <button className="secondary small" onClick={() => void run(async () => { const s = await engineGame(cloud, g.gameId); if (s) onDownload(fileName(g, 'unsynced'), s.json); return s ? null : 'Not found on this device.'; })}>Download unsynced changes</button>}
+            {g.scorer === 'this-device' && g.row && g.unsynced === 0 && g.status === 'cloud-saved' && <button className="secondary small" disabled={working} onClick={() => void run(() => engine!.release(g.gameId).then(r => r ?? 'Scoring handed off. Another scorer can now score this game.'))}>Hand off scoring</button>}
+            {g.scorer === 'nobody' && <button className="secondary small" disabled={working || busy} onClick={() => void become(g, 'claim')}>Score this game here</button>}
+            {g.scorer === 'other-device' && (engine?.role(g.teamId) === 'owner' || g.row?.scorer_user_id === session.userId) && <button className="secondary small" disabled={working || busy} onClick={() => { if (window.confirm('Take over scoring on this device? Plays the other device has not uploaded yet will not be added automatically.')) void become(g, 'take-over'); }}>Take over scoring</button>}
+          </div></li>)}</ul>}
+      <p className="muted">Plays are saved on this device first. Teammates see a game once its plays are Cloud Saved.</p>
+    </section>
+    <section className="panel" aria-label="Teams in the cloud"><h3>Teams</h3>
+      <ul className="summary-list">
+        {cloudTeams.map(t => <li key={t.teamId}><strong>{t.name}</strong> · In the cloud · {ROLE_LABEL[t.role]}{t.problem && <p className="muted">{t.problem}</p>}
+          <div className="button-row">{t.role === 'owner' && gateway && <button className="secondary small" aria-expanded={access === t.teamId} onClick={() => setAccess(access === t.teamId ? null : t.teamId)}>Team access</button>}
+            {t.problem && <button className="secondary small" disabled={working} onClick={() => void run(() => engine!.useCloudTeam(t.teamId))}>Use the cloud team</button>}</div>
+          {access === t.teamId && gateway && <TeamAccess gateway={gateway} teamId={t.teamId} myId={session.userId} />}</li>)}
+        {localOnly.map(t => <li key={t.teamId}><strong>{t.name}</strong> · On this device only
+          <div className="button-row"><button className="secondary small" disabled={working || !engine} onClick={() => void run(async () => (await engine!.shareTeam(t)) ?? `${t.name} is in the cloud. You are its owner.`)}>Put this team in the cloud</button></div></li>)}
+      </ul>
+      {!cloudTeams.length && !localOnly.length && <p className="muted">No teams yet. Create one in Teams, or join one with an invitation code.</p>}
+      <form onSubmit={e => { e.preventDefault(); void run(async () => { const r = await gateway!.acceptInvitation(join); if (!r.ok) return r.code === 'ALREADY_MEMBER' ? 'You are already a member of that team.' : r.code === 'RATE_LIMITED' ? 'Too many attempts. Try again in an hour.' : 'That code is not valid for this email. Ask the owner for a new invitation.'; setJoin(''); await engine?.syncNow(); return 'You joined the team. Its roster and games are on this device now.'; }); }}>
+        <h4>Join a team</h4>
+        <label>Invitation code<input value={join} maxLength={100} autoComplete="off" onChange={e => setJoin(e.target.value)} /></label>
+        <button className="secondary" disabled={!join.trim() || working || !gateway}>Join</button></form>
+    </section>
+  </>;
+}
+
+/** The device's own copy of a game (open or in the library), as a normal game backup the existing Restore can open. */
+async function engineGame(cloud: CloudApi, gameId: string): Promise<{ state: GameState; json: string } | null> {
+  const state = await cloud.engine?.localGame(gameId);
+  return state ? { state, json: backupJson(state) } : null;
+}

@@ -3,7 +3,8 @@
 Milestone 3 adds the code that moves teams, rosters, lineup presets, league profiles and games between this
 device and the cloud database. **Nothing in the app calls it yet**: the screens, the scoring engine, local
 storage and the production build are unchanged. Milestone 4 adds the automatic sync engine, the
-Local Saved / Syncing / Cloud Saved / Conflict status and the sign-in and conflict screens on top of it.
+Local Saved / Syncing / Cloud Saved / Conflict status and the sign-in and conflict screens on top of it
+(see [sync.md](sync.md)).
 
 ## Files (`src/sync/`)
 
