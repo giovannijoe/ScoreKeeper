@@ -91,3 +91,27 @@ jobs:
             playwright-report/
           if-no-files-found: warn
           retention-days: 14
+
+  # v0.9.0 Milestone 2: database schema, Row Level Security and permission tests on a throwaway local
+  # Supabase stack inside the runner. No hosted project, no secret and no paid service is used.
+  database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Secrets guard (no secret keys, passwords or private keys in the repository)
+        run: node scripts/check-no-secrets.mjs
+      - name: Database conventions (search_path, SECURITY DEFINER, RLS on every table, test plans)
+        run: node scripts/check-db-conventions.mjs
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.116.0
+      - name: Start a local Supabase stack and apply the migrations
+        run: supabase start
+      - name: Database permission and security tests (pgTAP, including cross-team attacks)
+        run: supabase test db
+      - name: Migrations apply cleanly from an empty database again
+        run: supabase db reset
