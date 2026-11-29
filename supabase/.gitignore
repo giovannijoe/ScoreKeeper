@@ -1,0 +1,6 @@
+# Supabase CLI working files
+.branches
+.temp
+# Local secrets must never be committed
+.env
+.env.*
