@@ -175,6 +175,37 @@ export async function becomeScorer(ctx: SyncContext, teamId: string, gameId: str
   return { ok: true, head, conflict: null };
 }
 
+/** C10 recovery, confirmed by the owner (or the scorer holding the game, who must hold its authority now): the cloud was restored
+ *  to an earlier point. Only when the cloud's verified log is still a prefix of this device's game is the acknowledgement moved back
+ *  to that point (an explicit, allowed regression); the missing plays then go up as normal versioned, authority-checked appends. */
+export async function resendAfterRollback(ctx: SyncContext, teamId: string, state: GameState, head: Pick<GameHead, 'version' | 'head_hash' | 'authority_epoch'>): Promise<UploadResult> {
+  const { config, events } = state, gameId = config.id;
+  try {
+    const chain = verifiedCloudChain(config, await ctx.gateway.gameEvents(gameId, 0));
+    if (!chain || chain.length - 1 !== head.version || chain[chain.length - 1] !== head.head_hash) return { kind: 'conflict', case: 'C6', code: 'INTEGRITY', conflictId: await keepConflict(ctx, state, teamId, 'C6', 'INTEGRITY'), head: {} };
+    const rel = compareLogs(config, events, chain);
+    if (rel.kind === 'behind') return { kind: 'behind', cloudVersion: chain.length - 1 };
+    if (rel.kind === 'diverged') return { kind: 'conflict', case: 'C6', code: 'DIVERGED', conflictId: await keepConflict(ctx, state, teamId, 'C6', 'DIVERGED'), head: {} };
+    const common = rel.kind === 'in-sync' ? rel.version : rel.common;
+    await ctx.store.advanceAck(ctx.userId, { gameId, teamId, ackVersion: common, ackHash: chain[common], epoch: head.authority_epoch }, true);
+    for (const c of await ctx.store.listConflicts(ctx.userId)) if (c.gameId === gameId && c.case === 'C10') await ctx.store.removeConflict(c.id);
+  } catch (e) {
+    if (isGatewayError(e, 'unreachable')) return { kind: 'offline', reason: 'unreachable' };
+    if (isGatewayError(e, 'signed-out')) return { kind: 'offline', reason: 'signed-out' };
+    throw e;
+  }
+  return uploadGame(ctx, teamId, state);
+}
+/** "Use the cloud game": downloads and verifies the cloud's copy, then records that this device now holds exactly that copy.
+ *  The caller writes the returned state over the local game (after the user's version was downloaded) and conflict copies for the
+ *  game are removed. Moving the acknowledgement backwards is allowed here because the user chose it explicitly. */
+export async function adoptCloudGame(ctx: SyncContext, teamId: string, gameId: string, head: Pick<GameHead, 'version' | 'head_hash' | 'authority_epoch'>): Promise<GameState> {
+  const { state, cached } = await downloadGame(ctx, teamId, gameId, head);
+  await ctx.store.advanceAck(ctx.userId, { gameId, teamId, ackVersion: cached.events.length, ackHash: cached.hashes[cached.hashes.length - 1], epoch: head.authority_epoch }, true);
+  for (const c of await ctx.store.listConflicts(ctx.userId)) if (c.gameId === gameId) await ctx.store.removeConflict(c.id);
+  return state;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Teams, rosters, presets, league profiles
 // ---------------------------------------------------------------------------------------------

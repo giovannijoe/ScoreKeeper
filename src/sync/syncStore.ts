@@ -86,6 +86,19 @@ export class SyncStore {
   }
   removeAck(userId: string, gameId: string): Promise<void> { return this.del('acks', key(userId, gameId)); }
 
+  // ---- Games this user put in a cloud team (chosen under "Playing for" when the game was started) and games removed from this device ----
+  async assignments(userId: string): Promise<Map<string, string>> {
+    return new Map(Object.entries((await this.get<Record<string, string>>('meta', key('assign', userId))) ?? {}));
+  }
+  assignGame(userId: string, gameId: string, teamId: string): Promise<void> {
+    return this.tx<void>('meta', 'readwrite', s => { const k = key('assign', userId), r = s.get(k); r.onsuccess = () => s.put({ ...(r.result ?? {}), [gameId]: teamId }, k); });
+  }
+  async hiddenGames(userId: string): Promise<Set<string>> { return new Set((await this.get<string[]>('meta', key('hidden', userId))) ?? []); }
+  /** A game removed from this device is never downloaded into it again (it stays in the cloud for the team). */
+  hideGame(userId: string, gameId: string): Promise<void> {
+    return this.tx<void>('meta', 'readwrite', s => { const k = key('hidden', userId), r = s.get(k); r.onsuccess = () => { const list = (r.result as string[] | undefined) ?? []; if (!list.includes(gameId)) s.put([...list, gameId], k); }; });
+  }
+
   // ---- Record sync state (teams, players, presets): row version and content hash last confirmed ----
   async getRecords(userId: string, teamId: string): Promise<Map<RecordKey, RecordSync>> {
     const v = await this.get<[RecordKey, RecordSync][]>('records', key(userId, teamId));
