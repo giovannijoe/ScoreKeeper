@@ -44,7 +44,7 @@ import type { OfflineStatus } from './offline.ts';
 import { newId } from './newId.ts';
 
 const id = (): string => newId();
-export const BUILD = 'v0.8.1';
+export const BUILD = 'v0.9.0';
 /** v0.9.0: null unless the build was given the public cloud settings; then the app is v0.8.1 exactly (src/sync/cloud.ts). */
 const CLOUD = cloudConfig();
 function download(name: string, text: string, type: string) {
