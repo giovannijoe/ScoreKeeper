@@ -1,4 +1,4 @@
-// v0.9.0: the cloud is configured at build time by two PUBLIC values (Milestone 5 puts them in .env.development / .env.production):
+// v0.9.0: the cloud is configured at build time by two PUBLIC values (the deploy workflow passes them from GitHub variables, see docs/cloud/configuration.md):
 //   VITE_SK_CLOUD_URL  the Supabase project URL          VITE_SK_CLOUD_KEY  its publishable key (sb_publishable_…)
 // With neither set the app is exactly v0.8.1: the same screens and text, and no network request (plan P6).
 // Secret keys never belong here: the secrets guard (scripts/check-no-secrets.mjs) fails the build if one appears.

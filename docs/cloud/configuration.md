@@ -6,16 +6,23 @@ entered there by the owner (Giovanni). Cowork never sees, stores or types a cred
 
 | Item | Public? | Where it lives | Who enters it |
 |---|---|---|---|
-| Supabase project URL (`VITE_SK_CLOUD_URL`) | Public | `.env.development` / `.env.production` (Milestone 5) | Cowork commits it once you send the URL (not secret) |
-| Supabase publishable key (`VITE_SK_CLOUD_KEY`, `sb_publishable_…`) | Public | Same files | Same |
+| Supabase project URL (`VITE_SK_CLOUD_URL`) | Public | GitHub repository **variables** `SK_DEV_CLOUD_URL` / `SK_PROD_CLOUD_URL`; the deploy workflow builds with them | You (the release kit's `sk setup` asks for it) |
+| Supabase publishable key (`VITE_SK_CLOUD_KEY`, `sb_publishable_…`) | Public | GitHub variables `SK_DEV_CLOUD_KEY` / `SK_PROD_CLOUD_KEY` | You (`sk setup`) |
+| Cloudflare Pages project names, Cloudflare account id | Public | GitHub variables `SK_DEV_PAGES_PROJECT`, `SK_PROD_PAGES_PROJECT`, `CLOUDFLARE_ACCOUNT_ID` | You (`sk setup`) |
 | Supabase secret keys (`sb_secret_…`), legacy `service_role` key | **Secret** | Not used by any component. Never copied anywhere. | Nobody |
-| Database password and connection string | **Secret** | Supabase dashboard; the backup job's GitHub environment secret (Milestone 5) | You |
+| Database password and session-pooler connection string | **Secret** | Supabase dashboard; GitHub repository **secrets** `SK_DEV_DB_URL` / `SK_PROD_DB_URL` (deploy migrations and backups) | You (`sk setup` reads it without showing it) |
 | Email sender password (Gmail app password, or Resend API key) | **Secret** | Supabase dashboard → Authentication → SMTP only | You |
-| Cloudflare API token (deploy) | **Secret** | GitHub environment secret (Milestone 5) | You |
-| Google Drive token for the off-GitHub backup copy | **Secret** | GitHub environment secret (Milestone 5) | You |
-| Backup encryption | Public key in the repository; **private key offline** (password manager plus a printed copy) | Your Mac | You |
+| Cloudflare API token (deploy; permission Account → Cloudflare Pages → Edit only) | **Secret** | GitHub repository secret `CLOUDFLARE_API_TOKEN` | You (`sk setup`) |
+| Backup encryption | Public `age` key in the GitHub variable `SK_BACKUP_AGE_RECIPIENTS`; **private key offline** (password manager plus a printed copy) | Your Mac | You |
 
-With neither value set (as in every build until Milestone 5), the app is exactly v0.8.1 and makes no network
+Why GitHub variables and not committed `.env.development` / `.env.production` files: Vite reads `.env.production` in every
+production build, including the test builds, which must stay exactly v0.8.1 (no cloud). The deploy workflow passes the values
+only to the build it uploads. GitHub *environments* are not used because they need a paid plan on a private repository.
+
+The off-GitHub copy of the encrypted backups goes to Google Drive **from your Mac** (`scripts/ops/pull-backups.sh`, through
+Google Drive for desktop). No Google credential is stored anywhere.
+
+With neither value set (every build except the deploy workflow's), the app is exactly v0.8.1 and makes no network
 request (`src/sync/cloud.ts`). It also refuses a plain-HTTP address (other than a local test server) and any
 `sb_secret_` key.
 
