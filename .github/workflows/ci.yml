@@ -123,3 +123,57 @@ jobs:
           node --experimental-strip-types --test tests/cloud/*.test.ts
       - name: Migrations apply cleanly from an empty database again
         run: supabase db reset
+
+  # v0.9.0 Milestone 5: the backup and recovery path, end to end, on a throw-away local Supabase stack (no hosted project, no secret).
+  # The cloud contract tests create real users, teams and scored games; the backup script then dumps them, checks every game,
+  # restores into the stack, compares every table, signs in as restored users (same ids, only their teams), encrypts with a key
+  # made for this run and proves it decrypts. Then the encrypted file is recovered exactly as runbook B3 does it.
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.116.0
+      - name: Tools (age, psql)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq age postgresql-client >/dev/null
+          command -v age psql
+      - name: Start a local Supabase stack and apply the migrations
+        run: supabase start
+      - name: Test data (the cloud contract tests create users, teams and scored games)
+        run: |
+          supabase status -o env 2>/dev/null | grep -E '^[A-Z_]+=' > "$RUNNER_TEMP/sb.env"
+          set -a; . "$RUNNER_TEMP/sb.env"; set +a
+          export SK_SUPABASE_URL="${API_URL}" SK_SUPABASE_KEY="${ANON_KEY}" SK_SUPABASE_ADMIN_KEY="${SERVICE_ROLE_KEY}" SK_SUPABASE_PUBLISHABLE_KEY="${PUBLISHABLE_KEY:-}"
+          node --experimental-strip-types --test tests/cloud/*.test.ts
+      - name: Backup round trip (dump, check every game, restore, compare, sign in as restored users, encrypt)
+        run: bash scripts/backup/backup.sh local ci "$RUNNER_TEMP/backup"
+      - name: Recovery from the encrypted file, as in runbook B3 (decrypt, restore, compare, sign in)
+        run: |
+          set -euo pipefail
+          B="$RUNNER_TEMP/backup"; N=$(cat "$B/NAME"); D="$RUNNER_TEMP/recovery"; mkdir -p "$D"
+          age -d -i "$B/ci-throwaway.key" -o "$D/b.tar.gz" "$B/$N.tar.gz.age"
+          tar -C "$D" -xzf "$D/b.tar.gz"
+          R="$D/$N/restore.sql"
+          bash scripts/backup/restore.sh "$R" local --test-stack
+          supabase db dump --local --data-only --use-copy --schema auth,public,private,supabase_migrations -f "$D/restored.sql"
+          node --experimental-strip-types --no-warnings scripts/backup/cli.ts compare "$R" "$D/restored.sql"
+          node --experimental-strip-types --no-warnings scripts/backup/cli.ts expect "$R" | LC_ALL=C sort > "$D/want.txt"
+          SK_TARGET_DB_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres bash scripts/ops/expected-sql.sh | LC_ALL=C sort > "$D/got.txt"
+          diff -u "$D/want.txt" "$D/got.txt"
+          echo "Drill comparison OK: $(grep -c '^game ' "$D/want.txt") games, every table identical"
+          eval "$(supabase status -o env 2>/dev/null | grep -E '^(API_URL|ANON_KEY|SERVICE_ROLE_KEY)=')"
+          SK_SUPABASE_URL="$API_URL" SK_SUPABASE_KEY="$ANON_KEY" SK_SUPABASE_ADMIN_KEY="$SERVICE_ROLE_KEY" \
+            node --experimental-strip-types --no-warnings scripts/backup/access-check.ts "$R"
+      - name: A restore never loads into a database that already holds data
+        run: |
+          N=$(cat "$RUNNER_TEMP/backup/NAME")
+          if SK_TARGET_DB_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres bash scripts/backup/restore.sh "$RUNNER_TEMP/recovery/$N/restore.sql" url; then
+            echo "::error::restore.sh loaded into a database that already had users and teams"; exit 1
+          fi
+          echo "Refused as expected."

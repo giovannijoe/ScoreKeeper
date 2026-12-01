@@ -1,0 +1,96 @@
+name: Database backup (encrypted, restore-tested)
+# v0.9.0 Milestone 5 (runbook path A). Dumps a hosted Supabase project through its session pooler, restores the dump into a throw-away
+# local Supabase stack on the runner, checks it (every game replays, every table identical, restored users sign in with the same ids
+# and see only their teams), then encrypts it with age to the owner's public key(s) and keeps it as an artifact.
+#   - nightly for production (skipped until SK_PROD_DB_URL exists)
+#   - on demand: Actions -> this workflow -> Run workflow (once this file is on main), or push any commit to ops/backup-development
+#     or ops/backup-production (the release kit's `sk backup-dev`).
+# The durable copy outside GitHub: scripts/ops/pull-backups.sh on the owner's Mac (Google Drive). A failed run emails the owner;
+# a paused project also fails here, so the email doubles as a pause alarm.
+# Settings: secrets SK_DEV_DB_URL / SK_PROD_DB_URL; variable SK_BACKUP_AGE_RECIPIENTS (age1… public keys, space separated).
+on:
+  schedule:
+    - cron: '17 7 * * *'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Which project
+        type: choice
+        options: [production, development]
+        default: production
+  push:
+    branches: ['ops/backup-development', 'ops/backup-production']
+concurrency:
+  group: backup-${{ github.ref }}-${{ inputs.target || github.ref_name }}
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Choose the project
+        id: target
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT: ${{ inputs.target }}
+          REF: ${{ github.ref_name }}
+          HAS_DEV: ${{ secrets.SK_DEV_DB_URL != '' }}
+          HAS_PROD: ${{ secrets.SK_PROD_DB_URL != '' }}
+          RECIPIENTS: ${{ vars.SK_BACKUP_AGE_RECIPIENTS }}
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            schedule) T=production;;
+            workflow_dispatch) T="$INPUT";;
+            push) T="${REF#ops/backup-}";;
+          esac
+          case "$T" in development) HAS="$HAS_DEV"; S=SK_DEV_DB_URL;; production) HAS="$HAS_PROD"; S=SK_PROD_DB_URL;; *) echo "::error::Unknown target $T"; exit 1;; esac
+          if [ "$HAS" != true ]; then
+            if [ "$EVENT" = schedule ]; then echo "No $S secret yet: nothing to back up."; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+            echo "::error::Secret $S is not set (docs/cloud/runbook.md, step S3)"; exit 1
+          fi
+          echo "$RECIPIENTS" | grep -Eq '^(age1[0-9a-z]{58})( age1[0-9a-z]{58})*$' || { echo "::error::Variable SK_BACKUP_AGE_RECIPIENTS must hold your age public key(s) (age1…). No unencrypted backup is ever made."; exit 1; }
+          echo "Target: $T"; { echo "target=$T"; echo "skip=false"; } >> "$GITHUB_OUTPUT"
+          if [ "$(date -u +%u)" = 7 ]; then echo "retention=90" >> "$GITHUB_OUTPUT"; else echo "retention=14" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/checkout@v4
+        if: steps.target.outputs.skip != 'true'
+      - uses: actions/setup-node@v4
+        if: steps.target.outputs.skip != 'true'
+        with:
+          node-version: '22'
+      - uses: supabase/setup-cli@v1
+        if: steps.target.outputs.skip != 'true'
+        with:
+          version: 2.116.0
+      - name: Tools (age, psql)
+        if: steps.target.outputs.skip != 'true'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq age postgresql-client >/dev/null
+          command -v age psql
+      - name: Start the local stack the backup is restored into
+        if: steps.target.outputs.skip != 'true'
+        run: supabase start
+      - name: Back up, restore, check, encrypt
+        if: steps.target.outputs.skip != 'true'
+        env:
+          SK_SOURCE_DB_URL: ${{ steps.target.outputs.target == 'production' && secrets.SK_PROD_DB_URL || secrets.SK_DEV_DB_URL }}
+          SK_BACKUP_AGE_RECIPIENTS: ${{ vars.SK_BACKUP_AGE_RECIPIENTS }}
+          TARGET: ${{ steps.target.outputs.target }}
+        run: |
+          echo "::add-mask::$SK_SOURCE_DB_URL"
+          bash scripts/backup/backup.sh url "$TARGET" backup-out
+      - name: Keep the encrypted backup (verified or not)
+        if: always() && steps.target.outputs.skip != 'true' && hashFiles('backup-out/STATUS') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: scorekeeper-backup-${{ steps.target.outputs.target }}-${{ github.run_id }}
+          path: |
+            backup-out/*.tar.gz.age
+            backup-out/*.sha256
+            backup-out/*.manifest.json
+            backup-out/STATUS
+            backup-out/NAME
+          retention-days: ${{ steps.target.outputs.retention }}
+          if-no-files-found: error
