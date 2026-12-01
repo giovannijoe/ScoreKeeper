@@ -1,5 +1,6 @@
 // v0.9.0 Milestone 4: Account & sync (email-code sign-in, sync status, unsynced changes, conflicts, team access, joining a team)
 // and the scoring-authority notice. Shown only when the cloud is configured (src/sync/cloud.ts); otherwise the app is v0.8.1.
+import { installErrorReports } from '../sync/errorReports.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AuthClient, localSessionStorage, SESSION_KEY } from '../sync/auth.ts';
 import type { CloudConfig, Session } from '../sync/auth.ts';
@@ -19,7 +20,7 @@ import { backupJson } from '../domain/export.ts';
 export interface CloudApi { auth: AuthClient; session: Session | null; snap: SyncSnapshot | null; engine: SyncEngine | null; gateway: CloudGateway | null }
 
 /** Signs in, runs one SyncEngine per signed-in user while the page is visible, and stops it on sign-out. Null when the cloud is off. */
-export function useCloud(config: CloudConfig | null, local: LocalData, onLocalChange: (what: 'teams' | 'profiles' | 'games') => void): CloudApi | null {
+export function useCloud(config: CloudConfig | null, local: LocalData, onLocalChange: (what: 'teams' | 'profiles' | 'games') => void, appVersion = ''): CloudApi | null {
   const auth = useMemo(() => (config ? new AuthClient(config, localSessionStorage()) : null), [config]);
   const store = useMemo(() => (config ? new SyncStore() : null), [config]);
   const [session, setSession] = useState<Session | null>(() => auth?.session() ?? null);
@@ -36,10 +37,11 @@ export function useCloud(config: CloudConfig | null, local: LocalData, onLocalCh
   const userId = session?.userId ?? null;
   useEffect(() => {
     if (!auth || !store || !userId) { setEngine(null); setGateway(null); setSnap(null); return; }
-    let cancelled = false, e: SyncEngine | null = null, unsubscribe = () => {};
+    let cancelled = false, e: SyncEngine | null = null, unsubscribe = () => {}, stopReports = () => {};
     void store.deviceId().then(deviceId => {
       if (cancelled) return;
       const g = new SupabaseGateway(auth, deviceId);
+      stopReports = installErrorReports(window, (kind, message) => g.reportError(appVersion, kind, message)); // v0.9.0 M5: basic error monitoring
       e = new SyncEngine({ ctx: { gateway: g, store, userId }, local: { ...localRef.current }, exclusive, onLocalChange: w => changeRef.current(w) });
       unsubscribe = e.subscribe(setSnap); setGateway(g); setEngine(e);
       if (document.visibilityState !== 'hidden') e.start();
@@ -47,8 +49,8 @@ export function useCloud(config: CloudConfig | null, local: LocalData, onLocalCh
     const wake = () => e?.nudge(0);
     const visibility = () => { if (document.visibilityState === 'hidden') e?.stop(); else e?.start(); }; // polls only while the app is on screen
     window.addEventListener('online', wake); document.addEventListener('visibilitychange', visibility);
-    return () => { cancelled = true; unsubscribe(); e?.stop(); window.removeEventListener('online', wake); document.removeEventListener('visibilitychange', visibility); };
-  }, [auth, store, userId]);
+    return () => { cancelled = true; unsubscribe(); stopReports(); e?.stop(); window.removeEventListener('online', wake); document.removeEventListener('visibilitychange', visibility); };
+  }, [auth, store, userId, appVersion]);
   return auth ? { auth, session, snap, engine, gateway } : null;
 }
 

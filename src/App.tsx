@@ -97,7 +97,7 @@ export default function App() {
     if (what === 'teams') void listTeams().then(setTeams).catch(() => {});
     else if (what === 'profiles') void listProfiles().then(stored => setProfiles(sortProfiles([...SEED_PROFILES, ...stored]))).catch(() => {});
     else void refreshLibrary();
-  });
+  }, BUILD);
   const nudge = () => cloud?.engine?.nudge();
   const cloudGame = game ? cloud?.snap?.games.find(g => g.gameId === game.config.id) ?? null : null;
   /** One official scorer per game: on a cloud game this device does not hold, plays cannot be recorded (the server refuses them too). */
