@@ -170,10 +170,30 @@ jobs:
           eval "$(supabase status -o env 2>/dev/null | grep -E '^(API_URL|ANON_KEY|SERVICE_ROLE_KEY)=')"
           SK_SUPABASE_URL="$API_URL" SK_SUPABASE_KEY="$ANON_KEY" SK_SUPABASE_ADMIN_KEY="$SERVICE_ROLE_KEY" \
             node --experimental-strip-types --no-warnings scripts/backup/access-check.ts "$R"
-      - name: A restore never loads into a database that already holds data
+      - name: A nonempty target is refused before any migrations or restore writes
         run: |
-          N=$(cat "$RUNNER_TEMP/backup/NAME")
-          if SK_TARGET_DB_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres bash scripts/backup/restore.sh "$RUNNER_TEMP/recovery/$N/restore.sql" url; then
-            echo "::error::restore.sh loaded into a database that already had users and teams"; exit 1
-          fi
-          echo "Refused as expected."
+          set -euo pipefail
+          B="$RUNNER_TEMP/backup"; N=$(cat "$B/NAME"); D="$RUNNER_TEMP/recovery"; R="$D/$N/restore.sql"
+          export SK_TARGET_DB_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres
+          before=$(psql "$SK_TARGET_DB_URL" -X -qAt -v ON_ERROR_STOP=1 -c 'SELECT (SELECT count(*) FROM auth.users)+(SELECT count(*) FROM public.teams)')
+          [[ "$before" =~ ^[1-9][0-9]*$ ]]
+          snapshot() {
+            docker exec supabase_db_scorekeeper pg_dump --username=postgres --dbname=postgres --schema=auth --schema=public --schema=private --schema=supabase_migrations \
+              | sed -E '/^\\(un)?restrict /d' | sha256sum | cut -d' ' -f1
+          }
+          want=$(snapshot)
+          mkdir "$D/no-migration"
+          export SK_MIGRATION_CALLED="$D/unexpected-migration"
+          printf '%s\n' '#!/bin/bash' 'touch "$SK_MIGRATION_CALLED"' 'exit 79' > "$D/no-migration/supabase"
+          chmod +x "$D/no-migration/supabase"
+          for mode in plain migrate; do
+            args=()
+            if [ "$mode" = migrate ]; then args=(--apply-migrations); fi
+            rc=0; PATH="$D/no-migration:$PATH" bash scripts/backup/restore.sh "$R" url "${args[@]}" > "$D/refusal-$mode.log" 2>&1 || rc=$?
+            cat "$D/refusal-$mode.log"
+            [ "$rc" = 3 ]
+            grep -Fxq "REFUSED: the target already holds $before users and teams. Restore only into a new, empty project." "$D/refusal-$mode.log"
+            [ ! -e "$SK_MIGRATION_CALLED" ]
+            [ "$(snapshot)" = "$want" ]
+          done
+          echo "Refused before migrations with no mutation."

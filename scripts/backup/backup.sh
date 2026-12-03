@@ -16,6 +16,11 @@ set -euo pipefail
 SRC=${1:?source: local or url}; LABEL=${2:?label}; OUT=${3:?out dir}
 SCHEMAS=auth,public,private,supabase_migrations
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd); cd "$root"
+SOURCE_PROJECT_REF=
+if [ "$LABEL" = development ]; then
+  [ "$SRC" = url ] || { echo 'Development backup must use its pinned session pooler.' >&2; exit 2; }
+  SOURCE_PROJECT_REF=$(SK_EFFECTIVE_DB_URL="${SK_SOURCE_DB_URL:-}" node scripts/ops/dev-pooler.mjs)
+fi
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 mkdir -p "$OUT"
 CLI=(node --experimental-strip-types --no-warnings scripts/backup/cli.ts)
@@ -60,11 +65,13 @@ SHA=$(sha256sum "$W/restore.sql" | cut -d' ' -f1)
 # The manifest holds counts and hashes only: no names, emails or plays. It is stored inside the archive and next to it.
 manifest() {
   STATUS=$([ "$verified" = true ] && echo verified || echo UNVERIFIED) NOTES="$(printf '%s\n' "${notes[@]+"${notes[@]}"}")" \
-  NAME="$NAME" LABEL="$LABEL" COMMIT="$COMMIT" MIGS="$MIGS" SHA="$SHA" SUMMARY="$W/summary.json" node -e '
+  NAME="$NAME" LABEL="$LABEL" COMMIT="$COMMIT" MIGS="$MIGS" SHA="$SHA" SUMMARY="$W/summary.json" SOURCE_PROJECT_REF="$SOURCE_PROJECT_REF" node -e '
     const fs = require("fs"), e = process.env;
     let contents = null; try { contents = JSON.parse(fs.readFileSync(e.SUMMARY, "utf8")); } catch {}
+    const runNumber = s => /^[1-9][0-9]*$/.test(s ?? "") && Number.isSafeInteger(Number(s)) ? Number(s) : null;
     fs.writeFileSync(process.argv[1], JSON.stringify({ format: "scorekeeper-backup-1", name: e.NAME, label: e.LABEL, status: e.STATUS,
-      createdAt: new Date().toISOString(), commit: e.COMMIT, migrations: e.MIGS ? e.MIGS.split(",") : null, restoreSha256: e.SHA,
+      createdAt: new Date().toISOString(), commit: e.COMMIT, sourceProjectRef: e.SOURCE_PROJECT_REF || null,
+      workflowRunId: runNumber(e.GITHUB_RUN_ID), workflowRunAttempt: runNumber(e.GITHUB_RUN_ATTEMPT), migrations: e.MIGS ? e.MIGS.split(",") : null, restoreSha256: e.SHA,
       contents, problems: e.NOTES.split("\n").filter(Boolean),
       restore: "docs/cloud/runbook.md, B3: a new project with the migrations of this commit, then scripts/backup/restore.sh" }, null, 2) + "\n");
   ' "$1"

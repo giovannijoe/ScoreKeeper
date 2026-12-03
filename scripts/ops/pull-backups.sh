@@ -17,7 +17,7 @@ runs=$(gh run list --workflow backup.yml --limit 30 --json databaseId,conclusion
 [ -n "$runs" ] || { echo "No completed backup runs found."; exit 0; }
 echo "$runs" | while read -r id conclusion; do
   rm -rf "$T/$id"; mkdir -p "$T/$id"
-  gh run download "$id" --dir "$T/$id" >/dev/null 2>&1 || continue   # expired or no artifact
+  gh run download "$id" --pattern "scorekeeper-backup-*-$id-attempt-*" --pattern "scorekeeper-backup-*-$id" --dir "$T/$id" >/dev/null 2>&1 || continue   # expired or no artifact
   for f in $(cd "$T/$id" && find . -name '*.tar.gz.age' | sed 's|^\./||'); do
     base=$(basename "$f"); dir=$(dirname "$f")
     if [ -f "$DEST/$base" ]; then continue; fi
@@ -26,7 +26,7 @@ echo "$runs" | while read -r id conclusion; do
     cp "$T/$id/$f" "$T/$id/$dir/$base.sha256" "$DEST/"
     m="$T/$id/$dir/${base%.tar.gz.age}.manifest.json"; [ -f "$m" ] && cp "$m" "$DEST/"
     st=$(cat "$T/$id/$dir/STATUS" 2>/dev/null || echo unknown)
-    echo "  copied $base ($st, run $id, $conclusion)"
+    echo "  copied $base ($st, artifact $dir; run $id latest conclusion: $conclusion)"
   done
 done
 echo

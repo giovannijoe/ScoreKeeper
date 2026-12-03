@@ -79,13 +79,13 @@ jobs:
           SK_BACKUP_AGE_RECIPIENTS: ${{ vars.SK_BACKUP_AGE_RECIPIENTS }}
           TARGET: ${{ steps.target.outputs.target }}
         run: |
-          echo "::add-mask::$SK_SOURCE_DB_URL"
+          # backup.sh checks the effective development pooler before any dump and records the validated ref.
           bash scripts/backup/backup.sh url "$TARGET" backup-out
       - name: Keep the encrypted backup (verified or not)
         if: always() && steps.target.outputs.skip != 'true' && hashFiles('backup-out/STATUS') != ''
         uses: actions/upload-artifact@v4
         with:
-          name: scorekeeper-backup-${{ steps.target.outputs.target }}-${{ github.run_id }}
+          name: scorekeeper-backup-${{ steps.target.outputs.target }}-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: |
             backup-out/*.tar.gz.age
             backup-out/*.sha256

@@ -18,7 +18,9 @@ for a in "$@"; do case "$a" in --test-stack) TEST_STACK=yes;; --apply-migrations
 [ -f "$FILE" ] || { echo "No such file: $FILE" >&2; exit 2; }
 head -1 "$FILE" | grep -q '^-- ScoreKeeper restore file' || { echo "$FILE is not a ScoreKeeper restore file (from a backup archive)." >&2; exit 2; }
 command -v psql >/dev/null || { echo "psql is required (macOS: brew install libpq && brew link --force libpq)." >&2; exit 2; }
+case "$TARGET" in local|url) ;; *) echo "Unknown restore target: $TARGET" >&2; exit 2;; esac
 if [ "$TARGET" = local ]; then
+  [ "$MIGRATE" = no ] || { echo "--apply-migrations requires a hosted target." >&2; exit 2; }
   [ "$TEST_STACK" = yes ] || { echo "The local stack is only a test target: add --test-stack." >&2; exit 2; }
   DB='postgresql://postgres:postgres@127.0.0.1:54322/postgres'
 else
@@ -26,6 +28,25 @@ else
   [ "$TEST_STACK" = no ] || { echo "--test-stack wipes data and is refused for a hosted project." >&2; exit 2; }
 fi
 q() { psql "$DB" -v ON_ERROR_STOP=1 -X -q -At -c "$1"; }
+
+refuse_nonempty() {
+  echo "REFUSED: the target already holds $1 users and teams. Restore only into a new, empty project." >&2
+  exit 3
+}
+
+# Run only read-only queries before any hosted mutation, including a migration push.
+# Fresh hosted projects have auth.users but not yet public.teams. SQL, connection and count failures stop the restore.
+if [ "$TARGET" = url ]; then
+  held=$(q 'begin read only; select count(*) from auth.users; commit;')
+  has_teams=$(q "begin read only; select to_regclass('public.teams') is not null; commit;")
+  [[ "$held" =~ ^[0-9]+$ ]] && [[ "$has_teams" =~ ^[tf]$ ]] || { echo "Could not establish target emptiness." >&2; exit 2; }
+  if [ "$has_teams" = t ]; then
+    team_count=$(q 'begin read only; select count(*) from public.teams; commit;')
+    [[ "$team_count" =~ ^[0-9]+$ ]] || { echo "Could not count target teams." >&2; exit 2; }
+    held=$((held + team_count))
+  fi
+  [ "$held" = 0 ] || refuse_nonempty "$held"
+fi
 
 if [ "$MIGRATE" = yes ]; then
   command -v supabase >/dev/null || { echo "The supabase CLI is required for --apply-migrations (macOS: brew install supabase/tap/supabase)." >&2; exit 2; }
@@ -40,7 +61,7 @@ if [ "$held" != 0 ]; then
     echo "Wiping the local test stack ($held users and teams)"
     q "truncate public.teams cascade; truncate private.signup_allowlist, private.rate_events, public.client_mutations, public.audit_log, public.client_error_reports; delete from auth.users;"
   else
-    echo "REFUSED: the target already holds $held users and teams. Restore only into a new, empty project." >&2; exit 1
+    refuse_nonempty "$held"
   fi
 else
   # A fresh project from the migrations alone has no rows here; the seed's development owner exists only on local stacks.

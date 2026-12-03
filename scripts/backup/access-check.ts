@@ -17,6 +17,7 @@ import { chainHashes } from '../../src/sync/canonical.ts';
 import { replay } from '../../src/domain/engine.ts';
 import type { GameEvent } from '../../src/domain/types.ts';
 import { accessPlan, parseDump, rowsOf } from './dump.ts';
+import { expectInvitationForbidden } from './invitation-check.ts';
 
 const URL_ = process.env.SK_SUPABASE_URL ?? '', KEY = process.env.SK_SUPABASE_KEY ?? '', ADMIN = process.env.SK_SUPABASE_ADMIN_KEY ?? '';
 const args = process.argv.slice(2); const file = args[0]; const emailArg = args.includes('--email') ? args[args.indexOf('--email') + 1] : null;
@@ -67,8 +68,8 @@ async function checkUser(label: string, email: string, focusTeam: string | null)
   if (focusTeam && !want.has(focusTeam)) {
     const seen = (await gw.listGames(focusTeam)).length, recs = await gw.teamRecords(focusTeam);
     if (seen === 0 && recs.players.length === 0) ok(`${label}: sees none of team ${focusTeam}'s games or roster`); else bad(`${label}: can see ${seen} games / ${recs.players.length} players of team ${focusTeam}`);
-    const inv = await gw.createInvitation(focusTeam, `nobody-${Date.now()}@example.com`, 'viewer');
-    if (!inv.ok) ok(`${label}: cannot invite people to team ${focusTeam} (${inv.code})`); else bad(`${label}: was able to create an invitation for team ${focusTeam}`);
+    await expectInvitationForbidden(gw.createInvitation(focusTeam, `nobody-${Date.now()}@example.com`, 'viewer'), focusTeam);
+    ok(`${label}: cannot invite people to team ${focusTeam} (typed forbidden denial)`);
   }
   // One historical game in full: download, replay, compare with the backup.
   const deep = games.filter(g => want.has(g.team_id!) && Number(g.version) > 0).sort((a, b) => Number(b.version) - Number(a.version))[0];

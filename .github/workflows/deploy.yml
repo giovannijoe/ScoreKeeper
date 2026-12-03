@@ -87,9 +87,13 @@ jobs:
       - name: Bring the database up to this commit's migrations
         env:
           DB_URL: ${{ steps.target.outputs.prefix == 'SK_PROD' && secrets.SK_PROD_DB_URL || secrets.SK_DEV_DB_URL }}
+          TARGET: ${{ steps.target.outputs.target }}
+          CLOUD_URL: ${{ steps.target.outputs.url }}
         run: |
           set -euo pipefail
-          echo "::add-mask::$DB_URL"
+          if [ "$TARGET" = development ]; then
+            SK_EFFECTIVE_DB_URL="$DB_URL" SK_EFFECTIVE_CLOUD_URL="$CLOUD_URL" node scripts/ops/dev-pooler.mjs >/dev/null
+          fi
           echo "Pending migrations (dry run):"
           supabase db push --db-url "$DB_URL" --dry-run
           printf 'y\n' | supabase db push --db-url "$DB_URL"
