@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // v0.9.0 Milestone 5: checks a deployed ScoreKeeper over the internet (run by deploy.yml right after the upload).
 // Usage: node scripts/deploy/check-live.mjs https://<id>.<project>.pages.dev https://<ref>.supabase.co
-import { contentSecurityPolicy, cloudOrigin } from './pages.mjs';
+import { containsSupabaseSecretKey, contentSecurityPolicy, cloudOrigin } from './pages.mjs';
 
 const [site, cloud] = process.argv.slice(2);
 const problems = [];
@@ -24,7 +24,7 @@ else {
   if (h('x-content-type-options') !== 'nosniff') problems.push('X-Content-Type-Options is missing');
   const script = html.match(/src="\.?\/?(assets\/[^"]+\.js)"/)?.[1];
   if (!script) problems.push('no app script in the page');
-  else { const js = await (await get('/' + script)).text(); if (!js.includes(origin)) problems.push('the app does not carry this project\'s cloud address'); if (/sb_secret_/.test(js)) problems.push('the app contains a secret key'); }
+  else { const js = await (await get('/' + script)).text(); if (!js.includes(origin)) problems.push('the app does not carry this project\'s cloud address'); if (containsSupabaseSecretKey(js)) problems.push('the app contains a secret key'); }
   const sw = await get('/sw.js');
   if (sw.status !== 200 || !/no-cache/.test(sw.headers.get('cache-control') ?? '')) problems.push('sw.js must be served with Cache-Control: no-cache');
   const http = await fetch(String(site).replace('https://', 'http://'), { redirect: 'manual' }).catch(() => null);

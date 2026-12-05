@@ -22,6 +22,12 @@ export function publishableKey(key) {
   if (!/^sb_publishable_[A-Za-z0-9_-]{8,}$/.test(k)) throw new Error('VITE_SK_CLOUD_KEY must be the project\'s publishable key (sb_publishable_…).');
   return k;
 }
+/** True when `text` holds a Supabase secret key: `sb_secret_` followed by at least 8 key characters. One definition for the pre-upload
+ *  check and the live check. Non-global (no lastIndex state) and boolean-only: never print what matched. The client's own guard against
+ *  secret keys (a regular expression whose source starts with that prefix) is not a key and does not match. */
+export function containsSupabaseSecretKey(text) {
+  return /sb_secret_[A-Za-z0-9_-]{8,}/.test(String(text ?? ''));
+}
 export function contentSecurityPolicy(origin) {
   return [
     "default-src 'self'", "script-src 'self'", "style-src 'self'", `connect-src 'self' ${origin}`, "img-src 'self' data: blob:",
@@ -59,7 +65,7 @@ function main() {
   const js = readdirSync(join(dist, 'assets')).filter(f => f.endsWith('.js')).map(f => readFileSync(join(dist, 'assets', f), 'utf8')).join('\n');
   // The build must carry exactly these settings; otherwise the deployed app would be a local-only v0.8.1 scorebook.
   if (!js.includes(origin) || !js.includes(key)) throw new Error('The build does not contain the cloud settings. Build with VITE_SK_CLOUD_URL and VITE_SK_CLOUD_KEY set.');
-  if (/sb_secret_[A-Za-z0-9_-]{8,}/.test(js)) throw new Error('The build contains a Supabase secret key. Do not deploy it; rotate the key.');
+  if (containsSupabaseSecretKey(js)) throw new Error('The build contains a Supabase secret key. Do not deploy it; rotate the key.');
   writeFileSync(join(dist, '_headers'), pagesHeaders(origin));
   console.log(`Prepared ${dist} for Cloudflare Pages: cloud ${origin}, publishable key ${key.slice(0, 18)}…, _headers written.`);
 }
