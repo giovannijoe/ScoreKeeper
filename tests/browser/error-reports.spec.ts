@@ -13,6 +13,7 @@ test('an uncaught error is reported once, cleaned and with the app version, only
   await page.waitForTimeout(300);
   expect(reports).toEqual([]);
   const who = email('errors'); await allow(page, who); await signIn(page, who);
+  await expect(page.getByRole('region', { name: 'Account and sync' }).getByRole('button', { name: 'Sync now' })).toBeEnabled();
   await page.evaluate(address => { for (let i = 0; i < 2; i++) setTimeout(() => { throw new Error(`Score failed for ${address}`); }); }, who);
   await expect.poll(() => reports.length).toBe(1);
   await page.waitForTimeout(300);
