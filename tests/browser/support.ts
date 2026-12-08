@@ -24,14 +24,22 @@ export const readFixture = (path: string): string => readFileSync(path, 'utf8');
 export const dialog = (page: Page): Locator => page.getByRole('dialog');
 /** Tap a button by accessible name (regex or string). */
 export const tap = (page: Page, name: string | RegExp, options: { exact?: boolean } = {}): Promise<void> => page.getByRole('button', { name, ...options }).first().click();
+/** Wait for the device save to settle, without requiring success or waiting for cloud sync. */
+async function waitForLocalSaveToSettle(page: Page): Promise<void> {
+  await expect(page.locator('.status-strip .status-pill').first()).not.toHaveText('◌ Saving locally…');
+}
 /** Scoreboard numbers from the header (home team order is always Us then Them). */
 export async function score(page: Page): Promise<{ us: string; them: string }> {
   // v0.8.1: the scoreboard is on the Score view only; read it there.
   if (await page.locator('.scoreline').count() === 0 && await page.getByRole('navigation', { name: 'Game views' }).count()) await gameTab(page, 'Score').click();
+  await waitForLocalSaveToSettle(page);
   const values = await page.locator('.scoreline strong').allInnerTexts();
   return { us: values[0], them: values[1] };
 }
-export const halfStat = (page: Page, index: 0 | 1 | 2): Promise<string> => page.locator('.half-summary .value').nth(index).innerText();
+export async function halfStat(page: Page, index: 0 | 1 | 2): Promise<string> {
+  await waitForLocalSaveToSettle(page);
+  return page.locator('.half-summary .value').nth(index).innerText();
+}
 export const savedBar = (page: Page): Locator => page.locator('.saved-play-bar');
 /** v0.7.2: roster row actions (move up / down, bench, remove) live in each row's ⋮ menu. Opens the menu holding the button, then taps it. */
 export async function rowAction(page: Page, name: string): Promise<void> {
