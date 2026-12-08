@@ -227,6 +227,7 @@ test.describe('Review · over-limit fence HR ruling (More → umpire ruling)', (
     await dialog(page).getByRole('button', { name: 'Contact only (penalty ledger)' }).click();
     await expect(dialog(page)).not.toContainText('stay PENDING');
     await tap(page, /^Save umpire fence ruling/);
+    await expect(dialog(page)).toHaveCount(0);
     const saved = await storedGame(page);
     expect(saved.view.pending).toHaveLength(0);
     expect(saved.view.outs).toBe(1);
