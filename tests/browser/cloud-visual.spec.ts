@@ -20,6 +20,7 @@ test('cloud screens: sign in, account and team access, unsynced changes, a confl
   const owner = email('visual-owner'), team = 'Riverside Mavericks';
   const a = await device(browser, viewport), a2 = await device(browser, viewport);
   await allow(a.page, owner);
+  await a.page.clock.install();
   // Signed out (also at 200% text).
   await a.page.goto('./'); await openAccount(a.page);
   await shot(a.page, 'cloud-sign-in');
@@ -31,9 +32,16 @@ test('cloud screens: sign in, account and team access, unsynced changes, a confl
   await startFor(a.page, team); await strikeout(a.page); await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
   await a.context.setOffline(true); await strikeout(a.page); await strikeout(a.page); await expect(pill(a.page)).toHaveText('● Local Saved');
   await openAccount(a.page); await a.page.getByRole('button', { name: 'Team access' }).click();
-  await expect(a.page.getByRole('region', { name: 'Games and sync' })).toContainText('2 plays waiting to upload');
-  await expect(a.page.getByRole('region', { name: 'Account and sync' }).getByText(/^The cloud cannot be reached./)).toBeVisible({ timeout: 15_000 });
-  await shot(a.page, 'cloud-account-unsynced');
+  const offlineStatus = a.page.getByRole('region', { name: 'Account and sync' }).getByText(/^The cloud cannot be reached\./);
+  await expect(offlineStatus).toBeVisible({ timeout: 15_000 });
+  await expect(a.page.getByRole('region', { name: 'Teams in the cloud' }).getByText(/^Members could not be loaded\./)).toBeVisible();
+  // Capture the settled offline view, not a background retry. A retry already in progress may still finish.
+  await a.page.clock.pauseAt(await a.page.evaluate(() => new Date(Date.now() + 1_000).toISOString()));
+  try {
+    await expect(offlineStatus).toBeVisible({ timeout: 15_000 });
+    await expect(a.page.getByRole('region', { name: 'Games and sync' })).toContainText('2 plays waiting to upload');
+    await shot(a.page, 'cloud-account-unsynced');
+  } finally { await a.page.clock.resume(); }
   await back(a.page); await gameTab(a.page, 'Score').click();
   // The same owner takes over on a second device; the first device then shows the Conflict and the scoring notice.
   await signIn(a2.page, owner);

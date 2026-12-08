@@ -211,4 +211,73 @@ test.describe('Two devices', () => {
     await expect(b.page.getByRole('button', { name: `Edit ${team}` })).toHaveCount(1);
     await a.context.close(); await b.context.close();
   });
+
+  test('confirmed membership removal hides shared rosters and scorebooks across tabs and after offline reload', async ({ browser }) => {
+    const owner = email('owner'), mate = email('mate'), team = `Shared club ${nextSeq()}`;
+    const localTeam = 'Device-only club', localOpponent = 'Local Foxes';
+    const a = await device(browser), b = await device(browser);
+    try {
+      await allow(a.page, owner); await signIn(a.page, owner); await makeTeam(a.page, team);
+      await startFor(a.page, team); await strikeout(a.page);
+      await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
+      await openAccount(a.page); await tap(a.page, 'Team access');
+      await a.page.getByLabel('Their email').fill(mate); await a.page.getByLabel('Invite as').selectOption('viewer');
+      await tap(a.page, 'Create invitation');
+      const code = await a.page.getByLabel('Code to send').inputValue();
+
+      await b.page.goto('./'); await openAccount(b.page); await makeTeam(b.page, localTeam);
+      await signIn(b.page, mate);
+      await b.page.getByLabel('Invitation code').fill(code); await tap(b.page, 'Join', { exact: true });
+      await expect(b.page.getByText(/You joined the team/)).toBeVisible();
+      await back(b.page);
+      await b.page.getByLabel('Playing for').selectOption({ label: `${localTeam} · 3 active` });
+      await b.page.getByLabel('Opponent').fill(localOpponent); await b.page.getByLabel('Game date').fill('2026-11-29');
+      await tap(b.page, 'Next · lineup →'); await tap(b.page, 'Next · confirm league rules →');
+      await b.page.getByRole('button', { name: 'ROE OFF', exact: true }).click(); await tap(b.page, 'Start game →');
+      await strikeout(b.page); await expect(pill(b.page)).toHaveText('● Saved on this device');
+      await gameTab(b.page, 'Teams').click(); await tap(b.page, 'View roster');
+      await expect(b.page.getByRole('list', { name: `${team} roster` })).toContainText('Ann');
+
+      const peer = await b.context.newPage();
+      // Only the first tab can confirm removal online; the second must react without navigation or a server answer.
+      await peer.route(`${SIM_URL}/**`, route => route.abort());
+      await peer.goto('./'); await gameTab(peer, 'Stats').click();
+      await peer.getByLabel('Team and season').selectOption({ label: `${team} · 2026 (1 game)` });
+      const gamesTab = peer.getByRole('group', { name: 'Stats views' }).getByRole('button', { name: 'Games', exact: true });
+      const sharedGame = peer.getByRole('heading', { name: /Northside Owls/ });
+      const localGame = peer.getByRole('button', { name: /Local Foxes/ });
+      await gamesTab.click(); await tap(peer, /Northside Owls/);
+      await expect(sharedGame).toBeVisible();
+      await b.page.bringToFront(); await openAccount(b.page);
+
+      const member = a.page.getByRole('listitem').filter({ has: a.page.getByLabel(`Role of ${mate}`) });
+      a.page.once('dialog', d => void d.accept());
+      await member.getByRole('button', { name: 'Remove', exact: true }).click();
+      await expect(a.page.getByText('Member removed.', { exact: true })).toBeVisible();
+      await b.page.bringToFront(); await tap(b.page, 'Sync now');
+      await expect(localGame).toBeVisible({ timeout: 15_000 });
+      await expect(sharedGame).toHaveCount(0);
+      await expect(peer.getByRole('button', { name: 'Download JSON backup' })).toHaveCount(0);
+      await back(b.page); await gameTab(b.page, 'Teams').click();
+      const rosters = b.page.getByRole('list', { name: 'Saved teams' });
+      await expect(rosters).toContainText(localTeam); await expect(rosters).not.toContainText(team);
+
+      // Keep the app origin available for reload (the browser harness blocks service workers).
+      await b.context.route(`${SIM_URL}/**`, route => route.abort());
+      await b.page.reload(); await peer.reload();
+      await expect(rosters).toContainText(localTeam); await expect(rosters).not.toContainText(team);
+      await gamesTab.click(); await expect(localGame).toBeVisible();
+      await expect(peer.getByRole('button', { name: /Northside Owls/ })).toHaveCount(0);
+      const downloadJson = async (page: typeof peer, button: string) => {
+        const [download] = await Promise.all([page.waitForEvent('download', { timeout: 10_000 }), tap(page, button, { exact: true })]);
+        return Buffer.concat(await (await download.createReadStream()).toArray()).toString('utf8');
+      };
+      const rosterBackup = JSON.parse(await downloadJson(b.page, 'Export teams (JSON)')) as { teams: { name: string }[] };
+      expect(rosterBackup.teams.map(t => t.name)).toEqual([localTeam]);
+      const gamesBackup = JSON.parse(await downloadJson(peer, 'Back up all games')) as { games: { json: string }[] };
+      expect(gamesBackup.games.map(g => JSON.parse(g.json).config.opponent)).toEqual([localOpponent]);
+    } finally {
+      await a.context.close(); await b.context.close();
+    }
+  });
 });

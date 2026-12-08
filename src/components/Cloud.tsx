@@ -161,10 +161,11 @@ function TeamAccess({ gateway, teamId, myId }: { gateway: CloudGateway; teamId: 
 
 const SCORER_TEXT: Record<GameSync['scorer'], string> = { 'this-device': 'Scoring on this device', 'other-device': 'Scoring on another device', nobody: 'Nobody is scoring', unknown: '' };
 
-export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, onOpenGame, canReadTeam }: {
+export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, onOpenGame, canReadTeam, canShareTeam }: {
   cloud: CloudApi; teams: Team[]; activeId: string | null; busy: boolean; onBack: () => void;
   onDownload: (name: string, json: string) => void;
   canReadTeam: (teamId: string) => boolean;
+  canShareTeam: (team: Team) => boolean;
   /** Opens a game in the active slot (asks first when another game is open). */
   onOpenGame: (state: GameState, source: GameTeamBinding) => Promise<boolean>;
 }) {
@@ -179,7 +180,7 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
   const unsyncedTotal = visibleGames.reduce((n, g) => n + g.unsynced, 0);
   const signOut = () => { if (window.confirm(`Sign out on this device? Your games and teams stay on this device. Account teams and pending uploads are available when you sign back in.${unsyncedTotal ? ` ${unsyncedTotal} plays not yet in the cloud upload after you sign in again.` : ''}`)) void (async () => { await auth.signOut(); await engine?.ctx.store.clearCache(session.userId).catch(() => {}); })(); };
   const cloudTeams = (snap?.teams ?? []).filter(t => t.accessRemoved || visibleTeam(t.teamId)), cloudIds = new Set(cloudTeams.map(t => t.teamId));
-  const localOnly = teams.filter(t => !cloudIds.has(t.teamId));
+  const localOnly = teams.filter(t => !cloudIds.has(t.teamId) && canShareTeam(t));
   const phase = !snap ? 'Starting…' : snap.phase === 'syncing' ? 'Syncing…' : snap.phase === 'offline' ? (snap.message ?? 'Offline') : snap.phase === 'signed-out' ? (snap.message ?? 'Signed out') : snap.lastSyncAt ? `Last synced ${new Date(snap.lastSyncAt).toLocaleTimeString()}` : 'Not synced yet';
   const fileName = (g: { label: string }, suffix: string) => `${g.label.replace(/[^\w-]+/g, '-').replace(/-+/g, '-').toLowerCase()}-${suffix}.json`;
   const isCurrent = () => auth.session()?.userId === session.userId;
