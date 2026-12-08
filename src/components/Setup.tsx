@@ -42,8 +42,9 @@ function Roster({ title, players, onChange, note, coed, across }: { title: strin
       </li>)}</ol>
     <button type="button" className="secondary" onClick={() => onChange([...players, { id: uid(), name: '', number: '' }])}>+ Add {title === 'Batting order' ? 'batter' : 'bench player'}</button></section>;
 }
-export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManageTeams, onSaveTeam, canEditTeam, quick, profiles = [], globals, onQuickStart }: {
+export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManageTeams, onSaveTeam, canEditTeam, quick, profiles = [], globals, onQuickStart, step: routeStep, onStep }: {
   busy: boolean; onNext: (basics: Basics) => void; legacyBanner?: ReactNode; initial?: Basics | null; teams?: Team[]; onManageTeams?: () => void; onSaveTeam?: (team: Team, isNew: false, expected: Team) => Promise<boolean>; canEditTeam?: (team: Team) => boolean;
+  step?: 'game' | 'lineup'; onStep?: (step: 'game' | 'lineup', back?: boolean) => void;
   quick?: QuickPrefs | null; profiles?: LeagueProfile[]; globals?: GlobalDefaults; onQuickStart?: (config: GameConfig, basics: Basics) => void;
 }) {
   // v0.6 Task 4: a returning user (last game started from a saved team that still exists) gets the quick layout, starting from the remembered selections.
@@ -87,7 +88,9 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
     if (await onSaveTeam(withoutPreset(team, preset.id, new Date().toISOString()), false, team)) { setLineupChoice('default'); setLineupNote(`Deleted preset “${preset.name}”. The batting order below is unchanged.`); }
   };
   // v0.8.1: two pages, Game then Lineup (League rules is the next screen). One form, so nothing typed is lost moving between them.
-  const [step, setStep] = useState<'game' | 'lineup'>(initial ? 'lineup' : 'game');
+  const [localStep, setLocalStep] = useState<'game' | 'lineup'>(initial ? 'lineup' : 'game');
+  const step = routeStep ?? localStep;
+  const setStep = (next: 'game' | 'lineup', back = false) => onStep ? onStep(next, back) : setLocalStep(next);
   const [error, setError] = useState(''); const [coed, setCoed] = useState(initial?.coed ?? remembered?.coed ?? false);
   /** Everything on the form as Basics. Opponent and date are uncontrolled inputs, so they are read from the form itself. */
   const currentBasics = (data: FormData): Basics => ({ teamName: String(data.get('teamName') ?? '').trim(), opponent: String(data.get('opponent') ?? '').trim(), date: String(data.get('date') ?? ''), side,
@@ -193,7 +196,7 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
         <div className="sticky-actions"><button type="button" className={`${plan ? 'secondary' : 'primary'} full big`} disabled={busy} onClick={toLineup}>Next · lineup →</button></div>
       </div>
       <div hidden={step !== 'lineup'}>
-        <div className="section-heading"><h2>2 · Lineup</h2><button type="button" className="quiet small" onClick={() => { setError(''); setStep('game'); }}>← Game</button></div>
+        <div className="section-heading"><h2>2 · Lineup</h2><button type="button" className="quiet small" onClick={() => { setError(''); setStep('game', true); }}>← Game</button></div>
         <StepBar at="lineup" />
         {lineupPicker}
         {rosters}
