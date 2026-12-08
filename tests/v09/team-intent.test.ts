@@ -294,7 +294,7 @@ test('confirmed removal hides scoped rosters, games and exports without dropping
   const snapshots: (Awaited<ReturnType<SyncStore['rosterRoles']>> | null)[] = [];
   const watcher = reopen.watchRosterRoles(w.other.id, snapshot => snapshots.push(snapshot));
   try {
-    assert.deepEqual(snapshots, [], 'a cold tab has no durable snapshot yet');
+    assert.equal(snapshots.length, 0, 'a cold tab has no durable snapshot yet');
     assert.equal(readableGameTeam(undefined, t.teamId), false);
     assert.equal(readableGameTeam({ version: 0, roles: new Map(), seen: new Set() }, t.teamId), false);
     await watcher.reload();
