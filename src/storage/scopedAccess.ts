@@ -1,7 +1,8 @@
 import { backupJson } from '../domain/export.ts';
 import type { GameState } from '../domain/types.ts';
+import { canEditRoster } from '../sync/gateway.ts';
 import { readableGameTeam, readableTeam } from '../sync/syncStore.ts';
-import type { ConflictCopy, SyncStore } from '../sync/syncStore.ts';
+import type { ConflictCopy, RosterRoleSnapshot, SyncStore } from '../sync/syncStore.ts';
 import { accountTeamCopies, canReadGame, gameTeamBinding, importLibrary, replaceLibraryGame, saveGame, visibleTeams } from './persistence.ts';
 import type { GameReadScope, GameTeamBinding } from './persistence.ts';
 
@@ -10,7 +11,20 @@ async function rosterAccess(userId: string | null, store: SyncStore) {
     store.knownTeamIds(), userId ? accountTeamCopies(userId) : [], userId ? store.rosterRoles(userId) : null,
   ]);
   const pending = new Set(copies.filter(c => c.createName && !known.has(c.team.teamId)).map(c => c.team.teamId));
-  return { known, copies, canReadTeam: (id: string) => !!membership && readableTeam(membership, id, pending.has(id)), canReadGameTeam: (id: string) => readableGameTeam(membership, id, pending.has(id)) };
+  return { known, copies, membership, pending, canReadTeam: (id: string) => !!membership && readableTeam(membership, id, pending.has(id)), canReadGameTeam: (id: string) => readableGameTeam(membership, id, pending.has(id)) };
+}
+
+/** Recheck only the affected team's local scoring authority, not the rendering/sync epoch. */
+export async function localGameWriteGuard(userId: string | null, store: SyncStore, binding: GameTeamBinding, isCurrent: () => boolean, live: () => RosterRoleSnapshot | null | undefined): Promise<() => boolean> {
+  if (binding.userId !== userId) return () => false;
+  const { membership, pending } = await rosterAccess(userId, store);
+  return () => {
+    if (!isCurrent()) return false;
+    const observed = live();
+    const latest = observed && (!membership || observed.version > membership.version) ? observed : membership;
+    const role = latest?.roles.get(binding.teamId);
+    return role ? canEditRoster(role) : !!latest && pending.has(binding.teamId) && !latest.seen.has(binding.teamId);
+  };
 }
 
 /** The same roster shelf is used by Setup, Teams and roster backup. */

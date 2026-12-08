@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { backupJson, importBackup } from '../../src/domain/export.ts';
 import { libraryExportJson } from '../../src/domain/library.ts';
 import { teamsExportJson } from '../../src/domain/teams.ts';
-import { cloudLibrary, conflictExportJson, mayReadGame, readGameScope, readRosterShelf, saveCloudGame } from '../../src/storage/scopedAccess.ts';
+import { cloudLibrary, conflictExportJson, localGameWriteGuard, mayReadGame, readGameScope, readRosterShelf, saveCloudGame } from '../../src/storage/scopedAccess.ts';
 import { createGame } from '../../src/domain/engine.ts';
 import { SEED_PROFILES } from '../../src/domain/profiles.ts';
 import type { Team } from '../../src/domain/teams.ts';
@@ -304,6 +304,38 @@ test('confirmed removal hides scoped rosters, games and exports without dropping
   } finally { watcher.close(); }
   assert.deepEqual((await readRosterShelf(w.other.id, reopen)).teams, [local]);
   assert.deepEqual(await exportedGames(reopen, w.other.id), []);
+});
+
+test('local scorebook writes survive a pending team gaining authority, but not a downgrade, removal or account switch', async () => {
+  const w = setup(), t = team('just-queued'), userId = w.owner.id;
+  const binding = { userId, teamId: t.teamId };
+  assert.ok(await disk.writeScopedTeam(t, { kind: 'create', userId, allow }));
+  let current: string | null = userId;
+  let live = await w.store.rosterRoles(userId);
+  const prepare = (account: string | null) => localGameWriteGuard(account, w.store, binding, () => current === account, () => live);
+  const pending = await prepare(userId);
+  assert.equal(pending(), true, 'a freshly queued team can stage its scorebook');
+  assert.equal((await prepare(w.other.id))(), false, 'a pending team is not transferable');
+  const confirm = async (roles: Parameters<SyncStore['confirmRosterRoles']>[2]) => w.store.confirmRosterRoles(userId, await w.store.beginRosterRoleCheck(userId), roles);
+  await confirm([['unrelated', 'viewer'], [t.teamId, 'owner']]);
+  await disk.completeTeamCreate(userId, t.teamId);
+  const authorized = await prepare(userId);
+  assert.equal(authorized(), true, 'durable owner takes precedence over an older rendering snapshot');
+  live = await confirm([[t.teamId, 'scorer']]);
+  assert.equal(pending(), true);
+  const game = makeGame('just-queued-game');
+  assert.equal(await disk.saveGame(game, 0, binding, authorized), 1);
+  live = await confirm([[t.teamId, 'viewer']]);
+  assert.equal(pending(), false, 'a pending receipt cannot renew scoring authority');
+  await assert.rejects(disk.saveGame(play(game, 'K'), 1, binding, authorized), /access changed/);
+  live = await confirm([]);
+  assert.equal(authorized(), false);
+  assert.equal((await prepare(userId))(), false);
+  assert.equal(await mayReadGame(userId, w.store, game.config.id, allow), false);
+  live = await confirm([[t.teamId, 'owner']]);
+  current = null;
+  await assert.rejects(disk.saveGame(play(game, 'K'), 1, binding, authorized), /access changed/);
+  assert.equal((await disk.loadGame()).revision, 1);
 });
 
 test('a stale tab cannot download the saved game or roster conflict after confirmed removal', async () => {

@@ -45,7 +45,7 @@ import { resolveAppRoute, routeHref } from './appRoute.ts';
 import { useAppRoute } from './useAppRoute.ts';
 
 import { newId } from './newId.ts';
-import { cloudLibrary, mayReadGame, readGameScope, readRosterShelf, saveCloudGame } from './storage/scopedAccess.ts';
+import { cloudLibrary, localGameWriteGuard, mayReadGame, readGameScope, readRosterShelf, saveCloudGame } from './storage/scopedAccess.ts';
 
 const id = (): string => newId();
 export const BUILD = 'v0.9.1';
@@ -130,6 +130,7 @@ export default function App() {
     setBasics(null); setTeamsMessage(''); setPending(null); setDialog(null); setError(''); setInfo('');
   }, [accountId]);
   const membership = cloud?.membership;
+  const liveMembership = useRef({ accountId, membership }); liveMembership.current = { accountId, membership };
   const membershipStamp = membership?.version ? JSON.stringify([[...membership.roles.keys()].sort(), [...membership.seen].sort()]) : '';
   const accessStamp = `${accountId ?? 'device'}:${membership ? 'checked' : 'loading'}:${membershipStamp}:${gameAccessEpoch}`;
   const liveAccessStamp = useRef(accessStamp); liveAccessStamp.current = accessStamp;
@@ -261,12 +262,16 @@ export default function App() {
     setSaveStatus('saving');
     try {
       const binding = source ?? (pendingGameLink.current?.id === state.config.id ? pendingGameLink.current.binding : undefined);
-      const scope = await gameScope();
       const existing = await gameTeamBinding(state.config.id), linked = existing ?? binding;
-      if (!isCurrentAccess() || !canReadGame(scope, state.config.id, linked) || (linked && !canReadScopedGameTeam(linked.teamId))) throw new Error('This account does not have access to change this scorebook.');
-      const allow = () => isCurrentAccess() && (!linked || canReadScopedGameTeam(linked.teamId));
+      const scope = source || !linked ? await gameScope() : null;
+      const allow = !source && linked ? await localGameWriteGuard(accountId, store, linked, isCurrentAccount, () => {
+        const live = liveMembership.current.accountId === accountId ? liveMembership.current.membership : null;
+        const eng = cloud?.engine?.snapshot().membership;
+        return eng && (!live || eng.version > live.version) ? eng : live;
+      }) : () => !!scope && isCurrentAccess() && canReadGame(scope, state.config.id, linked) && (!linked || canReadScopedGameTeam(linked.teamId));
+      if (!allow()) throw new Error('This account does not have access to change this scorebook.');
       revision.current = source ? await saveCloudGame(state, revision.current, source, accountId, store, allow)
-        : await saveGame(state, revision.current, binding, allow);
+        : await saveGame(state, revision.current, binding ?? existing, allow);
       if (binding) {
         pendingGameLink.current = null;
         setGameLink({ id: state.config.id, stamp: accessStamp, binding: existing && binding.upload !== true ? existing : binding, readable: true });
