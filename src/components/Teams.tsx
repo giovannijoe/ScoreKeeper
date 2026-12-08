@@ -59,7 +59,7 @@ export function Teams({ teams, busy, message, onSave, onDelete, onExport, onImpo
       <button type="button" className="secondary" disabled={teams.length === 0} onClick={onExport}>Export teams (JSON)</button>
       <label className="secondary file-picker">Import teams (JSON)<input type="file" accept="application/json,.json" disabled={busy} onChange={e => { onImport(e.target.files?.[0]); e.target.value = ''; }} /></label>
     </div>
-    <p className="muted">Import adds device-only teams and may update newer copies of device-only teams. Shared teams cannot be changed by import.</p>
+    <p className="muted">{cloudStatus ? 'Import adds device-only teams and may update newer copies of device-only teams. Shared teams cannot be changed by import.' : 'Import adds teams that are not here yet and replaces a team only when the file holds a newer copy of it. Nothing is deleted.'}</p>
     {confirmDelete && <Dialog title="Delete team" onClose={() => setConfirmDelete(null)}>
       <p>Delete <strong>{confirmDelete.name}</strong> and its {confirmDelete.players.length} saved {confirmDelete.players.length === 1 ? 'player' : 'players'}? Games already played keep their own copy of the roster. Export first if you may want it back.</p>
       <div className="button-row"><button type="button" className="secondary" onClick={() => setConfirmDelete(null)}>Keep team</button><button type="button" className="danger" disabled={busy} onClick={() => void onDelete(confirmDelete).then(() => setConfirmDelete(null))}>Delete team</button></div></Dialog>}

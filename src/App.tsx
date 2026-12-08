@@ -125,7 +125,7 @@ export default function App() {
   useEffect(() => {
     if (setupAccount.current === accountId) return;
     setupAccount.current = accountId;
-    setBasics(null); setSetupDraft(null); setTeamsMessage(''); setPending(null); setDialog(null);
+    setBasics(null); setSetupDraft(null); setTeamsMessage(''); setPending(null); setDialog(null); setError(''); setInfo('');
   }, [accountId]);
   const library = libraryShelf?.userId === accountId ? libraryShelf.rows : null;
   const isCurrentAccount = (userId: string | null = accountId) => (cloud?.auth.session()?.userId ?? null) === userId;
@@ -359,7 +359,7 @@ export default function App() {
       const allow = () => isCurrentAccount() && (isNew || canEditTeam(team));
       const ok = await writeScopedTeam(team, isNew ? { kind: 'create', userId: accountId, allow } : { kind: 'edit', userId: accountId, expected: base!, allow }, known);
       if (!ok) throw new Error('The team changed while you were editing, or access could not be verified. Nothing was overwritten.');
-      await refreshTeams(); setError(''); setTeamsMessage(`Saved ${team.name} on this device.`); nudge(); return true;
+      await refreshTeams(); setError(''); setTeamsMessage(CLOUD ? `Saved ${team.name} on this device.` : `Saved ${team.name}.`); nudge(); return true;
     } catch (e) { return storageFailure(e, 'Team not saved.'); }
   };
   const deleteTeamRecord = async (team: Team) => {
@@ -479,7 +479,7 @@ export default function App() {
     {info && <div className="info" role="status">{info} <button className="quiet small" onClick={() => setInfo('')}>Dismiss</button></div>}
     {gameVisible && (saveStatus === 'failed' || stale) && <div className="notice"><strong>{stale ? 'Scoring blocked to protect local data.' : saves.current.pending ? 'Accepted once but not saved. Scoring is locked; retry this exact state.' : 'Latest state may be unsaved.'}</strong> Export a JSON backup before closing. {game && <button className="small secondary" onClick={() => download(BACKUP_NAME, backupJson(game), 'application/json')}>Backup now</button>}{!stale && game && <button className="small secondary" disabled={busy} onClick={() => void retry()}>Retry save</button>}{stale && <button className="small secondary" onClick={() => window.location.reload()}>Reload latest</button>}</div>}
     <main>{loading ? <section className="panel"><h1>Opening your scorebook…</h1></section>
-      : accountOpen && cloud ? <AccountSync cloud={cloud} teams={teams} activeId={game?.config.id ?? null} busy={disabled} onBack={() => setAccountOpen(false)} onDownload={(name, json) => download(name, json, 'application/json')} onOpenGame={openGame} />
+      : accountOpen && cloud ? <AccountSync key={accountId ?? 'device'} cloud={cloud} teams={teams} activeId={game?.config.id ?? null} busy={disabled} onBack={() => setAccountOpen(false)} onDownload={(name, json) => download(name, json, 'application/json')} onOpenGame={openGame} />
       : legacyView ? <LegacyView schema={legacyView.schema} state={legacyView.state} onClose={() => setLegacyView(null)} onDownload={legacyDownload(legacyView)} />
       : !game && statsOpen ? <StatsScreen game={null} slotId={slotId} records={library} busy={disabled} onRemove={removeGame} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onDownloadCsv={downloadCsv} onBack={() => setStatsOpen(false)} />
       : game && !gameVisible ? <section className="panel" aria-label="Account scorebook">
@@ -487,7 +487,7 @@ export default function App() {
         {wrongGameAccount && <><p>Sign in to the account that started this game to view it here. Its plays remain saved on this device.</p>{accountEntry}
           <button className="secondary full" onClick={() => { gameRef.current = null; setGame(null); setTab('score'); setPending(null); setDialog(null); setBasics(null); }}>Set up a new game</button></>}
       </section>
-      : !game ? (currentSetup && basics ? <ConfirmGame basics={basics} profiles={profiles} globals={globals} busy={disabled} onBack={() => { setSetupDraft(basics); setBasics(null); }} onStart={config => void start(config, basics)} preferredProfile={basics.profileKey ?? quickPrefs?.profileKey} onSaveProfile={saveProfile} canSaveProfile={canSaveProfile} onSaveGlobals={updateGlobals} /> : <>{teamsOpen && <Teams key={accountId ?? 'device'} teams={teams} canEdit={canEditTeam} canDelete={canDeleteTeam} cloudStatus={CLOUD ? teamCloudText : undefined} busy={disabled} message={teamsMessage} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { setTeamsOpen(false); setTeamsMessage(''); }} />}
+      : !game ? (currentSetup && basics ? <ConfirmGame basics={basics} profiles={profiles} globals={globals} busy={disabled} onBack={() => { setSetupDraft(basics); setBasics(null); }} onStart={config => void start(config, basics)} preferredProfile={basics.profileKey ?? quickPrefs?.profileKey} onSaveProfile={saveProfile} canSaveProfile={canSaveProfile} onSaveGlobals={updateGlobals} /> : <>{teamsOpen && <Teams key={accountId ?? 'device'} teams={teams} canEdit={canEditTeam} canDelete={canDeleteTeam} cloudStatus={CLOUD ? teamCloudText : undefined} busy={disabled} message={currentSetup ? teamsMessage : ''} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { setTeamsOpen(false); setTeamsMessage(''); }} />}
         {/* Setup stays mounted (only hidden) while Teams is open, so nothing typed into the game form is lost. */}
         <div hidden={teamsOpen}><Setup key={accountId ?? 'device'} busy={disabled} onNext={setBasics} legacyBanner={legacyBanner} initial={currentSetup ? setupDraft : null} teams={teams} onManageTeams={() => { setTeamsMessage(''); setTeamsOpen(true); }} onSaveTeam={saveTeamRecord} canEditTeam={canEditTeam} quick={quickPrefs} profiles={profiles} globals={globals} onQuickStart={(config, b) => void start(config, b)} /></div></>)
       : <>
@@ -512,7 +512,7 @@ export default function App() {
         {tab === 'stats' && <StatsScreen game={game} records={library} busy={disabled} onRemove={removeGame} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onDownloadCsv={downloadCsv} />}
         {tab === 'book' && <Scorebook state={game} disabled={scoringDisabled} run={run} />}
         {tab === 'score' && <div className="game-meta"><span>{BUILD} · {game.config.date} · We are {game.config.side} · {game.config.league.profileName} v{game.config.league.profileVersion}{game.config.league.gameplay.coed.enabled ? ' · coed' : ''}</span><span>{game.config.stat.label.toUpperCase()} stats · ROE {game.config.league.gameplay.roeEnabled ? 'ON' : 'OFF'}</span></div>}
-        {tab === 'teams' && <Teams key={accountId ?? 'device'} teams={teams} canEdit={canEditTeam} canDelete={canDeleteTeam} cloudStatus={CLOUD ? teamCloudText : undefined} busy={disabled} message={teamsMessage} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { setTab('score'); setTeamsMessage(''); }} backLabel="← Back to score" inGame />}
+        {tab === 'teams' && <Teams key={accountId ?? 'device'} teams={teams} canEdit={canEditTeam} canDelete={canDeleteTeam} cloudStatus={CLOUD ? teamCloudText : undefined} busy={disabled} message={currentSetup ? teamsMessage : ''} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { setTab('score'); setTeamsMessage(''); }} backLabel="← Back to score" inGame />}
         {tab === 'more' && <>
         {/* v0.8.1: Export holds what a scorer takes away: this game, the season, every game. Saving a game file is in the Game menu. */}
         <section className="panel" aria-label="Export"><h2>Export</h2>
