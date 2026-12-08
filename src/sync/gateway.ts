@@ -5,6 +5,7 @@ import type { GameConfig, GameEvent } from '../domain/types.ts';
 import type { LeagueProfile } from '../domain/profiles.ts';
 
 export type Role = 'owner' | 'scorer' | 'viewer';
+export const canEditRoster = (role: Role | null | undefined): boolean => role === 'owner' || role === 'scorer';
 /** Expected conflicts and refusals the server RETURNS (nothing was written). */
 export type ConflictCode =
   | 'VERSION_CONFLICT' | 'DIVERGED' | 'AUTHORITY' | 'AUTHORITY_HELD' | 'AUTHORITY_CHANGED' | 'EVENT_ID_REUSED' | 'DUPLICATE'

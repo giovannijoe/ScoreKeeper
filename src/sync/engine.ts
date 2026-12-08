@@ -7,12 +7,12 @@
 import type { LeagueProfile } from '../domain/profiles.ts';
 import type { Team } from '../domain/teams.ts';
 import type { GameState } from '../domain/types.ts';
-import { GatewayError, isGatewayError } from './gateway.ts';
-import type { CloudGameRow, Role } from './gateway.ts';
+import { canEditRoster, GatewayError, isGatewayError } from './gateway.ts';
+import type { CloudGameRow, CloudTeam, Role } from './gateway.ts';
 import { backupJson } from '../domain/export.ts';
 import { compareLogs, deriveUnsynced, syncStatus } from './model.ts';
 import type { SyncStatus } from './model.ts';
-import { adoptCloudGame, adoptCloudTeam, becomeScorer, downloadGame, hasUnsentTeamEdits, pullTeams, pushProfile, pushTeam, resendAfterRollback, uploadGame } from './operations.ts';
+import { adoptCloudGame, adoptCloudTeam, becomeScorer, downloadGame, hasUnsentTeamEdits, pullTeams, pushTeam, resendAfterRollback, uploadGame } from './operations.ts';
 import type { SyncContext, UploadResult } from './operations.ts';
 import type { ConflictCopy } from './syncStore.ts';
 
@@ -28,6 +28,11 @@ export interface LocalData {
   saveTeam(team: Team): Promise<void>;
   profiles(): Promise<LeagueProfile[]>;
   addProfile(profile: LeagueProfile): Promise<void>;
+  teamCopies?(): Promise<{ team: Team; createName?: string }[]>;
+  saveCloudTeam?(team: Team, expected?: Team | null): Promise<boolean>;
+  beginTeamShare?(team: Team): Promise<boolean>;
+  completeTeamCreate?(teamId: string): Promise<void>;
+  gameAssignments?(): Promise<Map<string, string>>;
 }
 
 export type Scorer = 'this-device' | 'other-device' | 'nobody' | 'unknown';
@@ -40,7 +45,8 @@ export interface GameSync {
   /** Why the game is not uploading (refused, not allowed, cannot be stored), in plain words. */
   problem: string | null;
 }
-export interface TeamSync { teamId: string; name: string; role: Role; problem: string | null }
+export type TeamStatus = 'cloud-saved' | 'pending' | 'offline' | 'conflict' | 'blocked';
+export interface TeamSync { teamId: string; name: string; role: Role | null; problem: string | null; status: TeamStatus; updatedAt?: string }
 export type Phase = 'idle' | 'syncing' | 'offline' | 'signed-out';
 export interface SyncSnapshot {
   phase: Phase; lastSyncAt: string | null; nextRetryAt: number | null; message: string | null;
@@ -62,7 +68,7 @@ export const retryDelay = (failures: number, random: () => number): number => {
   const base = Math.min(RETRY_MAX_MS, RETRY_MIN_MS * 2 ** Math.max(0, failures - 1));
   return Math.round(base / 2 + random() * (base / 2)); // "equal jitter": between half and all of the step
 };
-const RANK: Record<Role, number> = { viewer: 1, scorer: 2, owner: 3 };
+const ROSTER_ROLE = 'Your current role in this team cannot change its roster or lineup.';
 const label = (s: GameState) => `${s.config.teamName} ${s.config.side === 'home' ? 'vs' : '@'} ${s.config.opponent} · ${s.config.date}`;
 const PROBLEM: Partial<Record<string, string>> = {
   forbidden: 'Your role in this team cannot add or change this game.',
@@ -78,10 +84,12 @@ export class SyncEngine {
   private listeners = new Set<(s: SyncSnapshot) => void>();
   private failures = 0; private timer: ReturnType<typeof setTimeout> | null = null; private timerAt = 0; private running: Promise<void> | null = null; private again = false;
   private stopped = true; private inFlight = new Set<string>(); private problems = new Map<string, string>();
-  private rows = new Map<string, CloudGameRow>(); private roles = new Map<string, TeamSync>();
+  private rows = new Map<string, CloudGameRow>(); private roles = new Map<string, Pick<CloudTeam, 'name' | 'role'>>();
+  private roleCheckedAt = -Infinity; private roleReadSeq = 0;
 
   constructor(o: EngineOptions) { this.o = o; this.random = o.random ?? Math.random; this.now = o.now ?? Date.now; }
   get ctx(): SyncContext { return this.o.ctx; }
+  private assertAccount() { if (this.ctx.gateway.userId !== this.ctx.userId) throw signedOut(); }
   snapshot(): SyncSnapshot { return this.snap; }
   subscribe(fn: (s: SyncSnapshot) => void): () => void { this.listeners.add(fn); fn(this.snap); return () => { this.listeners.delete(fn); }; }
   private emit(patch: Partial<SyncSnapshot>) { this.snap = { ...this.snap, ...patch }; for (const fn of this.listeners) fn(this.snap); }
@@ -123,7 +131,8 @@ export class SyncEngine {
   private async round(): Promise<void> {
     this.emit({ phase: 'syncing', message: null });
     try {
-      await this.pushTeams();
+      await this.readRoles();
+      if (await this.pushTeams()) await this.readRoles();
       await this.pushGames();
       await this.pull();
       this.failures = 0;
@@ -140,20 +149,52 @@ export class SyncEngine {
   }
 
   // ---- Push ----
-  private async pushTeams() {
-    for (const team of await this.o.local.teams()) {
-      const synced = await this.ctx.store.getRecords(this.ctx.userId, team.teamId);
-      if (!synced.size || !(await hasUnsentTeamEdits(this.ctx, team))) continue; // never shared, or nothing new
+  private async readRoles() {
+    this.assertAccount();
+    const seq = ++this.roleReadSeq;
+    const teams = await this.ctx.gateway.listTeams();
+    this.assertAccount();
+    if (seq !== this.roleReadSeq) return;
+    this.roles = new Map(teams.map(t => [t.id, t]));
+    this.roleCheckedAt = this.now();
+  }
+
+  /** Fresh membership when reachable; a recently verified same-session editor can save locally during a short outage. */
+  async verifyRosterEdit(teamId: string): Promise<boolean> {
+    try { await this.readRoles(); }
+    catch (e) { if (!isGatewayError(e, 'unreachable')) return false; }
+    finally { void this.refresh({}).catch(() => {}); }
+    return this.canEditShared(teamId);
+  }
+  canEditShared(teamId: string): boolean {
+    return this.ctx.gateway.userId === this.ctx.userId && this.now() - this.roleCheckedAt <= POLL_MS && canEditRoster(this.role(teamId));
+  }
+
+  private async pushTeams(): Promise<boolean> {
+    let created = false;
+    const copies = await (this.o.local.teamCopies?.() ?? this.o.local.teams().then(teams => teams.map(team => ({ team, createName: undefined }))));
+    for (const { team, createName } of copies) {
+      this.assertAccount();
+      const synced = await this.ctx.store.getRecords(this.ctx.userId, team.teamId), key = `team:${team.teamId}`;
+      if ((!createName && !synced.size) || !(await hasUnsentTeamEdits(this.ctx, team))) {
+        if (createName && synced.size && canEditRoster(this.role(team.teamId))) await this.o.local.completeTeamCreate?.(team.teamId);
+        continue;
+      }
+      const role = this.role(team.teamId);
+      if (!canEditRoster(role) && !(createName && !synced.size && role === null)) { this.problems.set(key, ROSTER_ROLE); continue; }
       let r: Awaited<ReturnType<typeof pushTeam>>;
-      try { r = await pushTeam(this.ctx, team); }
-      catch (e) { if (!isGatewayError(e, 'forbidden')) throw e; this.problems.set(`team:${team.teamId}`, 'Your role in this team cannot change its roster. Use the cloud team to drop the changes made on this device.'); continue; }
+      try { r = await pushTeam(this.ctx, team, createName ?? null); }
+      catch (e) { if (!isGatewayError(e, 'forbidden')) throw e; this.problems.set(key, ROSTER_ROLE); continue; }
       if (r.kind === 'offline') throw r.reason === 'signed-out' ? signedOut() : new OfflineSignal();
-      if (r.kind === 'refused' || r.kind === 'invalid') this.problems.set(`team:${team.teamId}`, r.kind === 'refused' ? (PROBLEM[r.code] ?? r.code) : r.message);
-      else this.problems.delete(`team:${team.teamId}`);
+      if (r.kind === 'refused' || r.kind === 'invalid') this.problems.set(key, r.kind === 'refused' ? (r.detail ?? `The cloud refused this team (${r.code}).`) : r.message);
+      else this.problems.delete(key);
+      if (r.kind === 'cloud-saved' && createName) { await this.o.local.completeTeamCreate?.(team.teamId); created = true; }
     }
+    return created;
   }
   private async candidates(): Promise<{ state: GameState; teamId: string; active: boolean }[]> {
     const assigned = await this.ctx.store.assignments(this.ctx.userId);
+    for (const [gameId, teamId] of await this.o.local.gameAssignments?.() ?? []) assigned.set(gameId, teamId);
     const acks = new Map((await this.ctx.store.listAcks(this.ctx.userId)).map(a => [a.gameId, a.teamId]));
     const hidden = await this.ctx.store.hiddenGames(this.ctx.userId);
     const active = await this.o.local.activeGame();
@@ -162,16 +203,24 @@ export class SyncEngine {
     if (active) byId.set(active.config.id, { state: active, active: true });
     const out: { state: GameState; teamId: string; active: boolean }[] = [];
     for (const [id, g] of byId) {
-      const teamId = acks.get(id) ?? assigned.get(id);
+      const ackTeam = acks.get(id), assignedTeam = assigned.get(id);
+      if (ackTeam && assignedTeam && ackTeam !== assignedTeam) continue;
+      const teamId = ackTeam ?? assignedTeam;
       if (teamId && !hidden.has(id)) out.push({ ...g, teamId });
     }
     return out;
   }
   private async pushGames() {
     const conflicted = new Set((await this.ctx.store.listConflicts(this.ctx.userId)).map(c => c.gameId));
+    const creating = new Set((await this.o.local.teamCopies?.() ?? []).filter(c => c.createName).map(c => c.team.teamId));
     const due: { state: GameState; teamId: string }[] = [];
     for (const g of await this.candidates()) {
       const id = g.state.config.id;
+      if (creating.has(g.teamId)) continue;
+      if (!canEditRoster(this.role(g.teamId))) {
+        this.problems.set(id, PROBLEM.forbidden!);
+        continue;
+      }
       if (conflicted.has(id)) continue; // a Conflict waits for the user's choice; retrying would only repeat it
       const ack = await this.ctx.store.getAck(this.ctx.userId, id);
       const u = deriveUnsynced(g.state.config, g.state.events, ack);
@@ -201,26 +250,20 @@ export class SyncEngine {
   private async pull() {
     const pulled = await pullTeams(this.ctx);
     const local = new Map((await this.o.local.teams()).map(t => [t.teamId, t]));
-    let teamsChanged = false, profilesChanged = false;
-    this.roles = new Map(pulled.map(p => [p.team.teamId, { teamId: p.team.teamId, name: p.team.name, role: p.role, problem: null }]));
-    const haveProfiles = new Set((await this.o.local.profiles()).map(p => `${p.profileId}@${p.version}`));
+    let teamsChanged = false;
     for (const p of pulled) {
+      this.assertAccount();
       const mine = local.get(p.team.teamId);
       const synced = await this.ctx.store.getRecords(this.ctx.userId, p.team.teamId);
-      // A device with unsent edits keeps them (they were pushed above, or are a Conflict the user resolves): never overwritten here.
+      // Only this account's scoped copy may be adopted. Old device-wide cloud records are retained, not pushed.
       if (!mine || (synced.size > 0 && !(await hasUnsentTeamEdits(this.ctx, mine)))) {
-        if (!mine || JSON.stringify(teamBody(mine)) !== JSON.stringify(teamBody(p.team))) { await this.o.local.saveTeam({ ...p.team, createdAt: mine?.createdAt ?? p.team.createdAt }); teamsChanged = true; }
-        await adoptCloudTeam(this.ctx, p.team.teamId, p.records);
-      }
-      for (const prof of p.profiles) if (!haveProfiles.has(`${prof.profileId}@${prof.version}`)) { await this.o.local.addProfile(prof); haveProfiles.add(`${prof.profileId}@${prof.version}`); profilesChanged = true; }
-      // League profiles saved on this device go to the teams this user may edit (insert-only; same content is a no-op).
-      if (RANK[p.role] >= RANK.scorer) {
-        const inCloud = new Set(p.profiles.map(x => `${x.profileId}@${x.version}`));
-        for (const prof of await this.o.local.profiles()) {
-          if (inCloud.has(`${prof.profileId}@${prof.version}`)) continue;
-          const r = await pushProfile(this.ctx, p.team.teamId, prof);
-          if (r.kind === 'offline') throw r.reason === 'signed-out' ? signedOut() : new OfflineSignal();
+        if (!mine || JSON.stringify(teamBody(mine)) !== JSON.stringify(teamBody(p.team))) {
+          const team = { ...p.team, createdAt: mine?.createdAt ?? p.team.createdAt };
+          if (this.o.local.saveCloudTeam) { if (!await this.o.local.saveCloudTeam(team, mine ?? null)) continue; }
+          else await this.o.local.saveTeam(team);
+          teamsChanged = true;
         }
+        await adoptCloudTeam(this.ctx, p.team.teamId, p.records);
       }
     }
     // Games: teammates' games are downloaded, verified, replayed and added to this device's library (Stats shows them as usual).
@@ -241,9 +284,9 @@ export class SyncEngine {
         catch (e) { if (isGatewayError(e, 'unreachable') || isGatewayError(e, 'signed-out')) throw e; this.problems.set(row.id, `This game could not be downloaded: ${e instanceof Error ? e.message : String(e)}`); }
       }
     }
+    this.assertAccount();
     if (fresh.length) await this.o.local.importGames(fresh);
     if (teamsChanged) this.o.onLocalChange?.('teams');
-    if (profilesChanged) this.o.onLocalChange?.('profiles');
     if (fresh.length) this.o.onLocalChange?.('games');
   }
 
@@ -272,7 +315,20 @@ export class SyncEngine {
     }
     // Refreshes can overlap (a nudge during a round): an older read never replaces a newer one's games; its patch still applies.
     if (seq !== this.refreshSeq) { if (Object.keys(patch).length) this.emit(patch); return; }
-    this.emit({ ...patch, games, conflicts, teams: [...this.roles.values()].map(t => ({ ...t, problem: this.problems.get(`team:${t.teamId}`) ?? null })).sort((a, b) => a.name.localeCompare(b.name)) });
+    const copies = await (this.o.local.teamCopies?.() ?? this.o.local.teams().then(teams => teams.map(team => ({ team, createName: undefined }))));
+    const byId = new Map(copies.map(x => [x.team.teamId, x]));
+    const teams: TeamSync[] = [];
+    for (const teamId of new Set([...this.roles.keys(), ...copies.filter(c => c.createName || this.o.local.teamCopies).map(c => c.team.teamId)])) {
+      const copy = byId.get(teamId), role = this.role(teamId), remote = this.roles.get(teamId);
+      const problem = this.problems.get(`team:${teamId}`) ?? null;
+      const pending = copy ? await hasUnsentTeamEdits(this.ctx, copy.team) : false;
+      const conflict = conflicts.some(c => c.gameId === null && c.teamId === teamId);
+      const phase = patch.phase ?? this.snap.phase;
+      const status: TeamStatus = conflict ? 'conflict' : problem ? 'blocked' : !role && !copy?.createName ? 'blocked' : pending || copy?.createName ? (phase === 'offline' ? 'offline' : 'pending') : 'cloud-saved';
+      teams.push({ teamId, name: copy?.team.name ?? remote!.name, role, problem, status, updatedAt: copy?.team.updatedAt });
+    }
+    if (seq !== this.refreshSeq) { if (Object.keys(patch).length) this.emit(patch); return; }
+    this.emit({ ...patch, games, conflicts, teams: teams.sort((a, b) => a.name.localeCompare(b.name)) });
   }
   /** Who may score a game, as far as this device knows. A game this device created and has not uploaded is its own. */
   scorerOf(gameId: string, neverUploaded = false): Scorer {
@@ -294,17 +350,26 @@ export class SyncEngine {
   async assign(gameId: string, teamId: string): Promise<void> { await this.ctx.store.assignGame(this.ctx.userId, gameId, teamId); this.nudge(0); }
   /** True when this user has the team in the cloud, known from this device's own records (works offline, before any sync). */
   async isCloudTeam(teamId: string): Promise<boolean> {
-    if (this.roles.has(teamId)) return true;
+    if (this.roles.has(teamId) || (await this.o.local.teamCopies?.())?.some(c => c.team.teamId === teamId)) return true;
     if ((await this.ctx.store.getRecords(this.ctx.userId, teamId)).size > 0) return true;
     return !!(await this.ctx.store.getTeamCache(this.ctx.userId, teamId));
   }
   /** "Playing for" a team: a game for a cloud team belongs to it and uploads (also when it was started offline). */
   async assignIfCloud(gameId: string, teamId: string): Promise<boolean> {
     if (!teamId || !(await this.isCloudTeam(teamId))) return false;
+    if (this.role(teamId) === 'viewer') return false;
     await this.assign(gameId, teamId); return true;
   }
   /** Puts a team that is only on this device into the cloud, with this user as its owner. */
   async shareTeam(team: Team): Promise<string | null> {
+    this.assertAccount();
+    if (this.o.local.beginTeamShare) {
+      if (!await this.o.local.beginTeamShare(team)) return 'This is no longer a local-only team, or its saved copy changed. Nothing was sent.';
+      this.o.onLocalChange?.('teams');
+      await this.syncNow();
+      const sync = this.snap.teams.find(t => t.teamId === team.teamId);
+      return sync?.status === 'cloud-saved' ? null : sync?.problem ?? 'Saved on this device. The team is waiting to upload.';
+    }
     const r = await pushTeam(this.ctx, team);
     this.nudge(0);
     if (r.kind === 'cloud-saved') return null;
@@ -384,9 +449,13 @@ export class SyncEngine {
     const p = (await pullTeams(this.ctx)).find(x => x.team.teamId === teamId);
     if (!p) return 'You are no longer a member of this team.';
     const mine = (await this.o.local.teams()).find(t => t.teamId === teamId);
-    await this.o.local.saveTeam({ ...p.team, createdAt: mine?.createdAt ?? p.team.createdAt });
+    this.assertAccount();
+    const cloud = { ...p.team, createdAt: mine?.createdAt ?? p.team.createdAt };
+    if (this.o.local.saveCloudTeam) { if (!await this.o.local.saveCloudTeam(cloud, mine ?? null)) return 'The roster changed while the cloud copy was loading. Nothing was replaced.'; }
+    else await this.o.local.saveTeam(cloud);
     await adoptCloudTeam(this.ctx, teamId, p.records);
     for (const c of await this.ctx.store.listConflicts(this.ctx.userId)) if (c.teamId === teamId && c.gameId === null) await this.ctx.store.removeConflict(c.id);
+    await this.o.local.completeTeamCreate?.(teamId);
     this.problems.delete(`team:${teamId}`);
     this.o.onLocalChange?.('teams'); await this.refresh({});
     return null;

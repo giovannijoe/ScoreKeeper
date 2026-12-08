@@ -45,11 +45,10 @@ test.describe('Two devices', () => {
     const owner = email('owner'), mate = email('mate'), team = `Mavs ${nextSeq()}`;
     const a = await device(browser), b = await device(browser);
     await allow(a.page, owner);
-    // 1. An authorized user creates a team and roster, and puts it in the cloud.
+    // 1. An authorized user creates a team and roster; upload needs no action in Account & sync.
     await signIn(a.page, owner); await makeTeam(a.page, team);
     await openAccount(a.page);
-    await a.page.getByRole('region', { name: 'Teams in the cloud' }).getByRole('button', { name: 'Put this team in the cloud' }).click();
-    await expect(a.page.getByText(`${team} is in the cloud. You are its owner.`)).toBeVisible();
+    await expect(a.page.getByRole('button', { name: 'Put this team in the cloud' })).toHaveCount(0);
     await expect(a.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · In the cloud · Owner`);
     await a.page.getByRole('button', { name: 'Team access' }).click();
     await a.page.getByLabel('Their email').fill(mate); await a.page.getByLabel('Invite as').selectOption('viewer');
@@ -62,6 +61,11 @@ test.describe('Two devices', () => {
     await expect(b.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · In the cloud · Viewer`);
     await back(b.page);
     await expect(b.page.getByLabel('Playing for').locator('option', { hasText: team })).toHaveCount(1);
+    await tap(b.page, 'Manage teams & rosters');
+    await expect(b.page.getByRole('button', { name: `Edit ${team}` })).toHaveCount(0);
+    await expect(b.page.getByRole('button', { name: `Delete ${team}` })).toHaveCount(0);
+    await tap(b.page, 'View roster'); await expect(b.page.getByRole('list', { name: `${team} roster` })).toContainText('Ann');
+    await tap(b.page, '← Back to setup');
     // 3. A scorer creates a game; every play is saved on the device first, then in the cloud.
     await startFor(a.page, team);
     const gameId = await activeId(a.page);
@@ -89,8 +93,15 @@ test.describe('Two devices', () => {
     a.page.once('dialog', d => void d.accept());
     await openAccount(a.page); await tap(a.page, 'Sign out');
     await expect(a.page.getByRole('region', { name: 'Sign in' })).toBeVisible();
-    await back(a.page); await expect(pill(a.page)).toHaveText('● Saved on this device');
-    await a.page.reload(); await expect(a.page.getByText('Final', { exact: true })).toBeVisible();
+    await back(a.page);
+    await expect(a.page.getByRole('heading', { name: 'Scorebook belongs to another account' })).toBeVisible();
+    await a.page.reload();
+    await expect(a.page.getByRole('heading', { name: 'Scorebook belongs to another account' })).toBeVisible();
+    await openAccount(a.page); await a.page.getByLabel('Email').fill(owner); await tap(a.page, 'Email me a code');
+    const returnedCode = (await (await a.page.request.get(`${SIM_URL}/__sim/otp?email=${encodeURIComponent(owner)}`)).json()).code as string;
+    await a.page.getByLabel('6-digit code').fill(returnedCode); await tap(a.page, 'Sign in', { exact: true });
+    await back(a.page); await gameTab(a.page, 'Score').click();
+    await expect(a.page.getByText('Final', { exact: true })).toBeVisible();
     // 5. An authorized teammate sees the game and its statistics.
     await openAccount(b.page); await tap(b.page, 'Sync now'); await back(b.page);
     await b.page.getByRole('button', { name: /^Season stats and past games/ }).click();
@@ -105,10 +116,9 @@ test.describe('Two devices', () => {
     const a = await device(browser), c = await device(browser);
     await allow(a.page, owner); await allow(c.page, outsider);
     await signIn(a.page, owner); await makeTeam(a.page, team);
-    await openAccount(a.page); await a.page.getByRole('button', { name: 'Put this team in the cloud' }).click();
-    await expect(a.page.getByText(`${team} is in the cloud.`)).toBeVisible();
+    await openAccount(a.page); await expect(a.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · In the cloud · Owner`);
     await startFor(a.page, team); await strikeout(a.page); await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
-    const teamId = await a.page.evaluate(() => new Promise<string>(resolve => { const o = indexedDB.open('diamond-ledger-v4'); o.onsuccess = () => { const r = o.result.transaction('teams', 'readonly').objectStore('teams').getAll(); r.onsuccess = () => resolve((r.result as { teamId: string }[])[0].teamId); }; }));
+    const teamId = await a.page.evaluate(() => new Promise<string>(resolve => { const o = indexedDB.open('diamond-ledger-v4'); o.onsuccess = () => { const r = o.result.transaction('teams', 'readonly').objectStore('teams').getAll(); r.onsuccess = () => resolve((r.result as { team: { teamId: string } }[])[0].team.teamId); }; }));
     const gameId = await activeId(a.page);
     await signIn(c.page, outsider);
     await expect(c.page.getByRole('region', { name: 'Teams in the cloud' })).not.toContainText(team);
@@ -132,7 +142,7 @@ test.describe('Two devices', () => {
     const a = await device(browser), a2 = await device(browser);
     await allow(a.page, owner);
     await signIn(a.page, owner); await makeTeam(a.page, team);
-    await openAccount(a.page); await a.page.getByRole('button', { name: 'Put this team in the cloud' }).click(); await expect(a.page.getByText(`${team} is in the cloud.`)).toBeVisible();
+    await openAccount(a.page); await expect(a.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · In the cloud · Owner`);
     await startFor(a.page, team); await strikeout(a.page); await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
     await a.context.setOffline(true); await strikeout(a.page); await expect(pill(a.page)).toHaveText('● Local Saved');
     // The same owner on a second device takes over scoring (the phone with the game is "lost").
@@ -167,7 +177,7 @@ test.describe('Two devices', () => {
     const owner = email('owner'), team = `Bats ${nextSeq()}`;
     const a = await device(browser);
     await allow(a.page, owner); await signIn(a.page, owner); await makeTeam(a.page, team);
-    await openAccount(a.page); await a.page.getByRole('button', { name: 'Put this team in the cloud' }).click(); await expect(a.page.getByText(`${team} is in the cloud.`)).toBeVisible();
+    await openAccount(a.page); await expect(a.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · In the cloud · Owner`);
     await startFor(a.page, team); await strikeout(a.page); await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
     await a.context.route(`${SIM_URL}/**`, r => r.fulfill({ status: 503, contentType: 'application/json', body: '{"message":"Project paused"}' }));
     await strikeout(a.page); await strikeout(a.page);
@@ -179,5 +189,26 @@ test.describe('Two devices', () => {
     await tap(a.page, 'Sync now'); await back(a.page);
     await expect(pill(a.page)).toHaveText('✓ Cloud Saved', { timeout: 15_000 });
     await a.context.close();
+  });
+
+  test('an offline signed-in team and its game survive reload and automatically upload on reconnect', async ({ browser }) => {
+    const owner = email('owner'), team = `Offline club ${nextSeq()}`;
+    const a = await device(browser);
+    await allow(a.page, owner); await signIn(a.page, owner);
+    await a.context.route(`${SIM_URL}/**`, route => route.abort());
+    await makeTeam(a.page, team);
+    await startFor(a.page, team); await strikeout(a.page);
+    await expect(a.page.getByText(/Upload pending/u).first()).toBeVisible();
+    const gameId = await activeId(a.page);
+    await a.page.reload(); await expect(a.page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
+    await a.context.unroute(`${SIM_URL}/**`);
+    await a.page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect(pill(a.page)).toHaveText('✓ Cloud Saved', { timeout: 20_000 });
+    expect(await cloudEvents(a.page, gameId)).toBe(1);
+    const b = await device(browser); await signIn(b.page, owner);
+    await expect(b.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · In the cloud · Owner`);
+    await back(b.page); await tap(b.page, 'Manage teams & rosters');
+    await expect(b.page.getByRole('button', { name: `Edit ${team}` })).toHaveCount(1);
+    await a.context.close(); await b.context.close();
   });
 });

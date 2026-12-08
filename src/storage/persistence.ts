@@ -16,6 +16,13 @@ const DB_VERSION = 2;
 const STORES = ['snapshots', 'profiles', 'archive', 'settings', 'teams'] as const;
 /** The active slot. v0.8.1: after Discard it holds `json: null` with a higher revision, so the revision never goes back (the stale-tab checks rely on that). */
 interface Stored { revision: number; json: string | null }
+export interface GameTeamBinding { userId: string; teamId: string }
+const gameTeamKey = (gameId: string) => `cloud-team:${gameId}`;
+export const gameTeamBinding = (gameId: string): Promise<GameTeamBinding | undefined> => read('snapshots', gameTeamKey(gameId));
+export async function gameTeamAssignments(userId: string): Promise<Map<string, string>> {
+  const rows = await readAll<GameTeamBinding & { kind?: string; gameId: string }>('snapshots');
+  return new Map(rows.filter(r => r.kind === 'cloud-team-1' && r.userId === userId).map(r => [r.gameId, r.teamId]));
+}
 export interface ArchiveEntry { checksum: string; schema: number; capturedAt: string; json: string; source: string }
 export class StaleStorageError extends Error {
   constructor() { super('Another tab saved a newer game. This session is read-only: export your unsaved backup, then reload.'); }
@@ -73,7 +80,7 @@ export async function loadGame(): Promise<{ state: GameState | null; revision: n
  *  v0.8.0: the same transaction also keeps the game library current. The saved game gets (or refreshes) its library copy, and a
  *  different game being replaced in the active slot keeps its latest copy there, so starting a new game or restoring a backup never
  *  loses the previous one. Library records sit in the same store under 'game:<id>' keys: no database upgrade, and older versions ignore them. */
-export async function saveGame(state: GameState, expectedRevision: number): Promise<number> {
+export async function saveGame(state: GameState, expectedRevision: number, binding?: GameTeamBinding): Promise<number> {
   const db = await database(); const json = backupJson(state);
   return new Promise((resolve, reject) => {
     const tx = db.transaction('snapshots', 'readwrite'); const store = tx.objectStore('snapshots'); const request = store.get('active');
@@ -84,6 +91,14 @@ export async function saveGame(state: GameState, expectedRevision: number): Prom
         const before = previous !== undefined && previous.json !== null ? validateStored(previous) : undefined;
         if ((previous?.revision ?? 0) !== expectedRevision) throw new StaleStorageError();
         const savedAt = new Date().toISOString();
+        if (binding) {
+          const key = gameTeamKey(state.config.id), existing = store.get(key);
+          existing.onsuccess = () => {
+            const old = existing.result as GameTeamBinding | undefined;
+            if (old && (old.userId !== binding.userId || old.teamId !== binding.teamId)) { failure = new Error('This game is already linked to another account or team.'); tx.abort(); }
+            else if (!old) store.put({ ...binding, kind: 'cloud-team-1', gameId: state.config.id }, key);
+          };
+        }
         if (before && previous?.json && before.config.id !== state.config.id) store.put(libraryRecord(before, previous.json, savedAt), libraryKey(before.config.id));
         store.put(libraryRecord(state, json, savedAt), libraryKey(state.config.id));
         store.put({ revision: expectedRevision + 1, json } satisfies Stored, 'active');
@@ -94,8 +109,13 @@ export async function saveGame(state: GameState, expectedRevision: number): Prom
   });
 }
 /** v0.8.0 game library: every game saved on this device since v0.8.0 (unreadable records are skipped, never repaired). */
-export async function listLibrary(): Promise<LibraryRecord[]> {
-  return (await readAll<unknown>('snapshots')).map(readLibraryRecord).filter((r): r is LibraryRecord => r !== null);
+export async function listLibrary(userId?: string | null): Promise<LibraryRecord[]> {
+  const all = await readAll<unknown>('snapshots');
+  const scoped = new Map(all.flatMap(raw => {
+    const row = raw as { kind?: string; gameId: string; userId: string };
+    return row?.kind === 'cloud-team-1' ? [[row.gameId, row.userId] as const] : [];
+  }));
+  return all.map(readLibraryRecord).filter((r): r is LibraryRecord => r !== null && (userId === undefined || !scoped.has(r.gameId) || scoped.get(r.gameId) === userId));
 }
 export class LibraryRemoveError extends Error {}
 /** Removes one game's library copy. The game in the active slot cannot be removed (start or restore another game first). */
@@ -138,7 +158,7 @@ export async function discardGame(gameId: string, expectedRevision: number): Pro
 /** v0.8.1: adds the games of an all-games backup to the library in one transaction. A game this device does not have is added; a newer
  *  copy of one it has replaces it; a copy that would drop plays the device has is kept as it is. The active slot is never written:
  *  the game in it is restored through Restore, which asks first. */
-export async function importLibrary(games: readonly ParsedLibraryGame[]): Promise<LibraryImportResult> {
+export async function importLibrary(games: readonly ParsedLibraryGame[], userId?: string | null): Promise<LibraryImportResult> {
   const db = await database();
   return new Promise((resolve, reject) => {
     const tx = db.transaction('snapshots', 'readwrite'), store = tx.objectStore('snapshots'), result: LibraryImportResult = { added: 0, updated: 0, unchanged: 0, kept: 0, skippedActive: 0 };
@@ -150,15 +170,22 @@ export async function importLibrary(games: readonly ParsedLibraryGame[]): Promis
       for (const g of games) {
         const key = libraryKey(g.state.config.id);
         if (g.state.config.id === activeId) { result.skippedActive += 1; continue; }
-        const get = store.get(key);
-        get.onsuccess = () => {
+        const getRecord = () => {
+          const get = store.get(key);
+          get.onsuccess = () => {
           const existing = readLibraryRecord(get.result);
           let events: { id: string }[] | null = null;
           if (existing) { try { events = JSON.parse(existing.json).events ?? []; } catch { events = []; } }
           const decision = importDecision(events, g.state.events);
           if (decision === 'add' || decision === 'update') store.put(libraryRecord(g.state, g.json, g.savedAt), key);
-          result[decision === 'add' ? 'added' : decision === 'update' ? 'updated' : decision === 'unchanged' ? 'unchanged' : 'kept'] += 1;
+            result[decision === 'add' ? 'added' : decision === 'update' ? 'updated' : decision === 'unchanged' ? 'unchanged' : 'kept'] += 1;
+          };
         };
+        if (userId === undefined) getRecord();
+        else {
+          const binding = store.get(gameTeamKey(g.state.config.id));
+          binding.onsuccess = () => { if (binding.result && binding.result.userId !== userId) result.kept += 1; else getRecord(); };
+        }
       }
     };
     tx.oncomplete = () => resolve(result); tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('Games not imported.'));
@@ -220,6 +247,97 @@ export async function listArchive(): Promise<ArchiveEntry[]> { return readAll<Ar
 export async function listTeams(): Promise<Team[]> {
   const raw = await readAll<unknown>('teams');
   return raw.map(readTeam).filter((t): t is Team => t !== null).sort((a, b) => a.name.localeCompare(b.name) || a.createdAt.localeCompare(b.createdAt));
+}
+
+/** Account-scoped rows use array keys, never a team ID. They are not backup records. The create intent and team are one write. */
+export interface AccountTeamCopy { kind: 'account-team-1'; userId: string; team: Team; createName?: string }
+const accountTeamKey = (userId: string, teamId: string) => ['account-team-1', userId, teamId];
+function parseAccountTeam(raw: unknown): AccountTeamCopy | null {
+  const row = raw as Partial<AccountTeamCopy> | null;
+  if (!row || row.kind !== 'account-team-1' || typeof row.userId !== 'string' || !row.userId) return null;
+  const team = readTeam(row.team);
+  return team ? { kind: row.kind, userId: row.userId, team, ...(typeof row.createName === 'string' && row.createName ? { createName: row.createName } : {}) } : null;
+}
+const teamSort = (a: Team, b: Team) => a.name.localeCompare(b.name) || a.createdAt.localeCompare(b.createdAt);
+export async function accountTeamCopies(userId: string): Promise<AccountTeamCopy[]> {
+  return (await readAll<unknown>('teams')).map(parseAccountTeam).filter((r): r is AccountTeamCopy => r?.userId === userId);
+}
+export async function visibleTeams(userId: string | null, historicalCloudIds: ReadonlySet<string>): Promise<Team[]> {
+  const rows = await readAll<unknown>('teams');
+  const copies = rows.map(parseAccountTeam).filter((r): r is AccountTeamCopy => r !== null);
+  const protectedIds = new Set([...historicalCloudIds, ...copies.map(c => c.team.teamId)]);
+  return [...rows.map(readTeam).filter((t): t is Team => !!t && !protectedIds.has(t.teamId)), ...copies.filter(c => c.userId === userId).map(c => c.team)].sort(teamSort);
+}
+
+type TeamMutation =
+  | { kind: 'create'; userId: string | null; allow: () => boolean }
+  | { kind: 'share'; userId: string; allow: () => boolean }
+  | { kind: 'edit'; userId: string | null; expected: Team; allow: () => boolean }
+  | { kind: 'cloud'; userId: string; expected?: Team | null; allow: () => boolean };
+
+/** Recheck the saved target in the same transaction. A pull cannot replace a roster edited since it was read. */
+export function writeScopedTeam(team: Team, mutation: TeamMutation, historicalCloudIds: ReadonlySet<string> = new Set()): Promise<boolean> {
+  return database().then(db => new Promise((resolve, reject) => {
+    const tx = db.transaction('teams', 'readwrite'), store = tx.objectStore('teams'), r = store.getAll();
+    let changed = false;
+    r.onsuccess = () => {
+      if (!mutation.allow()) return;
+      const rows = r.result as unknown[], copies = rows.map(parseAccountTeam).filter((x): x is AccountTeamCopy => x?.team.teamId === team.teamId);
+      const own = copies.find(c => c.userId === mutation.userId), device = rows.map(readTeam).find(t => t?.teamId === team.teamId);
+      const knownCloud = copies.length > 0 || historicalCloudIds.has(team.teamId);
+      const same = (a: Team | undefined | null, b: Team | undefined | null) => JSON.stringify(readTeam(a)) === JSON.stringify(readTeam(b));
+      if (mutation.kind === 'create' && (knownCloud || device)) return;
+      if (mutation.kind === 'share' && (knownCloud || !same(device, team))) return;
+      if (mutation.kind === 'edit' && !same(own?.team ?? (!knownCloud ? device : null), mutation.expected)) return;
+      if (mutation.kind === 'cloud' && mutation.expected !== undefined && !same(own?.team, mutation.expected)) return;
+      const createName = mutation.kind === 'create' || mutation.kind === 'share' ? team.name.trim() : own?.createName;
+      if (mutation.userId && (mutation.kind !== 'edit' || own)) {
+        store.put({ kind: 'account-team-1', userId: mutation.userId, team, ...(createName ? { createName } : {}) } satisfies AccountTeamCopy, accountTeamKey(mutation.userId, team.teamId));
+      } else store.put(team, team.teamId);
+      changed = true;
+    };
+    tx.oncomplete = () => resolve(changed); tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('Team not saved.'));
+  }));
+}
+
+export function completeTeamCreate(userId: string, teamId: string): Promise<void> {
+  return database().then(db => new Promise((resolve, reject) => {
+    const tx = db.transaction('teams', 'readwrite'), store = tx.objectStore('teams'), k = accountTeamKey(userId, teamId), r = store.get(k);
+    r.onsuccess = () => { const row = parseAccountTeam(r.result); if (row?.createName) store.put({ kind: row.kind, userId, team: row.team } satisfies AccountTeamCopy, k); };
+    tx.oncomplete = () => resolve(); tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('Team sync status not saved.'));
+  }));
+}
+
+/** Files are not a cloud write path: reject an entire import containing a shared/pending ID. */
+export function deleteDeviceTeam(team: Team, historicalCloudIds: ReadonlySet<string>, allow: () => boolean): Promise<boolean> {
+  return database().then(db => new Promise((resolve, reject) => {
+    const tx = db.transaction('teams', 'readwrite'), store = tx.objectStore('teams'), r = store.getAll();
+    let deleted = false;
+    r.onsuccess = () => {
+      const rows = r.result as unknown[];
+      if (!allow() || historicalCloudIds.has(team.teamId) || rows.some(x => parseAccountTeam(x)?.team.teamId === team.teamId)) return;
+      const current = rows.map(readTeam).find(t => t?.teamId === team.teamId);
+      if (JSON.stringify(current) !== JSON.stringify(readTeam(team))) return;
+      store.delete(team.teamId); deleted = true;
+    };
+    tx.oncomplete = () => resolve(deleted); tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('Team not deleted.'));
+  }));
+}
+
+export function importDeviceTeams(incoming: readonly Team[], historicalCloudIds: ReadonlySet<string>, allow: () => boolean): Promise<MergePlan> {
+  return database().then(db => new Promise((resolve, reject) => {
+    const tx = db.transaction('teams', 'readwrite'), store = tx.objectStore('teams'), r = store.getAll();
+    let plan: MergePlan | undefined, failure: Error | undefined;
+    r.onsuccess = () => {
+      const rows = r.result as unknown[], known = new Set([...historicalCloudIds, ...rows.flatMap(x => { const c = parseAccountTeam(x); return c ? [c.team.teamId] : []; })]);
+      if (!allow() || incoming.some(t => known.has(t.teamId))) {
+        failure = new Error('Nothing imported. This file contains a shared team, or the account changed. Edit shared rosters in Teams.'); tx.abort(); return;
+      }
+      plan = planImport(rows.map(readTeam).filter((t): t is Team => t !== null), incoming);
+      for (const team of plan.write) store.put(team, team.teamId);
+    };
+    tx.oncomplete = () => resolve(plan!); tx.onabort = tx.onerror = () => reject(failure ?? tx.error ?? new Error('Teams not imported.'));
+  }));
 }
 function writeTeams(teams: readonly Team[], removeId?: string): Promise<void> {
   return database().then(db => new Promise<void>((resolve, reject) => {

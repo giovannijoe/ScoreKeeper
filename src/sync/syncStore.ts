@@ -106,6 +106,16 @@ export class SyncStore {
   }
   setRecords(userId: string, teamId: string, records: ReadonlyMap<RecordKey, RecordSync>): Promise<void> { return this.put('records', key(userId, teamId), [...records]); }
 
+  /** v0.9.0 snapshots lived in the device-wide teams store; never treat a known cloud ID as a legacy local team. */
+  async knownTeamIds(): Promise<Set<string>> {
+    const keys = await this.tx<IDBValidKey[]>('records', 'readonly', (s, done) => { const r = s.getAllKeys(); r.onsuccess = () => done(r.result); });
+    const ids = new Set((await this.all<CacheEntry>('cache')).flatMap(e => e.kind === 'team' ? [(e.value as CachedTeam).team.id] : []));
+    for (const k of keys) if (typeof k === 'string') {
+      const t = k.split('|')[1]; if (t) ids.add(decodeURIComponent(t));
+    }
+    return ids;
+  }
+
   // ---- Conflict copies: kept until the user removes them ----
   async addConflict(c: Omit<ConflictCopy, 'id'>): Promise<ConflictCopy> { const copy = { ...c, id: newId() }; await this.put('conflicts', copy.id, copy); return copy; }
   async listConflicts(userId: string): Promise<ConflictCopy[]> { return (await this.all<ConflictCopy>('conflicts')).filter(c => c.userId === userId).sort((a, b) => a.createdAt.localeCompare(b.createdAt)); }

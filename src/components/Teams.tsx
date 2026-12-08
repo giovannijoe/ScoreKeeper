@@ -7,23 +7,27 @@ import { newId } from '../newId.ts';
 import { Monogram, moveItem, RowMenu, useDragReorder } from './RosterParts.tsx';
 
 /** Team Management (v0.6): create / edit / delete saved teams and their rosters, plus JSON export / import. Storage is owned by App. */
-export function Teams({ teams, busy, message, onSave, onDelete, onExport, onImport, onBack, backLabel = '← Back to setup', inGame = false }: {
+export function Teams({ teams, busy, message, onSave, onDelete, onExport, onImport, onBack, canEdit, canDelete, cloudStatus, backLabel = '← Back to setup', inGame = false }: {
   teams: Team[]; busy: boolean; message: string;
-  onSave: (team: Team) => Promise<boolean>; onDelete: (team: Team) => Promise<boolean>; onExport: () => void; onImport: (file: File | undefined) => void; onBack: () => void;
+  canEdit?: (team: Team) => boolean; canDelete?: (team: Team) => boolean; cloudStatus?: (team: Team) => string;
+  onSave: (team: Team, isNew: boolean, expectedTeam: Team | null) => Promise<boolean>; onDelete: (team: Team) => Promise<boolean>; onExport: () => void; onImport: (file: File | undefined) => void; onBack: () => void;
   /** v0.7.2: Teams is also a bottom-bar view during a game. Saved teams are separate from the active game, which keeps its own roster copy. */
   backLabel?: string; inGame?: boolean;
 }) {
   const [draft, setDraft] = useState<{ team: Team; isNew: boolean } | null>(null);
+  const [editorBase, setEditorBase] = useState<Team | null>(null);
+  const [viewId, setViewId] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<Team | null>(null);
   const [newName, setNewName] = useState(''); const [errors, setErrors] = useState<string[]>([]);
   const nowIso = () => new Date().toISOString();
   if (draft) {
     const { team, isNew } = draft;
+    if (!isNew && canEdit && !canEdit(team)) return <section className="panel" aria-label="Edit team"><p role="status">This roster is read-only until your editing access can be verified.</p><button className="secondary" onClick={() => setDraft(null)}>Back to teams</button></section>;
     const update = (change: Partial<Team>) => setDraft({ team: { ...team, ...change }, isNew });
     const save = async () => {
       const cleaned = cleanTeam(team, nowIso()), problems = teamProblems(cleaned);
       setErrors(problems); if (problems.length) return;
-      if (await onSave(cleaned)) { setDraft(null); setErrors([]); }
+      if (await onSave(cleaned, isNew, editorBase)) { setDraft(null); setErrors([]); }
     };
     return <section className="panel" aria-label="Edit team">
       <div className="section-heading"><h2>{isNew ? 'New team' : 'Edit team'}</h2><button type="button" className="quiet small" onClick={() => { setDraft(null); setErrors([]); }}>Cancel</button></div>
@@ -39,15 +43,15 @@ export function Teams({ teams, busy, message, onSave, onDelete, onExport, onImpo
   const create = async () => {
     const team = createTeam(newName, newId(), nowIso()), problems = teamProblems(team);
     setErrors(problems); if (problems.length) return;
-    setNewName(''); setDraft({ team, isNew: true });
+    setNewName(''); setEditorBase(null); setDraft({ team, isNew: true });
   };
   return <section className="panel" aria-label="Teams and rosters">
     <div className="section-heading"><h2>Teams &amp; rosters</h2><button type="button" className="quiet small" onClick={onBack}>{backLabel}</button></div>
-    <p className="muted">Saved on this device only. Use export to move your teams to another browser.{inGame ? ' Changes here never change the game in progress: it keeps its own copy of the roster.' : ''}</p>
+    <p className="muted">{cloudStatus ? 'Team changes are saved on this device first. Each team shows its cloud status.' : 'Saved on this device only. Use export to move your teams to another browser.'}{inGame ? ' Changes here never change the game in progress: it keeps its own copy of the roster.' : ''}</p>
     {message && <p className="info" role="status">{message}</p>}
     {teams.length === 0 ? <p className="muted">No saved teams yet.</p> : <ul className="summary-list" aria-label="Saved teams">{teams.map(t => <li key={t.teamId} className="team-row">
-      <div className="team-card"><Monogram name={t.name} /><div><strong>{t.name}</strong><span className="muted"> · {activePlayers(t).length} active / {t.players.length} players</span></div></div>
-      <div className="button-row"><button type="button" className="secondary small" aria-label={`Edit ${t.name}`} onClick={() => { setErrors([]); setDraft({ team: structuredClone(t), isNew: false }); }}>Edit</button><button type="button" className="secondary small" aria-label={`Delete ${t.name}`} onClick={() => setConfirmDelete(t)}>Delete</button></div></li>)}</ul>}
+      <div className="team-card"><Monogram name={t.name} /><div><strong>{t.name}</strong><span className="muted"> · {activePlayers(t).length} active / {t.players.length} players</span>{cloudStatus && <p className="muted">{cloudStatus(t)}</p>}</div></div>
+      <div className="button-row">{(!canEdit || canEdit(t)) ? <button type="button" className="secondary small" aria-label={`Edit ${t.name}`} onClick={() => { setErrors([]); setEditorBase(t); setDraft({ team: structuredClone(t), isNew: false }); }}>Edit</button> : <button type="button" className="secondary small" aria-expanded={viewId === t.teamId} onClick={() => setViewId(viewId === t.teamId ? null : t.teamId)}>View roster</button>}{(!canDelete || canDelete(t)) && <button type="button" className="secondary small" aria-label={`Delete ${t.name}`} onClick={() => setConfirmDelete(t)}>Delete</button>}</div>{viewId === t.teamId && <div><p className="muted">Roster read-only</p><ol aria-label={`${t.name} roster`}>{t.players.map(player => <li key={player.id}>{player.name}{player.number ? ` · #${player.number}` : ''}{player.active ? '' : ' · Inactive'}</li>)}</ol></div>}</li>)}</ul>}
     <label>New team name<input value={newName} maxLength={100} placeholder="e.g. Sunday Sluggers" onChange={e => setNewName(e.target.value)} /></label>
     {errors.length > 0 && <div className="error" role="alert"><ul className="summary-list">{errors.map(e => <li key={e}>{e}</li>)}</ul></div>}
     <button type="button" className="primary full" disabled={busy} onClick={() => void create()}>Create team</button>
@@ -55,7 +59,7 @@ export function Teams({ teams, busy, message, onSave, onDelete, onExport, onImpo
       <button type="button" className="secondary" disabled={teams.length === 0} onClick={onExport}>Export teams (JSON)</button>
       <label className="secondary file-picker">Import teams (JSON)<input type="file" accept="application/json,.json" disabled={busy} onChange={e => { onImport(e.target.files?.[0]); e.target.value = ''; }} /></label>
     </div>
-    <p className="muted">Import adds teams that are not here yet and replaces a team only when the file holds a newer copy of it. Nothing is deleted.</p>
+    <p className="muted">Import adds device-only teams and may update newer copies of device-only teams. Shared teams cannot be changed by import.</p>
     {confirmDelete && <Dialog title="Delete team" onClose={() => setConfirmDelete(null)}>
       <p>Delete <strong>{confirmDelete.name}</strong> and its {confirmDelete.players.length} saved {confirmDelete.players.length === 1 ? 'player' : 'players'}? Games already played keep their own copy of the roster. Export first if you may want it back.</p>
       <div className="button-row"><button type="button" className="secondary" onClick={() => setConfirmDelete(null)}>Keep team</button><button type="button" className="danger" disabled={busy} onClick={() => void onDelete(confirmDelete).then(() => setConfirmDelete(null))}>Delete team</button></div></Dialog>}

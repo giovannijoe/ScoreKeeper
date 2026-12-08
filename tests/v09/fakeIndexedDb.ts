@@ -1,5 +1,6 @@
 // Deterministic IndexedDB protocol double for Node tests (same approach as tests/v06 and tests/v08): transactions run one at a time,
 // writes are staged and applied only when the transaction completes, and an abort discards them.
+const dbKey = (key: string | string[]) => Array.isArray(key) ? '\0' + JSON.stringify(key) : key;
 class Req { result: unknown; error: Error | null = null; onsuccess: (() => void) | null = null; onerror: (() => void) | null = null; onupgradeneeded: (() => void) | null = null; onblocked: (() => void) | null = null; }
 export class FakeDb {
   stores = new Map<string, Map<string, unknown>>(); version = 0; queue: FakeTx[] = []; running = false; onversionchange: (() => void) | null = null; name: string;
@@ -20,9 +21,10 @@ export class FakeTx {
     const op = (fn: (store: Map<string, unknown>, r: Req) => void) => { const r = new Req(); this.ops.push(() => { fn(this.staged.get(name)!, r); }); return r; };
     const write = (fn: (store: Map<string, unknown>, r: Req) => void) => op((s, r) => { if (this.mode !== 'readwrite') throw new Error('ReadOnlyError'); fn(s, r); });
     return {
-      get: (key: string) => op((s, r) => { r.result = structuredClone(s.get(key)); r.onsuccess?.(); }),
+      get: (key: string | string[]) => op((s, r) => { r.result = structuredClone(s.get(dbKey(key))); r.onsuccess?.(); }),
       getAll: () => op((s, r) => { r.result = structuredClone([...s.values()]); r.onsuccess?.(); }),
-      put: (value: unknown, key: string) => write((s, r) => { s.set(key, structuredClone(value)); r.onsuccess?.(); }),
+      getAllKeys: () => op((s, r) => { r.result = [...s.keys()]; r.onsuccess?.(); }),
+      put: (value: unknown, key: string | string[]) => write((s, r) => { s.set(dbKey(key), structuredClone(value)); r.onsuccess?.(); }),
       delete: (key: string) => write((s, r) => { s.delete(key); r.onsuccess?.(); }),
     };
   }

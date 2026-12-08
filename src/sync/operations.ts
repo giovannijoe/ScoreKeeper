@@ -217,7 +217,7 @@ export type TeamPushResult =
   | { kind: 'offline'; reason: 'unreachable' | 'signed-out' };
 
 /** Sends only the records that changed since they were last synced, each checked against the row version it was based on. */
-export async function pushTeam(ctx: SyncContext, team: Team): Promise<TeamPushResult> {
+export async function pushTeam(ctx: SyncContext, team: Team, createName: string | null = team.name): Promise<TeamPushResult> {
   const conflicts: string[] = [];
   const conflictResult = async (): Promise<TeamPushResult> => {
     // One copy per (team, conflicting records, local content): timer retries never pile up copies.
@@ -229,9 +229,10 @@ export async function pushTeam(ctx: SyncContext, team: Team): Promise<TeamPushRe
   try {
     const synced = await ctx.store.getRecords(ctx.userId, team.teamId);
     if (!synced.has(`team:${team.teamId}`)) {
-      const created = await ctx.gateway.createTeam(team.teamId, team.name);
+      if (createName === null) return { kind: 'refused', code: 'NOT_A_MEMBER' };
+      const created = await ctx.gateway.createTeam(team.teamId, createName);
       if (!created.ok) return { kind: 'refused', code: created.code, detail: created.detail };
-      const fresh = { name: team.name.trim(), playerOrder: [] as string[], defaultLineup: null };
+      const fresh = { name: createName.trim(), playerOrder: [] as string[], defaultLineup: null };
       if (!created.created) {
         // The team already exists in the cloud. Continue only if it is still exactly as this device would have created it
         // (a retry after a lost answer). Otherwise the cloud copy is someone's work: adopt it first (pullTeams + adoptCloudTeam).

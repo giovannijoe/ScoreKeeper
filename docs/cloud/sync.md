@@ -1,4 +1,4 @@
-# Offline-first sync and the cloud screens (v0.9.0, Milestone 4)
+# Offline-first sync and the cloud screens (v0.9.0 and v0.9.1)
 
 Milestone 4 connects the Milestone 3 cloud client to the app. **With no cloud settings in the build (every
 build until Milestone 5 adds `.env.production`), the app is exactly v0.8.1**: same screens, same text, no
@@ -10,20 +10,20 @@ network request. A test proves it.
 |---|---|
 | Setup page, and More during a game | **Account & sync** (“· sign in” while signed out) |
 | Account & sync, signed out | Email → **Email me a code** → 6-digit code → **Sign in**. Invitation-only. Without signing in everything works on the device as before. |
-| Account & sync, signed in | Sync status and **Sync now**, **Sign out** (local games and teams stay), **Conflicts**, **Games in the cloud** (status, plays waiting, who is scoring, **Download unsynced changes**, **Hand off scoring**, **Score this game here**, **Take over scoring**), **Teams** (**Put this team in the cloud**, **Team access** for owners: members, roles, remove, **Create invitation**), **Join a team** with an invitation code |
+| Account & sync, signed in | Sync status and **Sync now**, **Sign out** (local games and teams stay), **Conflicts**, **Games in the cloud** (status, plays waiting, who is scoring, **Download unsynced changes**, **Hand off scoring**, **Score this game here**, **Take over scoring**), **Teams** (**Put this team in the cloud** for device-only teams, **Team access** for owners: members, roles, remove, **Create invitation**), **Join a team** with an invitation code |
 | Status strip (game in a cloud team) | **Local Saved**, **Syncing**, **Cloud Saved** or **Conflict**, in place of “Saved on this device”. A local save failure (**NOT SAVED**) and the storage-conflict lock still take priority. |
 | Score view, game scored on another device | “Scoring is on another device.” All play buttons disabled, plus **Score this game** / **Take over scoring** where the role allows, and **Load it** when the cloud has a newer copy |
-| Setup → Playing for | Cloud teams appear here; a game started for one belongs to that team and uploads |
+| Setup → Playing for | Account teams appear here. A game started by a permitted scorer for a pending team is saved locally and uploads after the team is confirmed |
 | Stats | Teammates' games are downloaded, verified, replayed and added to the device's game library, so Stats shows them as usual. Statistics are always derived from the events. |
 
 ## How it works (`src/sync/engine.ts`)
 
 - **Local first.** A play is saved to IndexedDB before anything else, exactly as in v0.8.1. The engine
   only reads the device's database and writes library copies (never the game open in the active slot).
-- **Nothing is queued separately.** Unsynced plays are the plays after the acknowledged version and hash,
+- **Game events are not queued separately.** Unsynced plays are the plays after the acknowledged version and hash,
   so a crash, a closed tab or a lost answer can only mean "send again", which the server ignores by
   event id.
-- **When it runs:** after every local save (play, team, profile), when the device comes back online, when
+- **When it runs:** after every local save (play or team), when the device comes back online, when
   the app becomes visible, after sign-in, and every 30 seconds while the app is on screen. Not while
   hidden. One tab at a time (Web Locks). Push, then pull.
 - **Retries:** 2 seconds, doubling to at most 5 minutes, with jitter. A play saved during a round triggers
@@ -41,8 +41,7 @@ network request. A test proves it.
   **Use the cloud team**, and for a cloud restored to an earlier point (C10) **Re-send from this device**
   (owner or the scorer), which only sends plays after the point the cloud still has.
 - **Team edits** go up with the row version they were based on; a teammate's change in between is a
-  Conflict, never last-write-wins. A viewer's local roster edits are not sent (shown with **Use the cloud
-  team**). A cloud team cannot be deleted on one device.
+  Conflict, never last-write-wins. The roster, team name, current default lineup and presets are writable by Owner and Scorer of that team only. Viewer sees the roster read-only; neither team imports nor deletion in the Teams editor can replace a shared roster. A freshly verified editor can save during a short outage; a cold offline reopen or expired role check can't guess at membership. Every sync round checks current membership before sending writes.
 - **Removing a game** from a device (Discard) is blocked while it has plays not in the cloud; afterwards
   the device does not download it again. It stays in the cloud for the team.
 
@@ -57,6 +56,14 @@ network request. A test proves it.
 The browser specs use a second build of the same app (`dist-cloud/`, built by `playwright.config.ts`
 with the simulator's address). The real Supabase stack is covered by the contract tests in CI
 (Milestone 3); the definition of done on two real phones against the `dev` project is a Milestone 5 gate.
+
+## Team creation and upgrade (v0.9.1)
+
+- Creating a team signed in saves the roster and a create intent to IndexedDB in the same transaction. Sync retries with the same account, stable team/player IDs and original create name, then uses normal row-version checks for edits. `Teams & rosters` and `Account & sync` distinguish device-only, pending, offline, cloud-saved, blocked and conflict states. A conflicting copy is kept for explicit recovery. Requests already sent before sign-out may finish under the old account; the next account cannot resume them.
+- Signed-out and imported teams are device-only. **Put this team in the cloud** is an explicit, account-bound action for legacy device-only teams. After sharing, the device-only source is retained in storage but no longer offered as a separate team with the same ID. Imports containing any known shared or pending ID are rejected without applying other rows in the file.
+- Team copies are account-scoped even when both accounts are members of the same team. Upgrade hides old device-wide copies with recognized cloud IDs (sync records or cache). Those rows are retained unchanged; authorized accounts download a new scoped copy. Unattributed v0.9.0 roster edits are **not** automatically applied to a cloud team: export any unsynced roster from v0.9.0 before upgrading if you need to reconcile it manually. If the browser has no sync metadata identifying an old cloud copy, the app cannot distinguish it from a legacy device-only roster. No schema-version bump, server migration, changes to RLS/RPC authorization, or automatic cloud deletions are required.
+- New account-linked games carry a local account/team assignment committed beside the saved game, not in the game backup or config. Games scored before a team's first upload keep their local history and upload with the same hashes, version checks and scoring authority once the team has uploaded. New account-linked scorebooks are hidden from other accounts on this device. Old game copies and historically downloaded teammate games retain their existing local-library/export behavior; v0.9.1 does not retrofit provenance into them.
+- The v0.9.0 profile fan-out implicitly copied all device profiles to every writable team, including profiles downloaded from other teams. The app no longer downloads team profiles into the global local list or republishes device profiles to teams. Existing profile versions and frozen game rules are untouched. Local-only profile creation remains available for local games; only game-specific rule choices are available in shared team setup. The existing team-scoped backend profile contract remains unchanged; a scoped profile management/authority design is deferred.
 
 ## Known limits (v0.9.0)
 

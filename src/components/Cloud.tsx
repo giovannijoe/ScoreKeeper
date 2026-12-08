@@ -6,21 +6,22 @@ import { AuthClient, localSessionStorage, SESSION_KEY } from '../sync/auth.ts';
 import type { CloudConfig, Session } from '../sync/auth.ts';
 import { exclusive } from '../sync/cloud.ts';
 import { commandFailure, SyncEngine } from '../sync/engine.ts';
-import type { GameSync, LocalData, SyncSnapshot } from '../sync/engine.ts';
+import type { GameSync, LocalData, SyncSnapshot, TeamStatus } from '../sync/engine.ts';
 import type { CloudGateway, Member, Role } from '../sync/gateway.ts';
 import { STATUS_LABEL } from '../sync/model.ts';
 import type { SyncStatus } from '../sync/model.ts';
 import { SupabaseGateway } from '../sync/supabaseGateway.ts';
 import { SyncStore } from '../sync/syncStore.ts';
 import type { ConflictCopy } from '../sync/syncStore.ts';
+import { teamsExportJson } from '../domain/teams.ts';
 import type { Team } from '../domain/teams.ts';
 import type { GameState } from '../domain/types.ts';
 import { backupJson } from '../domain/export.ts';
 
-export interface CloudApi { auth: AuthClient; session: Session | null; snap: SyncSnapshot | null; engine: SyncEngine | null; gateway: CloudGateway | null }
+export interface CloudApi { auth: AuthClient; store: SyncStore; session: Session | null; snap: SyncSnapshot | null; engine: SyncEngine | null; gateway: CloudGateway | null }
 
 /** Signs in, runs one SyncEngine per signed-in user while the page is visible, and stops it on sign-out. Null when the cloud is off. */
-export function useCloud(config: CloudConfig | null, local: LocalData, onLocalChange: (what: 'teams' | 'profiles' | 'games') => void, appVersion = ''): CloudApi | null {
+export function useCloud(config: CloudConfig | null, local: (userId: string, isCurrent: () => boolean, store: SyncStore) => LocalData, onLocalChange: (what: 'teams' | 'profiles' | 'games', userId: string) => void, appVersion = ''): CloudApi | null {
   const auth = useMemo(() => (config ? new AuthClient(config, localSessionStorage()) : null), [config]);
   const store = useMemo(() => (config ? new SyncStore() : null), [config]);
   const [session, setSession] = useState<Session | null>(() => auth?.session() ?? null);
@@ -42,7 +43,7 @@ export function useCloud(config: CloudConfig | null, local: LocalData, onLocalCh
       if (cancelled) return;
       const g = new SupabaseGateway(auth, deviceId);
       stopReports = installErrorReports(window, (kind, message) => g.reportError(appVersion, kind, message)); // v0.9.0 M5: basic error monitoring
-      e = new SyncEngine({ ctx: { gateway: g, store, userId }, local: { ...localRef.current }, exclusive, onLocalChange: w => changeRef.current(w) });
+      e = new SyncEngine({ ctx: { gateway: g, store, userId }, local: localRef.current(userId, () => !cancelled && auth.session()?.userId === userId, store), exclusive, onLocalChange: w => { if (!cancelled && auth.session()?.userId === userId) changeRef.current(w, userId); } });
       unsubscribe = e.subscribe(setSnap); setGateway(g); setEngine(e);
       if (document.visibilityState !== 'hidden') e.start();
     });
@@ -51,7 +52,8 @@ export function useCloud(config: CloudConfig | null, local: LocalData, onLocalCh
     window.addEventListener('online', wake); document.addEventListener('visibilitychange', visibility);
     return () => { cancelled = true; unsubscribe(); stopReports(); e?.stop(); window.removeEventListener('online', wake); document.removeEventListener('visibilitychange', visibility); };
   }, [auth, store, userId, appVersion]);
-  return auth ? { auth, session, snap, engine, gateway } : null;
+  const current = engine?.ctx.userId === userId && gateway?.userId === userId;
+  return auth && store ? { auth, store, session, snap: current ? snap : null, engine: current ? engine : null, gateway: current ? gateway : null } : null;
 }
 
 const PILL: Record<SyncStatus, string> = { 'not-saved': '● NOT SAVED', conflict: '▲ Conflict', syncing: '◌ Syncing', 'local-saved': '● Local Saved', 'cloud-saved': '✓ Cloud Saved' };
@@ -64,6 +66,7 @@ export function cloudPill(cloud: CloudApi | null, gameId: string | null, localEv
   return { text: PILL[status], className: status === 'cloud-saved' ? 'is-ok' : status === 'conflict' ? 'status-bad' : status === 'syncing' ? '' : 'is-warn' };
 }
 
+export const TEAM_STATUS_LABEL: Record<TeamStatus, string> = { 'cloud-saved': 'In the cloud', pending: 'Saved on this device · Upload pending', offline: 'Saved on this device · Offline, waiting to upload', conflict: 'Conflict · Changes kept on this device', blocked: 'Not uploading · Saved on this device' };
 const ROLE_LABEL: Record<Role, string> = { owner: 'Owner', scorer: 'Scorer', viewer: 'Viewer' };
 const CASE_TEXT: Record<string, string> = {
   C2: 'A play on this device has the same id as a different play in the cloud.',
@@ -78,7 +81,7 @@ const CASE_TEXT: Record<string, string> = {
 /** Who is scoring the open game, and what this user may do about it. Play buttons stay disabled unless this device holds it. */
 export function ScoringElsewhere({ game, role, isMe, busy, onBecome, onLoadNewer }: { game: GameSync; role: Role | null; isMe: boolean; busy: boolean; onBecome: (mode: 'claim' | 'take-over') => void; onLoadNewer: (() => void) | null }) {
   const canClaim = game.scorer === 'nobody' && (role === 'owner' || role === 'scorer');
-  const canTake = game.scorer === 'other-device' && (role === 'owner' || isMe);
+  const canTake = game.scorer === 'other-device' && (role === 'owner' || (role === 'scorer' && isMe));
   return <div className="notice" role="status" aria-label="Scoring authority">
     <strong>{game.scorer === 'nobody' ? 'Nobody is scoring this game.' : 'Scoring is on another device.'}</strong> {role === 'viewer' || role === null ? 'You can follow it here; plays cannot be recorded on this device.' : 'Plays cannot be recorded here unless this device becomes the scorer.'}
     <div className="button-row">
@@ -156,7 +159,7 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
   const head = <div className="section-heading"><h2>Account &amp; sync</h2><button type="button" className="quiet small" onClick={onBack}>← Back</button></div>;
   if (!session) return <>{<section className="panel" aria-label="Account and sync">{head}</section>}<SignIn auth={auth} /></>;
   const unsyncedTotal = snap?.games.reduce((n, g) => n + g.unsynced, 0) ?? 0;
-  const signOut = () => { if (window.confirm(`Sign out on this device? Your games and teams stay on this device.${unsyncedTotal ? ` ${unsyncedTotal} plays not yet in the cloud upload after you sign in again.` : ''}`)) void (async () => { await engine?.ctx.store.clearCache(session.userId).catch(() => {}); await auth.signOut(); })(); };
+  const signOut = () => { if (window.confirm(`Sign out on this device? Your games and teams stay on this device. Account teams and pending uploads are available when you sign back in.${unsyncedTotal ? ` ${unsyncedTotal} plays not yet in the cloud upload after you sign in again.` : ''}`)) void (async () => { await auth.signOut(); await engine?.ctx.store.clearCache(session.userId).catch(() => {}); })(); };
   const cloudTeams = snap?.teams ?? [], cloudIds = new Set(cloudTeams.map(t => t.teamId));
   const localOnly = teams.filter(t => !cloudIds.has(t.teamId));
   const phase = !snap ? 'Starting…' : snap.phase === 'syncing' ? 'Syncing…' : snap.phase === 'offline' ? (snap.message ?? 'Offline') : snap.phase === 'signed-out' ? (snap.message ?? 'Signed out') : snap.lastSyncAt ? `Last synced ${new Date(snap.lastSyncAt).toLocaleTimeString()}` : 'Not synced yet';
@@ -200,17 +203,22 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
           <div className="button-row">
             {g.unsynced > 0 && <button className="secondary small" onClick={() => void run(async () => { const s = await engineGame(cloud, g.gameId); if (s) onDownload(fileName(g, 'unsynced'), s.json); return s ? null : 'Not found on this device.'; })}>Download unsynced changes</button>}
             {g.scorer === 'this-device' && g.row && g.unsynced === 0 && g.status === 'cloud-saved' && <button className="secondary small" disabled={working} onClick={() => void run(() => engine!.release(g.gameId).then(r => r ?? 'Scoring handed off. Another scorer can now score this game.'))}>Hand off scoring</button>}
-            {g.scorer === 'nobody' && <button className="secondary small" disabled={working || busy} onClick={() => void become(g, 'claim')}>Score this game here</button>}
-            {g.scorer === 'other-device' && (engine?.role(g.teamId) === 'owner' || g.row?.scorer_user_id === session.userId) && <button className="secondary small" disabled={working || busy} onClick={() => { if (window.confirm('Take over scoring on this device? Plays the other device has not uploaded yet will not be added automatically.')) void become(g, 'take-over'); }}>Take over scoring</button>}
+            {g.scorer === 'nobody' && (engine?.role(g.teamId) === 'owner' || engine?.role(g.teamId) === 'scorer') && <button className="secondary small" disabled={working || busy} onClick={() => void become(g, 'claim')}>Score this game here</button>}
+            {g.scorer === 'other-device' && (engine?.role(g.teamId) === 'owner' || (engine?.role(g.teamId) === 'scorer' && g.row?.scorer_user_id === session.userId)) && <button className="secondary small" disabled={working || busy} onClick={() => { if (window.confirm('Take over scoring on this device? Plays the other device has not uploaded yet will not be added automatically.')) void become(g, 'take-over'); }}>Take over scoring</button>}
           </div></li>)}</ul>}
       <p className="muted">Plays are saved on this device first. Teammates see a game once its plays are Cloud Saved.</p>
     </section>
     <section className="panel" aria-label="Teams in the cloud"><h3>Teams</h3>
       <ul className="summary-list">
-        {cloudTeams.map(t => <li key={t.teamId}><strong>{t.name}</strong> · In the cloud · {ROLE_LABEL[t.role]}{t.problem && <p className="muted">{t.problem}</p>}
-          <div className="button-row">{t.role === 'owner' && gateway && <button className="secondary small" aria-expanded={access === t.teamId} onClick={() => setAccess(access === t.teamId ? null : t.teamId)}>Team access</button>}
-            {t.problem && <button className="secondary small" disabled={working} onClick={() => void run(() => engine!.useCloudTeam(t.teamId))}>Use the cloud team</button>}</div>
-          {access === t.teamId && gateway && <TeamAccess gateway={gateway} teamId={t.teamId} myId={session.userId} />}</li>)}
+        {cloudTeams.map(t => <li key={t.teamId}><strong>{t.name}</strong> · {TEAM_STATUS_LABEL[t.status]}{t.role ? ` · ${ROLE_LABEL[t.role]}` : ''}{t.problem && <p className="muted">{t.problem}</p>}
+          <div className="button-row">{t.role === 'owner' && gateway && t.status === 'cloud-saved' && <button className="secondary small" aria-expanded={access === t.teamId} onClick={() => setAccess(access === t.teamId ? null : t.teamId)}>Team access</button>}
+            {t.problem && t.role && <button className="secondary small" disabled={working} onClick={() => {
+              const local = teams.find(x => x.teamId === t.teamId);
+              if (!local || !window.confirm('Replace this device’s roster with the cloud copy? Your current roster will be downloaded first.')) return;
+              onDownload(fileName({ label: t.name }, 'my-version'), teamsExportJson([local], new Date().toISOString()));
+              void run(() => engine!.useCloudTeam(t.teamId));
+            }}>Use the cloud team</button>}</div>
+          {access === t.teamId && t.role === 'owner' && gateway && <TeamAccess gateway={gateway} teamId={t.teamId} myId={session.userId} />}</li>)}
         {localOnly.map(t => <li key={t.teamId}><strong>{t.name}</strong> · On this device only
           <div className="button-row"><button className="secondary small" disabled={working || !engine} onClick={() => void run(async () => (await engine!.shareTeam(t)) ?? `${t.name} is in the cloud. You are its owner.`)}>Put this team in the cloud</button></div></li>)}
       </ul>
