@@ -61,3 +61,23 @@ test('a slower older membership response cannot undo a known downgrade or omissi
   assert.deepEqual([...(await reopened.rosterRoles('a')).roles], [['t', 'viewer']]);
   assert.deepEqual([...(await reopened.rosterRoles('b')).roles], []);
 });
+
+test('same-origin membership notification reloads the confirmed account only', { timeout: 4_000 }, async t => {
+  const publishing = new SyncStore('membership-tabs'), watching = new SyncStore('membership-tabs');
+  const key = 'account-a', unrelated = 'account-b';
+  const check = await publishing.beginRosterRoleCheck(key);
+  await publishing.confirmRosterRoles(key, check, [['team-a', 'scorer']]);
+  let unrelatedReads = 0;
+  let onRemoval = () => {};
+  const removed = new Promise<void>(resolve => { onRemoval = resolve; });
+  const tab = watching.watchRosterRoles(key, snapshot => { if (snapshot?.version && !snapshot.roles.has('team-a')) onRemoval(); });
+  const otherTab = watching.watchRosterRoles(unrelated, () => { unrelatedReads++; });
+  t.after(() => { tab.close(); otherTab.close(); });
+  await Promise.all([tab.reload(), otherTab.reload()]);
+  const otherBefore = unrelatedReads;
+  const remove = await publishing.beginRosterRoleCheck(key);
+  await publishing.confirmRosterRoles(key, remove, []);
+  await removed;
+  assert.equal((await watching.rosterRoles(key)).version, remove, 'the notification follows the durable commit');
+  assert.equal(unrelatedReads, otherBefore, 'the other account does not reload');
+});

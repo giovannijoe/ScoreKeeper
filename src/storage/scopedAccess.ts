@@ -1,7 +1,7 @@
 import { backupJson } from '../domain/export.ts';
 import type { GameState } from '../domain/types.ts';
-import { readableTeam } from '../sync/syncStore.ts';
-import type { SyncStore } from '../sync/syncStore.ts';
+import { readableGameTeam, readableTeam } from '../sync/syncStore.ts';
+import type { ConflictCopy, SyncStore } from '../sync/syncStore.ts';
 import { accountTeamCopies, canReadGame, gameTeamBinding, importLibrary, replaceLibraryGame, saveGame, visibleTeams } from './persistence.ts';
 import type { GameReadScope, GameTeamBinding } from './persistence.ts';
 
@@ -10,7 +10,7 @@ async function rosterAccess(userId: string | null, store: SyncStore) {
     store.knownTeamIds(), userId ? accountTeamCopies(userId) : [], userId ? store.rosterRoles(userId) : null,
   ]);
   const pending = new Set(copies.filter(c => c.createName && !known.has(c.team.teamId)).map(c => c.team.teamId));
-  return { known, copies, canReadTeam: (id: string) => !!membership && readableTeam(membership, id, pending.has(id)) };
+  return { known, copies, canReadTeam: (id: string) => !!membership && readableTeam(membership, id, pending.has(id)), canReadGameTeam: (id: string) => readableGameTeam(membership, id, pending.has(id)) };
 }
 
 /** The same roster shelf is used by Setup, Teams and roster backup. */
@@ -21,13 +21,23 @@ export async function readRosterShelf(userId: string | null, store: SyncStore) {
 }
 
 export async function readGameScope(userId: string | null, store: SyncStore): Promise<GameReadScope> {
-  const [legacy, { canReadTeam }] = await Promise.all([store.legacyGameRefs(), rosterAccess(userId, store)]);
-  return { userId, legacyKnown: legacy.known, canReadTeam };
+  const [legacy, { canReadGameTeam }] = await Promise.all([store.legacyGameRefs(), rosterAccess(userId, store)]);
+  return { userId, legacyKnown: legacy.known, canReadTeam: canReadGameTeam };
 }
 
 export async function mayReadGame(userId: string | null, store: SyncStore, gameId: string, isCurrent: () => boolean) {
   const binding = await gameTeamBinding(gameId);
   return canReadGame(await readGameScope(userId, store), gameId, binding) && isCurrent();
+}
+
+export async function mayExportSharedTeam(userId: string, store: SyncStore, teamId: string, isCurrent: () => boolean) {
+  return (await store.rosterRoles(userId)).roles.has(teamId) && isCurrent();
+}
+
+/** The separately saved conflict is scoped even when no active or library game remains. */
+export async function conflictExportJson(userId: string, store: SyncStore, conflict: ConflictCopy, currentJson: string | undefined, isCurrent: () => boolean) {
+  if (conflict.userId !== userId || !conflict.teamId || !await mayExportSharedTeam(userId, store, conflict.teamId, isCurrent)) return null;
+  return currentJson ?? conflict.json;
 }
 
 /** Only verified downloads from this account's sync engine enter these paths. */

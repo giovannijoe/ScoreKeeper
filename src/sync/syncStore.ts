@@ -25,6 +25,8 @@ export interface CachedGame { gameId: string; teamId: string; config: GameConfig
 export interface RosterRoleSnapshot { version: number; roles: ReadonlyMap<string, Role>; seen: ReadonlySet<string> }
 export const readableTeam = (membership: RosterRoleSnapshot, teamId: string, pendingCreate = false): boolean =>
   membership.version === 0 || membership.roles.has(teamId) || (pendingCreate && !membership.seen.has(teamId));
+export const readableGameTeam = (membership: RosterRoleSnapshot | null | undefined, teamId: string, pendingCreate = false): boolean =>
+  !!membership && ((membership.version > 0 && membership.roles.has(teamId)) || (pendingCreate && !membership.seen.has(teamId)));
 interface StoredRosterRoles { requested: number; confirmed: number; roles: [string, Role][]; seen?: string[] }
 const emptyRosterRoles = (): StoredRosterRoles => ({ requested: 0, confirmed: 0, roles: [] });
 const rosterSnapshot = (state: StoredRosterRoles): RosterRoleSnapshot => ({ version: state.confirmed, roles: new Map(state.roles), seen: new Set(state.seen ?? state.roles.map(([teamId]) => teamId)) });
@@ -33,6 +35,11 @@ interface CacheEntry { userId: string; kind: 'team' | 'game'; value: CachedTeam 
 export class AckRegressionError extends Error {}
 
 const key = (...parts: string[]) => parts.map(p => encodeURIComponent(p)).join('|');
+
+function membershipChannel(name: string): BroadcastChannel | null {
+  try { return typeof BroadcastChannel === 'function' ? new BroadcastChannel(`${name}:roster-roles`) : null; }
+  catch { return null; }
+}
 
 export class SyncStore {
   private dbPromise: Promise<IDBDatabase> | undefined;
@@ -111,6 +118,20 @@ export class SyncStore {
     return rosterSnapshot(await this.get<StoredRosterRoles>('meta', key('roster-roles', userId)) ?? emptyRosterRoles());
   }
 
+  /** Notifications contain only the account key. Every tab loads the confirmed result from disk. */
+  watchRosterRoles(userId: string, receive: (snapshot: RosterRoleSnapshot | null) => void) {
+    let closed = false, sequence = 0;
+    const reload = async () => {
+      const read = ++sequence;
+      const snapshot = await this.rosterRoles(userId).catch(() => null);
+      if (!closed && read === sequence) receive(snapshot);
+    };
+    const channel = membershipChannel(this.name);
+    if (channel) channel.onmessage = event => { if (event.data === userId) void reload(); };
+    void reload();
+    return { reload, close: () => { closed = true; channel?.close(); } };
+  }
+
   beginRosterRoleCheck(userId: string): Promise<number> {
     return this.tx<number>('meta', 'readwrite', (s, done) => {
       const k = key('roster-roles', userId), r = s.get(k);
@@ -122,19 +143,27 @@ export class SyncStore {
     });
   }
 
-  confirmRosterRoles(userId: string, check: number, roles: [string, Role][]): Promise<RosterRoleSnapshot> {
-    return this.tx<RosterRoleSnapshot>('meta', 'readwrite', (s, done) => {
+  async confirmRosterRoles(userId: string, check: number, roles: [string, Role][]): Promise<RosterRoleSnapshot> {
+    const { snapshot, changed } = await this.tx<{ snapshot: RosterRoleSnapshot; changed: boolean }>('meta', 'readwrite', (s, done) => {
       const k = key('roster-roles', userId), r = s.get(k);
       r.onsuccess = () => {
         let state = (r.result as StoredRosterRoles | undefined) ?? emptyRosterRoles();
+        let changed = false;
         // A complete response replaces the whole list, so downgrades and omissions survive reload. A slower older request cannot undo that.
         if (check > state.confirmed && check <= state.requested) {
+          const old = new Map(state.roles);
+          changed = state.confirmed === 0 || old.size !== roles.length || roles.some(([teamId, role]) => old.get(teamId) !== role);
           state = { ...state, confirmed: check, roles, seen: [...new Set([...rosterSnapshot(state).seen, ...roles.map(([teamId]) => teamId)])] };
           s.put(state, k);
         }
-        done(rosterSnapshot(state));
+        done({ snapshot: rosterSnapshot(state), changed });
       };
     });
+    if (changed) {
+      const channel = membershipChannel(this.name);
+      try { channel?.postMessage(userId); } catch { /* Tabs also reread on focus and visibility. */ } finally { channel?.close(); }
+    }
+    return snapshot;
   }
 
   // ---- Record sync state (teams, players, presets): row version and content hash last confirmed ----
@@ -148,6 +177,7 @@ export class SyncStore {
   async knownTeamIds(): Promise<Set<string>> {
     const keys = await this.tx<IDBValidKey[]>('records', 'readonly', (s, done) => { const r = s.getAllKeys(); r.onsuccess = () => done(r.result); });
     const ids = new Set((await this.all<CacheEntry>('cache')).flatMap(e => e.kind === 'team' ? [(e.value as CachedTeam).team.id] : []));
+    for (const id of await this.get<string[]>('meta', 'known-legacy-teams') ?? []) ids.add(id);
     for (const k of keys) if (typeof k === 'string') {
       const t = k.split('|')[1]; if (t) ids.add(decodeURIComponent(t));
     }
@@ -196,10 +226,16 @@ export class SyncStore {
   /** Sign-out on a shared device may clear the cached copies of teammates' data. Acknowledgements, conflict copies and local games stay. */
   async clearCache(userId: string): Promise<void> {
     const { teams, games } = await this.listCache(userId);
-    const ids = [...games.map(g => g.gameId), ...teams.flatMap(t => t.games.map(g => g.id))];
-    if (ids.length) await this.tx<void>('meta', 'readwrite', s => {
-      const k = 'known-legacy-games', q = s.get(k);
-      q.onsuccess = () => s.put([...new Set([...(q.result as string[] | undefined ?? []), ...ids])], k);
+    const gameIds = [...games.map(g => g.gameId), ...teams.flatMap(t => t.games.map(g => g.id))];
+    const teamIds = teams.map(t => t.team.id);
+    if (gameIds.length || teamIds.length) await this.tx<void>('meta', 'readwrite', s => {
+      const retain = (k: string, ids: string[]) => {
+        if (!ids.length) return;
+        const q = s.get(k);
+        q.onsuccess = () => s.put([...new Set([...(q.result as string[] | undefined ?? []), ...ids])], k);
+      };
+      retain('known-legacy-games', gameIds);
+      retain('known-legacy-teams', teamIds);
     });
     await this.tx<void>('cache', 'readwrite', s => {
       for (const t of teams) s.delete(key(userId, 'team', t.team.id));

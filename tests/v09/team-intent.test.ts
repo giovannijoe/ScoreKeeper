@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { backupJson, importBackup } from '../../src/domain/export.ts';
 import { libraryExportJson } from '../../src/domain/library.ts';
 import { teamsExportJson } from '../../src/domain/teams.ts';
-import { cloudLibrary, mayReadGame, readGameScope, readRosterShelf, saveCloudGame } from '../../src/storage/scopedAccess.ts';
+import { cloudLibrary, conflictExportJson, mayReadGame, readGameScope, readRosterShelf, saveCloudGame } from '../../src/storage/scopedAccess.ts';
 import { createGame } from '../../src/domain/engine.ts';
 import { SEED_PROFILES } from '../../src/domain/profiles.ts';
 import type { Team } from '../../src/domain/teams.ts';
@@ -13,7 +13,7 @@ import { SyncEngine } from '../../src/sync/engine.ts';
 import type { LocalData } from '../../src/sync/engine.ts';
 import { FakeCloud } from '../../src/sync/fakeGateway.ts';
 import { GatewayError } from '../../src/sync/gateway.ts';
-import { SyncStore } from '../../src/sync/syncStore.ts';
+import { readableGameTeam, SyncStore } from '../../src/sync/syncStore.ts';
 import { makeConfig, play } from '../v05/helpers.ts';
 import { installFakeIndexedDb } from './fakeIndexedDb.ts';
 
@@ -254,7 +254,10 @@ test('v0.9.0 acknowledgements and assignments bind old games on offline reopen w
   assert.equal(await disk.gameTeamBinding(ambiguous.config.id), undefined, 'conflicting durable references are not guessed');
   assert.deepEqual(await disk.loadGame(), before);
   assert.deepEqual((await disk.listLibrary()).map(r => r.json), all);
-  assert.deepEqual(await exportedGames(w.store, w.owner.id), ['acked', 'assigned', 'device']);
+  assert.deepEqual(await exportedGames(w.store, w.owner.id), ['device'], 'provenance without confirmed membership grants no read');
+  const confirmed = await w.store.beginRosterRoleCheck(w.owner.id);
+  await w.store.confirmRosterRoles(w.owner.id, confirmed, [[id, 'scorer']]);
+  assert.deepEqual(await exportedGames(w.store, w.owner.id), ['acked', 'assigned', 'device'], 'last-confirmed membership permits offline reads');
   assert.deepEqual(await exportedGames(w.store, w.other.id), ['device']);
   assert.deepEqual(await exportedGames(w.store, null), ['device']);
 });
@@ -288,6 +291,60 @@ test('confirmed removal hides scoped rosters, games and exports without dropping
   assert.equal(backupJson((await disk.loadGame()).state!), backupJson(game));
   w.cloud.offline = true;
   const reopen = new SyncStore();
+  const snapshots: (Awaited<ReturnType<SyncStore['rosterRoles']>> | null)[] = [];
+  const watcher = reopen.watchRosterRoles(w.other.id, snapshot => snapshots.push(snapshot));
+  try {
+    assert.deepEqual(snapshots, [], 'a cold tab has no durable snapshot yet');
+    assert.equal(readableGameTeam(undefined, t.teamId), false);
+    assert.equal(readableGameTeam({ version: 0, roles: new Map(), seen: new Set() }, t.teamId), false);
+    await watcher.reload();
+    assert.ok(snapshots[0]?.version && snapshots[0].seen.has(t.teamId));
+    assert.equal(readableGameTeam(snapshots[0], t.teamId), false, 'offline reopen loads the confirmed removal');
+    assert.equal(await mayReadGame(w.other.id, reopen, game.config.id, allow), false);
+  } finally { watcher.close(); }
   assert.deepEqual((await readRosterShelf(w.other.id, reopen)).teams, [local]);
   assert.deepEqual(await exportedGames(reopen, w.other.id), []);
+});
+
+test('a stale tab cannot download the saved game or roster conflict after confirmed removal', async () => {
+  const w = setup(), teamId = 'stale-conflict-team', account = w.owner.id;
+  const store = w.store, staleTab = new SyncStore();
+  let check = await store.beginRosterRoleCheck(account);
+  await store.confirmRosterRoles(account, check, [[teamId, 'scorer']]);
+  const stale = await staleTab.rosterRoles(account);
+  const gameConflict = await store.addConflict({ userId: account, teamId, gameId: 'no-local-game', case: 'C4', createdAt: at, detail: 'game copy', json: '{"kept":"game"}' });
+  const rosterConflict = await store.addConflict({ userId: account, teamId, gameId: null, case: 'record', createdAt: at, detail: 'roster copy', json: '{"kept":"roster"}' });
+  assert.equal(await conflictExportJson(account, staleTab, gameConflict, undefined, allow), gameConflict.json);
+  assert.equal(await conflictExportJson(account, staleTab, gameConflict, '{"newer":true}', allow), '{"newer":true}');
+  assert.equal(await conflictExportJson(w.other.id, staleTab, gameConflict, undefined, allow), null);
+  assert.equal(await conflictExportJson(account, staleTab, rosterConflict, undefined, () => false), null);
+  check = await store.beginRosterRoleCheck(account);
+  await store.confirmRosterRoles(account, check, []);
+  assert.equal(readableGameTeam(stale, teamId), true, 'the handler was rendered with a stale membership');
+  for (const copy of [gameConflict, rosterConflict]) {
+    assert.equal(await conflictExportJson(account, staleTab, copy, undefined, allow), null, 'saved fallback is withheld');
+    assert.equal(await conflictExportJson(account, staleTab, copy, '{"newer":true}', allow), null, 'a current copy is also withheld');
+  }
+  assert.deepEqual(await store.listConflicts(account), [gameConflict, rosterConflict], 'revocation does not delete the conflict copies');
+});
+
+test('v0.9.0 cache-only cloud roster remains hidden after upgrade sign-out, while a device-only roster remains visible', async () => {
+  const w = setup(), cached = team('cache-only'), device = team('device-only');
+  await disk.saveTeam(cached); await disk.saveTeam(device);
+  await w.store.putTeamCache(w.owner.id, cached.teamId, {
+    team: { id: cached.teamId, name: cached.name, role: 'owner', created_at: at, updated_at: at, row_version: 1, player_order: [], default_lineup: null },
+    records: { players: [], presets: [], profiles: [] }, games: [], fetchedAt: at,
+  });
+  assert.equal((await w.store.getRecords(w.owner.id, cached.teamId)).size, 0, 'there are no other durable cloud clues');
+  assert.deepEqual((await readRosterShelf(w.owner.id, w.store)).teams, [device]);
+  await w.store.clearCache(w.owner.id);
+  const reopened = new SyncStore();
+  assert.deepEqual(await reopened.listCache(w.owner.id), { teams: [], games: [] });
+  assert.deepEqual(await reopened.knownTeamIds(), new Set([cached.teamId]));
+  for (const userId of [null, w.other.id]) {
+    const shelf = await readRosterShelf(userId, reopened);
+    assert.deepEqual(shelf.teams, [device]);
+    assert.doesNotMatch(teamsExportJson(shelf.teams, at), /cache-only/);
+  }
+  assert.deepEqual((await disk.listTeams()).sort((a, b) => a.teamId.localeCompare(b.teamId)), [cached, device], 'no roster bytes were deleted or rewritten');
 });
