@@ -125,6 +125,7 @@ export class CloudIntegrityError extends Error {}
  *  `head` (from listGames) lets a cache that no longer matches the cloud (restored from a backup) be detected and replaced. */
 export async function downloadGame(ctx: SyncContext, teamId: string, gameId: string, head?: Pick<GameHead, 'version' | 'head_hash'>): Promise<{ state: GameState; cached: CachedGame }> {
   let cached = await ctx.store.getGameCache(ctx.userId, gameId);
+  if (cached?.teamId !== teamId) cached = null;
   if (cached && head && (head.version < cached.events.length || (head.version === cached.events.length && head.head_hash !== cached.hashes[cached.hashes.length - 1]))) cached = null;
   try { return await fetchVerified(ctx, teamId, gameId, cached); }
   catch (e) {
@@ -135,6 +136,7 @@ export async function downloadGame(ctx: SyncContext, teamId: string, gameId: str
 async function fetchVerified(ctx: SyncContext, teamId: string, gameId: string, cached: CachedGame | null): Promise<{ state: GameState; cached: CachedGame }> {
   const config = cached?.config ?? await ctx.gateway.gameConfig(gameId);
   if (!config) throw new GatewayError('forbidden', 'This game is not available to you.');
+  if (config.id !== gameId) throw new CloudIntegrityError(`Cloud game ${gameId} has a mismatched scorebook ID.`);
   const from = cached?.events.length ?? 0;
   const rows = await ctx.gateway.gameEvents(gameId, from);
   const hashes = cached ? [...cached.hashes] : [configHash(config)];

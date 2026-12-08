@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { backupJson, importBackup } from '../../src/domain/export.ts';
+import { libraryExportJson } from '../../src/domain/library.ts';
+import { teamsExportJson } from '../../src/domain/teams.ts';
+import { cloudLibrary, mayReadGame, readGameScope, readRosterShelf, saveCloudGame } from '../../src/storage/scopedAccess.ts';
 import { createGame } from '../../src/domain/engine.ts';
 import { SEED_PROFILES } from '../../src/domain/profiles.ts';
 import type { Team } from '../../src/domain/teams.ts';
@@ -26,13 +30,16 @@ function setup() {
   const device = (userId: string, deviceId = 'device-one', deviceStore = store) => {
     const gateway = cloud.gateway(userId, deviceId);
     const local: LocalData = {
-      activeGame: async () => (await disk.loadGame()).state, libraryGames: async () => [], importGames: async () => {}, replaceGame: async () => {},
+      activeGame: async () => { const state = (await disk.loadGame()).state; return state && await mayReadGame(userId, deviceStore, state.config.id, allow) ? state : null; },
+      libraryGames: async () => (await disk.listLibrary(await readGameScope(userId, deviceStore))).flatMap(row => { const result = importBackup(row.json); return result.ok ? [result.state] : []; }),
+      ...cloudLibrary(userId, deviceStore, allow),
       teams: async () => (await disk.accountTeamCopies(userId)).map(c => c.team), saveTeam: disk.saveTeam,
       profiles: async () => [...SEED_PROFILES], addProfile: async () => assert.fail('Team profiles must not enter device-wide storage.'),
       teamCopies: () => disk.accountTeamCopies(userId), saveCloudTeam: (t, expected) => disk.writeScopedTeam(t, { kind: 'cloud', userId, expected, allow }),
       beginTeamShare: t => deviceStore.knownTeamIds().then(ids => disk.writeScopedTeam(t, { kind: 'share', userId, allow }, ids)),
       completeTeamCreate: id => disk.completeTeamCreate(userId, id), gameAssignments: () => disk.gameTeamAssignments(userId),
-      canOpenGame: async id => { const binding = await disk.gameTeamBinding(id); return !binding || binding.userId === userId; },
+      canOpenGame: (id, teamId) => disk.canInstallCloudGame(id, { userId, teamId }),
+      adoptLegacyGames: refs => disk.adoptLegacyGameBindings(refs, allow),
     };
     const ctx = { gateway, store: deviceStore, userId, now: () => at };
     return { engine: new SyncEngine({ ctx, local, now: () => clock.now }), gateway, ctx };
@@ -186,4 +193,101 @@ test('another account cannot reuse an editor role; a successful omission revokes
   w.cloud.offline = true;
   const afterRemoval = w.device(w.other.id, 'device-one', new SyncStore());
   assert.equal(await afterRemoval.engine.verifyRosterEdit(t.teamId), false);
+});
+
+const makeGame = (id: string) => {
+  const result = createGame({ ...makeConfig(), id });
+  assert.ok(result.ok);
+  return play(result.state, 'K');
+};
+
+async function exportedGames(store: SyncStore, userId: string | null) {
+  return JSON.parse(libraryExportJson(await disk.listLibrary(await readGameScope(userId, store)), at)).games.map((g: { gameId: string }) => g.gameId).sort();
+}
+
+test('team download and claim persist account/team provenance; game exports leave local-only games available', async () => {
+  const w = setup(), a = w.device(w.owner.id), t = team('team-cloud'), game = makeGame('downloaded'), local = makeGame('local-only');
+  assert.ok(await disk.writeScopedTeam(t, { kind: 'create', userId: w.owner.id, allow })); await a.engine.syncNow();
+  const invitation = await a.gateway.createInvitation(t.teamId, w.other.email, 'scorer');
+  assert.ok(invitation.ok);
+  const b = w.device(w.other.id, 'tablet');
+  assert.ok((await b.gateway.acceptInvitation(invitation.code)).ok);
+  await disk.saveGame(game, 0, { userId: w.owner.id, teamId: t.teamId }); await a.engine.syncNow();
+  assert.equal(await a.engine.release(game.config.id), null);
+
+  disk.resetDatabaseHandle(); installFakeIndexedDb();
+  const tabletStore = new SyncStore(), tablet = w.device(w.other.id, 'tablet', tabletStore);
+  await disk.saveGame(local, 0); await tablet.engine.syncNow();
+  const binding = await disk.gameTeamBinding(game.config.id);
+  assert.equal(binding?.userId, w.other.id);
+  assert.equal(binding?.teamId, t.teamId);
+  assert.equal(binding?.upload, false, 'a teammate download is not a scoring assignment');
+  assert.deepEqual(await exportedGames(tabletStore, w.other.id), ['downloaded', 'local-only']);
+  for (const userId of [w.owner.id, null]) {
+    assert.deepEqual(await exportedGames(tabletStore, userId), ['local-only']);
+    assert.equal(await mayReadGame(userId, tabletStore, game.config.id, allow), false);
+  }
+  const latest = await tablet.engine.latest(game.config.id); assert.ok(latest);
+  assert.equal(await saveCloudGame(latest.state, 1, latest.source, w.other.id, tabletStore, allow), 2);
+  assert.equal((await disk.loadGame()).state?.config.id, game.config.id);
+  const claim = await tablet.engine.becomeScorer(game.config.id, 'claim'); assert.ok('state' in claim);
+  assert.equal(await saveCloudGame(claim.state, 2, claim.source, w.other.id, tabletStore, allow), 3);
+  assert.equal((await disk.gameTeamBinding(game.config.id))?.upload, true);
+  assert.deepEqual(await exportedGames(tabletStore, null), ['local-only']);
+  assert.equal(await mayReadGame(w.other.id, tabletStore, game.config.id, allow), true);
+});
+
+test('v0.9.0 acknowledgements and assignments bind old games on offline reopen without rewriting scorebooks', async () => {
+  const w = setup(), a = w.device(w.owner.id), id = 'old-team';
+  const local = makeGame('device'), assigned = makeGame('assigned'), acked = makeGame('acked'), ambiguous = makeGame('ambiguous');
+  for (const [revision, game] of [local, ambiguous, assigned, acked].entries()) await disk.saveGame(game, revision);
+  await w.store.assignGame(w.owner.id, assigned.config.id, id);
+  await w.store.advanceAck(w.owner.id, { gameId: acked.config.id, teamId: id, ackVersion: 1, ackHash: 'old-ack', epoch: 1 });
+  await w.store.assignGame(w.owner.id, ambiguous.config.id, id);
+  await w.store.assignGame(w.other.id, ambiguous.config.id, id);
+  assert.deepEqual(await exportedGames(w.store, null), ['device']);
+  const before = await disk.loadGame(), all = (await disk.listLibrary()).map(r => r.json);
+  w.cloud.offline = true; await a.engine.syncNow();
+  assert.equal(a.engine.snapshot().membership.version, 0, 'network failure is not a membership confirmation');
+  assert.equal((await disk.gameTeamBinding(assigned.config.id))?.userId, w.owner.id);
+  assert.equal((await disk.gameTeamBinding(acked.config.id))?.teamId, id);
+  assert.equal(await disk.gameTeamBinding(ambiguous.config.id), undefined, 'conflicting durable references are not guessed');
+  assert.deepEqual(await disk.loadGame(), before);
+  assert.deepEqual((await disk.listLibrary()).map(r => r.json), all);
+  assert.deepEqual(await exportedGames(w.store, w.owner.id), ['acked', 'assigned', 'device']);
+  assert.deepEqual(await exportedGames(w.store, w.other.id), ['device']);
+  assert.deepEqual(await exportedGames(w.store, null), ['device']);
+});
+
+test('confirmed removal hides scoped rosters, games and exports without dropping originating pending edits', async () => {
+  const w = setup(), a = w.device(w.owner.id), b = w.device(w.other.id), t = team('removed-team'), local = team('local-team');
+  await disk.saveTeam(local);
+  assert.ok(await disk.writeScopedTeam(t, { kind: 'create', userId: w.owner.id, allow })); await a.engine.syncNow();
+  const invite = await a.gateway.createInvitation(t.teamId, w.other.email, 'scorer'); assert.ok(invite.ok);
+  assert.ok((await b.gateway.acceptInvitation(invite.code)).ok); await b.engine.syncNow();
+  const game = makeGame('scoped-game');
+  await disk.saveGame(game, 0, { userId: w.other.id, teamId: t.teamId });
+  const original = (await disk.accountTeamCopies(w.other.id))[0].team;
+  const pending = { ...original, name: 'Pending roster', players: [{ ...original.players[0], name: 'Pending player' }] };
+  w.cloud.offline = true;
+  assert.ok(await disk.writeScopedTeam(pending, { kind: 'edit', userId: w.other.id, expected: original, allow: () => b.engine.canEditShared(t.teamId) }));
+  await b.engine.syncNow();
+  assert.deepEqual((await readRosterShelf(w.other.id, w.store)).teams.map(t => t.teamId).sort(), ['local-team', 'removed-team']);
+  assert.deepEqual(await exportedGames(w.store, w.other.id), ['scoped-game']);
+  w.cloud.offline = false;
+  assert.ok((await a.gateway.removeMember(t.teamId, w.other.id)).ok);
+  assert.equal(await b.engine.verifyRosterEdit(t.teamId), false, 'a successful live refresh with omission removes access');
+  const shelf = await readRosterShelf(w.other.id, w.store);
+  assert.deepEqual(shelf.teams, [local]);
+  assert.doesNotMatch(teamsExportJson(shelf.teams, at), /Pending roster|Pending player|removed-team/);
+  assert.deepEqual(await exportedGames(w.store, w.other.id), []);
+  assert.equal(await mayReadGame(w.other.id, w.store, game.config.id, allow), false);
+  assert.equal(await b.engine.localGame(game.config.id), null);
+  assert.deepEqual((await disk.accountTeamCopies(w.other.id)).map(c => c.team), [pending]);
+  assert.equal(w.cloud.teams.get(t.teamId)?.name, t.name);
+  assert.equal(backupJson((await disk.loadGame()).state!), backupJson(game));
+  w.cloud.offline = true;
+  const reopen = new SyncStore();
+  assert.deepEqual((await readRosterShelf(w.other.id, reopen)).teams, [local]);
+  assert.deepEqual(await exportedGames(reopen, w.other.id), []);
 });

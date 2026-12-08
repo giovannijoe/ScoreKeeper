@@ -17,12 +17,47 @@ const DB_VERSION = 2;
 const STORES = ['snapshots', 'profiles', 'archive', 'settings', 'teams'] as const;
 /** The active slot. v0.8.1: after Discard it holds `json: null` with a higher revision, so the revision never goes back (the stale-tab checks rely on that). */
 interface Stored { revision: number; json: string | null }
-export interface GameTeamBinding { userId: string; teamId: string }
+export interface GameTeamBinding { userId: string; teamId: string; upload?: boolean }
+export interface GameReadScope { userId: string | null; legacyKnown: ReadonlySet<string>; canReadTeam(teamId: string): boolean }
+export function canReadGame(scope: GameReadScope, gameId: string, binding?: GameTeamBinding): boolean {
+  return binding ? binding.userId === scope.userId && scope.canReadTeam(binding.teamId) : !scope.legacyKnown.has(gameId);
+}
+const sameGameBinding = (a: GameTeamBinding, b: GameTeamBinding) => a.userId === b.userId && a.teamId === b.teamId;
+const storedGameBinding = (gameId: string, binding: GameTeamBinding) => ({ ...binding, kind: 'cloud-team-1', gameId });
 const gameTeamKey = (gameId: string) => `cloud-team:${gameId}`;
 export const gameTeamBinding = (gameId: string): Promise<GameTeamBinding | undefined> => read('snapshots', gameTeamKey(gameId));
 export async function gameTeamAssignments(userId: string): Promise<Map<string, string>> {
   const rows = await readAll<GameTeamBinding & { kind?: string; gameId: string }>('snapshots');
-  return new Map(rows.filter(r => r.kind === 'cloud-team-1' && r.userId === userId).map(r => [r.gameId, r.teamId]));
+  return new Map(rows.filter(r => r.kind === 'cloud-team-1' && r.userId === userId && r.upload !== false).map(r => [r.gameId, r.teamId]));
+}
+/** Adds provenance to authenticated legacy copies without rewriting the active slot, event log or backup. */
+export async function adoptLegacyGameBindings(bindings: ReadonlyMap<string, GameTeamBinding>, allow: (binding: GameTeamBinding) => boolean): Promise<boolean> {
+  if (!bindings.size) return false;
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('snapshots', 'readwrite'), store = tx.objectStore('snapshots'), active = store.get('active');
+    let changed = false;
+    active.onsuccess = () => {
+      const id = snapshotGameId(active.result as Stored | undefined);
+      for (const [gameId, binding] of bindings) {
+        const record = store.get(libraryKey(gameId));
+        record.onsuccess = () => {
+          if (gameId !== id && !readLibraryRecord(record.result)) return;
+          const old = store.get(gameTeamKey(gameId));
+          old.onsuccess = () => { if (!old.result && allow(binding)) { store.put(storedGameBinding(gameId, binding), gameTeamKey(gameId)); changed = true; } };
+        };
+      }
+    };
+    tx.oncomplete = () => resolve(changed); tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('Game provenance not saved.'));
+  });
+}
+const snapshotGameId = (stored: Stored | undefined): string | undefined => {
+  try { return stored?.json ? JSON.parse(stored.json)?.config?.id : undefined; } catch { return undefined; }
+};
+export async function canInstallCloudGame(gameId: string, binding: GameTeamBinding): Promise<boolean> {
+  const current = await gameTeamBinding(gameId);
+  if (current) return sameGameBinding(current, binding);
+  return !(await read('snapshots', libraryKey(gameId))) && snapshotGameId(await read<Stored>('snapshots', 'active')) !== gameId;
 }
 export interface ArchiveEntry { checksum: string; schema: number; capturedAt: string; json: string; source: string }
 export class StaleStorageError extends Error {
@@ -81,7 +116,7 @@ export async function loadGame(): Promise<{ state: GameState | null; revision: n
  *  v0.8.0: the same transaction also keeps the game library current. The saved game gets (or refreshes) its library copy, and a
  *  different game being replaced in the active slot keeps its latest copy there, so starting a new game or restoring a backup never
  *  loses the previous one. Library records sit in the same store under 'game:<id>' keys: no database upgrade, and older versions ignore them. */
-export async function saveGame(state: GameState, expectedRevision: number, binding?: GameTeamBinding): Promise<number> {
+export async function saveGame(state: GameState, expectedRevision: number, binding?: GameTeamBinding, allow = () => true): Promise<number> {
   const db = await database(); const json = backupJson(state);
   return new Promise((resolve, reject) => {
     const tx = db.transaction('snapshots', 'readwrite'); const store = tx.objectStore('snapshots'); const request = store.get('active');
@@ -92,17 +127,29 @@ export async function saveGame(state: GameState, expectedRevision: number, bindi
         const before = previous !== undefined && previous.json !== null ? validateStored(previous) : undefined;
         if ((previous?.revision ?? 0) !== expectedRevision) throw new StaleStorageError();
         const savedAt = new Date().toISOString();
+        const write = () => {
+          if (!allow()) { failure = new Error('The account or team access changed. Game not saved.'); tx.abort(); return; }
+          if (before && previous?.json && before.config.id !== state.config.id) store.put(libraryRecord(before, previous.json, savedAt), libraryKey(before.config.id));
+          store.put(libraryRecord(state, json, savedAt), libraryKey(state.config.id));
+          store.put({ revision: expectedRevision + 1, json } satisfies Stored, 'active');
+        };
         if (binding) {
           const key = gameTeamKey(state.config.id), existing = store.get(key);
           existing.onsuccess = () => {
             const old = existing.result as GameTeamBinding | undefined;
-            if (old && (old.userId !== binding.userId || old.teamId !== binding.teamId)) { failure = new Error('This game is already linked to another account or team.'); tx.abort(); }
-            else if (!old) store.put({ ...binding, kind: 'cloud-team-1', gameId: state.config.id }, key);
+            if (old) {
+              if (!sameGameBinding(old, binding)) { failure = new Error('This game is already linked to another account or team.'); tx.abort(); }
+              else { if (binding.upload === true && old.upload === false) store.put(storedGameBinding(state.config.id, binding), key); write(); }
+              return;
+            }
+            const prior = store.get(libraryKey(state.config.id));
+            prior.onsuccess = () => {
+              if (before?.config.id === state.config.id || prior.result) { failure = new Error('An unattributed game with this ID is already on this device.'); tx.abort(); }
+              else { store.put(storedGameBinding(state.config.id, binding), key); write(); }
+            };
           };
-        }
-        if (before && previous?.json && before.config.id !== state.config.id) store.put(libraryRecord(before, previous.json, savedAt), libraryKey(before.config.id));
-        store.put(libraryRecord(state, json, savedAt), libraryKey(state.config.id));
-        store.put({ revision: expectedRevision + 1, json } satisfies Stored, 'active');
+        } else write();
+
       } catch (error) { failure = error instanceof Error ? error : new Error('Save failed.'); tx.abort(); }
     };
     tx.oncomplete = () => resolve(expectedRevision + 1);
@@ -110,13 +157,13 @@ export async function saveGame(state: GameState, expectedRevision: number, bindi
   });
 }
 /** v0.8.0 game library: every game saved on this device since v0.8.0 (unreadable records are skipped, never repaired). */
-export async function listLibrary(userId?: string | null): Promise<LibraryRecord[]> {
+export async function listLibrary(access?: string | null | GameReadScope): Promise<LibraryRecord[]> {
   const all = await readAll<unknown>('snapshots');
   const scoped = new Map(all.flatMap(raw => {
-    const row = raw as { kind?: string; gameId: string; userId: string };
-    return row?.kind === 'cloud-team-1' ? [[row.gameId, row.userId] as const] : [];
+    const row = raw as GameTeamBinding & { kind?: string; gameId: string };
+    return row?.kind === 'cloud-team-1' ? [[row.gameId, row] as const] : [];
   }));
-  return all.map(readLibraryRecord).filter((r): r is LibraryRecord => r !== null && (userId === undefined || !scoped.has(r.gameId) || scoped.get(r.gameId) === userId));
+  return all.map(readLibraryRecord).filter((r): r is LibraryRecord => r !== null && (typeof access === 'object' && access !== null ? canReadGame(access, r.gameId, scoped.get(r.gameId)) : access === undefined || !scoped.has(r.gameId) || scoped.get(r.gameId)?.userId === access));
 }
 export class LibraryRemoveError extends Error {}
 /** Removes one game's library copy. The game in the active slot cannot be removed (start or restore another game first). */
@@ -159,34 +206,37 @@ export async function discardGame(gameId: string, expectedRevision: number): Pro
 /** v0.8.1: adds the games of an all-games backup to the library in one transaction. A game this device does not have is added; a newer
  *  copy of one it has replaces it; a copy that would drop plays the device has is kept as it is. The active slot is never written:
  *  the game in it is restored through Restore, which asks first. */
-export async function importLibrary(games: readonly ParsedLibraryGame[], userId?: string | null): Promise<LibraryImportResult> {
+export async function importLibrary(games: readonly (ParsedLibraryGame & { binding?: GameTeamBinding })[], access?: string | null | GameReadScope, allow = () => true): Promise<LibraryImportResult> {
   const db = await database();
   return new Promise((resolve, reject) => {
     const tx = db.transaction('snapshots', 'readwrite'), store = tx.objectStore('snapshots'), result: LibraryImportResult = { added: 0, updated: 0, unchanged: 0, kept: 0, skippedActive: 0 };
     const activeRequest = store.get('active');
     activeRequest.onsuccess = () => {
-      const active = activeRequest.result as Stored | undefined;
-      let activeId: unknown;
-      try { activeId = active?.json ? JSON.parse(active.json)?.config?.id : undefined; } catch { activeId = undefined; }
+      const activeId = snapshotGameId(activeRequest.result as Stored | undefined);
       for (const g of games) {
-        const key = libraryKey(g.state.config.id);
-        if (g.state.config.id === activeId) { result.skippedActive += 1; continue; }
-        const getRecord = () => {
+        const id = g.state.config.id, key = libraryKey(id);
+        if (id === activeId) { result.skippedActive += 1; continue; }
+        const existingBinding = store.get(gameTeamKey(id));
+        existingBinding.onsuccess = () => {
+          const old = existingBinding.result as GameTeamBinding | undefined;
+          const verified = g.binding;
+          if (verified && old && !sameGameBinding(old, verified)) { result.kept += 1; return; }
+          if (!verified && (typeof access === 'object' && access !== null ? !canReadGame(access, id, old) : old && access !== undefined && old.userId !== access)) { result.kept += 1; return; }
           const get = store.get(key);
           get.onsuccess = () => {
-          const existing = readLibraryRecord(get.result);
-          let events: { id: string }[] | null = null;
-          if (existing) { try { events = JSON.parse(existing.json).events ?? []; } catch { events = []; } }
-          const decision = importDecision(events, g.state.events);
-          if (decision === 'add' || decision === 'update') store.put(libraryRecord(g.state, g.json, g.savedAt), key);
+            const existing = readLibraryRecord(get.result);
+            if (verified && !old && get.result) { result.kept += 1; return; } // unproven legacy bytes never acquire another account’s provenance
+            let events: { id: string }[] | null = null;
+            if (existing) { try { events = JSON.parse(existing.json).events ?? []; } catch { events = []; } }
+            const decision = importDecision(events, g.state.events);
+            if (decision === 'add' || decision === 'update') {
+              if (!allow()) { tx.abort(); return; }
+              if (verified && !old) store.put(storedGameBinding(id, verified), gameTeamKey(id));
+              store.put(libraryRecord(g.state, g.json, g.savedAt), key);
+            }
             result[decision === 'add' ? 'added' : decision === 'update' ? 'updated' : decision === 'unchanged' ? 'unchanged' : 'kept'] += 1;
           };
         };
-        if (userId === undefined) getRecord();
-        else {
-          const binding = store.get(gameTeamKey(g.state.config.id));
-          binding.onsuccess = () => { if (binding.result && binding.result.userId !== userId) result.kept += 1; else getRecord(); };
-        }
       }
     };
     tx.oncomplete = () => resolve(result); tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('Games not imported.'));
@@ -194,7 +244,7 @@ export async function importLibrary(games: readonly ParsedLibraryGame[], userId?
 }
 /** v0.9.0 "Use the cloud game": replaces one library copy with the cloud's version the user chose (their own version was downloaded
  *  first). The game in the active slot is never written here: the app replaces it through its normal save, after asking. */
-export async function replaceLibraryGame(state: GameState): Promise<void> {
+export async function replaceLibraryGame(state: GameState, binding?: GameTeamBinding, allow = () => true): Promise<void> {
   const db = await database(), json = backupJson(state);
   return new Promise((resolve, reject) => {
     const tx = db.transaction('snapshots', 'readwrite'), store = tx.objectStore('snapshots'), request = store.get('active');
@@ -204,7 +254,19 @@ export async function replaceLibraryGame(state: GameState): Promise<void> {
       let activeId: unknown;
       try { activeId = active?.json ? JSON.parse(active.json)?.config?.id : undefined; } catch { activeId = undefined; }
       if (activeId === state.config.id) { failure = new LibraryRemoveError('This is the game open on this device.'); tx.abort(); return; }
-      store.put(libraryRecord(state, json, new Date().toISOString()), libraryKey(state.config.id));
+      const id = state.config.id, write = () => {
+        if (!allow()) { failure = new Error('The account or team access changed. Game not replaced.'); tx.abort(); return; }
+        store.put(libraryRecord(state, json, new Date().toISOString()), libraryKey(id));
+      };
+      if (!binding) { write(); return; }
+      const bound = store.get(gameTeamKey(id));
+      const refuse = () => { failure = new LibraryRemoveError('An unrelated or unattributed game with this ID is already on this device.'); tx.abort(); };
+      bound.onsuccess = () => {
+        const prior = bound.result as GameTeamBinding | undefined;
+        if (prior) { if (sameGameBinding(prior, binding)) write(); else refuse(); return; }
+        const record = store.get(libraryKey(id));
+        record.onsuccess = () => { if (record.result) refuse(); else { store.put(storedGameBinding(id, binding), gameTeamKey(id)); write(); } };
+      };
     };
     tx.oncomplete = () => resolve(); tx.onabort = tx.onerror = () => reject(failure ?? tx.error ?? new Error('Game not replaced.'));
   });
