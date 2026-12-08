@@ -1,0 +1,76 @@
+-- ScoreKeeper v0.9.0 database tests · 01 privileges, RLS coverage and function hardening
+-- Generated layout, hand-reviewed. Runs inside one transaction and rolls back.
+begin;
+create extension if not exists pgtap with schema extensions;
+set local search_path = public, extensions;
+select plan(20);
+
+-- Inventory: exactly the planned tables, every one with Row Level Security on.
+select is((select array_agg(n.nspname || '.' || c.relname order by n.nspname || '.' || c.relname collate "C")
+   from pg_class c join pg_namespace n on n.oid = c.relnamespace
+   where n.nspname in ('public', 'private') and c.relkind in ('r', 'p')), array['private.rate_events', 'private.signup_allowlist', 'public.audit_log', 'public.client_error_reports', 'public.client_mutations', 'public.game_event_ids', 'public.game_events', 'public.games', 'public.league_profiles', 'public.lineup_presets', 'public.team_invitations', 'public.team_members', 'public.team_players', 'public.teams']::text[], 'public and private hold exactly the planned tables');
+select is((select array_agg(n.nspname || '.' || c.relname order by n.nspname || '.' || c.relname collate "C")
+   from pg_class c join pg_namespace n on n.oid = c.relnamespace
+   where n.nspname in ('public', 'private') and c.relkind in ('r', 'p') and not c.relrowsecurity), null::text[], 'every table has Row Level Security enabled');
+select is((select count(*)::int from pg_policies where schemaname in ('public', 'private') and cmd <> 'SELECT'), 0,
+  'no INSERT, UPDATE or DELETE policy exists: clients can only read');
+select is((select count(*)::int from pg_policies where schemaname in ('public', 'private') and not ('authenticated' = any (roles))), 0,
+  'every policy applies to signed-in users only');
+
+-- Table privileges.
+select is((select array_agg(n.nspname || '.' || c.relname order by n.nspname || '.' || c.relname collate "C")
+   from pg_class c join pg_namespace n on n.oid = c.relnamespace
+   where n.nspname in ('public', 'private') and c.relkind in ('r', 'p') and has_table_privilege('authenticated', c.oid, 'SELECT')), array['public.audit_log', 'public.game_events', 'public.games', 'public.league_profiles', 'public.lineup_presets', 'public.team_members', 'public.team_players', 'public.teams']::text[],
+  'signed-in users may SELECT exactly the team tables (filtered by RLS)');
+select is((select array_agg(n.nspname || '.' || c.relname order by n.nspname || '.' || c.relname collate "C")
+   from pg_class c join pg_namespace n on n.oid = c.relnamespace
+   where n.nspname in ('public', 'private') and c.relkind in ('r', 'p') and has_table_privilege('authenticated', c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')), null::text[],
+  'signed-in users cannot write any table directly');
+select is((select array_agg(n.nspname || '.' || c.relname order by n.nspname || '.' || c.relname collate "C")
+   from pg_class c join pg_namespace n on n.oid = c.relnamespace
+   where n.nspname in ('public', 'private') and c.relkind in ('r', 'p') and (has_table_privilege('anon', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') or has_any_column_privilege('anon', c.oid, 'SELECT, INSERT, UPDATE, REFERENCES'))), null::text[],
+  'signed-out users (anon, and so PUBLIC) have no privilege on any table');
+select is((select array_agg(n.nspname || '.' || c.relname order by n.nspname || '.' || c.relname collate "C")
+   from pg_class c join pg_namespace n on n.oid = c.relnamespace
+   where n.nspname in ('public', 'private') and c.relkind in ('r', 'p') and (has_table_privilege('service_role', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') or has_any_column_privilege('service_role', c.oid, 'SELECT, INSERT, UPDATE, REFERENCES'))), null::text[],
+  'service_role has no privilege on any table (no component uses a secret key)');
+select ok(has_column_privilege('authenticated', 'public.team_invitations', 'email', 'SELECT'), 'owners can list invitation emails (RLS limits rows to owners)');
+select ok(not has_column_privilege('authenticated', 'public.team_invitations', 'code_hash', 'SELECT'), 'nobody can read invitation code hashes');
+select is((select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace
+           where n.nspname in ('public', 'private') and c.relkind = 'S'
+             and (has_sequence_privilege('authenticated', c.oid, 'USAGE, SELECT, UPDATE') or has_sequence_privilege('anon', c.oid, 'USAGE, SELECT, UPDATE'))), 0,
+  'no client role can use any sequence');
+
+-- Function privileges and hardening.
+select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+           where n.nspname in ('public', 'private') and has_function_privilege('anon', p.oid, 'EXECUTE')), 0,
+  'signed-out users (anon, and so PUBLIC) can execute no function in public or private');
+select is((select array_agg(n.nspname || '.' || p.proname order by n.nspname || '.' || p.proname collate "C")
+           from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+           where n.nspname in ('public', 'private') and has_function_privilege('authenticated', p.oid, 'EXECUTE')), array['private.has_team_role', 'private.role_rank', 'public.accept_invitation', 'public.add_profile_version', 'public.append_game_events', 'public.change_role', 'public.claim_scoring', 'public.create_game', 'public.create_invitation', 'public.create_team', 'public.delete_team', 'public.discard_game', 'public.leave_team', 'public.list_team_members', 'public.release_scoring', 'public.remove_member', 'public.report_client_error', 'public.revoke_invitation', 'public.save_players', 'public.save_preset', 'public.take_over_scoring', 'public.undiscard_game', 'public.update_team']::text[],
+  'signed-in users can execute exactly the API functions and the RLS helper');
+select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+           where n.nspname in ('public', 'private') and has_function_privilege('service_role', p.oid, 'EXECUTE')), 0,
+  'service_role can execute no function in public or private');
+select is((select array_agg(p.proname::text order by p.proname collate "C") from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+           where n.nspname = 'public' and not p.prosecdef), null::text[],
+  'every public function is SECURITY DEFINER (it checks the caller itself)');
+select is((select array_agg(n.nspname || '.' || p.proname order by n.nspname || '.' || p.proname collate "C")
+           from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+           where n.nspname in ('public', 'private') and not ('search_path=""' = any (coalesce(p.proconfig, '{}')))), null::text[],
+  'every function pins an empty search_path');
+select ok(has_function_privilege('supabase_auth_admin', 'private.hook_before_user_created(jsonb)', 'EXECUTE'),
+  'Supabase Auth can call the sign-up hook');
+select ok(not has_function_privilege('authenticated', 'private.hook_before_user_created(jsonb)', 'EXECUTE'),
+  'signed-in users cannot call the sign-up hook');
+select ok(not has_schema_privilege('anon', 'private', 'USAGE'), 'signed-out users cannot use the private schema');
+
+-- Integrity triggers are present.
+select is((select array_agg(t.tgname::text order by t.tgname collate "C") from pg_trigger t join pg_class c on c.oid = t.tgrelid
+           join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and not t.tgisinternal),
+  array['game_event_ids_append_only', 'game_events_append_only', 'games_guard_immutable', 'league_profiles_insert_only', 'team_members_keep_one_owner']::text[],
+  'append-only, immutable-config and last-owner triggers are installed');
+
+reset role;
+select * from finish();
+rollback;

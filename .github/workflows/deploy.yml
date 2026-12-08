@@ -1,0 +1,132 @@
+name: Deploy to Cloudflare Pages
+# v0.9.0 Milestone 5. Builds the app with one Supabase project's PUBLIC settings, brings that project's database up to the
+# migrations of the same commit, and uploads the build to Cloudflare Pages (Free, https://<project>.pages.dev).
+#
+# How it is started (no dashboard button, so nothing deploys by accident):
+#   development: push the commit to the branch deploy/development  (the release kit's `sk deploy-dev`)
+#   production:  push the commit to the branch deploy/production   (the release kit's `sk deploy-prod`, after the typed phrase
+#                "Deploy v<version> to production"). The job refuses unless that commit is the tip of main AND carries the tag v<version>.
+#
+# Repository settings it reads (Settings -> Secrets and variables -> Actions; see docs/cloud/runbook.md, step S3). Nothing secret is printed.
+#   variables  SK_DEV_CLOUD_URL, SK_DEV_CLOUD_KEY, SK_DEV_PAGES_PROJECT      (and SK_PROD_… for production)
+#              CLOUDFLARE_ACCOUNT_ID
+#   secrets    SK_DEV_DB_URL (Supabase session-pooler connection string)      (and SK_PROD_DB_URL)
+#              CLOUDFLARE_API_TOKEN (Account -> Cloudflare Pages -> Edit, nothing else)
+on:
+  push:
+    branches: ['deploy/development', 'deploy/production']
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Choose the target (development or production)
+        id: target
+        env:
+          REF: ${{ github.ref_name }}
+          DEV_URL: ${{ vars.SK_DEV_CLOUD_URL }}
+          DEV_KEY: ${{ vars.SK_DEV_CLOUD_KEY }}
+          DEV_PROJECT: ${{ vars.SK_DEV_PAGES_PROJECT }}
+          PROD_URL: ${{ vars.SK_PROD_CLOUD_URL }}
+          PROD_KEY: ${{ vars.SK_PROD_CLOUD_KEY }}
+          PROD_PROJECT: ${{ vars.SK_PROD_PAGES_PROJECT }}
+          ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          HAS_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+          HAS_DEV_DB: ${{ secrets.SK_DEV_DB_URL != '' }}
+          HAS_PROD_DB: ${{ secrets.SK_PROD_DB_URL != '' }}
+        run: |
+          set -euo pipefail
+          case "$REF" in
+            deploy/development) T=development; URL="$DEV_URL"; KEY="$DEV_KEY"; PROJECT="$DEV_PROJECT"; HAS_DB="$HAS_DEV_DB"; P=SK_DEV;;
+            deploy/production)  T=production;  URL="$PROD_URL"; KEY="$PROD_KEY"; PROJECT="$PROD_PROJECT"; HAS_DB="$HAS_PROD_DB"; P=SK_PROD;;
+            *) echo "::error::Unknown deploy branch $REF"; exit 1;;
+          esac
+          missing=""
+          [ -n "$URL" ] || missing="$missing variable ${P}_CLOUD_URL;"
+          [ -n "$KEY" ] || missing="$missing variable ${P}_CLOUD_KEY;"
+          [ -n "$PROJECT" ] || missing="$missing variable ${P}_PAGES_PROJECT;"
+          [ -n "$ACCOUNT" ] || missing="$missing variable CLOUDFLARE_ACCOUNT_ID;"
+          [ "$HAS_TOKEN" = true ] || missing="$missing secret CLOUDFLARE_API_TOKEN;"
+          [ "$HAS_DB" = true ] || missing="$missing secret ${P}_DB_URL;"
+          if [ -n "$missing" ]; then echo "::error::Not configured for $T:$missing (docs/cloud/runbook.md, step S3)"; exit 1; fi
+          echo "$PROJECT" | grep -Eq '^[a-z0-9][a-z0-9-]{0,56}$' || { echo "::error::${P}_PAGES_PROJECT must be lower-case letters, digits and dashes"; exit 1; }
+          if [ "$T" = production ]; then
+            V=$(node -p "require('./package.json').version")
+            git fetch --quiet origin main --tags
+            [ "$(git rev-parse origin/main)" = "$GITHUB_SHA" ] || { echo "::error::Production deploys only the tip of main. This commit is not it."; exit 1; }
+            [ "$(git rev-parse "refs/tags/v$V^{commit}" 2>/dev/null || true)" = "$GITHUB_SHA" ] || { echo "::error::Production deploys only a released commit: tag v$V must point at it."; exit 1; }
+          fi
+          { echo "target=$T"; echo "prefix=$P"; echo "project=$PROJECT"; echo "url=$URL"; echo "key=$KEY"; } >> "$GITHUB_OUTPUT"
+          echo "Target: $T · Supabase $URL · Pages project $PROJECT · commit ${GITHUB_SHA:0:12}"
+      - name: Install dependencies (exactly as locked)
+        run: npm ci --no-audit --no-fund
+      - name: Unit tests
+        run: npm test
+      - name: Production build with the target's public cloud settings
+        env:
+          VITE_SK_CLOUD_URL: ${{ steps.target.outputs.url }}
+          VITE_SK_CLOUD_KEY: ${{ steps.target.outputs.key }}
+        run: |
+          npm run build
+          node scripts/deploy/pages.mjs dist
+          node scripts/check-no-secrets.mjs
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.116.0
+      - name: Bring the database up to this commit's migrations
+        env:
+          DB_URL: ${{ steps.target.outputs.prefix == 'SK_PROD' && secrets.SK_PROD_DB_URL || secrets.SK_DEV_DB_URL }}
+          TARGET: ${{ steps.target.outputs.target }}
+          CLOUD_URL: ${{ steps.target.outputs.url }}
+        run: |
+          set -euo pipefail
+          if [ "$TARGET" = development ]; then
+            SK_EFFECTIVE_DB_URL="$DB_URL" SK_EFFECTIVE_CLOUD_URL="$CLOUD_URL" node scripts/ops/dev-pooler.mjs >/dev/null
+          fi
+          echo "Pending migrations (dry run):"
+          supabase db push --db-url "$DB_URL" --dry-run
+          printf 'y\n' | supabase db push --db-url "$DB_URL"
+      - name: Upload to Cloudflare Pages
+        id: pages
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          PROJECT: ${{ steps.target.outputs.project }}
+        run: |
+          set -euo pipefail
+          W="npx --yes wrangler@4.20.0"
+          if ! $W pages project list 2>/dev/null | grep -Eq "(^|[^a-z0-9-])$PROJECT([^a-z0-9-]|$)"; then
+            echo "Creating the Pages project $PROJECT (Free)"
+            $W pages project create "$PROJECT" --production-branch main
+          fi
+          $W pages deploy dist --project-name "$PROJECT" --branch main --commit-hash "$GITHUB_SHA" --commit-message "ScoreKeeper ${GITHUB_SHA:0:12}" --commit-dirty=true | tee "$RUNNER_TEMP/pages.log"
+          DEPLOY_URL=$(grep -Eo 'https://[a-z0-9.-]+\.pages\.dev' "$RUNNER_TEMP/pages.log" | tail -1)
+          [ -n "$DEPLOY_URL" ] || { echo "::error::Wrangler did not report a pages.dev address"; exit 1; }
+          echo "deploy_url=$DEPLOY_URL" >> "$GITHUB_OUTPUT"
+      - name: Check the live site (HTTPS, headers, the app and its cloud settings)
+        env:
+          DEPLOY_URL: ${{ steps.pages.outputs.deploy_url }}
+          CLOUD_URL: ${{ steps.target.outputs.url }}
+        run: node scripts/deploy/check-live.mjs "$DEPLOY_URL" "$CLOUD_URL"
+      - name: Summary
+        env:
+          DEPLOY_URL: ${{ steps.pages.outputs.deploy_url }}
+          T: ${{ steps.target.outputs.target }}
+          PROJECT: ${{ steps.target.outputs.project }}
+        run: |
+          {
+            echo "## Deployed ScoreKeeper to $T"
+            echo "- Address: https://$PROJECT.pages.dev (this upload: $DEPLOY_URL)"
+            echo "- Commit: $GITHUB_SHA"
+          } >> "$GITHUB_STEP_SUMMARY"

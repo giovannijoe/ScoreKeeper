@@ -1,0 +1,131 @@
+// v0.9.0 sync store: a NEW IndexedDB database (diamond-ledger-sync-1). It never opens or touches the game database
+// (diamond-ledger-v4), so local games, teams and profiles stay exactly where v0.8.1 keeps them.
+// It holds: this device's id; per signed-in user, what the cloud has confirmed (game acknowledgements, record row versions),
+// conflict copies (never deleted automatically) and a cache of the cloud's teams and games.
+import { newId } from '../newId.ts';
+import type { GameConfig, GameEvent } from '../domain/types.ts';
+import type { CloudGameRow, CloudTeam, TeamRecords } from './gateway.ts';
+import type { GameAck, RecordKey, RecordSync } from './model.ts';
+
+export const SYNC_DB_NAME = 'diamond-ledger-sync-1';
+const SYNC_DB_VERSION = 1;
+const STORES = ['meta', 'acks', 'records', 'conflicts', 'cache'] as const;
+type Store = (typeof STORES)[number];
+
+export interface ConflictCopy {
+  id: string; userId: string; gameId: string | null; teamId: string | null;
+  /** Plan 6.4 case (C2…C10) or 'record' for a team/player/preset edit made on two devices. */
+  case: string; createdAt: string; detail: string;
+  /** The local version that could not be uploaded, as a normal game backup (or record JSON) the existing Restore can open. */
+  json: string;
+}
+export interface CachedTeam { team: CloudTeam; records: TeamRecords; games: CloudGameRow[]; fetchedAt: string }
+export interface CachedGame { gameId: string; teamId: string; config: GameConfig; events: GameEvent[]; hashes: string[]; fetchedAt: string }
+
+interface CacheEntry { userId: string; kind: 'team' | 'game'; value: CachedTeam | CachedGame }
+export class AckRegressionError extends Error {}
+
+const key = (...parts: string[]) => parts.map(p => encodeURIComponent(p)).join('|');
+
+export class SyncStore {
+  private dbPromise: Promise<IDBDatabase> | undefined;
+  private name: string;
+  constructor(name: string = SYNC_DB_NAME) { this.name = name; }
+
+  private db(): Promise<IDBDatabase> {
+    if (!this.dbPromise) this.dbPromise = new Promise((resolve, reject) => {
+      if (!globalThis.indexedDB) { reject(new Error('IndexedDB is unavailable.')); return; }
+      const request = indexedDB.open(this.name, SYNC_DB_VERSION);
+      request.onupgradeneeded = () => { for (const s of STORES) if (!request.result.objectStoreNames?.contains?.(s)) request.result.createObjectStore(s); };
+      request.onsuccess = () => { const db = request.result; db.onversionchange = () => { db.close(); this.dbPromise = undefined; }; resolve(db); };
+      request.onerror = () => { this.dbPromise = undefined; reject(request.error ?? new Error('Cannot open the sync store.')); };
+      request.onblocked = () => { this.dbPromise = undefined; reject(new Error('The sync store is blocked by another tab.')); };
+    });
+    return this.dbPromise;
+  }
+  /** One transaction; `body` queues its requests synchronously and may abort by throwing inside a request callback via `fail`. */
+  private tx<T>(store: Store, mode: IDBTransactionMode, body: (s: IDBObjectStore, done: (value: T) => void, fail: (e: Error) => void) => void): Promise<T> {
+    return this.db().then(db => new Promise<T>((resolve, reject) => {
+      const tx = db.transaction(store, mode); let value: T | undefined; let failure: Error | undefined;
+      body(tx.objectStore(store), v => { value = v; }, e => { failure = e; tx.abort(); });
+      tx.oncomplete = () => resolve(value as T);
+      tx.onabort = tx.onerror = () => reject(failure ?? tx.error ?? new Error('Sync store write failed.'));
+    }));
+  }
+  private get<T>(store: Store, k: string): Promise<T | undefined> {
+    return this.tx<T | undefined>(store, 'readonly', (s, done) => { const r = s.get(k); r.onsuccess = () => done(r.result as T | undefined); });
+  }
+  private all<T>(store: Store): Promise<T[]> {
+    return this.tx<T[]>(store, 'readonly', (s, done) => { done([]); const r = s.getAll(); r.onsuccess = () => done((r.result ?? []) as T[]); });
+  }
+  private put(store: Store, k: string, value: unknown): Promise<void> { return this.tx<void>(store, 'readwrite', s => { s.put(structuredClone(value), k); }); }
+  private del(store: Store, k: string): Promise<void> { return this.tx<void>(store, 'readwrite', s => { s.delete(k); }); }
+
+  /** This installation's device id: created once, then never changes (scoring authority is held per user and device). */
+  deviceId(): Promise<string> {
+    return this.tx<string>('meta', 'readwrite', (s, done) => {
+      const r = s.get('deviceId');
+      r.onsuccess = () => { if (typeof r.result === 'string' && r.result) done(r.result); else { const id = newId(); s.put(id, 'deviceId'); done(id); } };
+    });
+  }
+
+  // ---- Game acknowledgements: advanced only after the server confirms, never moved backwards by accident ----
+  getAck(userId: string, gameId: string): Promise<GameAck | null> { return this.get<GameAck & { userId: string }>('acks', key(userId, gameId)).then(a => { if (!a) return null; const { userId: _u, ...rest } = a; return rest; }); }
+  async listAcks(userId: string): Promise<GameAck[]> { return (await this.all<GameAck & { userId: string }>('acks')).filter(a => a.userId === userId).map(({ userId: _u, ...a }) => a); }
+  /** Moves the acknowledgement forward (same game, version >= the stored one). A lower version is refused unless `allowRegression`
+   *  is set by an explicit, user-confirmed recovery (C5 fast-forward is never a regression; C10 re-send is). */
+  advanceAck(userId: string, ack: GameAck, allowRegression = false): Promise<void> {
+    return this.tx<void>('acks', 'readwrite', (s, _done, fail) => {
+      const k = key(userId, ack.gameId), r = s.get(k);
+      r.onsuccess = () => {
+        const old = r.result as GameAck | undefined;
+        if (old && !allowRegression && (ack.ackVersion < old.ackVersion || (ack.ackVersion === old.ackVersion && ack.ackHash !== old.ackHash))) { fail(new AckRegressionError(`Refusing to move the cloud acknowledgement of ${ack.gameId} backwards (${old.ackVersion} -> ${ack.ackVersion}).`)); return; }
+        s.put({ ...structuredClone(ack), userId }, k);
+      };
+    });
+  }
+  removeAck(userId: string, gameId: string): Promise<void> { return this.del('acks', key(userId, gameId)); }
+
+  // ---- Games this user put in a cloud team (chosen under "Playing for" when the game was started) and games removed from this device ----
+  async assignments(userId: string): Promise<Map<string, string>> {
+    return new Map(Object.entries((await this.get<Record<string, string>>('meta', key('assign', userId))) ?? {}));
+  }
+  assignGame(userId: string, gameId: string, teamId: string): Promise<void> {
+    return this.tx<void>('meta', 'readwrite', s => { const k = key('assign', userId), r = s.get(k); r.onsuccess = () => s.put({ ...(r.result ?? {}), [gameId]: teamId }, k); });
+  }
+  async hiddenGames(userId: string): Promise<Set<string>> { return new Set((await this.get<string[]>('meta', key('hidden', userId))) ?? []); }
+  /** A game removed from this device is never downloaded into it again (it stays in the cloud for the team). */
+  hideGame(userId: string, gameId: string): Promise<void> {
+    return this.tx<void>('meta', 'readwrite', s => { const k = key('hidden', userId), r = s.get(k); r.onsuccess = () => { const list = (r.result as string[] | undefined) ?? []; if (!list.includes(gameId)) s.put([...list, gameId], k); }; });
+  }
+
+  // ---- Record sync state (teams, players, presets): row version and content hash last confirmed ----
+  async getRecords(userId: string, teamId: string): Promise<Map<RecordKey, RecordSync>> {
+    const v = await this.get<[RecordKey, RecordSync][]>('records', key(userId, teamId));
+    return new Map(v ?? []);
+  }
+  setRecords(userId: string, teamId: string, records: ReadonlyMap<RecordKey, RecordSync>): Promise<void> { return this.put('records', key(userId, teamId), [...records]); }
+
+  // ---- Conflict copies: kept until the user removes them ----
+  async addConflict(c: Omit<ConflictCopy, 'id'>): Promise<ConflictCopy> { const copy = { ...c, id: newId() }; await this.put('conflicts', copy.id, copy); return copy; }
+  async listConflicts(userId: string): Promise<ConflictCopy[]> { return (await this.all<ConflictCopy>('conflicts')).filter(c => c.userId === userId).sort((a, b) => a.createdAt.localeCompare(b.createdAt)); }
+  removeConflict(id: string): Promise<void> { return this.del('conflicts', id); }
+
+  // ---- Cache of the cloud (per user): what teammates see and what Stats replays ----
+  putTeamCache(userId: string, teamId: string, value: CachedTeam): Promise<void> { return this.put('cache', key(userId, 'team', teamId), { userId, kind: 'team', value }); }
+  getTeamCache(userId: string, teamId: string): Promise<CachedTeam | null> { return this.get<CacheEntry>('cache', key(userId, 'team', teamId)).then(v => (v?.value as CachedTeam | undefined) ?? null); }
+  putGameCache(userId: string, value: CachedGame): Promise<void> { return this.put('cache', key(userId, 'game', value.gameId), { userId, kind: 'game', value }); }
+  getGameCache(userId: string, gameId: string): Promise<CachedGame | null> { return this.get<CacheEntry>('cache', key(userId, 'game', gameId)).then(v => (v?.value as CachedGame | undefined) ?? null); }
+  async listCache(userId: string): Promise<{ teams: CachedTeam[]; games: CachedGame[] }> {
+    const mine = (await this.all<CacheEntry>('cache')).filter(e => e.userId === userId);
+    return { teams: mine.filter(e => e.kind === 'team').map(e => e.value as CachedTeam), games: mine.filter(e => e.kind === 'game').map(e => e.value as CachedGame) };
+  }
+  /** Sign-out on a shared device may clear the cached copies of teammates' data. Acknowledgements, conflict copies and local games stay. */
+  async clearCache(userId: string): Promise<void> {
+    const { teams, games } = await this.listCache(userId);
+    await this.tx<void>('cache', 'readwrite', s => {
+      for (const t of teams) s.delete(key(userId, 'team', t.team.id));
+      for (const g of games) s.delete(key(userId, 'game', g.gameId));
+    });
+  }
+}

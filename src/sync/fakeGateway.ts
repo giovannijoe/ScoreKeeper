@@ -1,0 +1,390 @@
+// v0.9.0 FakeCloud: an in-memory server with the SAME rules as the Supabase functions (supabase/migrations/*_v090_functions.sql):
+// roles, Row Level Security on reads, version and row-version checks, scoring authority, idempotent hash-chained appends.
+// Tests only. Nothing in the app imports it, so it is never part of a production build.
+// The shared contract suite (tests/v09/contract.ts) runs against this fake and against a real local Supabase stack in CI.
+import type { LeagueProfile } from '../domain/profiles.ts';
+import type { GameConfig, GameEvent } from '../domain/types.ts';
+import { canonicalJson, jsonbTextBytes, nextChainHash, sha256Hex } from './canonical.ts';
+import { GatewayError } from './gateway.ts';
+import type { CloudEvent, CloudGameRow, CloudGateway, CloudPlayer, CloudPreset, CloudProfile, CloudTeam, GameHead, GameSummary, Member, PlayerWrite, Role, TeamRecords } from './gateway.ts';
+
+const RANK: Record<Role, number> = { viewer: 1, scorer: 2, owner: 3 };
+const ACTION_TYPES = new Set(['play', 'runnerOut', 'opponentMode', 'opponentRun', 'opponentOut', 'opponentFence', 'quickScore', 'fenceReconcile', 'endHalf', 'substitute', 'availability', 'slotSkip', 'absentOut', 'coedChoice', 'declareFinal', 'timer', 'statResolve', 'endGame', 'group', 'undo']);
+const forbidden = () => new GatewayError('forbidden', 'FORBIDDEN', 403);
+const invalid = (detail: string) => new GatewayError('invalid', `INVALID: ${detail}`, 400);
+const isId = (x: unknown): x is string => typeof x === 'string' && x.trim() !== '' && [...x].length <= 100;
+const clone = <T>(x: T): T => structuredClone(x);
+
+interface User { id: string; email: string }
+interface TeamRow { id: string; name: string; player_order: string[]; default_lineup: { lineup: string[]; bench: string[] } | null; row_version: number; created_by: string; created_at: string; updated_at: string; deleted_at: string | null }
+interface Invitation { id: string; team_id: string; email: string; role: Role; code_hash: string; expires_at: number; accepted_at: string | null; revoked_at: string | null; created_by: string }
+interface GameRow { id: string; team_id: string; config: GameConfig; config_hash: string; version: number; head_hash: string; active_stack: string[]; status: 'active' | 'complete'; us: number | null; them: number | null; result: 'W' | 'L' | 'T' | null; scorer_user_id: string | null; scorer_device_id: string | null; authority_epoch: number; discarded_at: string | null; created_at: string; updated_at: string; events: CloudEvent[]; ids: Set<string> }
+
+export class FakeCloud {
+  users = new Map<string, User>();
+  teams = new Map<string, TeamRow>();
+  members = new Map<string, Map<string, { role: Role; joined_at: string }>>(); // team -> user -> membership
+  players = new Map<string, Map<string, CloudPlayer>>();
+  presets = new Map<string, Map<string, CloudPreset>>();
+  profiles = new Map<string, Map<string, CloudProfile>>();
+  invitations: Invitation[] = [];
+  games = new Map<string, GameRow>();
+  mutations = new Map<string, unknown>();
+  failedCodes = new Map<string, number[]>();
+  /** Test controls: the clock, and a network that is down (every call fails as 'unreachable') or loses the response after committing. */
+  now = (): number => Date.now();
+  offline = false;
+  loseNextResponse = false;
+  calls = 0;
+  private seq = 0;
+  private id = (p: string) => `${p}-${++this.seq}`;
+  private iso = () => new Date(this.now()).toISOString();
+
+  addUser(email: string): User { const u = { id: `00000000-0000-4000-8000-${String(++this.seq).padStart(12, '0')}`, email: email.toLowerCase() }; this.users.set(u.id, u); return u; }
+  gateway(userId: string | null, deviceId: string): FakeGateway { return new FakeGateway(this, userId, deviceId); }
+
+  /** Runs one server call: offline check, then the call, then optionally "lose" the response after the work was committed. */
+  async call<T>(fn: () => T): Promise<T> {
+    this.calls++;
+    await Promise.resolve();
+    if (this.offline) throw new GatewayError('unreachable', 'The cloud cannot be reached.');
+    const result = clone(fn());
+    if (this.loseNextResponse) { this.loseNextResponse = false; throw new GatewayError('unreachable', 'The response was lost.'); }
+    return result;
+  }
+
+  uid(userId: string | null): string { if (!userId || !this.users.has(userId)) throw forbidden(); return userId; }
+  roleOf(teamId: string, userId: string | null): Role | null {
+    const t = this.teams.get(teamId); if (!t || t.deleted_at || !userId) return null;
+    return this.members.get(teamId)?.get(userId)?.role ?? null;
+  }
+  requireRole(teamId: string, userId: string | null, min: Role): Role {
+    this.uid(userId); const r = this.roleOf(teamId, userId);
+    if (!r || RANK[r] < RANK[min]) throw forbidden();
+    return r;
+  }
+  remembered(userId: string, mutationId: string | undefined, fn: string): unknown { return mutationId ? this.mutations.get(`${userId}|${mutationId}|${fn}`) : undefined; }
+  remember<T extends { ok: boolean }>(userId: string, mutationId: string | undefined, fn: string, result: T): T { if (mutationId && result.ok && !this.mutations.has(`${userId}|${mutationId}`)) { this.mutations.set(`${userId}|${mutationId}|${fn}`, clone(result)); this.mutations.set(`${userId}|${mutationId}`, true); } return result; }
+  head(g: GameRow): GameHead { return { version: g.version, head_hash: g.head_hash, authority_epoch: g.authority_epoch, scorer_user_id: g.scorer_user_id, scorer_device_id: g.scorer_device_id, discarded: g.discarded_at !== null }; }
+  newCode(): { code: string; hash: string } { const code = Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join(''); return { code, hash: sha256Hex(code) }; }
+  nextId(p: string) { return this.id(p); }
+  nowIso() { return this.iso(); }
+}
+
+export class FakeGateway implements CloudGateway {
+  readonly userId: string | null; readonly deviceId: string; private s: FakeCloud;
+  constructor(server: FakeCloud, userId: string | null, deviceId: string) { this.s = server; this.userId = userId; this.deviceId = deviceId; }
+
+  listTeams(): Promise<CloudTeam[]> {
+    return this.s.call(() => { const uid = this.s.uid(this.userId); return [...this.s.teams.values()].flatMap(t => { const role = this.s.roleOf(t.id, uid); return role ? [{ id: t.id, name: t.name, player_order: t.player_order, default_lineup: t.default_lineup, row_version: t.row_version, created_at: t.created_at, updated_at: t.updated_at, role }] : []; }); });
+  }
+  teamRecords(teamId: string): Promise<TeamRecords> {
+    return this.s.call(() => {
+      const uid = this.s.uid(this.userId);
+      if (!this.s.roleOf(teamId, uid)) return { players: [], presets: [], profiles: [] }; // RLS: rows of other teams are simply not visible
+      return { players: [...(this.s.players.get(teamId)?.values() ?? [])], presets: [...(this.s.presets.get(teamId)?.values() ?? [])], profiles: [...(this.s.profiles.get(teamId)?.values() ?? [])] };
+    });
+  }
+  listGames(teamId: string): Promise<CloudGameRow[]> {
+    return this.s.call(() => {
+      const uid = this.s.uid(this.userId);
+      if (!this.s.roleOf(teamId, uid)) return [];
+      return [...this.s.games.values()].filter(g => g.team_id === teamId).map(g => ({ id: g.id, team_id: g.team_id, config_hash: g.config_hash, version: g.version, head_hash: g.head_hash, status: g.status, us: g.us, them: g.them, result: g.result, game_date: g.config.date, opponent: g.config.opponent, side: g.config.side, scorer_user_id: g.scorer_user_id, scorer_device_id: g.scorer_device_id, authority_epoch: g.authority_epoch, discarded_at: g.discarded_at, updated_at: g.updated_at }));
+    });
+  }
+  gameConfig(gameId: string): Promise<GameConfig | null> {
+    return this.s.call(() => { const uid = this.s.uid(this.userId); const g = this.s.games.get(gameId); return g && this.s.roleOf(g.team_id, uid) ? g.config : null; });
+  }
+  gameEvents(gameId: string, afterSeq: number): Promise<CloudEvent[]> {
+    return this.s.call(() => { const uid = this.s.uid(this.userId); const g = this.s.games.get(gameId); return g && this.s.roleOf(g.team_id, uid) ? g.events.filter(e => e.seq > afterSeq) : []; });
+  }
+
+  createTeam(teamId: string, name: string) {
+    return this.s.call(() => {
+      const uid = this.s.uid(this.userId);
+      if (!isId(teamId)) throw invalid('team id');
+      if (typeof name !== 'string' || !name.trim() || [...name].length > 100) throw invalid('team name');
+      const t = this.s.teams.get(teamId);
+      if (t) {
+        if (t.created_by === uid && !t.deleted_at && this.s.members.get(teamId)?.get(uid)?.role === 'owner') return { ok: true as const, created: false, team_id: t.id, row_version: t.row_version };
+        return { ok: false as const, code: 'ID_TAKEN' as const };
+      }
+      if ([...this.s.teams.values()].filter(x => x.created_by === uid && !x.deleted_at).length >= 20) return { ok: false as const, code: 'QUOTA' as const, detail: 'At most 20 teams per account' };
+      const now = this.s.nowIso();
+      this.s.teams.set(teamId, { id: teamId, name: name.trim(), player_order: [], default_lineup: null, row_version: 1, created_by: uid, created_at: now, updated_at: now, deleted_at: null });
+      this.s.members.set(teamId, new Map([[uid, { role: 'owner', joined_at: now }]]));
+      return { ok: true as const, created: true, team_id: teamId, row_version: 1 };
+    });
+  }
+  updateTeam(teamId: string, expectedRowVersion: number, name: string, playerOrder: string[], defaultLineup: { lineup: string[]; bench: string[] } | null, mutationId?: string) {
+    return this.s.call(() => {
+      this.s.requireRole(teamId, this.userId, 'scorer'); const uid = this.userId!;
+      const prior = this.s.remembered(uid, mutationId, 'update_team'); if (prior) return prior as { ok: true; row_version: number };
+      if (typeof name !== 'string' || !name.trim() || [...name].length > 100) throw invalid('team name');
+      if (!Array.isArray(playerOrder) || playerOrder.length > 60 || !playerOrder.every(isId)) throw invalid('player order');
+      const t = this.s.teams.get(teamId)!;
+      if (t.row_version !== expectedRowVersion) return { ok: false as const, code: 'ROW_VERSION_CONFLICT' as const, row_version: t.row_version };
+      Object.assign(t, { name: name.trim(), player_order: [...playerOrder], default_lineup: defaultLineup ? clone(defaultLineup) : null, row_version: t.row_version + 1, updated_at: this.s.nowIso() });
+      return this.s.remember(uid, mutationId, 'update_team', { ok: true as const, row_version: t.row_version });
+    });
+  }
+  savePlayers(teamId: string, rows: PlayerWrite[], mutationId?: string) {
+    return this.s.call(() => {
+      this.s.requireRole(teamId, this.userId, 'scorer'); const uid = this.userId!;
+      const prior = this.s.remembered(uid, mutationId, 'save_players'); if (prior) return prior as { ok: true; row_versions: Record<string, number> };
+      if (!Array.isArray(rows) || rows.length < 1 || rows.length > 60) throw invalid('players must be a list of 1 to 60 rows');
+      const table = this.s.players.get(teamId) ?? new Map<string, CloudPlayer>(); const seen = new Set<string>(); const conflicts: { player_id: string; row_version: number }[] = [];
+      for (const r of rows) {
+        if (!r || !isId(r.player_id)) throw invalid('player id');
+        if (seen.has(r.player_id)) throw invalid('player listed twice'); seen.add(r.player_id);
+        if (typeof r.name !== 'string' || [...r.name].length > 100) throw invalid('player name');
+        if (typeof r.number !== 'string' || [...r.number].length > 12) throw invalid('player number');
+        if (r.category !== null && r.category !== 'M' && r.category !== 'F') throw invalid('player category');
+        if (!Number.isSafeInteger(r.expected_row_version) || r.expected_row_version < 0) throw invalid('expected_row_version');
+        const current = table.get(r.player_id)?.row_version ?? 0;
+        if (current !== r.expected_row_version) conflicts.push({ player_id: r.player_id, row_version: current });
+      }
+      if (conflicts.length) return { ok: false as const, code: 'ROW_VERSION_CONFLICT' as const, conflicts };
+      if ([...table.keys()].filter(k => !seen.has(k)).length + seen.size > 200) return { ok: false as const, code: 'QUOTA' as const, detail: 'At most 200 player records per team' };
+      const next = new Map(table); const versions: Record<string, number> = {}; const now = this.s.nowIso();
+      for (const r of rows) {
+        const old = next.get(r.player_id);
+        const row: CloudPlayer = { player_id: r.player_id, name: r.name, number: r.number ?? '', category: r.category, active: r.active, removed_at: r.removed ? (old?.removed_at ?? now) : null, row_version: (old?.row_version ?? 0) + 1 };
+        next.set(r.player_id, row); versions[r.player_id] = row.row_version;
+      }
+      if ([...next.values()].filter(p => p.removed_at === null).length > 60) throw invalid('a roster holds at most 60 players');
+      this.s.players.set(teamId, next);
+      return this.s.remember(uid, mutationId, 'save_players', { ok: true as const, row_versions: versions });
+    });
+  }
+  savePreset(teamId: string, presetId: string, expectedRowVersion: number, name: string, lineup: string[], bench: string[], deleted = false, mutationId?: string) {
+    return this.s.call(() => {
+      this.s.requireRole(teamId, this.userId, 'scorer'); const uid = this.userId!;
+      const prior = this.s.remembered(uid, mutationId, 'save_preset'); if (prior) return prior as { ok: true; row_version: number };
+      if (!isId(presetId)) throw invalid('preset id');
+      if (typeof name !== 'string' || !name.trim() || [...name].length > 100) throw invalid('preset name');
+      for (const [list, label] of [[lineup, 'lineup'], [bench, 'bench']] as const) if (!Array.isArray(list) || list.length > 60 || !list.every(isId)) throw invalid(label);
+      const table = this.s.presets.get(teamId) ?? new Map<string, CloudPreset>(); const current = table.get(presetId)?.row_version ?? 0;
+      if (current !== expectedRowVersion) return { ok: false as const, code: 'ROW_VERSION_CONFLICT' as const, row_version: current };
+      if (current === 0 && table.size >= 60) return { ok: false as const, code: 'QUOTA' as const, detail: 'At most 60 preset records per team' };
+      const old = table.get(presetId);
+      const next = new Map(table); next.set(presetId, { preset_id: presetId, name: name.trim(), lineup: [...lineup], bench: [...bench], row_version: current + 1, deleted_at: deleted ? (old?.deleted_at ?? this.s.nowIso()) : null });
+      if ([...next.values()].filter(p => p.deleted_at === null).length > 20) throw invalid('at most 20 lineup presets');
+      this.s.presets.set(teamId, next);
+      return this.s.remember(uid, mutationId, 'save_preset', { ok: true as const, row_version: current + 1 });
+    });
+  }
+  addProfileVersion(teamId: string, profile: LeagueProfile) {
+    return this.s.call(() => {
+      this.s.requireRole(teamId, this.userId, 'scorer');
+      if (!profile || typeof profile !== 'object' || !isId(profile.profileId)) throw invalid('profileId');
+      if (!Number.isSafeInteger(profile.version) || profile.version < 1 || profile.version > 100000) throw invalid('profile version');
+      const hash = sha256Hex(canonicalJson(profile));
+      const table = this.s.profiles.get(teamId) ?? new Map<string, CloudProfile>(); const key = `${profile.profileId}@${profile.version}`;
+      const existing = table.get(key);
+      if (existing) return existing.content_hash === hash ? { ok: true as const, created: false, content_hash: hash } : { ok: false as const, code: 'PROFILE_VERSION_EXISTS' as const };
+      if (table.size >= 200) return { ok: false as const, code: 'QUOTA' as const, detail: 'At most 200 league profile versions per team' };
+      table.set(key, { profile_id: profile.profileId, version: profile.version, body: clone(profile), content_hash: hash }); this.s.profiles.set(teamId, table);
+      return { ok: true as const, created: true, content_hash: hash };
+    });
+  }
+  deleteTeam(teamId: string) {
+    return this.s.call(() => { this.s.requireRole(teamId, this.userId, 'owner'); this.s.teams.get(teamId)!.deleted_at = this.s.nowIso(); return { ok: true as const }; });
+  }
+
+  createInvitation(teamId: string, email: string, role: Role) {
+    return this.s.call(() => {
+      this.s.requireRole(teamId, this.userId, 'owner'); const uid = this.userId!;
+      const e = (email ?? '').trim().toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) || e.length > 254) throw invalid('email');
+      if (!['owner', 'scorer', 'viewer'].includes(role)) throw invalid('role');
+      if ([...(this.s.members.get(teamId)?.keys() ?? [])].some(u => this.s.users.get(u)?.email === e)) return { ok: false as const, code: 'ALREADY_MEMBER' as const };
+      const open = (i: Invitation) => i.team_id === teamId && !i.accepted_at && !i.revoked_at;
+      if (this.s.invitations.filter(i => open(i) && i.email !== e && i.expires_at > this.s.now()).length >= 30) return { ok: false as const, code: 'QUOTA' as const, detail: 'At most 30 open invitations per team' };
+      for (const i of this.s.invitations) if (open(i) && i.email === e) i.revoked_at = this.s.nowIso();
+      const { code, hash } = this.s.newCode(); const expires = this.s.now() + 7 * 86400000;
+      const inv: Invitation = { id: this.s.nextId('inv'), team_id: teamId, email: e, role, code_hash: hash, expires_at: expires, accepted_at: null, revoked_at: null, created_by: uid };
+      this.s.invitations.push(inv);
+      return { ok: true as const, invitation_id: inv.id, code, expires_at: new Date(expires).toISOString() };
+    });
+  }
+  revokeInvitation(invitationId: string) {
+    return this.s.call(() => {
+      this.s.uid(this.userId); const inv = this.s.invitations.find(i => i.id === invitationId); if (!inv) throw forbidden();
+      this.s.requireRole(inv.team_id, this.userId, 'owner');
+      if (inv.accepted_at || inv.revoked_at) return { ok: false as const, code: 'NOT_OPEN' as const };
+      inv.revoked_at = this.s.nowIso(); return { ok: true as const };
+    });
+  }
+  acceptInvitation(code: string) {
+    return this.s.call(() => {
+      const uid = this.s.uid(this.userId); const hour = this.s.now() - 3600000;
+      const fails = (this.s.failedCodes.get(uid) ?? []).filter(t => t > hour); this.s.failedCodes.set(uid, fails);
+      if (fails.length >= 10) return { ok: false as const, code: 'RATE_LIMITED' as const };
+      const inv = typeof code === 'string' ? this.s.invitations.find(i => i.code_hash === sha256Hex(code.trim())) : undefined;
+      const email = this.s.users.get(uid)!.email;
+      if (!inv || inv.accepted_at || inv.revoked_at || inv.expires_at <= this.s.now() || inv.email !== email || !this.s.teams.get(inv.team_id) || this.s.teams.get(inv.team_id)!.deleted_at) {
+        fails.push(this.s.now()); return { ok: false as const, code: 'INVALID_INVITATION' as const };
+      }
+      const existing = this.s.members.get(inv.team_id)?.get(uid);
+      if (existing) return { ok: false as const, code: 'ALREADY_MEMBER' as const, team_id: inv.team_id, role: existing.role };
+      if ((this.s.members.get(inv.team_id)?.size ?? 0) >= 60) return { ok: false as const, code: 'QUOTA' as const, detail: 'At most 60 members per team' };
+      this.s.members.get(inv.team_id)!.set(uid, { role: inv.role, joined_at: this.s.nowIso() });
+      inv.accepted_at = this.s.nowIso();
+      return { ok: true as const, team_id: inv.team_id, role: inv.role };
+    });
+  }
+  listMembers(teamId: string): Promise<Member[]> {
+    return this.s.call(() => {
+      const role = this.s.requireRole(teamId, this.userId, 'viewer');
+      return [...this.s.members.get(teamId)!.entries()].sort((a, b) => a[1].joined_at.localeCompare(b[1].joined_at)).map(([user_id, m]) => ({ user_id, role: m.role, joined_at: m.joined_at, email: role === 'owner' ? this.s.users.get(user_id)?.email ?? null : null }));
+    });
+  }
+  changeRole(teamId: string, userId: string, role: Role) {
+    return this.s.call(() => {
+      this.s.requireRole(teamId, this.userId, 'owner'); if (!['owner', 'scorer', 'viewer'].includes(role)) throw invalid('role');
+      const m = this.s.members.get(teamId)!.get(userId); if (!m) return { ok: false as const, code: 'NOT_A_MEMBER' as const };
+      if (m.role === 'owner' && role !== 'owner' && this.lastOwner(teamId, userId)) throw new GatewayError('invalid', 'LAST_OWNER: a team needs at least one owner', 400);
+      m.role = role; return { ok: true as const };
+    });
+  }
+  removeMember(teamId: string, userId: string) {
+    return this.s.call(() => {
+      this.s.requireRole(teamId, this.userId, 'owner'); const m = this.s.members.get(teamId)!;
+      if (!m.has(userId)) return { ok: false as const, code: 'NOT_A_MEMBER' as const };
+      if (m.get(userId)!.role === 'owner' && this.lastOwner(teamId, userId)) throw new GatewayError('invalid', 'LAST_OWNER: a team needs at least one owner', 400);
+      m.delete(userId); return { ok: true as const };
+    });
+  }
+  leaveTeam(teamId: string) {
+    return this.s.call(() => {
+      this.s.requireRole(teamId, this.userId, 'viewer'); const m = this.s.members.get(teamId)!;
+      if (m.get(this.userId!)!.role === 'owner' && this.lastOwner(teamId, this.userId!)) throw new GatewayError('invalid', 'LAST_OWNER: a team needs at least one owner', 400);
+      m.delete(this.userId!); return { ok: true as const };
+    });
+  }
+  private lastOwner(teamId: string, userId: string): boolean { return ![...this.s.members.get(teamId)!.entries()].some(([u, m]) => u !== userId && m.role === 'owner'); }
+
+  createGame(teamId: string, config: GameConfig) {
+    return this.s.call(() => {
+      const uid = this.userId; this.s.requireRole(teamId, uid, 'scorer');
+      if (!isId(this.deviceId)) throw invalid('device id');
+      if (!config || typeof config !== 'object' || config.schema !== 4 || config.engine !== 'diamond-v4') throw invalid('only schema 4 / diamond-v4 games are stored in the cloud');
+      if (!isId(config.id)) throw invalid('game id');
+      if (!Array.isArray(config.roster) || !Array.isArray(config.lineup)) throw invalid('config roster and lineup');
+      const hash = sha256Hex(canonicalJson(config)); const g = this.s.games.get(config.id);
+      if (g) return g.team_id === teamId && g.config_hash === hash ? { ok: true as const, created: false, config_hash: hash, ...this.s.head(g) } : { ok: false as const, code: 'ID_TAKEN' as const };
+      if ([...this.s.games.values()].filter(x => x.team_id === teamId).length >= 2000) return { ok: false as const, code: 'QUOTA' as const, detail: 'At most 2,000 games per team' };
+      const now = this.s.nowIso();
+      const row: GameRow = { id: config.id, team_id: teamId, config: clone(config), config_hash: hash, version: 0, head_hash: hash, active_stack: [], status: 'active', us: null, them: null, result: null, scorer_user_id: uid, scorer_device_id: this.deviceId, authority_epoch: 1, discarded_at: null, created_at: now, updated_at: now, events: [], ids: new Set() };
+      this.s.games.set(config.id, row);
+      return { ok: true as const, created: true, config_hash: hash, ...this.s.head(row) };
+    });
+  }
+  appendEvents(gameId: string, expectedVersion: number, baseHash: string, epoch: number, events: readonly GameEvent[], summary: GameSummary | null) {
+    return this.s.call(() => {
+      const g = this.s.games.get(gameId); if (!g) throw forbidden();
+      this.s.requireRole(g.team_id, this.userId, 'scorer');
+      const conflict = (code: 'DISCARDED' | 'AUTHORITY' | 'VERSION_CONFLICT' | 'DIVERGED' | 'EVENT_ID_REUSED' | 'DUPLICATE' | 'QUOTA', extra: object = {}) => ({ ok: false as const, code, ...extra, ...this.s.head(g) });
+      if (g.discarded_at) return conflict('DISCARDED');
+      if (g.scorer_user_id !== this.userId || g.scorer_device_id !== this.deviceId || g.authority_epoch !== epoch) return conflict('AUTHORITY');
+      if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 0) throw invalid('expected version');
+      if (!Array.isArray(events) || events.length < 1 || events.length > 200) throw invalid('a batch holds 1 to 200 events');
+      if (expectedVersion > g.version) return conflict('VERSION_CONFLICT');
+      const base = expectedVersion === 0 ? g.config_hash : g.events[expectedVersion - 1].chain_hash;
+      if (baseHash !== base) return conflict('DIVERGED');
+      let chain = base, stack = [...g.active_stack], skipped = 0; const batchIds = new Set<string>(); const fresh: CloudEvent[] = []; const freshIds: string[] = [];
+      for (let n = 0; n < events.length; n++) {
+        const e = events[n] as unknown as { id: unknown; at: unknown; action: unknown }; const pos = expectedVersion + n + 1;
+        if (!e || typeof e !== 'object' || jsonbTextBytes(e) > 16384) throw invalid(`event ${n + 1} is not an object of at most 16 KB`);
+        if (!isId(e.id)) throw invalid(`event ${n + 1} id`);
+        if (typeof e.at !== 'string' || e.at.length > 40 || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(e.at) || Number.isNaN(Date.parse(e.at))) throw invalid(`event ${n + 1} timestamp`);
+        const action = e.action as { type?: unknown; children?: unknown; label?: unknown; targetId?: unknown } | null;
+        if (!action || typeof action !== 'object' || Array.isArray(action)) throw invalid(`event ${n + 1} action`);
+        if (typeof action.type !== 'string' || !ACTION_TYPES.has(action.type)) throw invalid(`event ${n + 1} action type`);
+        const payload = sha256Hex(canonicalJson({ id: e.id, at: e.at, action }));
+        if (pos <= g.version) {
+          const stored = g.events[pos - 1];
+          if (stored.event_id === e.id && stored.payload_hash === payload) { skipped++; chain = stored.chain_hash; continue; }
+          return stored.event_id === e.id ? conflict('EVENT_ID_REUSED', { event_id: e.id }) : conflict('VERSION_CONFLICT');
+        }
+        const ids = [e.id as string];
+        if (action.type === 'group') {
+          if (!Array.isArray(action.children) || action.children.length < 1 || action.children.length > 4) throw invalid(`event ${n + 1}: a group holds 1 to 4 children`);
+          if ('label' in action && (typeof action.label !== 'string' || [...action.label].length > 100)) throw invalid(`event ${n + 1} group label`);
+          for (const c of action.children as { id?: unknown; action?: { type?: unknown } }[]) {
+            if (!c || typeof c !== 'object' || !isId(c.id) || !c.action || typeof c.action !== 'object' || !['play', 'coedChoice'].includes(c.action.type as string)) throw invalid(`event ${n + 1}: group children are plays or coed choices with ids`);
+            ids.push(c.id);
+          }
+        }
+        if (new Set(ids).size !== ids.length || ids.some(i => batchIds.has(i) || g.ids.has(i))) return conflict('DUPLICATE', { event_id: e.id });
+        ids.forEach(i => batchIds.add(i));
+        if (action.type === 'undo') {
+          if (!isId(action.targetId) || stack.length === 0 || stack[stack.length - 1] !== action.targetId) throw invalid(`event ${n + 1}: undo can only target the latest active unit`);
+          stack.pop();
+        } else stack.push(e.id as string);
+        chain = nextChainHash(chain, payload);
+        fresh.push({ seq: pos, event_id: e.id as string, at: e.at, action: clone(action) as GameEvent['action'], payload_hash: payload, chain_hash: chain }); freshIds.push(...ids);
+      }
+      const reached = expectedVersion + events.length;
+      if (!fresh.length) return { ok: true as const, appended: 0, skipped, reached_version: reached, reached_hash: chain, ...this.s.head(g) };
+      if (reached > 10000) return conflict('QUOTA', { detail: 'A game holds at most 10,000 events' });
+      if (summary !== null && summary !== undefined) {
+        const okNum = (x: unknown) => x === null || x === undefined || (Number.isSafeInteger(x) && (x as number) >= 0 && (x as number) <= 999);
+        if (typeof summary !== 'object' || !['active', 'complete'].includes(summary.status ?? 'active') || !okNum(summary.us) || !okNum(summary.them) || !(summary.result === null || summary.result === undefined || ['W', 'L', 'T'].includes(summary.result))) throw invalid('summary');
+      }
+      g.events.push(...fresh); freshIds.forEach(i => g.ids.add(i));
+      g.version = reached; g.head_hash = chain; g.active_stack = stack; g.updated_at = this.s.nowIso();
+      if (summary) { g.status = summary.status ?? g.status; g.us = summary.us ?? null; g.them = summary.them ?? null; g.result = summary.result ?? null; }
+      return { ok: true as const, appended: fresh.length, skipped, reached_version: reached, reached_hash: chain, ...this.s.head(g) };
+    });
+  }
+  claimScoring(gameId: string, expectedEpoch: number) {
+    return this.s.call(() => {
+      const g = this.s.games.get(gameId); if (!g) throw forbidden(); this.s.requireRole(g.team_id, this.userId, 'scorer');
+      if (!isId(this.deviceId)) throw invalid('device id');
+      if (g.discarded_at) return { ok: false as const, code: 'DISCARDED' as const, ...this.s.head(g) };
+      if (g.scorer_user_id === this.userId && g.scorer_device_id === this.deviceId) return { ok: true as const, claimed: false, ...this.s.head(g) };
+      if (g.scorer_device_id !== null) return { ok: false as const, code: 'AUTHORITY_HELD' as const, ...this.s.head(g) };
+      if (g.authority_epoch !== expectedEpoch) return { ok: false as const, code: 'AUTHORITY_CHANGED' as const, ...this.s.head(g) };
+      Object.assign(g, { scorer_user_id: this.userId, scorer_device_id: this.deviceId, authority_epoch: g.authority_epoch + 1, updated_at: this.s.nowIso() });
+      return { ok: true as const, claimed: true, ...this.s.head(g) };
+    });
+  }
+  releaseScoring(gameId: string, epoch: number, expectedVersion: number) {
+    return this.s.call(() => {
+      const g = this.s.games.get(gameId); if (!g) throw forbidden(); this.s.requireRole(g.team_id, this.userId, 'scorer');
+      if (g.scorer_user_id !== this.userId || g.scorer_device_id !== this.deviceId || g.authority_epoch !== epoch) return { ok: false as const, code: 'AUTHORITY' as const, ...this.s.head(g) };
+      if (g.version !== expectedVersion) return { ok: false as const, code: 'VERSION_CONFLICT' as const, ...this.s.head(g) };
+      Object.assign(g, { scorer_user_id: null, scorer_device_id: null, updated_at: this.s.nowIso() });
+      return { ok: true as const, ...this.s.head(g) };
+    });
+  }
+  takeOverScoring(gameId: string, expectedEpoch: number) {
+    return this.s.call(() => {
+      const g = this.s.games.get(gameId); if (!g) throw forbidden(); const role = this.s.requireRole(g.team_id, this.userId, 'scorer');
+      if (!isId(this.deviceId)) throw invalid('device id');
+      if (role !== 'owner' && g.scorer_user_id !== this.userId) throw forbidden();
+      if (g.discarded_at) return { ok: false as const, code: 'DISCARDED' as const, ...this.s.head(g) };
+      if (g.authority_epoch !== expectedEpoch) return { ok: false as const, code: 'AUTHORITY_CHANGED' as const, ...this.s.head(g) };
+      Object.assign(g, { scorer_user_id: this.userId, scorer_device_id: this.deviceId, authority_epoch: g.authority_epoch + 1, updated_at: this.s.nowIso() });
+      return { ok: true as const, ...this.s.head(g) };
+    });
+  }
+  discardGame(gameId: string, expectedVersion: number) {
+    return this.s.call(() => {
+      const g = this.s.games.get(gameId); if (!g) throw forbidden(); const role = this.s.requireRole(g.team_id, this.userId, 'scorer');
+      if (role !== 'owner' && g.scorer_user_id !== this.userId) throw forbidden();
+      if (g.version !== expectedVersion) return { ok: false as const, code: 'VERSION_CONFLICT' as const, ...this.s.head(g) };
+      g.discarded_at = g.discarded_at ?? this.s.nowIso(); g.updated_at = this.s.nowIso();
+      return { ok: true as const, ...this.s.head(g) };
+    });
+  }
+  undiscardGame(gameId: string) {
+    return this.s.call(() => {
+      const g = this.s.games.get(gameId); if (!g) throw forbidden(); this.s.requireRole(g.team_id, this.userId, 'owner');
+      g.discarded_at = null; g.updated_at = this.s.nowIso(); return { ok: true as const, ...this.s.head(g) };
+    });
+  }
+  reportError(_appVersion: string, _kind: string, _message: string) { return this.s.call(() => { this.s.uid(this.userId); return { ok: true as const }; }); }
+}

@@ -1,0 +1,86 @@
+// v0.9.0 SupabaseGateway request and error handling, against a scripted stand-in for Supabase's Data API.
+// (The real server is exercised by the same contract suite in CI: tests/cloud/contract-supabase.test.ts.)
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { AuthClient, memorySessionStorage } from '../../src/sync/auth.ts';
+import { isGatewayError } from '../../src/sync/gateway.ts';
+import { SupabaseGateway } from '../../src/sync/supabaseGateway.ts';
+
+const T0 = 1_800_000_000_000;
+type Answer = { status: number; body?: unknown } | 'network-error';
+function setup(answer: (url: string, init: RequestInit) => Answer) {
+  const calls: { url: string; init: RequestInit }[] = [];
+  const fetchFn = async (url: string, init: RequestInit = {}) => {
+    calls.push({ url, init }); const a = answer(url, init);
+    if (a === 'network-error') throw new TypeError('Failed to fetch');
+    return new Response(a.body === undefined ? null : JSON.stringify(a.body), { status: a.status });
+  };
+  const store = memorySessionStorage({ accessToken: 'tok-1', refreshToken: 'ref-1', expiresAt: T0 + 3600_000, userId: 'user-1', email: 'a@example.com' });
+  const auth = new AuthClient({ url: 'https://ref.supabase.co', key: 'sb_publishable_x' }, store, fetchFn, () => T0);
+  return { calls, gw: new SupabaseGateway(auth, 'device-1', fetchFn), store };
+}
+
+test('writes are one server function call with the user token, the publishable key and canonical JSON', async () => {
+  const { calls, gw } = setup(() => ({ status: 200, body: { ok: true, created: true, team_id: 't', row_version: 1 } }));
+  await gw.createTeam('t', 'Mavs');
+  assert.equal(calls[0].url, 'https://ref.supabase.co/rest/v1/rpc/create_team');
+  assert.equal(calls[0].init.method, 'POST');
+  const h = calls[0].init.headers as Record<string, string>;
+  assert.equal(h.apikey, 'sb_publishable_x'); assert.equal(h.Authorization, 'Bearer tok-1');
+  assert.equal(calls[0].init.body, '{"p_name":"Mavs","p_team_id":"t"}');
+  await gw.appendEvents('g', 0, 'h0', 1, [{ id: 'e1', at: '2026-01-01T00:00:00.000Z', action: { type: 'opponentRun', amount: 1 } }], null);
+  assert.equal(calls[1].init.body, '{"p_authority_epoch":1,"p_base_hash":"h0","p_device_id":"device-1","p_events":[{"action":{"amount":1,"type":"opponentRun"},"at":"2026-01-01T00:00:00.000Z","id":"e1"}],"p_expected_version":0,"p_game_id":"g","p_summary":null}');
+});
+
+test('server refusals map to forbidden, invalid and unreachable; nothing is guessed', async () => {
+  const cases: [Answer, string][] = [
+    [{ status: 403, body: { code: '42501', message: 'FORBIDDEN' } }, 'forbidden'],
+    [{ status: 400, body: { code: '22023', message: 'INVALID: team name' } }, 'invalid'],
+    [{ status: 400, body: { code: '55000', message: 'LAST_OWNER: a team needs at least one owner' } }, 'invalid'],
+    [{ status: 503, body: { message: 'paused' } }, 'unreachable'],
+    [{ status: 502 }, 'unreachable'],
+    ['network-error', 'unreachable'],
+    [{ status: 418, body: { message: 'odd' } }, 'server'],
+  ];
+  for (const [answer, kind] of cases) {
+    const { gw } = setup(() => answer);
+    await assert.rejects(gw.deleteTeam('t'), (e: unknown) => isGatewayError(e, kind as never), `${JSON.stringify(answer)} -> ${kind}`);
+  }
+});
+
+test('an expired token is refreshed once and the call retried; a revoked session reports signed-out', async () => {
+  let n = 0;
+  const { calls, gw } = setup(url => {
+    if (url.includes('/auth/v1/token')) return { status: 200, body: { access_token: 'tok-2', refresh_token: 'ref-2', expires_in: 3600, user: { id: 'user-1', email: 'a@example.com' } } };
+    return ++n === 1 ? { status: 401, body: { code: 'PGRST301', message: 'JWT expired' } } : { status: 200, body: { ok: true } };
+  });
+  assert.deepEqual(await gw.deleteTeam('t'), { ok: true });
+  assert.equal((calls[2].init.headers as Record<string, string>).Authorization, 'Bearer tok-2');
+  const revoked = setup(url => url.includes('/auth/v1/token') ? { status: 400, body: { error: 'invalid_grant' } } : { status: 401, body: { code: 'PGRST301', message: 'JWT expired' } });
+  await assert.rejects(revoked.gw.deleteTeam('t'), (e: unknown) => isGatewayError(e, 'signed-out'));
+  assert.equal(revoked.store.load(), null);
+});
+
+test('reads: teams carry the caller\'s own role; ids are URL-encoded; long logs are paged in order', async () => {
+  const { calls, gw } = setup(url => {
+    if (url.includes('/teams?')) return { status: 200, body: [{ id: 't 1&x', name: 'A' }, { id: 't2', name: 'B' }] };
+    if (url.includes('/team_members?')) return { status: 200, body: [{ team_id: 't 1&x', role: 'scorer' }] };
+    if (url.includes('/game_events?')) { const after = Number(/seq=gt\.(\d+)/.exec(url)![1]); const n = Math.max(0, Math.min(1000, 1500 - after)); return { status: 200, body: Array.from({ length: n }, (_, i) => ({ seq: after + i + 1 })) }; }
+    return { status: 200, body: [] };
+  });
+  assert.deepEqual((await gw.listTeams()).map(t => [t.id, t.role]), [['t 1&x', 'scorer']]);
+  assert.match(calls.find(c => c.url.includes('/team_members?'))!.url, /user_id=eq\.user-1/);
+  await gw.teamRecords('t 1&x');
+  assert.ok(calls.some(c => c.url.includes('team_id=eq.t%201%26x')));
+  const events = await gw.gameEvents('g', 0);
+  assert.equal(events.length, 1500); assert.deepEqual(events.slice(998, 1002).map(e => e.seq), [999, 1000, 1001, 1002]);
+});
+
+test('not signed in: no request is made at all', async () => {
+  const calls: string[] = [];
+  const auth = new AuthClient({ url: 'https://ref.supabase.co', key: 'k' }, memorySessionStorage(), async u => { calls.push(u); return new Response('{}'); });
+  const gw = new SupabaseGateway(auth, 'd', async u => { calls.push(u); return new Response('{}'); });
+  assert.equal(gw.userId, null);
+  await assert.rejects(gw.listGames('t'), (e: unknown) => isGatewayError(e, 'signed-out'));
+  assert.deepEqual(calls, []);
+});

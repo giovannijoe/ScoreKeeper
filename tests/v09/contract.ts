@@ -1,0 +1,232 @@
+// v0.9.0 CloudGateway contract. The SAME suite runs against the in-memory FakeCloud (tests/v09/contract-fake.test.ts, every unit run)
+// and against a real local Supabase stack (tests/cloud/contract-supabase.test.ts, the CI `database` job), so the fake that the unit
+// and multi-device tests rely on provably behaves like the real server. Every test uses fresh users and ids, so runs never collide.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createGame as engineGame } from '../../src/domain/engine.ts';
+import type { GameState } from '../../src/domain/types.ts';
+import { chainHashes, configHash } from '../../src/sync/canonical.ts';
+import { isGatewayError } from '../../src/sync/gateway.ts';
+import type { CloudGateway, PlayerWrite } from '../../src/sync/gateway.ts';
+import { downloadGame, pullTeams, pushTeam, uploadGame } from '../../src/sync/operations.ts';
+import { SyncStore } from '../../src/sync/syncStore.ts';
+import { makeConfig, play } from '../v05/helpers.ts';
+import type { Team } from '../../src/domain/teams.ts';
+
+export interface ContractUser { userId: string; email: string; device(deviceId: string): CloudGateway }
+export interface ContractEnv { name: string; newUser(label: string): Promise<ContractUser> }
+
+let n = 0;
+const uniq = (p: string) => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}-${++n}`;
+async function forbidden(p: Promise<unknown>, what: string) {
+  await assert.rejects(p, (e: unknown) => isGatewayError(e, 'forbidden'), `${what} must be refused as FORBIDDEN`);
+}
+async function invalid(p: Promise<unknown>, what: string, re?: RegExp) {
+  await assert.rejects(p, (e: unknown) => isGatewayError(e, 'invalid') && (!re || re.test((e as Error).message)), `${what} must be refused as INVALID`);
+}
+function realGame(id: string, plays: number): GameState {
+  const r = engineGame({ ...makeConfig(), id }); if (!r.ok) throw Error(r.error.message);
+  let s = r.state; const outcomes = ['1B', '2B', 'K', 'BB', 'K', 'HR', '1B', 'K'] as const;
+  for (let i = 0; i < plays; i++) s = play(s, outcomes[i % outcomes.length]);
+  return s;
+}
+const players = (ids: string[], expected = 0): PlayerWrite[] => ids.map((id, i) => ({ player_id: id, name: `Player ${i}`, number: String(i), category: i % 2 ? 'F' : 'M', active: true, removed: false, expected_row_version: expected }));
+
+export function runContract(env: ContractEnv): void {
+  const t = (name: string, fn: () => Promise<void>) => test(`[${env.name}] ${name}`, fn);
+
+  t('a signed-in user creates a team and becomes its owner; the id is idempotent for them and taken for anyone else', async () => {
+    const a = await env.newUser('owner'), b = await env.newUser('other'); const ga = a.device('a1'), gb = b.device('b1'); const team = uniq('team');
+    const created = await ga.createTeam(team, '  Mavericks ');
+    assert.ok(created.ok && created.created && created.row_version === 1);
+    const again = await ga.createTeam(team, 'Mavericks');
+    assert.ok(again.ok && !again.created);
+    assert.deepEqual(await gb.createTeam(team, 'Mine now'), { ok: false, code: 'ID_TAKEN' });
+    const mine = (await ga.listTeams()).find(x => x.id === team);
+    assert.equal(mine?.name, 'Mavericks'); assert.equal(mine?.role, 'owner');
+    assert.equal((await gb.listTeams()).some(x => x.id === team), false, 'another user does not even see the team');
+  });
+
+  t('an outsider can neither read nor change a team\'s private records', async () => {
+    const a = await env.newUser('owner'), x = await env.newUser('outsider'); const ga = a.device('a1'), gx = x.device('x1'); const team = uniq('team');
+    assert.ok((await ga.createTeam(team, 'Private')).ok);
+    assert.ok((await ga.savePlayers(team, players(['p1', 'p2']))).ok);
+    const g = realGame(uniq('game'), 2);
+    assert.ok((await ga.createGame(team, g.config)).ok);
+    assert.deepEqual(await gx.teamRecords(team), { players: [], presets: [], profiles: [] });
+    assert.deepEqual(await gx.listGames(team), []);
+    assert.equal(await gx.gameConfig(g.config.id), null);
+    assert.deepEqual(await gx.gameEvents(g.config.id, 0), []);
+    await forbidden(gx.savePlayers(team, players(['p9'])), 'outsider roster write');
+    await forbidden(gx.updateTeam(team, 1, 'Hacked', [], null), 'outsider team update');
+    await forbidden(gx.savePreset(team, 'x', 0, 'X', [], []), 'outsider preset');
+    await forbidden(gx.createGame(team, realGame(uniq('game'), 0).config), 'outsider game');
+    await forbidden(gx.appendEvents(g.config.id, 0, configHash(g.config), 1, g.events.slice(0, 1), null), 'outsider append');
+    await forbidden(gx.takeOverScoring(g.config.id, 1), 'outsider take-over');
+    await forbidden(gx.discardGame(g.config.id, 0), 'outsider discard');
+    await forbidden(gx.createInvitation(team, x.email, 'owner'), 'outsider inviting themself');
+    await forbidden(gx.listMembers(team), 'outsider member list');
+    await forbidden(gx.deleteTeam(team), 'outsider delete');
+    await forbidden(gx.claimScoring('no-such-game-' + uniq('g'), 1), 'unknown game (same answer as forbidden)');
+  });
+
+  t('invitation-only membership: the code works once, only for the invited email; roles limit what members can do', async () => {
+    const owner = await env.newUser('owner'), viewer = await env.newUser('viewer'), wrong = await env.newUser('wrong');
+    const go = owner.device('o1'), gv = viewer.device('v1'), gw = wrong.device('w1'); const team = uniq('team');
+    assert.ok((await go.createTeam(team, 'Invite')).ok);
+    const inv = await go.createInvitation(team, viewer.email.toUpperCase(), 'viewer');
+    assert.ok(inv.ok); assert.match(inv.code, /^[0-9a-f]{64}$/);
+    assert.equal((await gw.acceptInvitation(inv.code)).ok, false, 'someone else cannot use the code');
+    assert.deepEqual(await gw.acceptInvitation(inv.code), { ok: false, code: 'INVALID_INVITATION' });
+    const accepted = await gv.acceptInvitation(` ${inv.code} `);
+    assert.ok(accepted.ok); assert.equal(accepted.team_id, team); assert.equal(accepted.role, 'viewer');
+    assert.deepEqual(await gv.acceptInvitation(inv.code), { ok: false, code: 'INVALID_INVITATION' }, 'a used code is dead');
+    assert.equal((await gv.listTeams()).find(x => x.id === team)?.role, 'viewer');
+    const asViewer = await gv.listMembers(team); assert.equal(asViewer.length, 2); assert.ok(asViewer.every(m => m.email === null), 'viewers do not see emails');
+    const asOwner = await go.listMembers(team); assert.ok(asOwner.some(m => m.email === viewer.email.toLowerCase()));
+    await forbidden(gv.savePlayers(team, players(['p1'])), 'viewer roster write');
+    await forbidden(gv.createGame(team, realGame(uniq('game'), 0).config), 'viewer game');
+    await forbidden(gv.createInvitation(team, wrong.email, 'owner'), 'viewer invite');
+    const second = await go.createInvitation(team, wrong.email, 'scorer'); assert.ok(second.ok);
+    assert.deepEqual(await go.revokeInvitation(second.invitation_id), { ok: true });
+    assert.deepEqual(await go.revokeInvitation(second.invitation_id), { ok: false, code: 'NOT_OPEN' });
+    assert.deepEqual(await gw.acceptInvitation(second.code), { ok: false, code: 'INVALID_INVITATION' }, 'a revoked code is dead');
+    assert.deepEqual(await go.createInvitation(team, viewer.email, 'scorer'), { ok: false, code: 'ALREADY_MEMBER' });
+    assert.deepEqual(await go.changeRole(team, viewer.userId, 'scorer'), { ok: true });
+    assert.ok((await gv.savePlayers(team, players(['p1']))).ok, 'promoted to scorer, the teammate can edit the roster');
+    await invalid(go.leaveTeam(team), 'the last owner leaving', /LAST_OWNER/);
+    assert.deepEqual(await gv.leaveTeam(team), { ok: true });
+    assert.equal((await gv.listTeams()).some(x => x.id === team), false);
+  });
+
+  t('roster, team and preset writes are version-checked per record; a repeated mutation id is answered once', async () => {
+    const a = await env.newUser('owner'); const g = a.device('a1'); const team = uniq('team');
+    assert.ok((await g.createTeam(team, 'Versions')).ok);
+    const first = await g.savePlayers(team, players(['p1', 'p2']), '11111111-1111-4111-8111-' + Math.random().toString(16).slice(2, 14).padEnd(12, '0'));
+    assert.ok(first.ok); assert.deepEqual(first.row_versions, { p1: 1, p2: 1 });
+    const stale = await g.savePlayers(team, players(['p1'], 0));
+    assert.equal(stale.ok, false); assert.equal(stale.code, 'ROW_VERSION_CONFLICT');
+    assert.deepEqual('conflicts' in stale ? stale.conflicts : null, [{ player_id: 'p1', row_version: 1 }]);
+    const m = '22222222-2222-4222-8222-' + Math.random().toString(16).slice(2, 14).padEnd(12, '0');
+    const upd = await g.savePlayers(team, players(['p1'], 1), m); assert.ok(upd.ok); assert.equal(upd.row_versions.p1, 2);
+    assert.deepEqual(await g.savePlayers(team, players(['p1'], 1), m), upd, 'the same mutation id after a lost response returns the first answer');
+    const removed = await g.savePlayers(team, [{ ...players(['p2'], 1)[0], removed: true }]); assert.ok(removed.ok);
+    const recs = await g.teamRecords(team);
+    assert.equal(recs.players.find(p => p.player_id === 'p1')?.row_version, 2);
+    assert.notEqual(recs.players.find(p => p.player_id === 'p2')?.removed_at, null, 'removal is soft');
+    const tu = await g.updateTeam(team, 1, 'Versions 2', ['p1'], { lineup: ['p1'], bench: [] });
+    assert.ok(tu.ok); assert.equal(tu.row_version, 2);
+    const tStale = await g.updateTeam(team, 1, 'Old copy', [], null); assert.equal(tStale.ok, false); assert.equal(tStale.code, 'ROW_VERSION_CONFLICT');
+    const p = await g.savePreset(team, 'pr1', 0, 'Lefty day', ['p1'], []); assert.ok(p.ok); assert.equal(p.row_version, 1);
+    assert.equal((await g.savePreset(team, 'pr1', 0, 'Other device', [], [])).ok, false);
+    const del = await g.savePreset(team, 'pr1', 1, 'Lefty day', ['p1'], [], true); assert.ok(del.ok);
+    assert.notEqual((await g.teamRecords(team)).presets[0].deleted_at, null);
+    await invalid(g.updateTeam(team, 2, '   ', [], null), 'blank team name');
+  });
+
+  t('league profile versions are insert-only: same content is a no-op, different content is refused', async () => {
+    const a = await env.newUser('owner'); const g = a.device('a1'); const team = uniq('team');
+    assert.ok((await g.createTeam(team, 'Profiles')).ok);
+    const profile = { profileId: 'league-1', version: 1, name: 'Thursday', provenance: 'test', status: 'draft' as const, gameplay: {} as never, extraErrorRbi: 'inherit' as const, fieldStatus: {} as never, notes: {} };
+    const first = await g.addProfileVersion(team, profile); assert.ok(first.ok && first.created);
+    const again = await g.addProfileVersion(team, profile); assert.ok(again.ok && !again.created); assert.equal(again.content_hash, first.content_hash);
+    assert.deepEqual(await g.addProfileVersion(team, { ...profile, name: 'Changed' }), { ok: false, code: 'PROFILE_VERSION_EXISTS' });
+    assert.equal(first.content_hash, configHash(profile as never), 'the profile hash uses the same canonical JSON');
+  });
+
+  t('game appends: version-checked, hash-chained, idempotent on retry; reused ids, stale bases and gaps are refused', async () => {
+    const a = await env.newUser('scorer'); const g = a.device('dev-a'); const team = uniq('team');
+    assert.ok((await g.createTeam(team, 'Games')).ok);
+    const s = realGame(uniq('game'), 5), id = s.config.id, h = chainHashes(s.config, s.events);
+    const c = await g.createGame(team, s.config);
+    assert.ok(c.ok && c.created); assert.equal(c.config_hash, h[0]); assert.equal(c.version, 0); assert.equal(c.authority_epoch, 1);
+    assert.equal(c.scorer_user_id, a.userId); assert.equal(c.scorer_device_id, 'dev-a');
+    const again = await g.createGame(team, s.config); assert.ok(again.ok && !again.created, 'creating the same game again is a no-op');
+    const b1 = await g.appendEvents(id, 0, h[0], 1, s.events.slice(0, 3), null);
+    assert.ok(b1.ok); assert.equal(b1.appended, 3); assert.equal(b1.reached_version, 3); assert.equal(b1.reached_hash, h[3]);
+    const retry = await g.appendEvents(id, 0, h[0], 1, s.events.slice(0, 3), null);
+    assert.ok(retry.ok); assert.equal(retry.appended, 0); assert.equal(retry.skipped, 3); assert.equal(retry.reached_hash, h[3], 'C1: a retry after a lost response changes nothing');
+    const overlap = await g.appendEvents(id, 2, h[2], 1, s.events.slice(2, 5), { status: 'active', us: 1, them: 0, result: null });
+    assert.ok(overlap.ok); assert.equal(overlap.skipped, 1); assert.equal(overlap.appended, 2); assert.equal(overlap.reached_hash, h[5]);
+    const changed = { ...s.events[4], at: '2026-01-01T00:00:00.000Z' };
+    const reused = await g.appendEvents(id, 4, h[4], 1, [changed], null); assert.equal(reused.ok, false); assert.equal(reused.code, 'EVENT_ID_REUSED');
+    const gap = await g.appendEvents(id, 9, h[0], 1, s.events.slice(0, 1), null); assert.equal(gap.ok, false); assert.equal(gap.code, 'VERSION_CONFLICT');
+    const wrongBase = await g.appendEvents(id, 3, h[2], 1, s.events.slice(3, 4), null); assert.equal(wrongBase.ok, false); assert.equal(wrongBase.code, 'DIVERGED');
+    const other = realGame(uniq('game'), 6);
+    const dup = await g.appendEvents(id, 5, h[5], 1, [{ ...other.events[5], id: s.events[0].id }], null); assert.equal(dup.ok, false); assert.equal(dup.code, 'DUPLICATE');
+    await invalid(g.appendEvents(id, 5, h[5], 1, [{ id: uniq('u'), at: '2026-01-01T00:00:00Z', action: { type: 'undo', targetId: s.events[0].id } }], null), 'undo of an older unit', /undo/);
+    const rows = await g.gameEvents(id, 0);
+    assert.deepEqual(rows.map(r => r.event_id), s.events.map(e => e.id)); assert.deepEqual(rows.map(r => r.chain_hash), h.slice(1));
+    const listed = (await g.listGames(team)).find(x => x.id === id); assert.equal(listed?.version, 5); assert.equal(listed?.us, 1);
+  });
+
+  t('one scoring device per game: take-over, release and claim move the authority; the old device is refused', async () => {
+    const owner = await env.newUser('owner'), mate = await env.newUser('scorer'); const team = uniq('team');
+    const oa = owner.device('owner-phone'), ob = owner.device('owner-tablet'), m = mate.device('mate-phone');
+    assert.ok((await oa.createTeam(team, 'Authority')).ok);
+    const inv = await oa.createInvitation(team, mate.email, 'scorer'); assert.ok(inv.ok); assert.ok((await m.acceptInvitation(inv.code)).ok);
+    const s = realGame(uniq('game'), 4), id = s.config.id, h = chainHashes(s.config, s.events);
+    assert.ok((await oa.createGame(team, s.config)).ok);
+    assert.ok((await oa.appendEvents(id, 0, h[0], 1, s.events.slice(0, 2), null)).ok);
+    const notHolder = await ob.appendEvents(id, 2, h[2], 1, s.events.slice(2, 3), null); assert.equal(notHolder.ok, false); assert.equal(notHolder.code, 'AUTHORITY');
+    assert.deepEqual(await m.claimScoring(id, 1).then(r => r.ok ? 'ok' : r.code), 'AUTHORITY_HELD');
+    await forbidden(m.takeOverScoring(id, 1), 'a scorer taking over another user\'s game');
+    const took = await ob.takeOverScoring(id, 1); assert.ok(took.ok); assert.equal(took.authority_epoch, 2); assert.equal(took.scorer_device_id, 'owner-tablet');
+    const stale = await oa.appendEvents(id, 2, h[2], 1, s.events.slice(2, 3), null); assert.equal(stale.ok, false); assert.equal(stale.code, 'AUTHORITY', 'C4: the old device is refused even with the right version');
+    const oldEpoch = await ob.appendEvents(id, 2, h[2], 1, s.events.slice(2, 3), null); assert.equal(oldEpoch.ok, false); assert.equal(oldEpoch.code, 'AUTHORITY', 'the epoch is checked too, not only the device');
+    assert.ok((await ob.appendEvents(id, 2, h[2], 2, s.events.slice(2, 3), null)).ok);
+    assert.equal((await ob.releaseScoring(id, 2, 2)).ok, false, 'release needs every play uploaded (expected version = cloud version)');
+    assert.ok((await ob.releaseScoring(id, 2, 3)).ok);
+    const claimed = await m.claimScoring(id, 2); assert.ok(claimed.ok && claimed.claimed); assert.equal(claimed.authority_epoch, 3);
+    assert.ok((await m.appendEvents(id, 3, h[3], 3, s.events.slice(3, 4), null)).ok, 'the teammate who claimed it scores next');
+    const ownerAgain = await ob.appendEvents(id, 4, h[4], 2, s.events.slice(0, 1), null); assert.equal(ownerAgain.ok, false); assert.equal(ownerAgain.code, 'AUTHORITY');
+  });
+
+  t('discard is soft and version-checked; only an owner restores; appends to a discarded game are refused', async () => {
+    const owner = await env.newUser('owner'), viewer = await env.newUser('viewer'); const team = uniq('team');
+    const o = owner.device('o1'), v = viewer.device('v1');
+    assert.ok((await o.createTeam(team, 'Discard')).ok);
+    const inv = await o.createInvitation(team, viewer.email, 'viewer'); assert.ok(inv.ok); assert.ok((await v.acceptInvitation(inv.code)).ok);
+    const s = realGame(uniq('game'), 2), id = s.config.id, h = chainHashes(s.config, s.events);
+    assert.ok((await o.createGame(team, s.config)).ok); assert.ok((await o.appendEvents(id, 0, h[0], 1, s.events.slice(0, 1), null)).ok);
+    assert.equal((await o.discardGame(id, 0)).ok, false, 'discard is version-checked');
+    const d = await o.discardGame(id, 1); assert.ok(d.ok); assert.equal(d.discarded, true);
+    const blocked = await o.appendEvents(id, 1, h[1], 1, s.events.slice(1, 2), null); assert.equal(blocked.ok, false); assert.equal(blocked.code, 'DISCARDED');
+    await forbidden(v.undiscardGame(id), 'viewer restore');
+    const u = await o.undiscardGame(id); assert.ok(u.ok); assert.equal(u.discarded, false);
+    assert.ok((await o.appendEvents(id, 1, h[1], 1, s.events.slice(1, 2), null)).ok);
+  });
+
+  t('definition of done 1, 2, 3, 5 and 6: a roster and a scored game reach an authorized teammate intact; an outsider sees nothing', async () => {
+    const owner = await env.newUser('owner'), mate = await env.newUser('viewer'), outsider = await env.newUser('outsider');
+    const { installed } = await syncStores();
+    const teamId = uniq('team');
+    const ctxA = { gateway: owner.device('phone-a'), store: installed('a'), userId: owner.userId };
+    const team: Team = { teamId, name: 'Mavericks', createdAt: '2026-11-28T00:00:00.000Z', updatedAt: '2026-11-28T00:00:00.000Z',
+      players: [{ id: 'p0', name: 'Ann', number: '7', category: 'F', active: true }, { id: 'p1', name: 'Bob', number: '12', active: true }, { id: 'p2', name: 'Cy', number: '', active: false }],
+      defaultLineup: { lineup: ['p1', 'p0'], bench: [] }, presets: [{ id: 'pre-1', name: 'Playoffs', lineup: ['p0', 'p1'], bench: [] }] };
+    const pushed = await pushTeam(ctxA, team); assert.equal(pushed.kind, 'cloud-saved');
+    assert.deepEqual(await pushTeam(ctxA, team), { kind: 'cloud-saved', sent: 0 }, 'nothing unchanged is re-sent');
+    const inv = await ctxA.gateway.createInvitation(teamId, mate.email, 'viewer'); assert.ok(inv.ok);
+    const ctxB = { gateway: mate.device('phone-b'), store: installed('b'), userId: mate.userId };
+    assert.ok((await ctxB.gateway.acceptInvitation(inv.code)).ok);
+    const pulled = (await pullTeams(ctxB)).find(x => x.team.teamId === teamId);
+    assert.ok(pulled); assert.equal(pulled.role, 'viewer');
+    assert.deepEqual({ ...pulled.team, createdAt: '', updatedAt: '' }, { ...team, createdAt: '', updatedAt: '' }, 'the roster is identical on the other device');
+    const s = realGame(uniq('game'), 8);
+    const up = await uploadGame(ctxA, teamId, s); assert.equal(up.kind, 'cloud-saved'); assert.equal(up.kind === 'cloud-saved' && up.version, 8);
+    const seen = await downloadGame(ctxB, teamId, s.config.id);
+    assert.deepEqual(seen.state.view.stats, s.view.stats, 'the teammate replays identical statistics');
+    assert.deepEqual(seen.state.view.score, s.view.score);
+    const ctxX = { gateway: outsider.device('phone-x'), store: installed('x'), userId: outsider.userId };
+    assert.equal((await pullTeams(ctxX)).some(x => x.team.teamId === teamId), false);
+    await assert.rejects(downloadGame(ctxX, teamId, s.config.id), (e: unknown) => isGatewayError(e, 'forbidden'));
+  });
+}
+
+/** Separate sync stores per simulated device (each its own IndexedDB database name). */
+async function syncStores() {
+  const { installFakeIndexedDb } = await import('./fakeIndexedDb.ts');
+  if (!(globalThis as { indexedDB?: unknown }).indexedDB) installFakeIndexedDb();
+  return { installed: (device: string) => new SyncStore(`diamond-ledger-sync-1-${uniq(device)}`) };
+}

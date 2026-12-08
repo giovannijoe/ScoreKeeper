@@ -2,7 +2,7 @@
 
 A phone-first web app for scoring slowpitch softball games. It is built for one scorekeeper on one device and works offline. Built with React, TypeScript and Vite, it installs as a Progressive Web App (PWA).
 
-**Current release: v0.8.1.** Everything stays on the device: there is no server and no sign-in. No licence has been chosen yet ([see Licence](#licence)).
+**Current release: v0.9.0.** Still offline-first and complete on one device. New in v0.9.0: optional cloud sign-in for invited teammates, so teams, rosters and games are shared across devices, with one official scorer per game. A build without cloud settings works exactly as v0.8.1. No licence has been chosen yet ([see Licence](#licence)).
 
 ## What it does
 
@@ -63,10 +63,13 @@ The design rests on seven ideas:
 | `src/frozen/v03`, `src/frozen/v04` | Engines from older versions. **Do not edit.** |
 | `src/tokens.css`, `src/styles.css`, `src/assets/fonts/` | Design tokens, styles, and self-hosted Inter and Barlow Condensed |
 | `src/sw.template.js`, `src/offline.ts` | Offline support (service worker) |
-| `tests/v03` … `tests/v08` | Unit tests (Node's built-in test runner) |
+| `src/sync/` | v0.9 cloud client: sign-in, the Supabase gateway, the sync engine, conflict handling, error reports ([docs](docs/cloud/sync.md)) |
+| `supabase/` | Database migrations (schema, Row Level Security, write functions, sign-up hook) and pgTAP permission tests ([docs](docs/cloud/database.md)) |
+| `tests/v03` … `tests/v09` | Unit tests (Node's built-in test runner) |
 | `tests/browser/` | Playwright functional and visual tests, plus screenshot baselines ([README](tests/browser/README.md)) |
 | `scripts/browser-smoke.mjs` | 51-step browser walkthrough |
-| `.github/workflows/` | CI (`ci.yml`) and the manual screenshot-baseline workflow |
+| `scripts/deploy/`, `scripts/backup/`, `scripts/ops/` | Cloudflare Pages preparation and live check; encrypted, restore-tested backups; the Mac's backup copy and recovery drill ([runbook](docs/cloud/runbook.md)) |
+| `.github/workflows/` | CI (`ci.yml`), the manual screenshot-baseline workflow, deploys (`deploy.yml`) and backups (`backup.yml`) |
 | `docs/` | Scoring audit, rule research, design system, and visual change notes for each release. Older material is in `docs/history/`. |
 | `.kiro/steering/` | Rules for AI coding assistants: scope control and the design system |
 
@@ -74,13 +77,16 @@ The design rests on seven ideas:
 
 GitHub Actions runs every gate on every push and pull request. A test that is skipped or flaky counts as a failure.
 
-| Gate | Command | v0.8.1 count | Where it runs |
+| Gate | Command | v0.9.0 count | Where it runs |
 | --- | --- | --- | --- |
 | Typecheck and build | `npm run build` | – | Anywhere |
-| Unit tests | `npm test` | 266 | Anywhere |
+| Unit tests | `npm test` | 355 | Anywhere |
 | Browser walkthrough | `node scripts/browser-smoke.mjs` | 51 | Anywhere ([how](tests/browser/README.md)) |
-| Functional tests | `npm run test:e2e` | 312 | Anywhere |
-| Visual tests | `npm run test:visual` | 88 screenshots | **CI container only** |
+| Functional tests | `npm run test:e2e` | 322 (incl. two-device sync on a simulated cloud) | Anywhere |
+| Visual tests | `npm run test:visual` | 98 screenshots | **CI container only** |
+| Database permissions | `supabase test db` | 203 pgTAP assertions, incl. cross-team attacks | CI (`database` job), or locally with Docker |
+| Cloud contract | `node --experimental-strip-types --test tests/cloud/*.test.ts` | 12, against a real local Supabase | CI (`database` job) |
+| Backup and recovery | `scripts/backup/backup.sh local ci <dir>` | dump, restore, compare, sign in, encrypt, recover | CI (`backup` job) |
 
 **Why visual tests run only in CI:** text renders slightly differently on each operating system, so the screenshots are compared only inside one pinned container (`mcr.microsoft.com/playwright:v1.65.1-noble`). They cover two phone sizes (390×844 and 360×800) and 200% text size. To update them, run the **Update visual baselines (manual)** workflow, or push a branch named `baseline/<anything>`. Either way it produces the images but never commits them: review each image, then commit only the ones you meant to change.
 
@@ -101,9 +107,9 @@ GitHub Actions runs every gate on every push and pull request. A test that is sk
 | Prior | v0.6 | Saved teams and rosters, quick setup, browser test suites in CI |
 | Prior | v0.7.0–v0.7.2 | A modern look, presentation only: design system and fonts (0.7.0); dark scoreboard and bottom bar (0.7.1); three-stage setup, compact roster rows, Teams and More (0.7.2) |
 | Prior | v0.8.0 | Stats and a game library: This game, Season and Games. Every game is kept on the device, not just the active one. |
-| **Current** | **v0.8.1** | **Field feedback:** leagues based on NSA / SPN / USSSA (your leagues built in); HR never locked; a smaller play grid with the scoreboard on Score only; Discard; one-file backup of every game; Game and Lineup pages with drag to reorder; an Export view; plain-language text |
-| Next | v0.8.x | Rules found in field use (editing an earlier play, courtesy runners, tie-breakers), if needed before v0.9 |
-| Future | v0.9.0 | First release on real internet infrastructure: hosting, sign-in, sync and backups. None of it is designed yet. |
+| Prior | v0.8.1 | Field feedback: leagues based on NSA / SPN / USSSA (your leagues built in); HR never locked; a smaller play grid with the scoreboard on Score only; Discard; one-file backup of every game; Game and Lineup pages with drag to reorder; an Export view; plain-language text |
+| **Current** | **v0.9.0** | **First release on real internet infrastructure, at US$0 a month:** Cloudflare Pages hosting; Supabase database and invitation-only email-code sign-in; teams, rosters and games shared between teammates' devices; offline-first sync with Local Saved / Syncing / Cloud Saved / Conflict and one official scorer per game; encrypted, restore-tested backups ([docs/cloud](docs/cloud/runbook.md)) |
+| Next | v0.9.x | Pilot feedback |
 
 ## Forking this repository
 
@@ -134,11 +140,11 @@ GitHub Actions runs every gate on every push and pull request. A test that is sk
 
 **If you plan for the future state**
 
-- v0.9.0 will add a server, but no hosting, sign-in or sync technology has been chosen. Keep network code out of `src/domain/` so the engine stays pure and a sync layer can sit beside `src/storage/`.
+- Cloud features need your own free Supabase project and Cloudflare Pages project ([runbook](docs/cloud/runbook.md), steps S1–S4). Without them the app builds and runs exactly as a local-only scorebook. Keep network code out of `src/domain/`: the engine stays pure and the sync layer (`src/sync/`) sits beside `src/storage/`.
 
 ## Known limits
 
-- One device and one game in progress at a time, no sync or sharing
+- One game in progress per device. Without signing in, nothing is shared. Signed in, a teammate's device shows new plays within about 30 seconds while the app is open (no push); one device scores each game
 - Drag to reorder is for the lineup before a game; during a game, substitutions go through Manage lineup
 - The NSA sacrifice-fly rule is set to an outfielder's catch until it is checked against the NSA rulebook
 - Not supported: interference, obstruction, missed-base appeals, courtesy runners, fielding-error stats, tie-breaker extra innings, and editing any play except the latest (by undo)

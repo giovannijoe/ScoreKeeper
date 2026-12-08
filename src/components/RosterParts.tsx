@@ -41,9 +41,15 @@ export function RowMenu({ label, children }: { label: string; children: ReactNod
     <summary aria-label={label}><span aria-hidden="true">⋮</span></summary>
     <div className="row-menu-list" onClick={e => {
       if (!(e.target as HTMLElement).closest('button')) return;
+      const before = document.activeElement; // where focus is as the action is chosen
       close();
-      // Keyboard and screen-reader focus returns to this row's ⋮ (it stays on the moved player); after Remove the row is gone.
-      requestAnimationFrame(() => { if (ref.current?.isConnected) ref.current.querySelector('summary')?.focus(); });
+      // Keyboard and screen-reader focus returns to this row's ⋮ (it stays on the moved player); after Remove the row is gone. Only while focus has not been moved
+      // on since the action was chosen: still where it was (or on the menu's own, now hidden, button), or dropped to the page. A person who has already reached
+      // another control, for example a row's drag grip, keeps focus there.
+      requestAnimationFrame(() => {
+        const el = ref.current, now = document.activeElement;
+        if (el?.isConnected && (!now || now === document.body || now === before || el.contains(now))) el.querySelector('summary')?.focus();
+      });
     }}>{children}</div>
   </details>;
 }

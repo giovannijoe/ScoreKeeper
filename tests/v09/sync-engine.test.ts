@@ -1,0 +1,318 @@
+// v0.9.0 Milestone 4: the SyncEngine on several simulated devices against the in-memory server (same rules as the database).
+// Outages, lost answers, a paused project, expired sessions, take-overs during an outage, a cloud rolled back by a restore, and a
+// seeded randomized run. Invariants: the cloud log always replays; no play is applied twice; no local play is ever lost (it is in
+// the cloud or in a downloadable conflict copy); nothing is overwritten silently.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { installFakeIndexedDb } from './fakeIndexedDb.ts';
+installFakeIndexedDb();
+const { FakeCloud } = await import('../../src/sync/fakeGateway.ts');
+const { SyncStore } = await import('../../src/sync/syncStore.ts');
+const { SyncEngine, retryDelay, RETRY_MAX_MS, RETRY_MIN_MS } = await import('../../src/sync/engine.ts');
+import type { LocalData } from '../../src/sync/engine.ts';
+import { GatewayError } from '../../src/sync/gateway.ts';
+import { createGame, replay } from '../../src/domain/engine.ts';
+import { statsCsv, importBackup } from '../../src/domain/export.ts';
+import { importDecision } from '../../src/domain/library.ts';
+import type { GameState } from '../../src/domain/types.ts';
+import type { Team } from '../../src/domain/teams.ts';
+import type { LeagueProfile } from '../../src/domain/profiles.ts';
+import { endHalf, exec, makeConfig, play } from '../v05/helpers.ts';
+
+let n = 0;
+const outcomes = ['1B', 'K', '2B', 'BB', 'K', '1B', 'HR', 'K'] as const;
+function scoreMore(s: GameState, count: number): GameState {
+  for (let i = 0; i < count; i++) {
+    try { s = play(s, outcomes[s.events.length % outcomes.length]); continue; } catch { /* not our half */ }
+    try { s = endHalf(s); continue; } catch { /* the half is still open */ }
+    s = exec(s, { type: 'opponentOut' });
+  }
+  return s;
+}
+function newGame(id: string): GameState { const r = createGame({ ...makeConfig(), id }); if (!r.ok) throw Error(r.error.message); return r.state; }
+
+/** One device's own database, with the same library rules as src/storage/persistence.ts (sync never writes the active slot). */
+function memoryLocal() {
+  let active: GameState | null = null; const lib = new Map<string, GameState>(); const teams = new Map<string, Team>(); const profiles: LeagueProfile[] = [];
+  const local: LocalData & { score(s: GameState): void; game(id: string): GameState | undefined; open(id: string | null): void; drop(id: string): void } = {
+    score(s) { if (active && active.config.id !== s.config.id) lib.set(active.config.id, active); active = s; lib.set(s.config.id, s); },
+    game: id => (active?.config.id === id ? active : lib.get(id)) ?? undefined,
+    open(id) { active = id ? lib.get(id) ?? null : null; },
+    drop(id) { lib.delete(id); if (active?.config.id === id) active = null; },
+    activeGame: async () => active,
+    libraryGames: async () => [...lib.values()],
+    async importGames(states) { for (const s of states) { if (s.config.id === active?.config.id) continue; const d = importDecision(lib.get(s.config.id)?.events ?? null, s.events); if (d === 'add' || d === 'update') lib.set(s.config.id, s); } },
+    async replaceGame(s) { if (s.config.id !== active?.config.id) lib.set(s.config.id, s); },
+    teams: async () => [...teams.values()],
+    async saveTeam(t) { teams.set(t.teamId, structuredClone(t)); },
+    profiles: async () => [...profiles],
+    async addProfile(p) { profiles.push(p); },
+  };
+  return local;
+}
+const NOW = '2026-11-29T12:00:00.000Z';
+function world() {
+  const cloud = new FakeCloud(); const k = ++n;
+  const owner = cloud.addUser(`owner${k}@example.com`), mate = cloud.addUser(`mate${k}@example.com`), viewer = cloud.addUser(`viewer${k}@example.com`);
+  const device = (u: { id: string }, d: string) => {
+    const ctx = { gateway: cloud.gateway(u.id, d), store: new SyncStore(`eng-${d}-${k}`), userId: u.id, now: () => NOW };
+    const local = memoryLocal(); const changes: string[] = [];
+    const engine = new SyncEngine({ ctx, local, random: () => 0.5, now: () => 0, onLocalChange: w => changes.push(w) });
+    return { ctx, local, engine, changes };
+  };
+  return { cloud, owner, mate, viewer, device };
+}
+const team = (id: string): Team => ({ teamId: id, name: 'Mavericks', createdAt: NOW, updatedAt: NOW, players: [
+  { id: 'p1', name: 'Ana', number: '7', active: true }, { id: 'p2', name: 'Ben', number: '12', active: true }, { id: 'p3', name: 'Cy', number: '3', active: true }] });
+async function invite(w: ReturnType<typeof world>, from: { ctx: { gateway: { createInvitation: (t: string, e: string, r: 'owner' | 'scorer' | 'viewer') => Promise<unknown> } } }, teamId: string, user: { id: string; email: string }, role: 'owner' | 'scorer' | 'viewer') {
+  const inv = await from.ctx.gateway.createInvitation(teamId, user.email, role) as { ok: boolean; code: string };
+  assert.ok(inv.ok); const r = await w.cloud.gateway(user.id, 'x').acceptInvitation(inv.code); assert.ok(r.ok);
+}
+const cloudIds = (w: ReturnType<typeof world>, id: string) => w.cloud.games.get(id)!.events.map(e => e.event_id);
+const status = (d: { engine: InstanceType<typeof SyncEngine> }, id: string) => d.engine.snapshot().games.find(g => g.gameId === id);
+/** The cloud's copy, replayed with the real engine. */
+function cloudState(w: ReturnType<typeof world>, id: string): GameState {
+  const g = w.cloud.games.get(id)!; const r = replay(g.config, g.events.map(e => ({ id: e.event_id, at: e.at, action: e.action })) as never);
+  assert.ok(r.ok, 'the cloud log replays'); return (r as { state: GameState }).state;
+}
+
+test('definition of done 1, 2, 3 and 5: a team and roster made on one device appear on a teammate\'s device, and so does a scored game with identical statistics', async () => {
+  const w = world(); const a = w.device(w.owner, 'a'), b = w.device(w.mate, 'b');
+  await a.local.saveTeam(team('t-dod'));
+  assert.equal(await a.engine.shareTeam(team('t-dod')), null, 'the owner puts the team in the cloud');
+  await invite(w, a, 't-dod', w.mate, 'scorer');
+  await b.engine.syncNow();
+  const bTeam = (await b.local.teams()).find(t => t.teamId === 't-dod');
+  assert.ok(bTeam, 'the roster is on the second device'); assert.deepEqual(bTeam.players.map(p => p.name), ['Ana', 'Ben', 'Cy']);
+  assert.ok(b.changes.includes('teams'));
+  assert.equal(b.engine.role('t-dod'), 'scorer');
+
+  let s = scoreMore(newGame('g-dod'), 12); a.local.score(s); await a.engine.assign('g-dod', 't-dod');
+  await a.engine.syncNow();
+  assert.equal(status(a, 'g-dod')?.status, 'cloud-saved'); assert.equal(status(a, 'g-dod')?.scorer, 'this-device');
+  assert.equal(cloudIds(w, 'g-dod').length, 12);
+  s = scoreMore(s, 30); a.local.score(s);
+  await a.engine.syncNow(); await b.engine.syncNow();
+  const onB = b.local.game('g-dod'); assert.ok(onB, 'the teammate has the game in Stats');
+  assert.deepEqual(onB.events.map(e => e.id), s.events.map(e => e.id));
+  assert.deepEqual(statsCsv(onB, 'provisional'), statsCsv(s, 'provisional'), 'statistics are derived from the same events');
+  assert.equal(b.engine.scorerOf('g-dod'), 'other-device');
+});
+
+test('definition of done 7 and 8: an outage keeps plays Local Saved, backs off, and uploads each play exactly once when the cloud is back', async () => {
+  const w = world(); const a = w.device(w.owner, 'a');
+  await a.engine.shareTeam(team('t-out'));
+  let s = scoreMore(newGame('g-out'), 4); a.local.score(s); await a.engine.assign('g-out', 't-out'); await a.engine.syncNow();
+  w.cloud.offline = true;
+  s = scoreMore(s, 7); a.local.score(s);
+  await a.engine.syncNow();
+  const snap = a.engine.snapshot();
+  assert.equal(snap.phase, 'offline'); assert.ok(snap.nextRetryAt !== null && snap.nextRetryAt >= RETRY_MIN_MS / 2);
+  assert.equal(status(a, 'g-out')?.status, 'local-saved'); assert.equal(status(a, 'g-out')?.unsynced, 7);
+  await a.engine.syncNow(); // still down: the next wait is longer
+  assert.ok(a.engine.snapshot().nextRetryAt! > snap.nextRetryAt!);
+  w.cloud.offline = false; w.cloud.loseNextResponse = true; // the first answer after the outage is lost after the server committed
+  await a.engine.syncNow();
+  assert.equal(a.engine.snapshot().phase, 'offline');
+  await a.engine.syncNow();
+  assert.equal(a.engine.snapshot().phase, 'idle'); assert.equal(status(a, 'g-out')?.status, 'cloud-saved');
+  assert.deepEqual(cloudIds(w, 'g-out'), s.events.map(e => e.id), 'every play once, in order');
+});
+
+test('retry waits grow from 2 seconds to at most 5 minutes, with jitter', () => {
+  assert.equal(retryDelay(1, () => 0), RETRY_MIN_MS / 2); assert.equal(retryDelay(1, () => 1), RETRY_MIN_MS);
+  assert.equal(retryDelay(3, () => 1), 8_000);
+  for (let f = 1; f < 40; f++) assert.ok(retryDelay(f, () => 1) <= RETRY_MAX_MS && retryDelay(f, () => 0) >= RETRY_MIN_MS / 2);
+  assert.equal(retryDelay(30, () => 1), RETRY_MAX_MS);
+});
+
+test('a paused project or a multi-day outage never signs anyone out; a session the server really ended does, without touching local data', async () => {
+  const w = world(); const a = w.device(w.owner, 'a');
+  await a.engine.shareTeam(team('t-p'));
+  let s = scoreMore(newGame('g-p'), 3); a.local.score(s); await a.engine.assign('g-p', 't-p'); await a.engine.syncNow();
+  const real = a.ctx.gateway; let mode: 'paused' | 'ended' = 'paused';
+  a.ctx.gateway = new Proxy(real, { get(t, k) { const v = Reflect.get(t, k); return typeof v === 'function' ? (...args: unknown[]) => { throw new GatewayError(mode === 'paused' ? 'unreachable' : 'signed-out', mode); } : v; } }) as typeof real;
+  for (let day = 0; day < 5; day++) { s = scoreMore(s, 3); a.local.score(s); await a.engine.syncNow(); assert.equal(a.engine.snapshot().phase, 'offline'); }
+  assert.equal(status(a, 'g-p')?.unsynced, 15);
+  mode = 'ended'; await a.engine.syncNow();
+  assert.equal(a.engine.snapshot().phase, 'signed-out'); assert.equal(a.local.game('g-p')?.events.length, 18, 'local plays kept');
+  a.ctx.gateway = real; await a.engine.syncNow();
+  assert.equal(status(a, 'g-p')?.status, 'cloud-saved'); assert.equal(cloudIds(w, 'g-p').length, 18);
+});
+
+test('scoring taken over while a device was offline: its later plays become a Conflict with a copy; neither the cloud nor the device loses anything', async () => {
+  const w = world(); const a = w.device(w.owner, 'a'), a2 = w.device(w.owner, 'a2');
+  await a.engine.shareTeam(team('t-c4'));
+  let s = scoreMore(newGame('g-c4'), 5); a.local.score(s); await a.engine.assign('g-c4', 't-c4'); await a.engine.syncNow();
+  w.cloud.offline = true; s = scoreMore(s, 4); a.local.score(s); await a.engine.syncNow(); w.cloud.offline = false;
+  await a2.engine.syncNow();
+  const took = await a2.engine.becomeScorer('g-c4', 'take-over');
+  assert.ok('state' in took && took.state.events.length === 5);
+  let t = scoreMore((took as { state: GameState }).state, 2); a2.local.score(t); await a2.engine.syncNow();
+  await a.engine.syncNow();
+  const g = status(a, 'g-c4')!;
+  assert.equal(g.status, 'conflict'); assert.equal(g.conflict?.case, 'C4'); assert.equal(g.scorer, 'other-device');
+  const copy = importBackup(g.conflict!.json); assert.ok(copy.ok && copy.state.events.length === 9, 'the copy holds every play of this device');
+  assert.equal(a.local.game('g-c4')?.events.length, 9, 'the device keeps its game');
+  assert.equal(cloudIds(w, 'g-c4').length, 7, 'the cloud was not changed by the old scorer');
+  // Resolve: use the cloud game (the screen downloads the copy first). The library copy becomes the cloud's; the Conflict ends.
+  a.local.open(null);
+  const used = await a.engine.useCloudCopy('g-c4', false);
+  assert.ok(typeof used !== 'string' && used.events.length === 7);
+  assert.equal(a.local.game('g-c4')?.events.length, 7); assert.equal(status(a, 'g-c4')?.conflict, null);
+  await a.engine.syncNow(); assert.equal(status(a, 'g-c4')?.status, 'cloud-saved');
+  t = scoreMore(t, 1); a2.local.score(t); await a2.engine.syncNow(); assert.equal(cloudIds(w, 'g-c4').length, 8);
+});
+
+test('hand off scoring, then a teammate scores the same game: never two scorers at once', async () => {
+  const w = world(); const a = w.device(w.owner, 'a'), b = w.device(w.mate, 'b');
+  await a.engine.shareTeam(team('t-h')); await invite(w, a, 't-h', w.mate, 'scorer');
+  let s = scoreMore(newGame('g-h'), 6); a.local.score(s); await a.engine.assign('g-h', 't-h'); await a.engine.syncNow();
+  await b.engine.syncNow();
+  assert.ok('reason' in await b.engine.becomeScorer('g-h', 'take-over'), 'a scorer cannot take over another user\'s game');
+  s = scoreMore(s, 1); a.local.score(s); a.local.open(null);
+  assert.match(String(await a.engine.release('g-h')), /not in the cloud|Sync/);
+  await a.engine.syncNow(); assert.equal(await a.engine.release('g-h'), null);
+  await b.engine.syncNow(); assert.equal(b.engine.scorerOf('g-h'), 'nobody');
+  const got = await b.engine.becomeScorer('g-h', 'claim'); assert.ok('state' in got && got.state.events.length === 7);
+  b.local.score(scoreMore((got as { state: GameState }).state, 3)); await b.engine.syncNow();
+  assert.equal(cloudIds(w, 'g-h').length, 10); assert.equal(status(b, 'g-h')?.status, 'cloud-saved');
+  await a.engine.syncNow(); assert.equal(a.engine.scorerOf('g-h'), 'other-device'); assert.equal(a.local.game('g-h')?.events.length, 10, 'the first scorer now sees the teammate\'s plays');
+});
+
+test('team edits: a teammate\'s change arrives; edits made on two devices become a Conflict, never last-write-wins; a viewer\'s local edits are not sent', async () => {
+  const w = world(); const a = w.device(w.owner, 'a'), b = w.device(w.mate, 'b'), v = w.device(w.viewer, 'v');
+  await a.local.saveTeam(team('t-e')); await a.engine.shareTeam(team('t-e'));
+  await invite(w, a, 't-e', w.mate, 'scorer'); await invite(w, a, 't-e', w.viewer, 'viewer');
+  await b.engine.syncNow(); await v.engine.syncNow();
+  const bt = (await b.local.teams())[0]; await b.local.saveTeam({ ...bt, players: bt.players.map(p => p.id === 'p1' ? { ...p, number: '99' } : p) }); await b.engine.syncNow();
+  await a.engine.syncNow(); assert.equal((await a.local.teams())[0].players[0].number, '99');
+  const at = (await a.local.teams())[0]; await a.local.saveTeam({ ...at, players: at.players.map(p => p.id === 'p2' ? { ...p, name: 'Benny' } : p) });
+  const bt2 = (await b.local.teams())[0]; await b.local.saveTeam({ ...bt2, players: bt2.players.map(p => p.id === 'p2' ? { ...p, name: 'Benjamin' } : p) });
+  await b.engine.syncNow(); await a.engine.syncNow();
+  assert.equal(w.cloud.players.get('t-e')!.get('p2')!.name, 'Benjamin', 'the first change to arrive is kept');
+  assert.equal((await a.local.teams())[0].players[1].name, 'Benny', 'the other device keeps its own edit until the user chooses');
+  assert.equal(a.engine.snapshot().conflicts.filter(c => c.case === 'record').length, 1);
+  assert.equal(await a.engine.useCloudTeam('t-e'), null);
+  assert.equal((await a.local.teams())[0].players[1].name, 'Benjamin'); assert.equal(a.engine.snapshot().conflicts.length, 0);
+  const vt = (await v.local.teams())[0]; await v.local.saveTeam({ ...vt, name: 'Viewer was here' }); await v.engine.syncNow();
+  assert.equal(w.cloud.teams.get('t-e')!.name, 'Mavericks'); assert.match(v.engine.snapshot().teams[0].problem ?? '', /role/);
+  assert.equal(v.engine.snapshot().phase, 'idle', 'the round still completes');
+});
+
+test('a cloud restored to an earlier point (C10) is never re-filled automatically; the owner\'s Re-send puts the missing plays back once', async () => {
+  const w = world(); const a = w.device(w.owner, 'a');
+  await a.engine.shareTeam(team('t-10'));
+  let s = scoreMore(newGame('g-10'), 8); a.local.score(s); await a.engine.assign('g-10', 't-10'); await a.engine.syncNow();
+  const g = w.cloud.games.get('g-10')!;
+  g.events = g.events.slice(0, 3); g.version = 3; g.head_hash = g.events[2].chain_hash; g.active_stack = g.active_stack.slice(0, 3); g.ids = new Set(g.events.map(e => e.event_id));
+  s = scoreMore(s, 2); a.local.score(s); await a.engine.syncNow();
+  assert.equal(status(a, 'g-10')?.status, 'conflict'); assert.equal(status(a, 'g-10')?.conflict?.case, 'C10'); assert.equal(cloudIds(w, 'g-10').length, 3);
+  await a.engine.syncNow(); assert.equal(cloudIds(w, 'g-10').length, 3, 'still nothing re-sent');
+  assert.equal(await a.engine.resend('g-10', s), null);
+  assert.deepEqual(cloudIds(w, 'g-10'), s.events.map(e => e.id)); assert.equal(status(a, 'g-10')?.status, 'cloud-saved');
+});
+
+test('a game removed from this device is not downloaded again; a viewer cannot upload a game for the team', async () => {
+  const w = world(); const a = w.device(w.owner, 'a'), v = w.device(w.viewer, 'v');
+  await a.engine.shareTeam(team('t-r')); await invite(w, a, 't-r', w.viewer, 'viewer');
+  a.local.score(scoreMore(newGame('g-r'), 3)); await a.engine.assign('g-r', 't-r'); await a.engine.syncNow();
+  await v.engine.syncNow(); assert.ok(v.local.game('g-r'));
+  await v.engine.forget('g-r'); v.local.drop('g-r');
+  a.local.score(scoreMore(a.local.game('g-r')!, 2)); await a.engine.syncNow(); await v.engine.syncNow();
+  assert.equal(v.local.game('g-r'), undefined, 'removed from this device stays removed');
+  v.local.score(scoreMore(newGame('g-v'), 2)); await v.engine.assign('g-v', 't-r'); await v.engine.syncNow();
+  assert.equal(w.cloud.games.has('g-v'), false); assert.match(status(v, 'g-v')?.problem ?? '', /role/);
+  assert.equal(status(v, 'g-v')?.status, 'local-saved', 'the viewer\'s own game stays on the device');
+});
+
+test('seeded randomized multi-device run: outages, lost answers and take-overs never lose, duplicate or silently overwrite a play', async () => {
+  for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+    let x = seed * 7919; const rnd = () => { x = (x * 48271) % 2147483647; return x / 2147483647; };
+    const w = world(); const devs = [w.device(w.owner, 'r1'), w.device(w.owner, 'r2'), w.device(w.mate, 'r3')];
+    await devs[0].engine.shareTeam(team('t-rand')); await invite(w, devs[0], 't-rand', w.mate, 'viewer');
+    devs[0].local.score(scoreMore(newGame('g-rand'), 2)); await devs[0].engine.assign('g-rand', 't-rand');
+    const scored = new Map<number, Set<string>>(devs.map((_, i) => [i, new Set<string>()]));
+    for (let step = 0; step < 80; step++) {
+      const i = Math.floor(rnd() * 3), d = devs[i], r = rnd();
+      w.cloud.offline = r < 0.2; w.cloud.loseNextResponse = !w.cloud.offline && r > 0.9;
+      if (i < 2 && rnd() < 0.08 && !w.cloud.offline) { const t = await d.engine.becomeScorer('g-rand', 'take-over'); if ('state' in t) d.local.score(t.state); }
+      const g = d.local.game('g-rand');
+      if (i < 2 && g && d.engine.scorerOf('g-rand') !== 'other-device' && g.view.status === 'active' && rnd() < 0.7) { const next = scoreMore(g, 1); d.local.score(next); scored.get(i)!.add(next.events[next.events.length - 1].id); }
+      await d.engine.syncNow();
+    }
+    w.cloud.offline = false; w.cloud.loseNextResponse = false;
+    for (const d of devs) await d.engine.syncNow();
+    const ids = cloudIds(w, 'g-rand');
+    assert.equal(new Set(ids).size, ids.length, `seed ${seed}: no play twice`);
+    cloudState(w, 'g-rand');
+    for (const [i, mine] of scored) {
+      const kept = new Set([...ids, ...devs[i].engine.snapshot().conflicts.flatMap(c => { const r = importBackup(c.json); return r.ok ? r.state.events.map(e => e.id) : []; }), ...(devs[i].local.game('g-rand')?.events.map(e => e.id) ?? [])]);
+      for (const id of mine) assert.ok(kept.has(id), `seed ${seed}: device ${i}'s play ${id} is in the cloud, a conflict copy or on the device`);
+    }
+    const viewerCopy = devs[2].local.game('g-rand');
+    if (viewerCopy) assert.deepEqual(viewerCopy.events.map(e => e.id), ids.slice(0, viewerCopy.events.length), `seed ${seed}: the viewer only ever has a prefix of the cloud's game`);
+  }
+});
+
+test('a play saved while a sync round is running is uploaded by one more round, never left waiting for the next poll', async () => {
+  const w = world(); const a = w.device(w.owner, 'a');
+  await a.engine.shareTeam(team('t-race'));
+  let s = scoreMore(newGame('g-race'), 2); a.local.score(s); await a.engine.assign('g-race', 't-race');
+  const real = a.ctx.gateway; let once = true;
+  a.ctx.gateway = new Proxy(real, { get(t, k) { const v = Reflect.get(t, k); if (k === 'listTeams' && once) return async () => { once = false; s = scoreMore(s, 3); a.local.score(s); a.engine.nudge(); return (v as () => Promise<unknown>).call(t); }; return typeof v === 'function' ? v.bind(t) : v; } }) as typeof real;
+  a.engine.start(); a.engine.stop(); // started once, so nudge() is honoured; timers are stopped again so only the running round counts
+  (a.engine as unknown as { stopped: boolean }).stopped = false;
+  await a.engine.syncNow(); a.engine.stop();
+  assert.equal(cloudIds(w, 'g-race').length, 5, 'the play saved mid-round went up in the same sync');
+  assert.equal(status(a, 'g-race')?.status, 'cloud-saved');
+});
+
+test('a game started offline for a cloud team (app reopened with no signal, before any sync) still belongs to the team and uploads later', async () => {
+  const w = world(); const a = w.device(w.owner, 'a');
+  await a.local.saveTeam(team('t-off')); assert.equal(await a.engine.shareTeam(team('t-off')), null);
+  w.cloud.offline = true;
+  const reopened = new SyncEngine({ ctx: a.ctx, local: a.local, random: () => 0.5, now: () => 0 }); // a fresh app start: nothing pulled yet
+  assert.equal(reopened.snapshot().teams.length, 0);
+  const s = scoreMore(newGame('g-off'), 5); a.local.score(s);
+  assert.equal(await reopened.assignIfCloud('g-off', 't-off'), true, 'known as a cloud team from this device\'s own records');
+  assert.equal(await reopened.assignIfCloud('g-off2', 'not-a-cloud-team'), false);
+  await reopened.syncNow(); assert.equal(reopened.snapshot().games.find(g => g.gameId === 'g-off')?.status, 'local-saved');
+  w.cloud.offline = false; await reopened.syncNow(); reopened.stop();
+  assert.deepEqual(cloudIds(w, 'g-off'), s.events.map(e => e.id));
+});
+
+test('"Use the cloud game" on the open game changes nothing until the cloud copy is really written; the Conflict stays if it is not', async () => {
+  const w = world(); const a = w.device(w.owner, 'a'), a2 = w.device(w.owner, 'a2');
+  await a.engine.shareTeam(team('t-u'));
+  let s = scoreMore(newGame('g-u'), 4); a.local.score(s); await a.engine.assign('g-u', 't-u'); await a.engine.syncNow();
+  w.cloud.offline = true; s = scoreMore(s, 2); a.local.score(s); await a.engine.syncNow(); w.cloud.offline = false;
+  await a2.engine.syncNow(); const took = await a2.engine.becomeScorer('g-u', 'take-over'); assert.ok('state' in took);
+  await a.engine.syncNow(); assert.equal(status(a, 'g-u')?.status, 'conflict');
+  s = scoreMore(s, 3); a.local.score(s); // still scored here after the Conflict appeared: only on this device
+  assert.equal((await a.engine.localGame('g-u'))?.events.length, 9, 'the screen downloads this current copy, not the older conflict copy');
+  const refused = await a.engine.useCloudCopy('g-u', true, async () => false);
+  assert.equal(typeof refused, 'string'); assert.equal(a.engine.snapshot().conflicts.length, 1, 'the Conflict stays');
+  assert.equal(a.local.game('g-u')?.events.length, 9);
+  let written: GameState | null = null;
+  const used = await a.engine.useCloudCopy('g-u', true, async st => { written = st; a.local.score(st); return true; });
+  assert.ok(typeof used !== 'string' && written !== null); assert.equal(a.engine.snapshot().conflicts.length, 0);
+  await a.engine.syncNow(); assert.equal(status(a, 'g-u')?.status, 'cloud-saved');
+});
+
+test('a new play shows Local Saved as soon as it is saved, never the previous Cloud Saved, before the next sync round runs', async () => {
+  const w = world(); const a = w.device(w.owner, 'a');
+  await a.engine.shareTeam(team('t-now'));
+  let s = scoreMore(newGame('g-now'), 3); a.local.score(s); await a.engine.assign('g-now', 't-now'); await a.engine.syncNow();
+  assert.equal(status(a, 'g-now')?.status, 'cloud-saved'); assert.equal(status(a, 'g-now')?.localEvents, 3);
+  a.engine.start(); await new Promise(r => setTimeout(r, 50)); await a.engine.syncNow(); // the start-up round is over; the next poll is 30 s away
+  try {
+    w.cloud.offline = true; // no round may upload it in the meantime
+    s = scoreMore(s, 1); a.local.score(s);
+    a.engine.nudge(60_000); // the round is far away; the status must not wait for it
+    await new Promise(r => setTimeout(r, 20));
+    const g = status(a, 'g-now');
+    assert.equal(g?.status, 'local-saved'); assert.equal(g?.unsynced, 1); assert.equal(g?.localEvents, 4);
+    assert.equal(cloudIds(w, 'g-now').length, 3);
+  } finally { a.engine.stop(); }
+});
