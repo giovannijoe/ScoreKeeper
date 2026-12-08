@@ -102,6 +102,7 @@ export default function App() {
     beginTeamShare: async team => writeScopedTeam(team, { kind: 'share', userId, allow: isCurrent }, await store.knownTeamIds()),
     completeTeamCreate: teamId => completeTeamCreate(userId, teamId),
     gameAssignments: () => gameTeamAssignments(userId),
+    canOpenGame: async gameId => { const binding = await gameTeamBinding(gameId); return isCurrent() && (!binding || binding.userId === userId); },
     activeGame: async () => { const state = await localData.activeGame(), binding = state && await gameTeamBinding(state.config.id); return binding && binding.userId !== userId ? null : state; },
     libraryGames: async () => {
       const games = await localData.libraryGames();
@@ -119,6 +120,13 @@ export default function App() {
     else if (what === 'games') void refreshLibrary();
   }, BUILD);
   const accountId = cloud?.session?.userId ?? null;
+  const setupAccount = useRef(accountId);
+  const currentSetup = setupAccount.current === accountId;
+  useEffect(() => {
+    if (setupAccount.current === accountId) return;
+    setupAccount.current = accountId;
+    setBasics(null); setSetupDraft(null); setTeamsMessage(''); setPending(null); setDialog(null);
+  }, [accountId]);
   const library = libraryShelf?.userId === accountId ? libraryShelf.rows : null;
   const isCurrentAccount = (userId: string | null = accountId) => (cloud?.auth.session()?.userId ?? null) === userId;
   const teams = teamShelf?.userId === accountId ? teamShelf.teams : [];
@@ -160,7 +168,7 @@ export default function App() {
   const wrongGameAccount = !!currentGameBinding && currentGameBinding.userId !== accountId;
   const gameVisible = !!game && (!CLOUD || gameLink?.id === game.config.id) && !wrongGameAccount;
   const roleForGame = cloudGame && cloud?.engine?.role(cloudGame.teamId);
-  const notScorer = wrongGameAccount || (!!CLOUD && !!game && gameLink?.id !== game.config.id) || (!!cloudGame && (roleForGame === 'viewer' || cloudGame.scorer === 'other-device' || cloudGame.scorer === 'nobody'));
+  const notScorer = wrongGameAccount || (!!CLOUD && !!game && gameLink?.id !== game.config.id) || (!!cloudGame && ((roleForGame === 'viewer' || (!roleForGame && !!cloudGame.problem)) || cloudGame.scorer === 'other-device' || cloudGame.scorer === 'nobody'));
   const notScorerRef = useRef(false); notScorerRef.current = notScorer;
   /** The game id saved in the active slot. It stays set after “Set up a new game” until another game is started or restored. */
   const [slotId, setSlotId] = useState<string | null>(null);
@@ -479,9 +487,9 @@ export default function App() {
         {wrongGameAccount && <><p>Sign in to the account that started this game to view it here. Its plays remain saved on this device.</p>{accountEntry}
           <button className="secondary full" onClick={() => { gameRef.current = null; setGame(null); setTab('score'); setPending(null); setDialog(null); setBasics(null); }}>Set up a new game</button></>}
       </section>
-      : !game ? (basics ? <ConfirmGame basics={basics} profiles={profiles} globals={globals} busy={disabled} onBack={() => { setSetupDraft(basics); setBasics(null); }} onStart={config => void start(config, basics)} preferredProfile={basics.profileKey ?? quickPrefs?.profileKey} onSaveProfile={saveProfile} canSaveProfile={canSaveProfile} onSaveGlobals={updateGlobals} /> : <>{teamsOpen && <Teams key={accountId ?? 'device'} teams={teams} canEdit={canEditTeam} canDelete={canDeleteTeam} cloudStatus={CLOUD ? teamCloudText : undefined} busy={disabled} message={teamsMessage} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { setTeamsOpen(false); setTeamsMessage(''); }} />}
+      : !game ? (currentSetup && basics ? <ConfirmGame basics={basics} profiles={profiles} globals={globals} busy={disabled} onBack={() => { setSetupDraft(basics); setBasics(null); }} onStart={config => void start(config, basics)} preferredProfile={basics.profileKey ?? quickPrefs?.profileKey} onSaveProfile={saveProfile} canSaveProfile={canSaveProfile} onSaveGlobals={updateGlobals} /> : <>{teamsOpen && <Teams key={accountId ?? 'device'} teams={teams} canEdit={canEditTeam} canDelete={canDeleteTeam} cloudStatus={CLOUD ? teamCloudText : undefined} busy={disabled} message={teamsMessage} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { setTeamsOpen(false); setTeamsMessage(''); }} />}
         {/* Setup stays mounted (only hidden) while Teams is open, so nothing typed into the game form is lost. */}
-        <div hidden={teamsOpen}><Setup busy={disabled} onNext={setBasics} legacyBanner={legacyBanner} initial={setupDraft} teams={teams} onManageTeams={() => { setTeamsMessage(''); setTeamsOpen(true); }} onSaveTeam={saveTeamRecord} canEditTeam={canEditTeam} quick={quickPrefs} profiles={profiles} globals={globals} onQuickStart={(config, b) => void start(config, b)} /></div></>)
+        <div hidden={teamsOpen}><Setup key={accountId ?? 'device'} busy={disabled} onNext={setBasics} legacyBanner={legacyBanner} initial={currentSetup ? setupDraft : null} teams={teams} onManageTeams={() => { setTeamsMessage(''); setTeamsOpen(true); }} onSaveTeam={saveTeamRecord} canEditTeam={canEditTeam} quick={quickPrefs} profiles={profiles} globals={globals} onQuickStart={(config, b) => void start(config, b)} /></div></>)
       : <>
         {/* v0.8.1: the scoreboard belongs to the Score view only; the other views use the whole screen. */}
         {tab === 'score' && <ScoreHeader state={game} now={now} clockSuspect={suspect} disabled={scoringDisabled} onLastInning={activeGame ? () => setDialog('last') : undefined} onWhyFence={() => setInfo(fenceGate(game.config, game.view, ours ? 'us' : 'opponent').reason)} />}

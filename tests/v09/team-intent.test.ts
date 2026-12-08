@@ -32,6 +32,7 @@ function setup() {
       teamCopies: () => disk.accountTeamCopies(userId), saveCloudTeam: (t, expected) => disk.writeScopedTeam(t, { kind: 'cloud', userId, expected, allow }),
       beginTeamShare: t => deviceStore.knownTeamIds().then(ids => disk.writeScopedTeam(t, { kind: 'share', userId, allow }, ids)),
       completeTeamCreate: id => disk.completeTeamCreate(userId, id), gameAssignments: () => disk.gameTeamAssignments(userId),
+      canOpenGame: async id => { const binding = await disk.gameTeamBinding(id); return !binding || binding.userId === userId; },
     };
     const ctx = { gateway, store: deviceStore, userId, now: () => at };
     return { engine: new SyncEngine({ ctx, local, now: () => clock.now }), gateway, ctx };
@@ -97,6 +98,13 @@ test('same-device role downgrade, unknown membership and wrong team reject write
   const base = (await disk.accountTeamCopies(w.other.id))[0].team;
   assert.equal(b.engine.canEditShared(t.teamId), true);
   assert.equal(b.engine.canEditShared('team-b'), false);
+  const g = createGame({ ...makeConfig(), id: 'owner-game' }); assert.ok(g.ok);
+  await disk.saveGame(g.state, 0, { userId: w.owner.id, teamId: t.teamId });
+  await a.engine.syncNow(); await b.engine.syncNow();
+  const callsBefore = w.cloud.calls;
+  const claim = await b.engine.becomeScorer('owner-game', 'claim');
+  assert.ok('reason' in claim && claim.reason.includes('different account'));
+  assert.equal(w.cloud.calls, callsBefore, 'authority cannot move when this browser cannot store the other account’s scorebook');
   const edit = { ...base, name: 'Saved by Scorer' };
   assert.ok(await disk.writeScopedTeam(edit, { kind: 'edit', userId: w.other.id, expected: base, allow: () => b.engine.canEditShared(t.teamId) }));
   await b.engine.syncNow(); assert.equal(w.cloud.teams.get(t.teamId)?.name, edit.name);

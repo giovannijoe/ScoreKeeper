@@ -277,6 +277,7 @@ type TeamMutation =
 
 /** Recheck the saved target in the same transaction. A pull cannot replace a roster edited since it was read. */
 export function writeScopedTeam(team: Team, mutation: TeamMutation, historicalCloudIds: ReadonlySet<string> = new Set()): Promise<boolean> {
+  if (!readTeam(team)) return Promise.reject(new Error('This roster exceeds a limit or contains invalid data. The saved team was not changed.'));
   return database().then(db => new Promise((resolve, reject) => {
     const tx = db.transaction('teams', 'readwrite'), store = tx.objectStore('teams'), r = store.getAll();
     let changed = false;

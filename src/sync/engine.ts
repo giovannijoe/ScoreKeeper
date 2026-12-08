@@ -33,6 +33,7 @@ export interface LocalData {
   beginTeamShare?(team: Team): Promise<boolean>;
   completeTeamCreate?(teamId: string): Promise<void>;
   gameAssignments?(): Promise<Map<string, string>>;
+  canOpenGame?(gameId: string): Promise<boolean>;
 }
 
 export type Scorer = 'this-device' | 'other-device' | 'nobody' | 'unknown';
@@ -391,6 +392,7 @@ export class SyncEngine {
   /** Score this game here (it was handed off) or take over scoring (owner, or the same user's other device). Returns the
    *  game as the cloud has it, to open for scoring, or a reason. */
   async becomeScorer(gameId: string, mode: 'claim' | 'take-over'): Promise<{ state: GameState; c10: boolean } | { reason: string }> {
+    if (this.o.local.canOpenGame && !await this.o.local.canOpenGame(gameId)) return { reason: 'This browser has a local copy associated with a different account. Use a separate browser or device to score here.' };
     const row = this.rows.get(gameId);
     if (!row) return { reason: 'Sync first: this game is not known on this device yet.' };
     let r: Awaited<ReturnType<typeof becomeScorer>>;

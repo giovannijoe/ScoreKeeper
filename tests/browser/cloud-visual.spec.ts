@@ -27,7 +27,7 @@ test('cloud screens: sign in, account and team access, unsynced changes, a confl
   await a.page.evaluate(() => { document.documentElement.style.fontSize = ''; });
   // Signed in: a team in the cloud with Team access open, and a game with plays waiting to upload (offline).
   await signIn(a.page, owner); await makeTeam(a.page, team);
-  await openAccount(a.page); await a.page.getByRole('button', { name: 'Put this team in the cloud' }).click(); await expect(a.page.getByText(`${team} is in the cloud.`)).toBeVisible();
+  await openAccount(a.page); await expect(a.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · In the cloud · Owner`);
   await startFor(a.page, team); await strikeout(a.page); await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
   await a.context.setOffline(true); await strikeout(a.page); await strikeout(a.page); await expect(pill(a.page)).toHaveText('● Local Saved');
   await openAccount(a.page); await a.page.getByRole('button', { name: 'Team access' }).click();
