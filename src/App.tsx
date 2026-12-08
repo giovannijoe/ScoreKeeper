@@ -279,7 +279,16 @@ export default function App() {
       return false;
     }
   };
-  const saveContext = () => ({ lock: busyRef.current, getCurrent: () => gameRef.current, isStale: () => staleRef.current, accept, persist, error: setError, busy: setBusy });
+  const saveContext = () => ({
+    lock: busyRef.current, getCurrent: () => gameRef.current, isStale: () => staleRef.current,
+    // Keep the exact accepted state for retry/backup, but project it only after the local write settles.
+    accept: (state: GameState) => { gameRef.current = state; },
+    persist: async (state: GameState) => {
+      try { return await persist(state); }
+      finally { if (gameRef.current === state) setGame(state); }
+    },
+    error: setError, busy: setBusy,
+  });
   const run = async (action: Action, eventId = id()): Promise<boolean> => {
     if (notScorerRef.current || !isCurrentAccount()) { setError('Scoring is read-only here. Check the team role and the account that started the game.'); return false; }
     setInfo('');

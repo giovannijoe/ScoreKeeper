@@ -193,6 +193,8 @@ test.describe('Quick setup · when it does not apply', () => {
     await tap(page, 'Manage teams & rosters');
     await tap(page, `Delete ${SLUGGERS.name}`); await tap(page, 'Delete team');
     await expect(page.getByRole('status').filter({ hasText: `Deleted ${SLUGGERS.name}.` })).toBeVisible();
+    await tap(page, '← Back to setup');
+    await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
     await reloadToNewGame(page);
     await expect(page.getByRole('button', { name: 'Start game →' }), 'v0.8.1: the setup without remembered selections has no Start on the Game page').toHaveCount(0);
     await expect(page.getByText('Quick setup', { exact: true })).toHaveCount(0);
