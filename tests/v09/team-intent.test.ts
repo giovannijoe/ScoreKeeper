@@ -377,6 +377,45 @@ test('team sync keeps a local scoring receipt from registration through confirme
   }
 });
 
+test('only a membership check started after registration can revoke a receipt before the first owner snapshot', async () => {
+  const w = setup(), userId = w.owner.id, a = w.device(userId), t = team('pre-owner-removal');
+  const confirmer = new SyncStore();
+  assert.ok(await disk.writeScopedTeam(t, { kind: 'create', userId, allow }));
+  const binding = { userId, teamId: t.teamId };
+  let newest: Awaited<ReturnType<SyncStore['rosterRoles']>> | undefined;
+  const prepare = () => localGameWriteGuard(userId, w.store, binding, allow, () => newest);
+  assert.equal((await prepare())(), true, 'offline creation needs no membership check');
+  const create = a.gateway.createTeam.bind(a.gateway), upload = a.gateway.savePlayers.bind(a.gateway);
+  let preRegistrationCheck: number | undefined, exercised = false;
+  a.gateway.createTeam = async (...args) => {
+    preRegistrationCheck = await confirmer.beginRosterRoleCheck(userId);
+    return create(...args);
+  };
+  a.gateway.savePlayers = async (...args) => {
+    assert.ok(preRegistrationCheck !== undefined);
+    newest = await confirmer.confirmRosterRoles(userId, preRegistrationCheck, []);
+    assert.equal(newest.seen.has(t.teamId), false, 'a check already in flight cannot revoke a new registration');
+    const pending = await prepare();
+    assert.equal(pending(), true);
+    w.cloud.members.get(t.teamId)!.delete(userId);
+    const postRegistrationCheck = await confirmer.beginRosterRoleCheck(userId);
+    const roles = (await a.gateway.listTeams()).map(row => [row.id, row.role] as [string, typeof row.role]);
+    newest = await confirmer.confirmRosterRoles(userId, postRegistrationCheck, roles);
+    assert.equal(newest.roles.has(t.teamId), false);
+    assert.equal(newest.seen.has(t.teamId), true, 'a newer complete omission durably revokes the receipt');
+    assert.equal(pending(), false, 'the transaction guard rejects a newer confirmed omission');
+    assert.equal((await prepare())(), false);
+    assert.equal((await new SyncStore().rosterRoles(userId)).seen.has(t.teamId), true);
+    assert.equal((await new SyncStore().rosterRoles(w.other.id)).seen.has(t.teamId), false);
+    await assert.rejects(disk.saveGame(makeGame('revoked-before-owner'), 0, binding, pending), /access changed/);
+    exercised = true;
+    return upload(...args);
+  };
+  await a.engine.syncNow();
+  assert.equal(exercised, true);
+  assert.equal((await disk.loadGame()).state, null);
+});
+
 test('a foreign registration or confirmed team ID collision never grants receipt-based scoring', async () => {
   const w = setup(), userId = w.owner.id, a = w.device(userId), b = w.device(w.other.id), t = team('colliding-id');
   assert.ok(await disk.writeScopedTeam(t, { kind: 'create', userId, allow }));

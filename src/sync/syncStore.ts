@@ -27,7 +27,7 @@ export const readableTeam = (membership: RosterRoleSnapshot, teamId: string, pen
   membership.version === 0 || membership.roles.has(teamId) || (pendingCreate && !membership.seen.has(teamId));
 export const readableGameTeam = (membership: RosterRoleSnapshot | null | undefined, teamId: string, pendingCreate = false): boolean =>
   !!membership && ((membership.version > 0 && membership.roles.has(teamId)) || (pendingCreate && !membership.seen.has(teamId)));
-interface StoredRosterRoles { requested: number; confirmed: number; roles: [string, Role][]; seen?: string[] }
+interface StoredRosterRoles { requested: number; confirmed: number; roles: [string, Role][]; seen?: string[]; registrations?: [string, number][] }
 const emptyRosterRoles = (): StoredRosterRoles => ({ requested: 0, confirmed: 0, roles: [] });
 const rosterSnapshot = (state: StoredRosterRoles): RosterRoleSnapshot => ({ version: state.confirmed, roles: new Map(state.roles), seen: new Set(state.seen ?? state.roles.map(([teamId]) => teamId)) });
 
@@ -151,9 +151,14 @@ export class SyncStore {
         let changed = false;
         // A complete response replaces the whole list, so downgrades and omissions survive reload. A slower older request cannot undo that.
         if (check > state.confirmed && check <= state.requested) {
-          const old = new Map(state.roles);
-          changed = state.confirmed === 0 || old.size !== roles.length || roles.some(([teamId, role]) => old.get(teamId) !== role);
-          state = { ...state, confirmed: check, roles, seen: [...new Set([...rosterSnapshot(state).seen, ...roles.map(([teamId]) => teamId)])] };
+          const old = new Map(state.roles), seen = new Set(rosterSnapshot(state).seen), oldSeen = seen.size;
+          const registrations = new Map(state.registrations);
+          for (const [teamId, requested] of registrations) {
+            if (check > requested) { seen.add(teamId); registrations.delete(teamId); }
+          }
+          for (const [teamId] of roles) { seen.add(teamId); registrations.delete(teamId); }
+          changed = state.confirmed === 0 || old.size !== roles.length || seen.size !== oldSeen || roles.some(([teamId, role]) => old.get(teamId) !== role);
+          state = { ...state, confirmed: check, roles, seen: [...seen], registrations: [...registrations] };
           s.put(state, k);
         }
         done({ snapshot: rosterSnapshot(state), changed });
@@ -172,6 +177,25 @@ export class SyncStore {
     return new Map(v ?? []);
   }
   setRecords(userId: string, teamId: string, records: ReadonlyMap<RecordKey, RecordSync>): Promise<void> { return this.put('records', key(userId, teamId), [...records]); }
+
+  /** A validated registration and its first synced record commit together; only a later membership check can treat an omission as revocation. */
+  recordTeamRegistration(userId: string, teamId: string, records: ReadonlyMap<RecordKey, RecordSync>): Promise<void> {
+    return this.db().then(db => new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(['meta', 'records'], 'readwrite'), meta = tx.objectStore('meta');
+      const k = key('roster-roles', userId), r = meta.get(k);
+      r.onsuccess = () => {
+        const state = (r.result as StoredRosterRoles | undefined) ?? emptyRosterRoles();
+        const registrations = new Map(state.registrations);
+        if (!rosterSnapshot(state).seen.has(teamId) && !registrations.has(teamId)) {
+          registrations.set(teamId, state.requested);
+          meta.put({ ...state, registrations: [...registrations] }, k);
+        }
+        tx.objectStore('records').put([...records], key(userId, teamId));
+      };
+      tx.oncomplete = () => resolve();
+      tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('Team registration not recorded.'));
+    }));
+  }
 
   /** v0.9.0 snapshots lived in the device-wide teams store; never treat a known cloud ID as a legacy local team. */
   async knownTeamIds(): Promise<Set<string>> {

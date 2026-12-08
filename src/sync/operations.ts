@@ -244,8 +244,9 @@ export async function pushTeam(ctx: SyncContext, team: Team, createName: string 
         const row = (await ctx.gateway.listTeams()).find(t => t.id === team.teamId);
         if (!row || row.row_version !== 1 || row.name !== fresh.name || row.player_order.length || row.default_lineup) { conflicts.push(`team:${team.teamId}`); return conflictResult(); }
       }
+      if (created.team_id !== team.teamId) return { kind: 'invalid', message: 'The cloud returned a different team ID.' };
       synced.set(`team:${team.teamId}`, { rowVersion: created.row_version, hash: contentHash(fresh) });
-      await ctx.store.setRecords(ctx.userId, team.teamId, synced);
+      await ctx.store.recordTeamRegistration(ctx.userId, team.teamId, synced);
     }
     const push = planTeamPush(team, synced);
     let sent = 0;
