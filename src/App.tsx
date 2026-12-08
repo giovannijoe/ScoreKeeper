@@ -358,10 +358,10 @@ export default function App() {
     try { const saved = await saveProfileVersion(profile); setProfiles(old => sortProfiles([...old, saved])); return saved; } catch (e) { setError(e instanceof Error ? e.message : 'Profile not saved.'); return null; }
   };
   const storageFailure = (e: unknown, fallback: string) => { setTeamsMessage(''); setError(e instanceof Error ? e.message : fallback); return false; };
-  const saveTeamRecord = async (team: Team, isNew = false, expected?: Team | null) => {
+  const saveTeamRecord = async (team: Team, isNew: boolean, expected: Team | null) => {
     try {
-      const base = expected ?? teams.find(t => t.teamId === team.teamId), copy = teamCopy(team.teamId);
-      if (!isCurrentAccount() || (!isNew && (!base || !canEditTeam(team)))) throw new Error('This roster is read-only or the account changed. Nothing was saved.');
+      const copy = teamCopy(team.teamId);
+      if (!isCurrentAccount() || (!isNew && (!expected || !canEditTeam(team)))) throw new Error('This roster is read-only or the account changed. Nothing was saved.');
       const known = await historicalTeamIds();
       if (!isNew && copy) {
         const engine = cloud?.engine;
@@ -369,10 +369,15 @@ export default function App() {
         if (!unpublished && !await engine?.verifyRosterEdit(team.teamId)) throw new Error('This roster is read-only until your editing access can be verified. Nothing was saved.');
       }
       const allow = () => isCurrentAccount() && (isNew || canEditTeam(team));
-      const ok = await writeScopedTeam(team, isNew ? { kind: 'create', userId: accountId, allow } : { kind: 'edit', userId: accountId, expected: base!, allow }, known);
+      const ok = await writeScopedTeam(team, isNew ? { kind: 'create', userId: accountId, allow } : { kind: 'edit', userId: accountId, expected: expected!, allow }, known);
       if (!ok) throw new Error('The team changed while you were editing, or access could not be verified. Nothing was overwritten.');
-      await refreshTeams(); setError(''); setTeamsMessage(CLOUD ? `Saved ${team.name} on this device.` : `Saved ${team.name}.`); nudge(); return true;
-    } catch (e) { return storageFailure(e, 'Team not saved.'); }
+      await refreshTeams().catch(() => {});
+      if (isCurrentAccount()) { setError(''); setTeamsMessage(CLOUD ? `Saved ${team.name} on this device.` : `Saved ${team.name}.`); nudge(); }
+      return true;
+    } catch (e) {
+      if (isCurrentAccount()) await refreshTeams().catch(() => {});
+      return isCurrentAccount() ? storageFailure(e, 'Team not saved.') : false;
+    }
   };
   const deleteTeamRecord = async (team: Team) => {
     try {
@@ -504,7 +509,7 @@ export default function App() {
           <button className="secondary full" onClick={() => go('setup')}>Set up a new game</button></>}
       </section>
       : route === 'confirm' && currentSetup && basics ? <ConfirmGame basics={basics} profiles={profiles} globals={globals} busy={disabled} onBack={() => back('lineup')} onStart={config => void start(config, basics)} preferredProfile={basics.profileKey ?? quickPrefs?.profileKey} onSaveProfile={saveProfile} canSaveProfile={canSaveProfile} onSaveGlobals={updateGlobals} />
-      : route === 'teams' ? <Teams key={accountId ?? 'device'} teams={teams} canEdit={canEditTeam} canDelete={canDeleteTeam} cloudStatus={CLOUD ? teamCloudText : undefined} busy={disabled} message={currentSetup ? teamsMessage : ''} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { back('setup', 'home', 'lineup'); setTeamsMessage(''); }} />
+      : route === 'teams' ? <Teams draftContext={accountId} teams={teams} canEdit={canEditTeam} canDelete={canDeleteTeam} cloudStatus={CLOUD ? teamCloudText : undefined} busy={disabled} message={currentSetup ? teamsMessage : ''} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { back('setup', 'home', 'lineup'); setTeamsMessage(''); }} />
       : route === 'home' && game && gameVisible ? <section className="panel" aria-label="Home"><h1>Home</h1><p>{matchup(game.config)} · {game.config.date}</p><div className="button-row">
         <button className="primary" onClick={() => setTab('score')}>Resume game</button>
         <button className="secondary" disabled={disabled || !!saves.current.pending || saveStatus === 'failed'} onClick={setupNew}>Set up a new game</button>
@@ -532,7 +537,7 @@ export default function App() {
         {tab === 'stats' && <StatsScreen game={game} records={library} busy={disabled} onRemove={removeGame} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onDownloadCsv={downloadCsv} />}
         {tab === 'book' && <Scorebook state={game} disabled={scoringDisabled} run={run} />}
         {tab === 'score' && <div className="game-meta"><span>{BUILD} · {game.config.date} · We are {game.config.side} · {game.config.league.profileName} v{game.config.league.profileVersion}{game.config.league.gameplay.coed.enabled ? ' · coed' : ''}</span><span>{game.config.stat.label.toUpperCase()} stats · ROE {game.config.league.gameplay.roeEnabled ? 'ON' : 'OFF'}</span></div>}
-        {tab === 'teams' && <Teams key={accountId ?? 'device'} teams={teams} canEdit={canEditTeam} canDelete={canDeleteTeam} cloudStatus={CLOUD ? teamCloudText : undefined} busy={disabled} message={currentSetup ? teamsMessage : ''} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { back('game/score'); setTeamsMessage(''); }} backLabel="← Back to score" inGame />}
+        {tab === 'teams' && <Teams draftContext={accountId} teams={teams} canEdit={canEditTeam} canDelete={canDeleteTeam} cloudStatus={CLOUD ? teamCloudText : undefined} busy={disabled} message={currentSetup ? teamsMessage : ''} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { back('game/score'); setTeamsMessage(''); }} backLabel="← Back to score" inGame />}
         {tab === 'more' && <>
         {/* v0.8.1: Export holds what a scorer takes away: this game, the season, every game. Saving a game file is in the Game menu. */}
         <section className="panel" aria-label="Export"><h2>Export</h2>

@@ -3,6 +3,7 @@ import { backupJson, importBackup } from '../domain/export.ts';
 import { fingerprint } from '../domain/profiles.ts';
 import type { GlobalDefaults, LeagueProfile } from '../domain/profiles.ts';
 import { planImport, readTeam } from '../domain/teams.ts';
+import { sameSavedTeam } from './rosterDrafts.ts';
 import { QUICK_PREFS_KEY, readQuickPrefs } from '../domain/quickSetup.ts';
 import type { QuickPrefs } from '../domain/quickSetup.ts';
 import type { MergePlan, Team } from '../domain/teams.ts';
@@ -286,11 +287,10 @@ export function writeScopedTeam(team: Team, mutation: TeamMutation, historicalCl
       const rows = r.result as unknown[], copies = rows.map(parseAccountTeam).filter((x): x is AccountTeamCopy => x?.team.teamId === team.teamId);
       const own = copies.find(c => c.userId === mutation.userId), device = rows.map(readTeam).find(t => t?.teamId === team.teamId);
       const knownCloud = copies.length > 0 || historicalCloudIds.has(team.teamId);
-      const same = (a: Team | undefined | null, b: Team | undefined | null) => JSON.stringify(readTeam(a)) === JSON.stringify(readTeam(b));
       if (mutation.kind === 'create' && (knownCloud || device)) return;
-      if (mutation.kind === 'share' && (knownCloud || !same(device, team))) return;
-      if (mutation.kind === 'edit' && !same(own?.team ?? (!knownCloud ? device : null), mutation.expected)) return;
-      if (mutation.kind === 'cloud' && mutation.expected !== undefined && !same(own?.team, mutation.expected)) return;
+      if (mutation.kind === 'share' && (knownCloud || !sameSavedTeam(device, team))) return;
+      if (mutation.kind === 'edit' && !sameSavedTeam(own?.team ?? (!knownCloud ? device : null), mutation.expected)) return;
+      if (mutation.kind === 'cloud' && mutation.expected !== undefined && !sameSavedTeam(own?.team, mutation.expected)) return;
       const createName = mutation.kind === 'create' || mutation.kind === 'share' ? team.name.trim() : own?.createName;
       if (mutation.userId && (mutation.kind !== 'edit' || own)) {
         store.put({ kind: 'account-team-1', userId: mutation.userId, team, ...(createName ? { createName } : {}) } satisfies AccountTeamCopy, accountTeamKey(mutation.userId, team.teamId));

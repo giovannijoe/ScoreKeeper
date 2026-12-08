@@ -128,3 +128,16 @@ test('quick setup selections: stored in settings next to the global defaults, re
   v05.stores.get('settings')!.set('quickSetup', { teamId: 'a', side: 'sideways' });
   assert.equal(await p.loadQuickPrefs(), null, 'a damaged record is ignored, not trusted');
 });
+test('roster draft commit performs an atomic read and compare before writing', async () => {
+  const original = team('draft-cas', 'Draft CAS');
+  const allow = () => true;
+  const create = { kind: 'create', userId: null, allow } as const;
+  const edit = { kind: 'edit', userId: null, allow, expected: original } as const;
+  assert.equal(await p.writeScopedTeam(original, create), true);
+  const first = { ...original, name: 'First save' }, second = { ...original, name: 'Stale save' };
+  assert.deepEqual(await Promise.all([p.writeScopedTeam(first, edit), p.writeScopedTeam(second, edit)]), [true, false]);
+  assert.equal(await p.writeScopedTeam(second, create), false);
+  assert.equal((await p.listTeams()).find(x => x.teamId === original.teamId)?.name, 'First save');
+  await p.deleteTeam(original.teamId);
+  assert.equal(await p.writeScopedTeam(second, edit), false);
+});

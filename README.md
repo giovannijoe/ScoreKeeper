@@ -28,6 +28,10 @@ npm run preview    # the production build with offline support, at http://localh
 
 > **Your games live in this browser, at this exact address.** The browser keeps them separately for each host and port. Clearing site data deletes them, including the game library. Before you clear data, switch browsers or change the address, back up every game as one file from **More → Export** or **Stats → Games**.
 
+Click the **Diamond Ledger** brand to go Home without closing your saved game. **Resume game** returns to that game's score. Browser Back and Forward follow Setup, Teams, the game tabs and Account & sync. Refreshing an explicit screen returns to that screen where possible; a fresh rules-confirmation link returns to Setup so you can review a new configuration before starting.
+
+In **Teams & rosters**, unfinished edits are saved as a draft on this browser only. Leave the editor, return and select **Resume draft** to recover unfinished fields and player order. Only **Save team** commits changes to the roster; drafts are never sent to the cloud or included in team exports. If the saved team changed elsewhere, the old draft remains available to review but cannot overwrite it.
+
 ## How it works
 
 ```mermaid
