@@ -254,15 +254,18 @@ test.describe('Two devices', () => {
       const access = a.page.getByRole('button', { name: 'Team access', exact: true });
       await expect(access).toHaveAttribute('aria-expanded', 'true');
       await access.click(); await access.click();
-      const member = a.page.getByRole('listitem').filter({ has: a.page.getByLabel(`Role of ${mate}`) });
+      const member = a.page.locator('.team-access').getByRole('listitem').filter({ has: a.page.getByLabel(`Role of ${mate}`) });
       await expect(member).toBeVisible();
       a.page.once('dialog', d => void d.accept());
       await member.getByRole('button', { name: 'Remove', exact: true }).click();
       await expect(a.page.getByText('Member removed.', { exact: true })).toBeVisible();
       await b.page.bringToFront(); await tap(b.page, 'Sync now');
-      await expect(localGame).toBeVisible({ timeout: 15_000 });
-      await expect(sharedGame).toHaveCount(0);
+      await expect(sharedGame).toHaveCount(0, { timeout: 15_000 });
       await expect(peer.getByRole('button', { name: 'Download JSON backup' })).toHaveCount(0);
+      // A confirmed access change can remount Stats; the peer stays on this page without a reload.
+      await gamesTab.click();
+      await expect(localGame).toBeVisible();
+      await expect(peer.getByRole('button', { name: /Northside Owls/ })).toHaveCount(0);
       await back(b.page); await gameTab(b.page, 'Teams').click();
       const rosters = b.page.getByRole('list', { name: 'Saved teams' });
       await expect(rosters).toContainText(localTeam); await expect(rosters).not.toContainText(team);
