@@ -338,6 +338,59 @@ test('local scorebook writes survive a pending team gaining authority, but not a
   assert.equal((await disk.loadGame()).revision, 1);
 });
 
+test('team sync keeps a local scoring receipt from registration through confirmed ownership', async () => {
+  const w = setup(), userId = w.owner.id, a = w.device(userId), t = team('handoff');
+  assert.ok(await disk.writeScopedTeam(t, { kind: 'create', userId, allow }));
+  const binding = { userId, teamId: t.teamId }, game = makeGame('handoff-game');
+  const prepare = () => localGameWriteGuard(userId, w.store, binding, allow, () => a.engine.snapshot().membership);
+  const upload = a.gateway.savePlayers.bind(a.gateway), list = a.gateway.listTeams.bind(a.gateway);
+  let savedDuringUpload = false, checkedBeforeConfirmation = false;
+  a.gateway.savePlayers = async (...args) => {
+    assert.ok((await w.store.knownTeamIds()).has(t.teamId), 'registration has already made the team known');
+    assert.equal((await w.store.rosterRoles(userId)).roles.get(t.teamId), undefined);
+    const c = await w.store.addConflict({ userId, teamId: t.teamId, gameId: null, case: 'record', createdAt: at, detail: 'Team record collision', json: '{}' });
+    assert.equal((await prepare())(), false, 'a known roster conflict blocks receipt-based scoring');
+    await w.store.removeConflict(c.id);
+    assert.equal(await disk.saveGame(game, 0, binding, await prepare()), 1);
+    assert.equal(await mayReadGame(userId, w.store, game.config.id, allow), false, 'the write receipt does not expand export access');
+    savedDuringUpload = true;
+    return upload(...args);
+  };
+  a.gateway.listTeams = async () => {
+    const rows = await list();
+    if (savedDuringUpload && !checkedBeforeConfirmation) {
+      assert.equal((await w.store.rosterRoles(userId)).roles.get(t.teamId), undefined);
+      assert.equal((await disk.accountTeamCopies(userId))[0].createName, t.name, 'the receipt still exists before role confirmation');
+      checkedBeforeConfirmation = true;
+    }
+    return rows;
+  };
+  await a.engine.syncNow();
+  assert.ok(savedDuringUpload && checkedBeforeConfirmation);
+  assert.equal((await w.store.rosterRoles(userId)).roles.get(t.teamId), 'owner');
+  assert.equal((await disk.accountTeamCopies(userId))[0].createName, undefined);
+  assert.ok(w.cloud.games.has(game.config.id));
+  const changes: Parameters<SyncStore['confirmRosterRoles']>[2][] = [[[t.teamId, 'viewer']], []];
+  for (const roles of changes) {
+    await w.store.confirmRosterRoles(userId, await w.store.beginRosterRoleCheck(userId), roles);
+    assert.equal((await prepare())(), false);
+  }
+});
+
+test('a foreign registration or confirmed team ID collision never grants receipt-based scoring', async () => {
+  const w = setup(), userId = w.owner.id, a = w.device(userId), b = w.device(w.other.id), t = team('colliding-id');
+  assert.ok(await disk.writeScopedTeam(t, { kind: 'create', userId, allow }));
+  const binding = { userId, teamId: t.teamId };
+  const prepare = () => localGameWriteGuard(userId, w.store, binding, allow, () => a.engine.snapshot().membership);
+  assert.equal((await prepare())(), true);
+  assert.ok((await b.gateway.createTeam(t.teamId, t.name)).ok);
+  await a.engine.syncNow();
+  assert.equal((await prepare())(), false, 'the server refusal is a durable record conflict');
+  for (const conflict of await w.store.listConflicts(userId)) await w.store.removeConflict(conflict.id);
+  await w.store.setRecords(w.other.id, t.teamId, new Map([[`team:${t.teamId}` as const, { rowVersion: 1, hash: 'foreign' }]]));
+  assert.equal((await prepare())(), false, 'another account’s record makes the ID known, not writable');
+});
+
 test('a stale tab cannot download the saved game or roster conflict after confirmed removal', async () => {
   const w = setup(), teamId = 'stale-conflict-team', account = w.owner.id;
   const store = w.store, staleTab = new SyncStore();

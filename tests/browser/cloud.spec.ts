@@ -250,7 +250,12 @@ test.describe('Two devices', () => {
       await expect(sharedGame).toBeVisible();
       await b.page.bringToFront(); await openAccount(b.page);
 
+      // Team access fetches current members on open; the inviter's original panel predates the join.
+      const access = a.page.getByRole('button', { name: 'Team access', exact: true });
+      await expect(access).toHaveAttribute('aria-expanded', 'true');
+      await access.click(); await access.click();
       const member = a.page.getByRole('listitem').filter({ has: a.page.getByLabel(`Role of ${mate}`) });
+      await expect(member).toBeVisible();
       a.page.once('dialog', d => void d.accept());
       await member.getByRole('button', { name: 'Remove', exact: true }).click();
       await expect(a.page.getByText('Member removed.', { exact: true })).toBeVisible();

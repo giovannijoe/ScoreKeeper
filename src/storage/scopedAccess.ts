@@ -11,19 +11,27 @@ async function rosterAccess(userId: string | null, store: SyncStore) {
     store.knownTeamIds(), userId ? accountTeamCopies(userId) : [], userId ? store.rosterRoles(userId) : null,
   ]);
   const pending = new Set(copies.filter(c => c.createName && !known.has(c.team.teamId)).map(c => c.team.teamId));
-  return { known, copies, membership, pending, canReadTeam: (id: string) => !!membership && readableTeam(membership, id, pending.has(id)), canReadGameTeam: (id: string) => readableGameTeam(membership, id, pending.has(id)) };
+  return { known, copies, canReadTeam: (id: string) => !!membership && readableTeam(membership, id, pending.has(id)), canReadGameTeam: (id: string) => readableGameTeam(membership, id, pending.has(id)) };
 }
 
 /** Recheck only the affected team's local scoring authority, not the rendering/sync epoch. */
 export async function localGameWriteGuard(userId: string | null, store: SyncStore, binding: GameTeamBinding, isCurrent: () => boolean, live: () => RosterRoleSnapshot | null | undefined): Promise<() => boolean> {
-  if (binding.userId !== userId) return () => false;
-  const { membership, pending } = await rosterAccess(userId, store);
+  if (!userId || binding.userId !== userId) return () => false;
+  const { teamId } = binding;
+  const [copies, known, records, conflicts] = await Promise.all([
+    accountTeamCopies(userId), store.knownTeamIds(), store.getRecords(userId, teamId), store.listConflicts(userId),
+  ]);
+  // Registration makes the ID known before membership refresh. Only this account's create receipt can bridge that gap.
+  const pending = copies.some(c => c.createName && c.team.teamId === teamId)
+    && (!known.has(teamId) || records.has(`team:${teamId}`))
+    && !conflicts.some(c => c.teamId === teamId && c.case === 'record');
+  const membership = await store.rosterRoles(userId);
   return () => {
     if (!isCurrent()) return false;
     const observed = live();
-    const latest = observed && (!membership || observed.version > membership.version) ? observed : membership;
-    const role = latest?.roles.get(binding.teamId);
-    return role ? canEditRoster(role) : !!latest && pending.has(binding.teamId) && !latest.seen.has(binding.teamId);
+    const latest = observed && observed.version > membership.version ? observed : membership;
+    const role = latest.roles.get(teamId);
+    return role ? canEditRoster(role) : pending && !latest.seen.has(teamId);
   };
 }
 

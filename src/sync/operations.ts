@@ -233,7 +233,10 @@ export async function pushTeam(ctx: SyncContext, team: Team, createName: string 
     if (!synced.has(`team:${team.teamId}`)) {
       if (createName === null) return { kind: 'refused', code: 'NOT_A_MEMBER' };
       const created = await ctx.gateway.createTeam(team.teamId, createName);
-      if (!created.ok) return { kind: 'refused', code: created.code, detail: created.detail };
+      if (!created.ok) {
+        if (created.code === 'ID_TAKEN') { conflicts.push(`team:${team.teamId}`); return conflictResult(); }
+        return { kind: 'refused', code: created.code, detail: created.detail };
+      }
       const fresh = { name: createName.trim(), playerOrder: [] as string[], defaultLineup: null };
       if (!created.created) {
         // The team already exists in the cloud. Continue only if it is still exactly as this device would have created it

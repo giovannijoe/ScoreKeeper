@@ -145,7 +145,11 @@ export class SyncEngine {
         if (await this.o.local.adoptLegacyGames(trusted)) this.o.onLocalChange?.('games');
       }
       await this.readRoles();
-      if (await this.pushTeams()) await this.readRoles();
+      const created = await this.pushTeams();
+      if (created.length) {
+        await this.readRoles();
+        for (const teamId of created) if (this.canEditShared(teamId)) await this.o.local.completeTeamCreate?.(teamId);
+      }
       await this.pushGames();
       await this.pull();
       this.failures = 0;
@@ -206,14 +210,14 @@ export class SyncEngine {
     return await this.verifyRosterEdit(teamId) && this.now() - this.roleCheckedAt <= POLL_MS && canEditRoster(this.role(teamId));
   }
 
-  private async pushTeams(): Promise<boolean> {
-    let created = false;
+  private async pushTeams(): Promise<string[]> {
+    const created: string[] = [];
     const copies = await (this.o.local.teamCopies?.() ?? this.o.local.teams().then(teams => teams.map(team => ({ team, createName: undefined }))));
     for (const { team, createName } of copies) {
       this.assertAccount();
       const synced = await this.ctx.store.getRecords(this.ctx.userId, team.teamId), key = `team:${team.teamId}`;
       if ((!createName && !synced.size) || !(await hasUnsentTeamEdits(this.ctx, team))) {
-        if (createName && synced.size && canEditRoster(this.role(team.teamId))) await this.o.local.completeTeamCreate?.(team.teamId);
+        if (createName && synced.size && this.canEditShared(team.teamId)) await this.o.local.completeTeamCreate?.(team.teamId);
         continue;
       }
       const role = this.role(team.teamId);
@@ -224,7 +228,7 @@ export class SyncEngine {
       if (r.kind === 'offline') throw r.reason === 'signed-out' ? signedOut() : new OfflineSignal();
       if (r.kind === 'refused' || r.kind === 'invalid') this.problems.set(key, r.kind === 'refused' ? (r.detail ?? `The cloud refused this team (${r.code}).`) : r.message);
       else this.problems.delete(key);
-      if (r.kind === 'cloud-saved' && createName) { await this.o.local.completeTeamCreate?.(team.teamId); created = true; }
+      if (r.kind === 'cloud-saved' && createName) created.push(team.teamId);
     }
     return created;
   }
