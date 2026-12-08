@@ -14,7 +14,7 @@ import { compareLogs, deriveUnsynced, syncStatus } from './model.ts';
 import type { SyncStatus } from './model.ts';
 import { adoptCloudGame, adoptCloudTeam, becomeScorer, downloadGame, hasUnsentTeamEdits, pullTeams, pushTeam, resendAfterRollback, uploadGame } from './operations.ts';
 import type { SyncContext, UploadResult } from './operations.ts';
-import type { ConflictCopy } from './syncStore.ts';
+import type { ConflictCopy, RosterRoleSnapshot } from './syncStore.ts';
 
 /** The device's own database (src/storage/persistence.ts in the app; in memory in tests). Sync never writes the active slot. */
 export interface LocalData {
@@ -46,7 +46,7 @@ export interface GameSync {
   /** Why the game is not uploading (refused, not allowed, cannot be stored), in plain words. */
   problem: string | null;
 }
-export type TeamStatus = 'cloud-saved' | 'pending' | 'offline' | 'conflict' | 'blocked';
+export type TeamStatus = 'cloud-saved' | 'pending' | 'offline' | 'unverified' | 'conflict' | 'blocked';
 export interface TeamSync { teamId: string; name: string; role: Role | null; problem: string | null; status: TeamStatus; updatedAt?: string }
 export type Phase = 'idle' | 'syncing' | 'offline' | 'signed-out';
 export interface SyncSnapshot {
@@ -86,7 +86,9 @@ export class SyncEngine {
   private failures = 0; private timer: ReturnType<typeof setTimeout> | null = null; private timerAt = 0; private running: Promise<void> | null = null; private again = false;
   private stopped = true; private inFlight = new Set<string>(); private problems = new Map<string, string>();
   private rows = new Map<string, CloudGameRow>(); private roles = new Map<string, Pick<CloudTeam, 'name' | 'role'>>();
-  private roleCheckedAt = -Infinity; private roleReadSeq = 0;
+  private roleCheckedAt = -Infinity;
+  private roleRequest: Promise<void> | null = null;
+  private localRosterRoles: RosterRoleSnapshot = { version: 0, roles: new Map() };
 
   constructor(o: EngineOptions) { this.o = o; this.random = o.random ?? Math.random; this.now = o.now ?? Date.now; }
   get ctx(): SyncContext { return this.o.ctx; }
@@ -150,25 +152,44 @@ export class SyncEngine {
   }
 
   // ---- Push ----
-  private async readRoles() {
-    this.assertAccount();
-    const seq = ++this.roleReadSeq;
-    const teams = await this.ctx.gateway.listTeams();
-    this.assertAccount();
-    if (seq !== this.roleReadSeq) return;
-    this.roles = new Map(teams.map(t => [t.id, t]));
-    this.roleCheckedAt = this.now();
+  private readRoles(): Promise<void> {
+    if (this.roleRequest) return this.roleRequest;
+    this.roleRequest = (async () => {
+      this.assertAccount();
+      const check = await this.ctx.store.beginRosterRoleCheck(this.ctx.userId);
+      const teams = await this.ctx.gateway.listTeams();
+      this.assertAccount();
+      const local = await this.ctx.store.confirmRosterRoles(this.ctx.userId, check, teams.map(t => [t.id, t.role]));
+      this.assertAccount();
+      this.adoptLocalRoles(local);
+      // Only a fresh server response grants a role for sync. A newer durable result can restrict an older overlapping response.
+      this.roles = new Map(teams.filter(t => this.localRosterRoles.roles.get(t.id) === t.role).map(t => [t.id, t]));
+      this.roleCheckedAt = this.now();
+    })().finally(() => { this.roleRequest = null; });
+    return this.roleRequest;
   }
 
-  /** Fresh membership when reachable; a recently verified same-session editor can save locally during a short outage. */
+  private adoptLocalRoles(snapshot: RosterRoleSnapshot) {
+    if (snapshot.version >= this.localRosterRoles.version) this.localRosterRoles = snapshot;
+  }
+
+  /** Try live membership first; on transport failure the stored role may only stage changes for this account. */
   async verifyRosterEdit(teamId: string): Promise<boolean> {
     try { await this.readRoles(); }
-    catch (e) { if (!isGatewayError(e, 'unreachable')) return false; }
-    finally { void this.refresh({}).catch(() => {}); }
+    catch (e) {
+      if (!isGatewayError(e, 'unreachable')) return false;
+      // Another tab may have confirmed a downgrade since this engine last ran.
+      this.adoptLocalRoles(await this.ctx.store.rosterRoles(this.ctx.userId));
+    } finally { void this.refresh({}).catch(() => {}); }
     return this.canEditShared(teamId);
   }
   canEditShared(teamId: string): boolean {
-    return this.ctx.gateway.userId === this.ctx.userId && this.now() - this.roleCheckedAt <= POLL_MS && canEditRoster(this.role(teamId));
+    return this.ctx.gateway.userId === this.ctx.userId && canEditRoster(this.localRosterRoles.roles.get(teamId));
+  }
+
+  /** Keep the existing scoring check; the durable roster role does not grant game authority. */
+  async verifyTeamScoring(teamId: string): Promise<boolean> {
+    return await this.verifyRosterEdit(teamId) && this.now() - this.roleCheckedAt <= POLL_MS && canEditRoster(this.role(teamId));
   }
 
   private async pushTeams(): Promise<boolean> {
@@ -295,6 +316,7 @@ export class SyncEngine {
   private refreshSeq = 0;
   async refresh(patch: Partial<SyncSnapshot>): Promise<void> {
     const seq = ++this.refreshSeq;
+    this.adoptLocalRoles(await this.ctx.store.rosterRoles(this.ctx.userId));
     const conflicts = await this.ctx.store.listConflicts(this.ctx.userId);
     const games: GameSync[] = [];
     for (const g of await this.candidates()) {
@@ -321,11 +343,15 @@ export class SyncEngine {
     const teams: TeamSync[] = [];
     for (const teamId of new Set([...this.roles.keys(), ...copies.filter(c => c.createName || this.o.local.teamCopies).map(c => c.team.teamId)])) {
       const copy = byId.get(teamId), role = this.role(teamId), remote = this.roles.get(teamId);
-      const problem = this.problems.get(`team:${teamId}`) ?? null;
       const pending = copy ? await hasUnsentTeamEdits(this.ctx, copy.team) : false;
+      const refused = pending && !copy?.createName && this.localRosterRoles.version > 0 && !canEditRoster(this.localRosterRoles.roles.get(teamId));
+      const problem = this.problems.get(`team:${teamId}`) ?? (refused ? ROSTER_ROLE : null);
       const conflict = conflicts.some(c => c.gameId === null && c.teamId === teamId);
       const phase = patch.phase ?? this.snap.phase;
-      const status: TeamStatus = conflict ? 'conflict' : problem ? 'blocked' : !role && !copy?.createName ? 'blocked' : pending || copy?.createName ? (phase === 'offline' ? 'offline' : 'pending') : 'cloud-saved';
+      const membershipUnverified = phase === 'offline' || phase === 'signed-out' || this.now() - this.roleCheckedAt > POLL_MS;
+      const status: TeamStatus = conflict ? 'conflict' : problem ? 'blocked'
+        : pending || copy?.createName ? (phase === 'offline' ? 'offline' : 'pending')
+        : membershipUnverified ? 'unverified' : role ? 'cloud-saved' : 'blocked';
       teams.push({ teamId, name: copy?.team.name ?? remote!.name, role, problem, status, updatedAt: copy?.team.updatedAt });
     }
     if (seq !== this.refreshSeq) { if (Object.keys(patch).length) this.emit(patch); return; }

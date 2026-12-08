@@ -4,7 +4,7 @@
 // conflict copies (never deleted automatically) and a cache of the cloud's teams and games.
 import { newId } from '../newId.ts';
 import type { GameConfig, GameEvent } from '../domain/types.ts';
-import type { CloudGameRow, CloudTeam, TeamRecords } from './gateway.ts';
+import type { CloudGameRow, CloudTeam, Role, TeamRecords } from './gateway.ts';
 import type { GameAck, RecordKey, RecordSync } from './model.ts';
 
 export const SYNC_DB_NAME = 'diamond-ledger-sync-1';
@@ -21,6 +21,11 @@ export interface ConflictCopy {
 }
 export interface CachedTeam { team: CloudTeam; records: TeamRecords; games: CloudGameRow[]; fetchedAt: string }
 export interface CachedGame { gameId: string; teamId: string; config: GameConfig; events: GameEvent[]; hashes: string[]; fetchedAt: string }
+
+export interface RosterRoleSnapshot { version: number; roles: ReadonlyMap<string, Role> }
+interface StoredRosterRoles { requested: number; confirmed: number; roles: [string, Role][] }
+const emptyRosterRoles = (): StoredRosterRoles => ({ requested: 0, confirmed: 0, roles: [] });
+const rosterSnapshot = (state: StoredRosterRoles): RosterRoleSnapshot => ({ version: state.confirmed, roles: new Map(state.roles) });
 
 interface CacheEntry { userId: string; kind: 'team' | 'game'; value: CachedTeam | CachedGame }
 export class AckRegressionError extends Error {}
@@ -97,6 +102,37 @@ export class SyncStore {
   /** A game removed from this device is never downloaded into it again (it stays in the cloud for the team). */
   hideGame(userId: string, gameId: string): Promise<void> {
     return this.tx<void>('meta', 'readwrite', s => { const k = key('hidden', userId), r = s.get(k); r.onsuccess = () => { const list = (r.result as string[] | undefined) ?? []; if (!list.includes(gameId)) s.put([...list, gameId], k); }; });
+  }
+
+  // ---- Last confirmed membership, for local roster staging only (never remote authorization) ----
+  async rosterRoles(userId: string): Promise<RosterRoleSnapshot> {
+    return rosterSnapshot(await this.get<StoredRosterRoles>('meta', key('roster-roles', userId)) ?? emptyRosterRoles());
+  }
+
+  beginRosterRoleCheck(userId: string): Promise<number> {
+    return this.tx<number>('meta', 'readwrite', (s, done) => {
+      const k = key('roster-roles', userId), r = s.get(k);
+      r.onsuccess = () => {
+        const state = (r.result as StoredRosterRoles | undefined) ?? emptyRosterRoles();
+        state.requested++;
+        s.put(state, k); done(state.requested);
+      };
+    });
+  }
+
+  confirmRosterRoles(userId: string, check: number, roles: [string, Role][]): Promise<RosterRoleSnapshot> {
+    return this.tx<RosterRoleSnapshot>('meta', 'readwrite', (s, done) => {
+      const k = key('roster-roles', userId), r = s.get(k);
+      r.onsuccess = () => {
+        let state = (r.result as StoredRosterRoles | undefined) ?? emptyRosterRoles();
+        // A complete response replaces the whole list, so downgrades and omissions survive reload. A slower older request cannot undo that.
+        if (check > state.confirmed && check <= state.requested) {
+          state = { ...state, confirmed: check, roles };
+          s.put(state, k);
+        }
+        done(rosterSnapshot(state));
+      };
+    });
   }
 
   // ---- Record sync state (teams, players, presets): row version and content hash last confirmed ----

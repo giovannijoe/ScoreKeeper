@@ -41,7 +41,7 @@ network request. A test proves it.
   **Use the cloud team**, and for a cloud restored to an earlier point (C10) **Re-send from this device**
   (owner or the scorer), which only sends plays after the point the cloud still has.
 - **Team edits** go up with the row version they were based on; a teammate's change in between is a
-  Conflict, never last-write-wins. The roster, team name, current default lineup and presets are writable by Owner and Scorer of that team only. Viewer sees the roster read-only; neither team imports nor deletion in the Teams editor can replace a shared roster. A freshly verified editor can save during a short outage; a cold offline reopen or expired role check can't guess at membership. Every sync round checks current membership before sending writes.
+  Conflict, never last-write-wins. The roster, team name, current default lineup and presets are writable by Owner and Scorer of that team only. Viewer sees the roster read-only; neither team imports nor deletion in the Teams editor can replace a shared roster. The last successfully checked role is kept per account and team. It lets known editors stage local roster changes even after a long outage or restart. It never authorizes upload or new-game scoring. Every sync round checks current membership before sending writes; a confirmed downgrade or missing membership replaces the saved role and leaves refused edits on this device. An older installation needs one successful check before it can allow offline edits to an existing shared roster.
 - **Removing a game** from a device (Discard) is blocked while it has plays not in the cloud; afterwards
   the device does not download it again. It stays in the cloud for the team.
 

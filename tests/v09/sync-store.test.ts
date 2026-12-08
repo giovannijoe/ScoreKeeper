@@ -50,3 +50,14 @@ test('record sync state, conflict copies and the cloud cache are kept per user; 
   assert.notEqual(await store.getAck('u1', 'g1'), null, 'acknowledgements survive');
   await store.removeConflict(c.id); assert.equal((await store.listConflicts('u1')).length, 0);
 });
+
+
+test('a slower older membership response cannot undo a known downgrade or omission', async () => {
+  const store = new SyncStore('offline-roster-role-order');
+  const old = await store.beginRosterRoleCheck('a'), latest = await store.beginRosterRoleCheck('a');
+  await store.confirmRosterRoles('a', latest, [['t', 'viewer']]);
+  await store.confirmRosterRoles('a', old, [['t', 'owner'], ['s', 'scorer']]);
+  const reopened = new SyncStore('offline-roster-role-order');
+  assert.deepEqual([...(await reopened.rosterRoles('a')).roles], [['t', 'viewer']]);
+  assert.deepEqual([...(await reopened.rosterRoles('b')).roles], []);
+});

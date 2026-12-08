@@ -260,7 +260,7 @@ export default function App() {
       if (copy && accountId) {
         const engine = cloud?.engine;
         const pending = copy.createName && !(await cloud!.store.getRecords(accountId, copy.team.teamId)).size;
-        if ((!pending || engine?.role(copy.team.teamId) === 'viewer') && !await engine?.verifyRosterEdit(copy.team.teamId)) { setError('This team is read-only here. Connect to confirm your scoring access, or select a device-only team.'); return; }
+        if ((!pending || engine?.role(copy.team.teamId) === 'viewer') && !await engine?.verifyTeamScoring(copy.team.teamId)) { setError('This team is read-only here. Connect to confirm your scoring access, or select a device-only team.'); return; }
         if (!isCurrentAccount()) return;
       }
       const result = createGame(config); if (!result.ok) { setError(result.error.message); return; }

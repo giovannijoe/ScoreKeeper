@@ -66,7 +66,7 @@ export function cloudPill(cloud: CloudApi | null, gameId: string | null, localEv
   return { text: PILL[status], className: status === 'cloud-saved' ? 'is-ok' : status === 'conflict' ? 'status-bad' : status === 'syncing' ? '' : 'is-warn' };
 }
 
-export const TEAM_STATUS_LABEL: Record<TeamStatus, string> = { 'cloud-saved': 'In the cloud', pending: 'Saved on this device · Upload pending', offline: 'Saved on this device · Offline, waiting to upload', conflict: 'Conflict · Changes kept on this device', blocked: 'Not uploading · Saved on this device' };
+export const TEAM_STATUS_LABEL: Record<TeamStatus, string> = { 'cloud-saved': 'In the cloud', pending: 'Saved on this device · Upload pending', offline: 'Saved on this device · Offline, waiting to upload', unverified: 'Saved on this device · Cloud access not verified', conflict: 'Conflict · Changes kept on this device', blocked: 'Not uploading · Saved on this device' };
 const ROLE_LABEL: Record<Role, string> = { owner: 'Owner', scorer: 'Scorer', viewer: 'Viewer' };
 const CASE_TEXT: Record<string, string> = {
   C2: 'A play on this device has the same id as a different play in the cloud.',
@@ -211,7 +211,7 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
     <section className="panel" aria-label="Teams in the cloud"><h3>Teams</h3>
       <ul className="summary-list">
         {cloudTeams.map(t => <li key={t.teamId}><strong>{t.name}</strong> · {TEAM_STATUS_LABEL[t.status]}{t.role ? ` · ${ROLE_LABEL[t.role]}` : ''}{t.problem && <p className="muted">{t.problem}</p>}
-          <div className="button-row">{t.role === 'owner' && gateway && t.status === 'cloud-saved' && <button className="secondary small" aria-expanded={access === t.teamId} onClick={() => setAccess(access === t.teamId ? null : t.teamId)}>Team access</button>}
+          <div className="button-row">{t.role === 'owner' && gateway && (t.status === 'cloud-saved' || t.status === 'unverified') && <button className="secondary small" aria-expanded={access === t.teamId} onClick={() => setAccess(access === t.teamId ? null : t.teamId)}>Team access</button>}
             {t.problem && t.role && <button className="secondary small" disabled={working} onClick={() => {
               const local = teams.find(x => x.teamId === t.teamId);
               if (!local || !window.confirm('Replace this device’s roster with the cloud copy? Your current roster will be downloaded first.')) return;
