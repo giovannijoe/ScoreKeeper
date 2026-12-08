@@ -7,7 +7,7 @@ A phone-first web app for scoring slowpitch softball games. It is built for one 
 ## What it does
 
 - **Set up a game** on three pages: Game, Lineup and League rules. Pick which saved team you are playing for first; drag players to reorder the lineup.
-- **Score each plate appearance** in one or two taps. The app moves the runners and counts the outs, runs and RBIs. It asks you to confirm only when a play could go more than one way.
+- **Score each plate appearance** in one or two taps. The app moves the runners and counts the outs, runs and RBIs. It asks you to confirm only when a play could go more than one way. With runners on first and second and fewer than two outs, choose **Third to first** in Ground out or GIDP Review to force the runner at third, retire the batter at first, and advance the runner from first to second.
 - **Apply league rules:** each league is based on an association (NSA, SPN or USSSA) and adds its own limits: run caps, fence home-run limits for both teams (an over-limit home run is recorded as an out in one tap), mercy, time limits, last inning, coed walk rules and the sacrifice-fly rule.
 - **Track the opponent** play by play, or as one quick score per inning.
 - **Review the game** in the stats, the scorebook and the undo for the latest play.

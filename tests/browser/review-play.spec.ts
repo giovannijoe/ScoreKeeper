@@ -3,8 +3,8 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { fixture } from './fixtures.ts';
-import { dialog, halfStat, openGame, savedBar, score, statsRow, storedEventCount, tap, gameTab } from './support.ts';
-import { withBases } from '../v05/helpers.ts';
+import { dialog, halfStat, openGame, savedBar, score, statsRow, storedEventCount, storedGame, tap, gameTab } from './support.ts';
+import { outs, withBases } from '../v05/helpers.ts';
 
 const ON_1B = 0b001, ON_1B_2B = 0b011, ON_2B_3B = 0b110;
 const footer = (page: Page) => dialog(page).locator('.review-credit');
@@ -87,6 +87,45 @@ test.describe('Review · double plays and out sequencing', () => {
     expect(await halfStat(page, 0)).toBe('2/3');
     await expect(base(page, 2)).toHaveText('Mike');
   });
+
+  for (const startingOuts of [0, 1]) {
+    test(`SK-05: third to first with ${startingOuts} out(s) keeps the preset across outcome changes`, async ({ page }) => {
+      const before = outs(withBases(fixture(), ON_1B_2B), startingOuts);
+      await openGame(page, before);
+      await tap(page, startingOuts ? /^Ground out/ : /^GIDP/);
+      const review = dialog(page);
+      const preset = review.getByRole('button', { name: /^Third to first/ });
+      await preset.click();
+      await expect(actor(page, /Mike #10/)).toContainText('OUT at 3B · Force');
+      await expect(actor(page, /Giovanni #11/).getByRole('button', { name: /SAFE 2B/ })).toHaveAttribute('aria-pressed', 'true');
+      for (const outcome of ['Ground out', 'Ground force DP']) {
+        await tap(page, 'Change');
+        await review.getByRole('button', { name: outcome, exact: true }).click();
+        await expect(review.getByRole('heading', { name: `Review: ${outcome}` })).toBeVisible();
+        await expect(preset).toHaveAttribute('aria-pressed', 'true');
+      }
+      await expect(footer(page)).toContainText('+2 outs · RBI 0');
+      await tap(page, 'Save ground force dp');
+      await expect(review).toHaveCount(0);
+      const saved = await storedGame(page), action = saved.events.at(-1)!.action;
+      expect(action.type).toBe('play');
+      if (action.type !== 'play') throw new Error('Expected a saved play');
+      const first = before.view.bases[1]!, second = before.view.bases[2]!;
+      const batterOut = action.movements.find(m => m.outKind === 'batter-before-first')!;
+      expect(action).toMatchObject({ outcome: 'groundout', outOrder: [second.id, batterOut.runnerId] });
+      expect(action.movements).toEqual(expect.arrayContaining([
+        { runnerId: second.id, to: 'out', outAt: 3, outKind: 'force', rbi: false },
+        { runnerId: first.id, to: 2, rbi: false },
+      ]));
+      expect(batterOut.outAt).toBe(1);
+      expect(saved.view.outs).toBe(startingOuts + 2);
+      expect(saved.view.bases).toEqual({ 2: first });
+      expect(saved.view.stats[action.batterId]).toMatchObject({ PA: 1, AB: 1, GIDP: 1, H: 0, RBI: 0 });
+      await gameTab(page, 'Scorebook').click();
+      await expect(page.locator('.book-list li').filter({ hasText: 'Mike forced out at 3B' }))
+        .toContainText(/Mike forced out at 3B; Giovanni to 2B.*Batter out before 1B/);
+    });
+  }
 
   test('a ground out where the scorer also retires the runner becomes a two-out sequence that can be re-ordered', async ({ page }) => {
     await openGame(page, withBases(fixture(), ON_1B));

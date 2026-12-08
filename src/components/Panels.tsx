@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { isOurHalf, latestActiveEvent, mercyOffer, pendingFieldsFor, rates, undoneIds } from '../domain/engine.ts';
+import { isThirdToFirstDP } from '../domain/rules.ts';
 import { fencePreview, FIELD_LABELS, RULE_FIELDS, statusOf } from '../domain/profiles.ts';
 import { unknownFenceHalves } from '../domain/fence.ts';
 import { playerById, playerName, upcoming } from '../domain/lineup.ts';
@@ -88,6 +89,7 @@ function PendingResolver({ state, disabled, run }: { state: GameState; disabled:
 }
 export function Scorebook({ state, disabled, run }: { state: GameState; disabled: boolean; run: Run }) {
   const undone = undoneIds(state), latest = latestActiveEvent(state);
+  const thirdToFirst = new Set(state.events.filter(e => e.action.type === 'play' && isThirdToFirstDP(e.action)).map(e => e.id));
   const units = state.events.filter(e => e.action.type !== 'undo').map(e => state.units[e.id]).filter(Boolean);
   const groups: { key: string; inning: number; half: string; side: string; items: typeof units }[] = [];
   for (const u of units) { const key = `${u.inning}-${u.half}`; let g = groups.at(-1); if (!g || g.key !== key) { g = { key, inning: u.inning, half: u.half, side: u.side, items: [] }; groups.push(g); } g.items.push(u); }
@@ -100,7 +102,7 @@ export function Scorebook({ state, disabled, run }: { state: GameState; disabled
     {[...groups].reverse().map(g => { const last = [...g.items].reverse().find(u => !undone.has(u.id));
       return <div key={g.key} className="book-half"><h3><span>{g.half === 'top' ? 'Top' : 'Bottom'} {g.inning} · {g.side === 'us' ? state.config.teamName : state.config.opponent}</span><span>{last ? `${last.halfRunsAfter} R${last.outsAfter !== null ? ` · ${last.outsAfter} out` : ''}` : ''}</span></h3>
         <ol className="book-list">{[...g.items].reverse().map(u => { const isUndone = undone.has(u.id), isLatest = latest?.id === u.id;
-          return <li key={u.id} className={`${isUndone ? 'undone' : ''} ${isControl(u.kind) ? 'control' : ''}`}><div><p>{u.text}</p>{(u.labels.length > 0 || isUndone) && <div className="labels">{isUndone && <span className="badge">UNDONE</span>}{u.labels.map(l => <span key={l} className={`badge${/custom|pending|umpire/.test(l) ? ' amber' : ''}`}>{l}</span>)}</div>}{u.detail && <details><summary>Details</summary><p>{u.detail}</p></details>}</div>
+          return <li key={u.id} className={`${isUndone ? 'undone' : ''} ${isControl(u.kind) ? 'control' : ''}`}><div><p>{u.text}{thirdToFirst.has(u.id) && ' Batter out before 1B.'}</p>{(u.labels.length > 0 || isUndone) && <div className="labels">{isUndone && <span className="badge">UNDONE</span>}{u.labels.map(l => <span key={l} className={`badge${/custom|pending|umpire/.test(l) ? ' amber' : ''}`}>{l}</span>)}</div>}{u.detail && <details><summary>Details</summary><p>{u.detail}</p></details>}</div>
             {!isUndone && <button className={isLatest ? 'secondary small' : 'quiet small'} disabled={disabled || !isLatest} title={isLatest ? 'Undo this unit' : 'Undo later events first'} aria-label={isLatest ? `Undo: ${u.text}` : 'Undo later events first'} onClick={() => void run({ type: 'undo', targetId: u.id })}>{isLatest ? (u.kind === 'endGame' ? 'Reopen' : 'Undo') : 'Undo later first'}</button>}</li>; })}</ol></div>; })}
     {!units.length && <p>No plays yet.</p>}</section>;
 }
