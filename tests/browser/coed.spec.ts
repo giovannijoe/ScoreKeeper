@@ -108,9 +108,9 @@ test.describe('Coed · walk before a woman', () => {
   test('Undo of the first-base walk restores her choice and removes the walk from statistics and the saved game', async ({ page }) => {
     await openGame(page, fixture({ coed: true, categories: ['M', 'F'] }));
     await walk(page);
-    const afterMan = await storedEventCount(page);
+    await expect.poll(() => storedEventCount(page)).toBe(1);
     await tap(page, 'Giovanni takes first base');
-    expect(await storedEventCount(page)).toBe(afterMan + 1);
+    await expect.poll(() => storedEventCount(page)).toBe(2);
     await tap(page, '↶ Undo');
     await expect(prompt(page)).toContainText('Giovanni: take first base or bat?');
     await expect(base(page, 1)).toHaveText('Empty');
