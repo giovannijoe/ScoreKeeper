@@ -90,7 +90,7 @@ export class SupabaseGateway implements CloudGateway {
   // ---- Teams, rosters, presets, league profiles ----
   createTeam(teamId: string, name: string) { return this.rpc<Result<{ created: boolean; team_id: string; row_version: number }>>('create_team', { p_team_id: teamId, p_name: name }); }
   updateTeam(teamId: string, expectedRowVersion: number, name: string, playerOrder: string[], defaultLineup: { lineup: string[]; bench: string[] } | null, mutationId?: string, teamType?: TeamType) {
-    return this.rpc<Result<{ row_version: number }> | (Refusal & { row_version?: number })>('update_team', { p_team_id: teamId, p_expected_row_version: expectedRowVersion, p_name: name, p_player_order: playerOrder, p_default_lineup: defaultLineup, p_mutation_id: mutationId ?? null, p_team_type: teamType ?? '' });
+    return this.rpc<Result<{ row_version: number }> | (Refusal & { row_version?: number })>('update_team', { p_team_id: teamId, p_expected_row_version: expectedRowVersion, p_name: name, p_player_order: playerOrder, p_default_lineup: defaultLineup, p_mutation_id: mutationId ?? null, ...(teamType ? { p_team_type: teamType } : {}) });
   }
   savePlayers(teamId: string, players: PlayerWrite[], mutationId?: string) {
     return this.rpc<Result<{ row_versions: Record<string, number> }> | (Refusal & { conflicts?: { player_id: string; row_version: number }[] })>('save_players', { p_team_id: teamId, p_players: players, p_mutation_id: mutationId ?? null });

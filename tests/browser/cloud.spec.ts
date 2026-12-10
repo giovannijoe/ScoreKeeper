@@ -57,7 +57,8 @@ test.describe('Two devices', () => {
     // 2. The roster is visible after signing in on another authorized device.
     await signIn(b.page, mate);
     await b.page.getByLabel('Invitation code').fill(code); await tap(b.page, 'Join');
-    await expect(b.page.getByText('You joined the team.')).toBeVisible();
+    await expect(b.page.getByRole('group', { name: 'Confirm joining' })).toContainText('You are joining'); await tap(b.page, 'Join this team');
+    await expect(b.page.getByText(/^You joined /)).toBeVisible();
     await expect(b.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · In the cloud · Viewer`);
     await back(b.page);
     await expect(b.page.getByLabel('Playing for').locator('option', { hasText: team })).toHaveCount(1);
@@ -228,7 +229,8 @@ test.describe('Two devices', () => {
       await b.page.goto('./'); await openAccount(b.page); await makeTeam(b.page, localTeam);
       await signIn(b.page, mate);
       await b.page.getByLabel('Invitation code').fill(code); await tap(b.page, 'Join', { exact: true });
-      await expect(b.page.getByText(/You joined the team/)).toBeVisible();
+      await tap(b.page, 'Join this team');
+      await expect(b.page.getByText(/You joined /)).toBeVisible();
       await back(b.page);
       await b.page.getByLabel('Playing for').selectOption({ label: `${localTeam} · 3 active` });
       await b.page.getByLabel('Opponent').fill(localOpponent); await b.page.getByLabel('Game date').fill('2026-11-29');
