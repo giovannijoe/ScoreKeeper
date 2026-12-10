@@ -1,3 +1,18 @@
+const SHELL_PREFIX = 'diamond-ledger-shell-';
+/** v0.9.1: the worker shipped in v0.9.0 and the first v0.9.1 kit stored the redirected copy of the page (Cloudflare Pages redirects /index.html to /),
+ *  and a browser refuses to open a page with one ("This site can't be reached"). A page that does open (after a hard reload, which skips the worker)
+ *  removes those shell copies only: the worker then fetches the page from the network again and the replacement installs. Games and teams live in
+ *  IndexedDB and are never touched. Returns how many shell copies it removed. */
+export async function removeLockingShellCopies(): Promise<number> {
+  try {
+    const page = new URL('index.html', (await navigator.serviceWorker.getRegistration())?.scope ?? new URL('./', window.location.href)).href;
+    let removed = 0;
+    for (const name of (await caches.keys()).filter(n => n.startsWith(SHELL_PREFIX))) {
+      if ((await (await caches.open(name)).match(page, { ignoreVary: true }))?.redirected && await caches.delete(name)) removed += 1;
+    }
+    return removed;
+  } catch { return 0; }
+}
 export type OfflineStatus = { ready: boolean; updateWaiting: boolean; message: string };
 export function watchOfflineStatus(notify: (status: OfflineStatus) => void): () => void {
   let cancelled = false;
@@ -17,7 +32,7 @@ export function watchOfflineStatus(notify: (status: OfflineStatus) => void): () 
     };
     registration.active.postMessage({ type: 'CHECK_OFFLINE_READY' }, [channel.port2]);
   };
-  void navigator.serviceWorker.register('./sw.js').then(async reg => {
+  void removeLockingShellCopies().then(() => navigator.serviceWorker.register('./sw.js')).then(async reg => {
     registration = reg;
     reg.addEventListener('updatefound', () => reg.installing?.addEventListener('statechange', verify));
     await navigator.serviceWorker.ready; verify();
