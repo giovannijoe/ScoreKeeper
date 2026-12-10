@@ -2,11 +2,12 @@
 // Reads are plain table selects (Row Level Security returns only the caller's teams); every write is one server function.
 // Only the public project URL and the publishable key are used. No secret key exists in the app.
 import type { LeagueProfile } from '../domain/profiles.ts';
+import type { TeamType } from '../domain/teams.ts';
 import type { GameConfig, GameEvent } from '../domain/types.ts';
 import type { AuthClient, Fetch } from './auth.ts';
 import { canonicalJson, eventPayload } from './canonical.ts';
 import { GatewayError } from './gateway.ts';
-import type { CloudEvent, CloudGameRow, CloudGateway, CloudPlayer, CloudPreset, CloudProfile, CloudTeam, GameHead, GameSummary, Member, PlayerWrite, Refusal, Result, Role, TeamRecords } from './gateway.ts';
+import type { CloudEvent, CloudGameRow, CloudGateway, CloudPlayer, CloudPreset, CloudProfile, CloudTeam, GameHead, GameSummary, InvitationPreview, Member, PlayerWrite, Refusal, Result, Role, TeamRecords } from './gateway.ts';
 
 const PAGE = 1000; // supabase/config.toml max_rows
 const GAME_COLUMNS = 'id,team_id,config_hash,version,head_hash,status,us,them,result,game_date,opponent,side,scorer_user_id,scorer_device_id,authority_epoch,discarded_at,updated_at';
@@ -56,7 +57,7 @@ export class SupabaseGateway implements CloudGateway {
   async listTeams(): Promise<CloudTeam[]> {
     const uid = this.userId; if (!uid) throw new GatewayError('signed-out', 'Not signed in.');
     const [teams, mine] = await Promise.all([
-      this.select<Omit<CloudTeam, 'role'>>('teams', 'select=id,name,player_order,default_lineup,row_version,created_at,updated_at&order=id.asc'),
+      this.select<Omit<CloudTeam, 'role'>>('teams', 'select=id,name,player_order,default_lineup,team_type,row_version,created_at,updated_at&order=id.asc'),
       this.select<{ team_id: string; role: Role }>('team_members', `select=team_id,role&user_id=${this.eq(uid)}`),
     ]);
     const roles = new Map(mine.map(m => [m.team_id, m.role]));
@@ -65,7 +66,7 @@ export class SupabaseGateway implements CloudGateway {
   async teamRecords(teamId: string): Promise<TeamRecords> {
     const t = this.eq(teamId);
     const [players, presets, profiles] = await Promise.all([
-      this.select<CloudPlayer>('team_players', `select=player_id,name,number,category,active,removed_at,row_version&team_id=${t}&order=player_id.asc`),
+      this.select<CloudPlayer>('team_players', `select=player_id,name,number,category,active,roster_status,removed_at,row_version&team_id=${t}&order=player_id.asc`),
       this.select<CloudPreset>('lineup_presets', `select=preset_id,name,lineup,bench,row_version,deleted_at&team_id=${t}&order=preset_id.asc`),
       this.select<{ profile_id: string; version: number; body: LeagueProfile; content_hash: string }>('league_profiles', `select=profile_id,version,body,content_hash&team_id=${t}&order=profile_id.asc,version.asc`),
     ]);
@@ -88,8 +89,8 @@ export class SupabaseGateway implements CloudGateway {
 
   // ---- Teams, rosters, presets, league profiles ----
   createTeam(teamId: string, name: string) { return this.rpc<Result<{ created: boolean; team_id: string; row_version: number }>>('create_team', { p_team_id: teamId, p_name: name }); }
-  updateTeam(teamId: string, expectedRowVersion: number, name: string, playerOrder: string[], defaultLineup: { lineup: string[]; bench: string[] } | null, mutationId?: string) {
-    return this.rpc<Result<{ row_version: number }> | (Refusal & { row_version?: number })>('update_team', { p_team_id: teamId, p_expected_row_version: expectedRowVersion, p_name: name, p_player_order: playerOrder, p_default_lineup: defaultLineup, p_mutation_id: mutationId ?? null });
+  updateTeam(teamId: string, expectedRowVersion: number, name: string, playerOrder: string[], defaultLineup: { lineup: string[]; bench: string[] } | null, mutationId?: string, teamType?: TeamType) {
+    return this.rpc<Result<{ row_version: number }> | (Refusal & { row_version?: number })>('update_team', { p_team_id: teamId, p_expected_row_version: expectedRowVersion, p_name: name, p_player_order: playerOrder, p_default_lineup: defaultLineup, p_mutation_id: mutationId ?? null, p_team_type: teamType ?? '' });
   }
   savePlayers(teamId: string, players: PlayerWrite[], mutationId?: string) {
     return this.rpc<Result<{ row_versions: Record<string, number> }> | (Refusal & { conflicts?: { player_id: string; row_version: number }[] })>('save_players', { p_team_id: teamId, p_players: players, p_mutation_id: mutationId ?? null });
@@ -104,6 +105,8 @@ export class SupabaseGateway implements CloudGateway {
   createInvitation(teamId: string, email: string, role: Role) { return this.rpc<Result<{ invitation_id: string; code: string; expires_at: string }>>('create_invitation', { p_team_id: teamId, p_email: email, p_role: role }); }
   revokeInvitation(invitationId: string) { return this.rpc<Result<object>>('revoke_invitation', { p_invitation_id: invitationId }); }
   acceptInvitation(code: string) { return this.rpc<Result<{ team_id: string; role: Role }> | (Refusal & { team_id?: string; role?: Role })>('accept_invitation', { p_code: code }); }
+  invitationPreview(code: string) { return this.rpc<Result<InvitationPreview> | (Refusal & { team_name?: string; role?: Role })>('invitation_preview', { p_code: code }); }
+  canCreateTeams() { return this.rpc<Result<{ can_create_teams: boolean }>>('can_create_teams', {}); }
   listMembers(teamId: string) { return this.rpc<Member[]>('list_team_members', { p_team_id: teamId }); }
   changeRole(teamId: string, userId: string, role: Role) { return this.rpc<Result<object>>('change_role', { p_team_id: teamId, p_user_id: userId, p_role: role }); }
   removeMember(teamId: string, userId: string) { return this.rpc<Result<object>>('remove_member', { p_team_id: teamId, p_user_id: userId }); }

@@ -250,7 +250,7 @@ export async function pushTeam(ctx: SyncContext, team: Team, createName: string 
     }
     const push = planTeamPush(team, synced);
     let sent = 0;
-    const playerHash = (p: PlayerWrite) => p.removed ? REMOVED : contentHash(playerShape({ id: p.player_id, name: p.name, number: p.number, ...(p.category ? { category: p.category } : {}), active: p.active }));
+    const playerHash = (p: PlayerWrite) => p.removed ? REMOVED : contentHash(playerShape({ id: p.player_id, name: p.name, number: p.number, ...(p.category ? { category: p.category } : {}), active: p.active, ...(p.roster_status ? { rosterStatus: p.roster_status } : {}) }));
     // Removals first (planTeamPush orders them so), then additions and edits; players before the team, so the batting order never
     // names a player the cloud has not stored. Once anything conflicts, no further addition is sent: at the server's limits an
     // addition could only fail, and the Conflict is what the user must see.
@@ -274,7 +274,7 @@ export async function pushTeam(ctx: SyncContext, team: Team, createName: string 
     }
     if (push.team && !conflicts.length) {
       const s = push.team.shape, hash = contentHash(s), base = synced.get(`team:${team.teamId}`)!.rowVersion;
-      const r = await ctx.gateway.updateTeam(team.teamId, base, s.name, s.playerOrder, s.defaultLineup, mutationId(ctx.userId, 'update_team', team.teamId, base, hash));
+      const r = await ctx.gateway.updateTeam(team.teamId, base, s.name, s.playerOrder, s.defaultLineup, mutationId(ctx.userId, 'update_team', team.teamId, base, hash), s.teamType);
       if (r.ok) { synced.set(`team:${team.teamId}`, { rowVersion: r.row_version, hash }); sent++; await ctx.store.setRecords(ctx.userId, team.teamId, synced); }
       else if (r.code === 'ROW_VERSION_CONFLICT') conflicts.push(`team:${team.teamId}`);
       else return { kind: 'refused', code: r.code, detail: r.detail };
