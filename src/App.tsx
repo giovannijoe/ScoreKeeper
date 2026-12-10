@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createGame, isOurHalf, latestActiveEvent, mercyOffer, proposePlay, suggestedEndReason, transition } from './domain/engine.ts';
 import { confirmationAction } from './domain/controller.ts';
 import { fenceTap, overLimitOut } from './domain/overLimit.ts';
@@ -36,6 +36,7 @@ import { accountTeamCopies, adoptLegacyGameBindings, canInstallCloudGame, canRea
 import type { AccountTeamCopy, GameTeamBinding } from './storage/persistence.ts';
 import { cloudConfig } from './sync/cloud.ts';
 import { readableGameTeam, readableTeam, SyncStore } from './sync/syncStore.ts';
+import { mergeProfiles, teamProfilesFrom } from './sync/teamProfiles.ts';
 import { AccountSync, cloudPill, ScoringElsewhere, TEAM_STATUS_LABEL, useCloud } from './components/Cloud.tsx';
 import { captureArchive, CorruptStorageError, discardGame, importLibrary, importTeams, listLibrary, listProfiles, loadQuickPrefs, readGameCopy, releaseGameCopy, saveQuickPrefs, loadGame, loadGlobals, saveGame, saveGlobals, saveProfileVersion, saveTeam, StaleStorageError } from './storage/persistence.ts';
 import { LEGACY_DB, readLegacySlot, V04_DB } from './storage/legacySource.ts';
@@ -83,7 +84,8 @@ export default function App() {
   const [dialog, setDialog] = useState<'lineup' | 'controls' | 'early' | 'last' | null>(null); const [endPreset, setEndPreset] = useState<GameEndReason | undefined>();
   const [earlyNote, setEarlyNote] = useState('');
   const [basics, setBasics] = useState<Basics | null>(null); const [setupMounted, setSetupMounted] = useState(false);
-  const [profiles, setProfiles] = useState<LeagueProfile[]>(sortProfiles([...SEED_PROFILES]));
+  const [deviceProfiles, setDeviceProfiles] = useState<LeagueProfile[]>(sortProfiles([...SEED_PROFILES]));
+  const [teamProfiles, setTeamProfiles] = useState<{ userId: string; list: LeagueProfile[] } | null>(null);
   const [quickPrefs, setQuickPrefs] = useState<QuickPrefs | null>(null);
   const [teamShelf, setTeamShelf] = useState<{ userId: string | null; teams: Team[]; copies: AccountTeamCopy[]; known: ReadonlySet<string> } | null>(null); const [teamsMessage, setTeamsMessage] = useState('');
   const [globals, setGlobals] = useState<GlobalDefaults>(GLOBAL_DEFAULTS);
@@ -164,6 +166,17 @@ export default function App() {
     if (seq === rosterRefresh.current && isCurrentAccount(userId)) setTeamShelf(shelf);
   };
   useEffect(() => { void refreshTeams().catch(() => {}); }, [accountId, membershipStamp, cloud?.snap?.lastSyncAt]);
+  // v0.9.1: the league profiles of the cloud teams this account belongs to, read-only from the team data cached on this device (offline too).
+  useEffect(() => {
+    if (!accountId || !teamShelf || teamShelf.userId !== accountId) { setTeamProfiles(null); return; }
+    let cancelled = false;
+    const ids = teamShelf.copies.map(c => c.team.teamId).filter(canReadScopedTeam);
+    void Promise.all(ids.map(id => store.getTeamCache(accountId, id))).then(cached => {
+      if (!cancelled && isCurrentAccount(accountId)) setTeamProfiles({ userId: accountId, list: teamProfilesFrom(cached) });
+    }).catch(() => { if (!cancelled) setTeamProfiles(null); });
+    return () => { cancelled = true; };
+  }, [accountId, membershipStamp, cloud?.snap?.lastSyncAt, teamShelf]);
+  const profiles = useMemo(() => sortProfiles(mergeProfiles(deviceProfiles, teamProfiles?.userId === accountId ? teamProfiles.list : [])), [deviceProfiles, teamProfiles, accountId]);
   const removedSetupTeam = (id: string | undefined) => !!membership && !!id && !!teamCopy(id) && !canReadScopedTeam(id);
   useEffect(() => {
     if (teamShelf?.copies.some(c => removedSetupTeam(c.team.teamId))) setTeamsMessage('');
@@ -231,7 +244,7 @@ export default function App() {
     void (async () => {
       try { const result = await loadGame(); if (!cancelled) { revision.current = result.revision; gameRef.current = result.state; setGame(result.state); setSlotId(result.state?.config.id ?? null); } }
       catch (e) { if (!cancelled) { setError(e instanceof Error ? e.message : 'Cannot open local storage.'); setSaveStatus('failed'); if (e instanceof CorruptStorageError) { staleRef.current = true; setStale(true); } } }
-      try { const stored = await listProfiles(); if (!cancelled) setProfiles(sortProfiles([...SEED_PROFILES, ...stored])); } catch { /* seeds remain */ }
+      try { const stored = await listProfiles(); if (!cancelled) setDeviceProfiles(sortProfiles([...SEED_PROFILES, ...stored])); } catch { /* seeds remain */ }
       try { const q = await loadQuickPrefs(); if (!cancelled) setQuickPrefs(q); } catch { /* remembered selections are optional */ }
       try { const g = await loadGlobals(GLOBAL_DEFAULTS); if (!cancelled) setGlobals(g); } catch { /* defaults */ }
       // Earlier versions' databases are opened read-only (never created, upgraded or written): v0.4 first, then v0.1–v0.3.
@@ -428,7 +441,7 @@ export default function App() {
   const canSaveProfile = !basics?.savedTeamId || !!teams.find(t => t.teamId === basics.savedTeamId) && !teamCopy(basics.savedTeamId);
   const saveProfile = async (profile: LeagueProfile) => {
     if (!canSaveProfile || !isCurrentAccount()) { setError('Rule profiles are device-only. Choose rules for this game without changing a saved profile.'); return null; }
-    try { const saved = await saveProfileVersion(profile); setProfiles(old => sortProfiles([...old, saved])); return saved; } catch (e) { setError(e instanceof Error ? e.message : 'Profile not saved.'); return null; }
+    try { const saved = await saveProfileVersion(profile); setDeviceProfiles(old => sortProfiles([...old, saved])); return saved; } catch (e) { setError(e instanceof Error ? e.message : 'Profile not saved.'); return null; }
   };
   const storageFailure = (e: unknown, fallback: string) => { setTeamsMessage(''); setError(e instanceof Error ? e.message : fallback); return false; };
   const saveTeamRecord = async (team: Team, isNew: boolean, expected: Team | null) => {
