@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog } from './Dialog.tsx';
-import { activePlayers, cleanTeam, createTeam, MAX_PLAYERS, newRosterPlayer, teamProblems } from '../domain/teams.ts';
-import type { RosterPlayer, Team } from '../domain/teams.ts';
+import { activePlayers, cleanTeam, createTeam, defaultCategory, MAX_PLAYERS, newRosterPlayer, ROSTER_STATUS_LABEL, ROSTER_STATUSES, rosterStatusOf, teamProblems, TEAM_TYPE_LABEL, TEAM_TYPES, withRosterStatus } from '../domain/teams.ts';
+import type { RosterPlayer, RosterStatus, Team, TeamType } from '../domain/teams.ts';
+import type { LibrarySummary } from '../domain/library.ts';
 import type { RuleCategory } from '../domain/types.ts';
 import { newId } from '../newId.ts';
 import { Monogram, moveItem, RowMenu, useDragReorder } from './RosterParts.tsx';
@@ -19,7 +20,12 @@ interface TeamsProps {
   canEdit?: (team: Team) => boolean;
   canDelete?: (team: Team) => boolean;
   cloudStatus?: (team: Team) => string;
+  /** v0.9.2: false when the signed-in account is not a team admin. New teams are made by team admins; invited people join teams that already exist. */
+  canCreate?: boolean;
+  /** v0.9.2 (SK-09): this device's saved games, for each team's Games section. */
+  games?: readonly LibrarySummary[]; onOpenStats?: () => void;
 }
+type Section = 'roster' | 'lineups' | 'games';
 type Editing = { draft: RosterDraft; token: string | null; dirty: boolean; problem?: string };
 // If durable storage fails, retain the current edit across same-document navigation and warn before refresh.
 const volatileDrafts = new Map<string, Editing>();
@@ -34,7 +40,7 @@ function keepVolatile(key: string, entry: Editing | null) {
 export function Teams({ draftContext = null, ...props }: TeamsProps) {
   return <TeamsForContext key={JSON.stringify(draftContext)} {...props} draftContext={draftContext} />;
 }
-function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onImport, onBack, backLabel = '← Back to setup', inGame = false, draftContext = null, canReadDraft, canEdit, canDelete, cloudStatus }: TeamsProps) {
+function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onImport, onBack, backLabel = '← Back to setup', inGame = false, draftContext = null, canReadDraft, canEdit, canDelete, cloudStatus, canCreate = true, games = [], onOpenStats }: TeamsProps) {
   const store = useMemo(() => { try { return rosterDraftStore(window.localStorage, draftContext); } catch { return null; } }, [draftContext]);
   const key = (teamId: string) => rosterDraftKey(draftContext, teamId);
   const entries = (): Editing[] => {
@@ -47,7 +53,8 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
   const [, rerender] = useState(0);
   const [viewId, setViewId] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<Team | null>(null);
-  const [newName, setNewName] = useState(''); const [errors, setErrors] = useState<string[]>([]);
+  const [newName, setNewName] = useState(''); const [newType, setNewType] = useState<TeamType | ''>(''); const [errors, setErrors] = useState<string[]>([]);
+  const [section, setSection] = useState<Section>('roster');
   const [saving, setSaving] = useState(false); const savingRef = useRef(false);
   const nowIso = () => new Date().toISOString();
   const allowed = (draft: RosterDraft) => draft.baseline === null || teams.some(t => t.teamId === draft.team.teamId && (canReadDraft?.(t.teamId) ?? true) && (canEdit?.(t) ?? true));
@@ -104,22 +111,28 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
       {edit.dirty && <p className="muted" role="status">{edit.problem ? `Draft not saved on this device. ${edit.problem} Do not refresh or close the browser.` : 'Draft saved on this device only. Select Save team to commit these changes.'}</p>}
       {stale && <p className="notice" role="status">The saved team changed since this draft began. You can review the draft, but it cannot replace the saved roster. To edit the latest roster, discard this draft and reopen the team.</p>}
       <label>Team name<input value={team.name} maxLength={100} onChange={e => update({ name: e.target.value })} /></label>
+      <label>Team type<select value={team.teamType ?? ''} onChange={e => update({ teamType: (e.target.value || undefined) as TeamType | undefined })}><option value="">Not set</option>{TEAM_TYPES.map(t => <option key={t} value={t}>{TEAM_TYPE_LABEL[t]}</option>)}</select></label>
+      <p className="muted">{team.teamType ? `New players start as ${defaultCategory(team.teamType)}${team.teamType === 'coed' ? ' (tap F to switch)' : ''}. Players already on the roster are never changed when you change the type.` : 'Choose a type to speed up roster entry: Men\u2019s teams start new players as M, Women\u2019s as F, Co-ed as M with one tap to F.'}</p>
+      <div className="seg side-pill stats-tabs" role="group" aria-label="Team sections">{(['roster', 'lineups', 'games'] as const).map(k => <button type="button" key={k} aria-pressed={section === k} onClick={() => setSection(k)}>{k === 'roster' ? 'Roster' : k === 'lineups' ? 'Lineups' : 'Games'}</button>)}</div>
+      {section === 'lineups' && <TeamLineups team={team} onChange={update} disabled={saving} />}
+      {section === 'games' && <TeamGames team={team} games={games} onOpenStats={onOpenStats} />}
+      {section === 'roster' && <>
       <div className="section-heading"><h2>Roster</h2><span className="muted">{team.players.filter(p => p.active).length} active of {team.players.length}</span></div>
-      <p className="muted">Players are listed in default batting order. Inactive players stay on the roster but are not loaded into a new game. M / F is optional here and only used for coed games.</p>
+      <p className="muted">Players are listed in default batting order. A <strong>Regular</strong> or <strong>Call-up</strong> can be put in a game lineup; an <strong>Inactive</strong> player stays on the roster, with their history, but is not loaded into a new game. Starter, bench and not attending are chosen when you set up each game. M / F is optional here and only used for coed games.</p>
       <TeamRosterList players={team.players} onChange={players => update({ players })} />
-      <button type="button" className="secondary" disabled={saving || team.players.length >= MAX_PLAYERS} onClick={() => update({ players: [...team.players, newRosterPlayer(newId())] })}>+ Add player</button>
+      <button type="button" className="secondary" disabled={saving || team.players.length >= MAX_PLAYERS} onClick={() => update({ players: [...team.players, newRosterPlayer(newId(), team.teamType)] })}>+ Add player</button></>}
       {errors.length > 0 && <div className="error" role="alert"><ul className="summary-list">{errors.map(e => <li key={e}>{e}</li>)}</ul></div>}
       <button type="button" className="primary full big" disabled={busy || saving || stale} onClick={() => void save()}>Save team</button>
       {edit.dirty && <button type="button" className="quiet" disabled={saving} onClick={discard}>Discard draft</button>}
     </section>;
   }
   const create = async () => {
-    const team = createTeam(newName, newId(), nowIso()), problems = teamProblems(team);
+    const team = createTeam(newName, newId(), nowIso(), newType || undefined), problems = teamProblems(team);
     setErrors(problems); if (problems.length) return;
-    setNewName(''); remember({ team, baseline: null }, null);
+    setNewName(''); setNewType(''); setSection('roster'); remember({ team, baseline: null }, null);
   };
   const drafts = available();
-  const resume = (entry: Editing) => { setErrors([]); setEdit(entry); };
+  const resume = (entry: Editing) => { setErrors([]); setSection('roster'); setEdit(entry); };
   const open = (team: Team) => resume(drafts.find(e => e.draft.team.teamId === team.teamId) ?? { draft: { team: structuredClone(team), baseline: team }, token: null, dirty: false });
   return <section className="panel" aria-label="Teams and rosters">
     <div className="section-heading"><h2>Teams &amp; rosters</h2><button type="button" className="quiet small" onClick={onBack}>{backLabel}</button></div>
@@ -129,9 +142,12 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
     {teams.length === 0 ? <p className="muted">No saved teams yet.</p> : <ul className="summary-list" aria-label="Saved teams">{teams.map(t => <li key={t.teamId} className="team-row">
       <div className="team-card"><Monogram name={t.name} /><div><strong>{t.name}</strong><span className="muted"> · {activePlayers(t).length} active / {t.players.length} players</span>{cloudStatus && <p className="muted">{cloudStatus(t)}</p>}</div></div>
       <div className="button-row">{(!canEdit || canEdit(t)) ? <button type="button" className="secondary small" aria-label={`Edit ${t.name}`} onClick={() => open(t)}>Edit</button> : <button type="button" className="secondary small" aria-expanded={viewId === t.teamId} onClick={() => setViewId(viewId === t.teamId ? null : t.teamId)}>View roster</button>}{(!canDelete || canDelete(t)) && <button type="button" className="secondary small" aria-label={`Delete ${t.name}`} onClick={() => setConfirmDelete(t)}>Delete</button>}</div>{viewId === t.teamId && <div><p className="muted">Roster read-only</p><ol aria-label={`${t.name} roster`}>{t.players.map(player => <li key={player.id}>{player.name}{player.number ? ` · #${player.number}` : ''}{player.active ? '' : ' · Inactive'}</li>)}</ol></div>}</li>)}</ul>}
+    {canCreate ? <>
     <label>New team name<input value={newName} maxLength={100} placeholder="e.g. Sunday Sluggers" onChange={e => setNewName(e.target.value)} /></label>
+    <label>Team type<select value={newType} onChange={e => setNewType(e.target.value as TeamType | '')}><option value="">Not set</option>{TEAM_TYPES.map(t => <option key={t} value={t}>{TEAM_TYPE_LABEL[t]}</option>)}</select></label>
     {!edit && errors.length > 0 && <div className="error" role="alert"><ul className="summary-list">{errors.map(e => <li key={e}>{e}</li>)}</ul></div>}
-    <button type="button" className="primary full" disabled={busy} onClick={() => void create()}>Create team</button>
+    <button type="button" className="primary full" disabled={busy} onClick={() => void create()}>Create team</button></>
+      : <p className="notice" role="status"><strong>New teams are created by team admins.</strong> You are signed in as a member, not a team admin. Ask the admin of your team to invite you: you will join a team that is already set up, with its roster and games.</p>}
     <div className="button-row">
       <button type="button" className="secondary" disabled={teams.length === 0} onClick={onExport}>Export teams (JSON)</button>
       <label className="secondary file-picker">Import teams (JSON)<input type="file" accept="application/json,.json" disabled={busy} onChange={e => { onImport(e.target.files?.[0]); e.target.value = ''; }} /></label>
@@ -163,6 +179,35 @@ function TeamRosterList({ players, onChange }: { players: RosterPlayer[]; onChan
         </RowMenu>
         <div className="row-extra">
           <span className="mf-toggle" role="group" aria-label={`Player ${i + 1}: male or female (coed rule)`}>{(['M', 'F'] as RuleCategory[]).map(cat => <button type="button" key={cat} className={`mf-btn${p.category === cat ? ' on' : ''}`} aria-pressed={p.category === cat} aria-label={`Player ${i + 1} ${cat === 'M' ? 'male' : 'female'}`} onClick={() => edit(p.id, p.category === cat ? { category: undefined } : { category: cat })}>{cat}</button>)}</span>
-          <button type="button" className="secondary small" aria-pressed={p.active} aria-label={`Player ${i + 1} ${p.active ? 'active' : 'inactive'}`} onClick={() => edit(p.id, { active: !p.active })}>{p.active ? 'Active' : 'Inactive'}</button>
+          <select className="status-select" aria-label={`Player ${i + 1} roster status`} value={rosterStatusOf(p)} onChange={e => onChange(players.map(x => x.id === p.id ? withRosterStatus(x, e.target.value as RosterStatus) : x))}>{ROSTER_STATUSES.map(k => <option key={k} value={k}>{ROSTER_STATUS_LABEL[k]}</option>)}</select>
         </div></li>)}</ol>;
+}
+
+/** v0.9.2 (SK-09): this team's saved batting orders. They are made in game setup; here they can be reviewed and removed (committed with Save team). */
+function TeamLineups({ team, onChange, disabled }: { team: Team; onChange: (change: Partial<Team>) => void; disabled: boolean }) {
+  const name = (id: string) => team.players.find(p => p.id === id)?.name || 'Unnamed player';
+  const list = (ids: string[]) => ids.length ? ids.map(name).join(', ') : 'nobody';
+  const presets = team.presets ?? [];
+  return <section aria-label="Saved lineups">
+    <div className="section-heading"><h2>Lineups</h2></div>
+    <p className="muted">Saved batting orders and benches for this team. Make or change one in game setup (Lineup, then Save this lineup). Remove the ones you no longer use here, then select Save team.</p>
+    <ul className="summary-list">
+      <li><strong>Default lineup</strong>{team.defaultLineup ? <p className="muted">Bats: {list(team.defaultLineup.lineup)}. Bench: {list(team.defaultLineup.bench)}.</p> : <p className="muted">None saved: a new game starts with every active player in roster order.</p>}
+        {team.defaultLineup && <button type="button" className="secondary small" disabled={disabled} onClick={() => onChange({ defaultLineup: undefined })}>Remove default lineup</button>}</li>
+      {presets.map(x => <li key={x.id}><strong>{x.name}</strong><p className="muted">Bats: {list(x.lineup)}. Bench: {list(x.bench)}.</p>
+        <button type="button" className="secondary small" aria-label={`Remove lineup ${x.name}`} disabled={disabled} onClick={() => onChange({ presets: presets.filter(p => p.id !== x.id) })}>Remove</button></li>)}
+    </ul>
+  </section>;
+}
+
+/** v0.9.2 (SK-09): the games this device has saved for the team. Scheduling several games ahead is v0.9.3. */
+function TeamGames({ team, games, onOpenStats }: { team: Team; games: readonly LibrarySummary[]; onOpenStats?: () => void }) {
+  const mine = games.filter(g => g.teamName.trim().toLowerCase() === team.name.trim().toLowerCase()).sort((a, b) => b.date.localeCompare(a.date));
+  const text = { W: 'Win', L: 'Loss', T: 'Tie', live: 'In progress' } as const;
+  return <section aria-label="Team games">
+    <div className="section-heading"><h2>Games</h2></div>
+    {mine.length === 0 ? <p className="muted">No saved games for this team on this device yet.</p>
+      : <ul className="summary-list">{mine.map(g => <li key={g.gameId}><strong>{g.side === 'home' ? 'vs' : '@'} {g.opponent}</strong><span className="muted"> · {g.date} · {text[g.result]} {g.us}–{g.them}</span></li>)}</ul>}
+    {onOpenStats && <button type="button" className="secondary" onClick={onOpenStats}>Season stats and past games</button>}
+  </section>;
 }

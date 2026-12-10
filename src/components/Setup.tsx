@@ -3,7 +3,7 @@ import type { FormEvent, ReactNode } from 'react';
 import { applyAssociation, ASSOCIATION_KEYS, ASSOCIATIONS, associationStatus, assumedRules, COED_CHOICES, COED_PRESETS, coedPreset, FIELD_LABELS, fencePreview, resolveSnapshots, roePreload, ruleRows, statusOf, unresolvedRules } from '../domain/profiles.ts';
 import type { Association } from '../domain/profiles.ts';
 import type { GlobalDefaults, LeagueProfile } from '../domain/profiles.ts';
-import { activePlayers, resolveLineup, specFromPlayers, withDefaultLineup, withoutPreset, withPreset } from '../domain/teams.ts';
+import { activePlayers, defaultCategory, MAX_PLAYERS, resolveLineup, specFromPlayers, withDefaultLineup, withoutPreset, withPreset } from '../domain/teams.ts';
 import type { Team } from '../domain/teams.ts';
 import { configFrom, initialGameplay, lineupLabel, pickProfile, profileKey, quickPlan, quickStartLineup } from '../domain/quickSetup.ts';
 import type { GameBasics, QuickPrefs } from '../domain/quickSetup.ts';
@@ -18,7 +18,7 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(
 /** Setup values handed to Confirm Game. savedTeamId / lineupChoice / profileKey (v0.6) are selections, remembered after Start; they never enter the game record. */
 interface Basics extends GameBasics { savedTeamId?: string; lineupChoice?: string; profileKey?: string }
 const SAMPLE: Player[] = [['Mike', '12'], ['Giovanni', '24'], ['Chris', '7'], ['Alex', '18'], ['Taylor', '31'], ['Jordan', '9'], ['Sam', '42'], ['Riley', '5'], ['Morgan', '16'], ['Casey', '33']].map(([name, number]) => ({ id: `${name.toLowerCase()}-${number}`, name, number }));
-function Roster({ title, players, onChange, note, coed, across }: { title: string; players: Player[]; onChange: (p: Player[]) => void; note: string; coed: boolean; across?: { label: string; aria: string; onMove: (p: Player) => void } }) {
+function Roster({ title, players, onChange, note, coed, across, badge }: { title: string; players: Player[]; onChange: (p: Player[]) => void; note: string; coed: boolean; across?: { label: string; aria: string; onMove: (p: Player) => void }; /** v0.9.2: a small label after the name (a call-up is marked so nobody is mistaken for a regular). */ badge?: (p: Player) => ReactNode }) {
   const move = (from: number, to: number) => onChange(moveItem(players, from, to));
   const edit = (id: string, change: Partial<Player>) => onChange(players.map(p => p.id === id ? { ...p, ...change } : p));
   const { listRef, handle, rowClass } = useDragReorder(players.length, move);
@@ -30,6 +30,7 @@ function Roster({ title, players, onChange, note, coed, across }: { title: strin
       <span className="order-number">{i + 1}</span>
       <input className="jersey" aria-label={`${title} ${i + 1} number`} value={p.number} maxLength={12} placeholder="#" onChange={e => edit(p.id, { number: e.target.value })} />
       <input className="player-name" aria-label={`${title} ${i + 1} name`} value={p.name} maxLength={100} required placeholder="Name" onChange={e => edit(p.id, { name: e.target.value })} />
+      {badge?.(p)}
       <RowMenu label={`${p.name || 'Player'}: move or remove`}>
         <button type="button" aria-label={`Move ${p.name} to the top`} disabled={i === 0} onClick={() => move(i, 0)}><span aria-hidden="true">⤒</span> Move {p.name || 'player'} to the top</button>
         <button type="button" aria-label={`Move ${p.name} up`} disabled={i === 0} onClick={() => move(i, i - 1)}><span aria-hidden="true">↑</span> Move {p.name || 'player'} up</button>
@@ -42,8 +43,8 @@ function Roster({ title, players, onChange, note, coed, across }: { title: strin
       </li>)}</ol>
     <button type="button" className="secondary" onClick={() => onChange([...players, { id: uid(), name: '', number: '' }])}>+ Add {title === 'Batting order' ? 'batter' : 'bench player'}</button></section>;
 }
-export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManageTeams, onSaveTeam, canEditTeam, quick, profiles = [], globals, onQuickStart, step: routeStep, onStep }: {
-  busy: boolean; onNext: (basics: Basics) => void; legacyBanner?: ReactNode; initial?: Basics | null; teams?: Team[]; onManageTeams?: () => void; onSaveTeam?: (team: Team, isNew: false, expected: Team) => Promise<boolean>; canEditTeam?: (team: Team) => boolean;
+export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManageTeams, onManageRules, onSaveTeam, canEditTeam, quick, profiles = [], globals, onQuickStart, step: routeStep, onStep }: {
+  busy: boolean; onNext: (basics: Basics) => void; legacyBanner?: ReactNode; initial?: Basics | null; teams?: Team[]; onManageTeams?: () => void; /** v0.9.2: opens the Rule profiles screen. */ onManageRules?: () => void; onSaveTeam?: (team: Team, isNew: false, expected: Team) => Promise<boolean>; canEditTeam?: (team: Team) => boolean;
   step?: 'game' | 'lineup'; onStep?: (step: 'game' | 'lineup', back?: boolean) => void;
   quick?: QuickPrefs | null; profiles?: LeagueProfile[]; globals?: GlobalDefaults; onQuickStart?: (config: GameConfig, basics: Basics) => void;
 }) {
@@ -140,7 +141,8 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
   // v0.8.1: "Your team" is the first field of the Game page, so playing for another team (another league) is one choice, not a long scroll.
   const yourTeam = <div className="your-team">
     {teams.length > 0 && <label>Playing for<select value={savedTeam} onChange={e => loadTeam(e.target.value)}><option value="">Enter a team by hand</option>{teams.map(t => <option key={t.teamId} value={t.teamId}>{t.name} · {activePlayers(t).length} active</option>)}</select></label>}
-    {onManageTeams && <button type="button" className="secondary small" onClick={onManageTeams}>Manage teams &amp; rosters</button>}</div>;
+    {onManageTeams && <button type="button" className="secondary small" onClick={onManageTeams}>Manage teams &amp; rosters</button>}
+    {onManageRules && <button type="button" className="secondary small" onClick={onManageRules}>Rule profiles</button>}</div>;
   const leagueField = profile && <label>League rules<select value={profileKey(profile)} onChange={e => { setQuickProfile(e.target.value); setQuickErrors([]); }}>{profiles.map(p => <option key={profileKey(p)} value={profileKey(p)}>{p.name} · v{p.version}{p.status === 'draft' ? ' · draft' : ' · partly confirmed'}</option>)}</select></label>;
   const lineupPicker = team && <div className="rule-field">
     <div className="team-card"><Monogram name={team.name} /><div><strong>{team.name}</strong><span className="muted">{lineup.length} batting · {bench.length} on the bench</span></div></div>
@@ -152,10 +154,37 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
       <label>Preset name<input value={presetName} maxLength={100} placeholder="e.g. vs lefty pitchers" onChange={e => setPresetName(e.target.value)} /></label>
       <div className="button-row"><button type="button" className="secondary" disabled={busy} onClick={() => void saveLineup('preset')}>Save as preset</button></div></details>}
     {lineupNote && <p className="info" role="status">{lineupNote}</p>}</div>;
+  // v0.9.2 (SK-07): a call-up is marked in the lineup. Roster status (Regular, Call-up, Inactive) belongs to the team; Starter, Bench and Not attending are today's choices.
+  const callUp = (p: Player) => team?.players.find(x => x.id === p.id)?.rosterStatus === 'call_up' ? <span className="chip" aria-label={`${p.name || 'Player'} is a call-up`}>Call-up</span> : null;
+  // v0.9.2 (SK-08): players typed in for today only can be added to the team's roster, once, with the same ids (so the saved lineup includes them).
+  const [rosterNote, setRosterNote] = useState('');
+  const rosterIds = new Set(team?.players.map(p => p.id) ?? []);
+  const newPlayers = team ? [...lineup, ...bench].filter(p => p.name.trim() && !rosterIds.has(p.id)) : [];
+  const addToRoster = async () => {
+    if (!team || !onSaveTeam || (canEditTeam && !canEditTeam(team))) return;
+    const key = (n: string) => n.trim().toLowerCase().replace(/\s+/g, ' ');
+    const byName = new Map(team.players.map(p => [key(p.name), p]));
+    const add: Team['players'] = [], same: string[] = [];
+    for (const p of newPlayers) {
+      const have = byName.get(key(p.name));
+      if (have) { same.push(`${have.name}${have.number ? ` (#${have.number})` : ''}`); continue; }
+      const category = p.category ?? defaultCategory(team.teamType);
+      add.push({ id: p.id, name: p.name.trim(), number: p.number.trim(), ...(category ? { category } : {}), active: true }); byName.set(key(p.name), add[add.length - 1]);
+    }
+    if (team.players.length + add.length > MAX_PLAYERS) { setRosterNote(`A roster holds at most ${MAX_PLAYERS} players.`); return; }
+    if (!add.length) { setRosterNote(`${same.join(', ')} ${same.length === 1 ? 'is' : 'are'} already on the roster under the same name, so nobody was added twice. Remove the duplicate from today’s lineup and pick the roster player instead.`); return; }
+    if (!await onSaveTeam({ ...team, players: [...team.players, ...add], updatedAt: new Date().toISOString() }, false, team)) { setRosterNote('The roster was not changed.'); return; }
+    setRosterNote(`Added ${add.map(p => p.name).join(', ')} to ${team.name}’s roster.${same.length ? ` ${same.join(', ')} ${same.length === 1 ? 'was' : 'were'} already on the roster under the same name and ${same.length === 1 ? 'was' : 'were'} not added again.` : ''} Today’s lineup did not change.`);
+  };
   const rosters = <>
-    <Roster title="Batting order" players={lineup} onChange={setLineup} note="Stable slots" coed={coed} across={{ label: 'Bench', aria: 'to bench', onMove: p => { setLineup(lineup.filter(x => x.id !== p.id)); setBench([...bench, p]); } }} />
-    <Roster title="Bench" players={bench} onChange={setBench} note="Substitutes" coed={coed} across={{ label: 'Bat', aria: 'to batting order', onMove: p => { setBench(bench.filter(x => x.id !== p.id)); setLineup([...lineup, p]); } }} />
-    {coed && <p className="muted">Coed: tap M or F for every player.</p>}</>;
+    <p className="muted">Starter: in the batting order. Bench: here today, not batting. Not attending: removed from today’s list with the ⋮ menu; they stay on the team roster.</p>
+    <Roster title="Batting order" players={lineup} badge={callUp} onChange={setLineup} note="Stable slots" coed={coed} across={{ label: 'Bench', aria: 'to bench', onMove: p => { setLineup(lineup.filter(x => x.id !== p.id)); setBench([...bench, p]); } }} />
+    <Roster title="Bench" players={bench} badge={callUp} onChange={setBench} note="Substitutes" coed={coed} across={{ label: 'Bat', aria: 'to batting order', onMove: p => { setBench(bench.filter(x => x.id !== p.id)); setLineup([...lineup, p]); } }} />
+    {coed && <p className="muted">Coed: tap M or F for every player.</p>}
+    {team && newPlayers.length > 0 && (!canEditTeam || canEditTeam(team)) && onSaveTeam && <section className="rule-field" aria-label="New players"><h3>New players</h3>
+      <p className="muted">{newPlayers.map(p => p.name.trim()).join(', ')} {newPlayers.length === 1 ? 'is' : 'are'} only in today’s lineup, not on {team.name}’s roster. Add them so they are there next time.</p>
+      <button type="button" className="secondary" disabled={busy} onClick={() => void addToRoster()}>Add to team roster</button></section>}
+    {rosterNote && <p className="info" role="status">{rosterNote}</p>}</>;
   const plan = quickMode && profile && live ? live : null, g = plan?.gameplay;
   const summary = plan && g && <section className="rule-field" aria-label="Game summary"><header><h3 className="team-heading"><Monogram name={teamName} />{teamName || 'Our team'}</h3><span className="badge">{lineupLabel(team, lineupChoice)}</span></header>
     <ul className="rule-summary">

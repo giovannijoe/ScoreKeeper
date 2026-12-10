@@ -42,8 +42,8 @@ const storedTeams = (page: Page): Promise<Team[]> => page.evaluate(() => new Pro
 async function makeSluggers(page: Page): Promise<void> {
   await createTeam(page, 'Sluggers');
   await addPlayer(page, 1, 'Ann', '7', 'F'); await addPlayer(page, 2, 'Bo', '12', 'M'); await addPlayer(page, 3, 'Cy', '3');
-  await page.getByRole('button', { name: 'Player 3 active' }).click();
-  await expect(page.getByRole('button', { name: 'Player 3 inactive' })).toBeVisible();
+  await page.getByLabel('Player 3 roster status').selectOption('inactive'); // v0.9.2: a roster status select replaced the Active toggle
+  await expect(page.getByLabel('Player 3 roster status')).toHaveValue('inactive');
   await saveTeam(page);
 }
 const teamItem = (page: Page, name: string) => page.getByRole('list', { name: 'Saved teams' }).getByRole('listitem').filter({ hasText: name });
@@ -66,7 +66,7 @@ test.describe('Team Management', () => {
     await expect(page.getByLabel('Player 1 name')).toHaveValue('Ann');
     await expect(page.getByLabel('Player 2 number')).toHaveValue('12');
     await expect(page.getByRole('button', { name: 'Player 1 female' })).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByRole('button', { name: 'Player 3 inactive' })).toBeVisible();
+    await expect(page.getByLabel('Player 3 roster status')).toHaveValue('inactive');
   });
 
   test('edit a team: rename, change a player, reorder, remove; saved ids stay the same; discard is explicit', async ({ page }) => {
