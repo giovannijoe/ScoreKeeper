@@ -12,7 +12,7 @@ const { SyncEngine, retryDelay, RETRY_MAX_MS, RETRY_MIN_MS } = await import('../
 import type { LocalData } from '../../src/sync/engine.ts';
 import { GatewayError } from '../../src/sync/gateway.ts';
 import { createGame, replay } from '../../src/domain/engine.ts';
-import { statsCsv, importBackup } from '../../src/domain/export.ts';
+import { statsCsv, importBackup, backupJson } from '../../src/domain/export.ts';
 import { importDecision } from '../../src/domain/library.ts';
 import type { GameState } from '../../src/domain/types.ts';
 import type { Team } from '../../src/domain/teams.ts';
@@ -162,6 +162,68 @@ test('scoring taken over while a device was offline: its later plays become a Co
   assert.equal(a.local.game('g-c4')?.events.length, 7); assert.equal(status(a, 'g-c4')?.conflict, null);
   await a.engine.syncNow(); assert.equal(status(a, 'g-c4')?.status, 'cloud-saved');
   t = scoreMore(t, 1); a2.local.score(t); await a2.engine.syncNow(); assert.equal(cloudIds(w, 'g-c4').length, 8);
+});
+
+test('v0.9.1 fix 2: a scoring-taken-over Conflict ends, and the waiting plays upload, once this device is the scorer again and its game contains the whole cloud game', async () => {
+  const w = world(); const a = w.device(w.owner, 'a'), a2 = w.device(w.owner, 'a2');
+  await a.engine.shareTeam(team('t-st'));
+  let s = scoreMore(newGame('g-st'), 5); a.local.score(s); await a.engine.assign('g-st', 't-st'); await a.engine.syncNow();
+  w.cloud.offline = true; s = scoreMore(s, 4); a.local.score(s); await a.engine.syncNow(); w.cloud.offline = false;
+  // The second device takes over without scoring anything, then hands scoring off.
+  await a2.engine.syncNow(); const took = await a2.engine.becomeScorer('g-st', 'take-over'); assert.ok('state' in took && took.state.events.length === 5);
+  await a2.engine.syncNow(); assert.equal(await a2.engine.release('g-st'), null);
+  await a.engine.syncNow();
+  assert.equal(status(a, 'g-st')?.status, 'conflict', 'the old scorer was refused while it was offline');
+  assert.equal(cloudIds(w, 'g-st').length, 5);
+  // It claims scoring again from its own game, which holds all 5 cloud plays and 4 more.
+  const got = await a.engine.becomeScorer('g-st', 'claim'); assert.ok('state' in got && got.state.events.length === 9, 'its own longer game is kept');
+  await a.engine.syncNow();
+  assert.equal(status(a, 'g-st')?.conflict, null, 'the Conflict no longer describes a disagreement, so it ends');
+  assert.equal(status(a, 'g-st')?.status, 'cloud-saved'); assert.equal(cloudIds(w, 'g-st').length, 9, 'the 4 waiting plays reached the cloud');
+  assert.equal(a.local.game('g-st')?.events.length, 9);
+});
+
+test('v0.9.1 fix 2: a Conflict stays when this device is not the scorer, or when its game does not contain the whole cloud game', async () => {
+  const w = world(); const a = w.device(w.owner, 'a'), a2 = w.device(w.owner, 'a2');
+  await a.engine.shareTeam(team('t-st2'));
+  let s = scoreMore(newGame('g-st2'), 5); a.local.score(s); await a.engine.assign('g-st2', 't-st2'); await a.engine.syncNow();
+  w.cloud.offline = true; s = scoreMore(s, 4); a.local.score(s); await a.engine.syncNow(); w.cloud.offline = false;
+  await a2.engine.syncNow(); const took = await a2.engine.becomeScorer('g-st2', 'take-over'); assert.ok('state' in took);
+  const t = scoreMore((took as { state: GameState }).state, 2); a2.local.score(t); await a2.engine.syncNow();
+  await a.engine.syncNow();
+  assert.equal(status(a, 'g-st2')?.status, 'conflict'); assert.equal(status(a, 'g-st2')?.scorer, 'other-device');
+  assert.equal(cloudIds(w, 'g-st2').length, 7);
+  await a.engine.syncNow(); assert.equal(status(a, 'g-st2')?.status, 'conflict', 'still a Conflict while the other device scores');
+  assert.equal(cloudIds(w, 'g-st2').length, 7, 'nothing was sent over the other device\'s plays');
+  assert.equal(importBackup(status(a, 'g-st2')!.conflict!.json).ok, true, 'the copy is kept');
+  // Hand off, then claim: this device\'s game has different plays after a common point, so the Conflict stays and nothing is uploaded.
+  await a2.engine.syncNow(); assert.equal(await a2.engine.release('g-st2'), null); await a.engine.syncNow();
+  const firstId = status(a, 'g-st2')!.conflict!.id;
+  const got = await a.engine.becomeScorer('g-st2', 'claim'); assert.ok('state' in got);
+  await a.engine.syncNow();
+  const left = await a.ctx.store.listConflicts(a.ctx.userId);
+  assert.ok(left.some(c => c.id === firstId), 'the original Conflict is still there: a real disagreement is never cleared silently');
+  assert.equal(cloudIds(w, 'g-st2').length, 7, 'nothing was sent');
+});
+
+test('v0.9.1 fix 2: a Conflict stays when this device\'s game contains the cloud game but the Conflict\'s own copy is not part of it (plays were undone and scored again)', async () => {
+  const w = world(); const a = w.device(w.owner, 'a'), a2 = w.device(w.owner, 'a2');
+  await a.engine.shareTeam(team('t-st3'));
+  let s = scoreMore(newGame('g-st3'), 5); a.local.score(s); await a.engine.assign('g-st3', 't-st3'); await a.engine.syncNow();
+  w.cloud.offline = true; s = scoreMore(s, 4); a.local.score(s); await a.engine.syncNow(); w.cloud.offline = false;
+  await a2.engine.syncNow(); const took = await a2.engine.becomeScorer('g-st3', 'take-over'); assert.ok('state' in took);
+  await a2.engine.syncNow(); assert.equal(await a2.engine.release('g-st3'), null); await a.engine.syncNow();
+  const c = status(a, 'g-st3')!.conflict!; assert.equal(c.case, 'C4');
+  // The kept copy is replaced by one from a different history (as if the first 9 plays were undone and others scored): not a prefix of this device's game.
+  const other = scoreMore(newGame('g-st3'), 3);
+  await a.ctx.store.removeConflict(c.id);
+  await a.ctx.store.addConflict({ ...c, json: backupJson(other) });
+  const got = await a.engine.becomeScorer('g-st3', 'claim'); assert.ok('state' in got);
+  const before = (await a.ctx.store.listConflicts(a.ctx.userId)).filter(x => x.gameId === 'g-st3').map(x => x.json);
+  await a.engine.syncNow();
+  const after = (await a.ctx.store.listConflicts(a.ctx.userId)).filter(x => x.gameId === 'g-st3').map(x => x.json);
+  assert.ok(after.includes(backupJson(other)), 'the Conflict whose copy is not part of this game is kept'); assert.ok(before.length >= 1);
+  assert.equal(cloudIds(w, 'g-st3').length, 5, 'nothing was uploaded while it stands');
 });
 
 test('hand off scoring, then a teammate scores the same game: never two scorers at once', async () => {

@@ -10,7 +10,8 @@ import type { Team } from '../domain/teams.ts';
 import type { GameState } from '../domain/types.ts';
 import { canEditRoster, GatewayError, isGatewayError } from './gateway.ts';
 import type { CloudGameRow, CloudTeam, Role } from './gateway.ts';
-import { backupJson } from '../domain/export.ts';
+import { backupJson, importBackup } from '../domain/export.ts';
+import { chainHashes } from './canonical.ts';
 import { compareLogs, deriveUnsynced, syncStatus } from './model.ts';
 import type { SyncStatus } from './model.ts';
 import { adoptCloudGame, adoptCloudTeam, becomeScorer, downloadGame, hasUnsentTeamEdits, pullTeams, pushTeam, resendAfterRollback, uploadGame } from './operations.ts';
@@ -254,7 +255,28 @@ export class SyncEngine {
     }
     return out;
   }
+  /** v0.9.1 fix 2. "Scoring was taken over" (C4) is recorded when this device wrote while another device was the scorer, and it stops
+   *  uploads for that game until the user chooses. If this device is the scorer again and its game already contains the whole cloud
+   *  game, and the copy the Conflict kept too, then nothing disagrees any more and nothing would be lost: the Conflict ends and the
+   *  waiting plays upload. Anything else (another scorer, a different history, an unreadable copy, an unreachable cloud) keeps it. */
+  private async endStaleScoringConflicts() {
+    const stale = (await this.ctx.store.listConflicts(this.ctx.userId)).filter(c => c.gameId && c.case === 'C4');
+    for (const c of stale) {
+      const id = c.gameId!, row = this.rows.get(id);
+      if (!row || this.scorerOf(id) !== 'this-device') continue;
+      try {
+        const mine = await this.localGame(id); if (!mine) continue;
+        const copy = importBackup(c.json); if (!copy.ok) continue;
+        const { cached } = await downloadGame(this.ctx, row.team_id, id, row);
+        if (cached.events.length !== row.version || cached.hashes[cached.hashes.length - 1] !== row.head_hash) continue;
+        const own = (rel: { kind: string }) => rel.kind === 'ahead' || rel.kind === 'in-sync';
+        if (!own(compareLogs(mine.config, mine.events, cached.hashes)) || !own(compareLogs(mine.config, mine.events, chainHashes(copy.state.config, copy.state.events)))) continue;
+        await this.ctx.store.removeConflict(c.id);
+      } catch (e) { if (isGatewayError(e, 'signed-out')) throw e; /* anything else: the Conflict stays and the user can still choose */ }
+    }
+  }
   private async pushGames() {
+    await this.endStaleScoringConflicts();
     const conflicted = new Set((await this.ctx.store.listConflicts(this.ctx.userId)).map(c => c.gameId));
     const creating = new Set((await this.o.local.teamCopies?.() ?? []).filter(c => c.createName).map(c => c.team.teamId));
     const due: { state: GameState; teamId: string }[] = [];
