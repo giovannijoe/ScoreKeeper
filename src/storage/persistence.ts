@@ -59,6 +59,37 @@ export async function canInstallCloudGame(gameId: string, binding: GameTeamBindi
   if (current) return sameGameBinding(current, binding);
   return !(await read('snapshots', libraryKey(gameId))) && snapshotGameId(await read<Stored>('snapshots', 'active')) !== gameId;
 }
+/** v0.9.1: what this browser holds under one game ID, so a blocked take-over can say what an explicit replacement would remove. */
+export interface GameCopy { json: string; events: number; open: boolean; teamId?: string }
+export async function readGameCopy(gameId: string): Promise<GameCopy | null> {
+  const [active, record, binding] = await Promise.all([read<Stored>('snapshots', 'active'), read<unknown>('snapshots', libraryKey(gameId)), gameTeamBinding(gameId)]);
+  const open = snapshotGameId(active) === gameId;
+  const json = (open ? active?.json : readLibraryRecord(record)?.json) ?? '';
+  if (!json && !binding) return null;
+  let events = 0;
+  try { events = json ? (JSON.parse(json).events?.length ?? 0) : 0; } catch { events = 0; }
+  return { json, events, open, ...(binding ? { teamId: binding.teamId } : {}) };
+}
+/** v0.9.1 explicit replace (never automatic): removes this browser's library copy of one game and its account link, so the cloud's version can be
+ *  installed. The caller has archived the copy first. The game open in the active slot is never removed, and a copy that changed since it was read is kept. */
+export async function releaseGameCopy(gameId: string, expectedJson: string, allow = () => true): Promise<void> {
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('snapshots', 'readwrite'), store = tx.objectStore('snapshots'), active = store.get('active');
+    let failure: Error | undefined;
+    const stop = (message: string) => { failure = new LibraryRemoveError(message); tx.abort(); };
+    active.onsuccess = () => {
+      if (snapshotGameId(active.result as Stored | undefined) === gameId) { stop('This game is open on this device. Start or open a different game first (this one stays saved on this device), then try again.'); return; }
+      const record = store.get(libraryKey(gameId));
+      record.onsuccess = () => {
+        if ((readLibraryRecord(record.result)?.json ?? '') !== expectedJson) { stop('The copy on this device changed. Nothing was replaced.'); return; }
+        if (!allow()) { stop('The account or team access changed. Nothing was replaced.'); return; }
+        store.delete(libraryKey(gameId)); store.delete(gameTeamKey(gameId));
+      };
+    };
+    tx.oncomplete = () => resolve(); tx.onabort = tx.onerror = () => reject(failure ?? tx.error ?? new Error('The copy was not replaced.'));
+  });
+}
 export interface ArchiveEntry { checksum: string; schema: number; capturedAt: string; json: string; source: string }
 export class StaleStorageError extends Error {
   constructor() { super('Another tab saved a newer game. This session is read-only: export your unsaved backup, then reload.'); }

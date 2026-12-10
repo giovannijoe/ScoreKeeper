@@ -37,7 +37,7 @@ import type { AccountTeamCopy, GameTeamBinding } from './storage/persistence.ts'
 import { cloudConfig } from './sync/cloud.ts';
 import { readableGameTeam, readableTeam, SyncStore } from './sync/syncStore.ts';
 import { AccountSync, cloudPill, ScoringElsewhere, TEAM_STATUS_LABEL, useCloud } from './components/Cloud.tsx';
-import { captureArchive, CorruptStorageError, discardGame, importLibrary, importTeams, listLibrary, listProfiles, loadQuickPrefs, saveQuickPrefs, loadGame, loadGlobals, saveGame, saveGlobals, saveProfileVersion, saveTeam, StaleStorageError } from './storage/persistence.ts';
+import { captureArchive, CorruptStorageError, discardGame, importLibrary, importTeams, listLibrary, listProfiles, loadQuickPrefs, readGameCopy, releaseGameCopy, saveQuickPrefs, loadGame, loadGlobals, saveGame, saveGlobals, saveProfileVersion, saveTeam, StaleStorageError } from './storage/persistence.ts';
 import { LEGACY_DB, readLegacySlot, V04_DB } from './storage/legacySource.ts';
 import { watchOfflineStatus } from './offline.ts';
 import type { OfflineStatus } from './offline.ts';
@@ -115,6 +115,14 @@ export default function App() {
     canOpenGame: async (gameId, teamId) => {
       const allowed = await canInstallCloudGame(gameId, { userId, teamId });
       return isCurrent() && allowed && (await store.rosterRoles(userId)).roles.has(teamId);
+    },
+    gameCopy: gameId => readGameCopy(gameId),
+    replaceGameCopy: async (gameId, expectedJson) => {
+      try {
+        if (expectedJson) await captureArchive(expectedJson, 4, `Copy of game ${gameId} replaced when scoring was taken over here (kept untouched)`);
+        await releaseGameCopy(gameId, expectedJson, isCurrent);
+        return null;
+      } catch (e) { return e instanceof Error ? e.message : 'The copy was not replaced.'; }
     },
     ...cloudLibrary(userId, store, isCurrent),
   }), (what, userId) => {

@@ -40,6 +40,8 @@ function setup() {
       completeTeamCreate: id => disk.completeTeamCreate(userId, id), gameAssignments: () => disk.gameTeamAssignments(userId),
       canOpenGame: (id, teamId) => disk.canInstallCloudGame(id, { userId, teamId }),
       adoptLegacyGames: refs => disk.adoptLegacyGameBindings(refs, allow),
+      gameCopy: id => disk.readGameCopy(id),
+      replaceGameCopy: async (id, json) => { try { if (json) await disk.captureArchive(json, 4, 'test'); await disk.releaseGameCopy(id, json, allow); return null; } catch (e) { return e instanceof Error ? e.message : 'failed'; } },
     };
     const ctx = { gateway, store: deviceStore, userId, now: () => at };
     return { engine: new SyncEngine({ ctx, local, now: () => clock.now }), gateway, ctx };
@@ -110,7 +112,7 @@ test('same-device role downgrade, unknown membership and wrong team reject write
   await a.engine.syncNow(); await b.engine.syncNow();
   const callsBefore = w.cloud.calls;
   const claim = await b.engine.becomeScorer('owner-game', 'claim');
-  assert.ok('reason' in claim && claim.reason.includes('different account'));
+  assert.ok('reason' in claim && claim.reason.includes('separate copy') && claim.foreignCopy === true);
   assert.equal(w.cloud.calls, callsBefore, 'authority cannot move when this browser cannot store the other account’s scorebook');
   const edit = { ...base, name: 'Saved by Scorer' };
   assert.ok(await disk.writeScopedTeam(edit, { kind: 'edit', userId: w.other.id, expected: base, allow: () => b.engine.canEditShared(t.teamId) }));
@@ -471,4 +473,61 @@ test('v0.9.0 cache-only cloud roster remains hidden after upgrade sign-out, whil
     assert.doesNotMatch(teamsExportJson(shelf.teams, at), /cache-only/);
   }
   assert.deepEqual((await disk.listTeams()).sort((a, b) => a.teamId.localeCompare(b.teamId)), [cached, device], 'no roster bytes were deleted or rewritten');
+});
+
+test('v0.9.1: a copy of the game that is not linked to this account is replaced only on an explicit request, archived first, and never when it belongs to another team', async () => {
+  const w = setup(), a = w.device(w.owner.id), b = w.device(w.other.id), t = team('team-a');
+  assert.ok(await disk.writeScopedTeam(t, { kind: 'create', userId: w.owner.id, allow })); await a.engine.syncNow();
+  const invitation = await a.gateway.createInvitation(t.teamId, w.other.email, 'scorer'); assert.ok(invitation.ok);
+  assert.ok((await b.gateway.acceptInvitation(invitation.code)).ok);
+  const created = createGame({ ...makeConfig(), id: 'shared-game' }); assert.ok(created.ok);
+  const game = play(created.state, 'K');
+  await disk.saveGame(game, 0, { userId: w.owner.id, teamId: t.teamId });
+  const filler = createGame({ ...makeConfig(), id: 'filler-game' }); assert.ok(filler.ok);
+  await disk.saveGame(filler.state, 1); // the shared game moves to this browser's library; another game is open
+  await a.engine.syncNow(); assert.equal(await a.engine.release(game.config.id), null); await b.engine.syncNow();
+  const callsBefore = w.cloud.calls;
+  const blocked = await b.engine.becomeScorer(game.config.id, 'claim');
+  assert.ok('reason' in blocked && blocked.foreignCopy === true);
+  assert.equal(w.cloud.calls, callsBefore, 'nothing moves without an explicit request');
+  const copy = await b.engine.gameCopy(game.config.id);
+  assert.deepEqual([copy?.events, copy?.open, copy?.teamId], [game.events.length, false, t.teamId]);
+  assert.equal((await disk.listArchive()).length, 0);
+  const stale = await b.engine.becomeScorer(game.config.id, 'claim', { replaceForeignCopy: true, expectedJson: copy!.json + ' ' });
+  assert.ok('reason' in stale && /changed/.test(stale.reason), 'a copy that is not the one the person confirmed is kept');
+  assert.equal((await disk.readGameCopy(game.config.id))?.json, copy!.json);
+  const ok = await b.engine.becomeScorer(game.config.id, 'claim', { replaceForeignCopy: true, expectedJson: copy!.json });
+  assert.ok('state' in ok, 'reason' in ok ? ok.reason : '');
+  assert.equal(ok.state.events.length, game.events.length);
+  const archived = await disk.listArchive();
+  assert.ok(archived.some(x => x.json === copy!.json), 'the replaced copy is kept byte for byte');
+  assert.equal(await disk.readGameCopy(game.config.id), null);
+  assert.equal(w.cloud.games.get(game.config.id)?.scorer_user_id, w.other.id);
+
+  // Another team's copy under the same ID is never removed.
+  disk.resetDatabaseHandle(); installFakeIndexedDb();
+  const elsewhere = createGame({ ...makeConfig(), id: 'shared-game' }); assert.ok(elsewhere.ok);
+  await disk.saveGame(elsewhere.state, 0, { userId: w.owner.id, teamId: 'another-team' });
+  await disk.saveGame(filler.state, 1);
+  const wrong = await b.engine.becomeScorer(game.config.id, 'take-over', { replaceForeignCopy: true });
+  assert.ok('reason' in wrong && /another team/.test(wrong.reason), JSON.stringify(wrong));
+  assert.equal((await disk.readGameCopy(game.config.id))?.teamId, 'another-team');
+  assert.equal((await disk.listArchive()).length, 0, 'a refused replacement archives and removes nothing');
+});
+
+test('v0.9.1: the copy open in the active slot and a changed copy are never replaced', async () => {
+  disk.resetDatabaseHandle(); installFakeIndexedDb();
+  const created = createGame({ ...makeConfig(), id: 'open-game' }); assert.ok(created.ok);
+  await disk.saveGame(created.state, 0);
+  const open = await disk.readGameCopy('open-game');
+  assert.equal(open?.open, true);
+  await assert.rejects(disk.releaseGameCopy('open-game', open!.json), /open on this device/);
+  const other = createGame({ ...makeConfig(), id: 'library-game' }); assert.ok(other.ok);
+  await disk.saveGame(other.state, 1); // the first game moves to the library, the second is open
+  const shelved = await disk.readGameCopy('open-game');
+  assert.equal(shelved?.open, false);
+  await assert.rejects(disk.releaseGameCopy('open-game', shelved!.json + ' '), /changed/);
+  await disk.releaseGameCopy('open-game', shelved!.json);
+  assert.equal(await disk.readGameCopy('open-game'), null);
+  assert.equal((await disk.readGameCopy('library-game'))?.open, true, 'the open game is untouched');
 });

@@ -200,7 +200,18 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
   });
   const become = (g: GameSync, mode: 'claim' | 'take-over') => run(async () => {
     if (!engine) return null;
-    const r = await engine.becomeScorer(g.gameId, mode);
+    let r = await engine.becomeScorer(g.gameId, mode);
+    if ('reason' in r && r.foreignCopy) {
+      // v0.9.1: a separate copy of this game on this browser is never replaced silently. Say what it holds, download it first, then replace it.
+      const copy = await engine.gameCopy(g.gameId);
+      if (!copy) return r.reason;
+      if (copy.teamId && copy.teamId !== g.teamId) return 'This browser holds a copy of this game that belongs to another team. Nothing was replaced.';
+      if (copy.open) return `${r.reason} It is the game open on this device: start or open a different game first (this one stays saved on this device), then try again.`;
+      const plays = copy.events === 1 ? '1 play' : `${copy.events} plays`;
+      if (copy.json && !window.confirm(`This browser holds a separate copy of this game (${plays}) that is not linked to this account.\n\nReplace it with the cloud game? Its file is downloaded first and a copy is kept inside this browser. Plays in it that are not in the cloud are not added automatically.`)) return 'Nothing was replaced.';
+      if (copy.json) onDownload(fileName(g, 'replaced-copy'), copy.json);
+      r = await engine.becomeScorer(g.gameId, mode, { replaceForeignCopy: true, expectedJson: copy.json });
+    }
     if ('reason' in r) return r.reason;
     return (await onOpenGame(r.state, r.source)) ? (r.c10 ? 'This device is the scorer. The cloud is missing plays this device had uploaded: see Conflicts.' : 'This device is now the scorer.') : 'Not opened.';
   });

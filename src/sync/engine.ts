@@ -36,6 +36,10 @@ export interface LocalData {
   completeTeamCreate?(teamId: string): Promise<void>;
   gameAssignments?(): Promise<Map<string, string>>;
   canOpenGame?(gameId: string, teamId: string): Promise<boolean>;
+  /** v0.9.1: what this browser holds for a game (read-only), and the explicit replacement of a copy that is not linked to this account:
+   *  it archives the copy inside the device database, then removes it. Null when done, else the reason in plain words. */
+  gameCopy?(gameId: string): Promise<{ json: string; events: number; open: boolean; teamId?: string } | null>;
+  replaceGameCopy?(gameId: string, expectedJson: string): Promise<string | null>;
   adoptLegacyGames?(bindings: ReadonlyMap<string, { userId: string; teamId: string }>): Promise<boolean>;
 }
 
@@ -442,12 +446,25 @@ export class SyncEngine {
     await this.syncNow();
     return r.ok ? null : r.code === 'VERSION_CONFLICT' ? 'Some plays are not in the cloud yet. Sync first.' : `Scoring was not handed off (${r.code}).`;
   }
+  /** v0.9.1: what this browser holds for a game, so the screen can say what a replacement would remove (read-only). */
+  async gameCopy(gameId: string): Promise<{ json: string; events: number; open: boolean; teamId?: string } | null> { return (await this.o.local.gameCopy?.(gameId)) ?? null; }
   /** Score this game here (it was handed off) or take over scoring (owner, or the same user's other device). Returns the
    *  game as the cloud has it, to open for scoring, or a reason. */
-  async becomeScorer(gameId: string, mode: 'claim' | 'take-over'): Promise<{ state: GameState; source: GameTeamBinding; c10: boolean } | { reason: string }> {
+  async becomeScorer(gameId: string, mode: 'claim' | 'take-over', options: { replaceForeignCopy?: boolean; /** the copy the person confirmed and downloaded: a copy that changed since is kept */ expectedJson?: string } = {}): Promise<{ state: GameState; source: GameTeamBinding; c10: boolean } | { reason: string; foreignCopy?: true }> {
     const row = this.rows.get(gameId);
     if (!row || !this.roles.has(row.team_id)) return { reason: 'Sync first: this game is not available to this account.' };
-    if (this.o.local.canOpenGame && !await this.o.local.canOpenGame(gameId, row.team_id)) return { reason: 'This browser has a local copy associated with a different account or unknown provenance. Use a separate browser or device to score here.' };
+    if (this.o.local.canOpenGame && !await this.o.local.canOpenGame(gameId, row.team_id)) {
+      const reason = 'This browser holds a separate copy of this game that is not linked to this account, so scoring was not moved.';
+      if (!options.replaceForeignCopy) return { reason, foreignCopy: true };
+      if (this.snap.phase === 'offline' || this.snap.phase === 'signed-out') return { reason: 'The cloud cannot be reached right now, so nothing was replaced. Try again when it is back.' };
+      // v0.9.1: only on the person's explicit choice, after the screen downloaded the copy. The copy is archived before it is removed.
+      const copy = await this.o.local.gameCopy?.(gameId);
+      if (!copy || !this.o.local.replaceGameCopy) return { reason };
+      if (copy.teamId && copy.teamId !== row.team_id) return { reason: 'This browser holds a copy of this game that belongs to another team. Nothing was replaced.' };
+      const failed = await this.o.local.replaceGameCopy(gameId, options.expectedJson ?? copy.json);
+      if (failed) return { reason: failed };
+      if (!await this.o.local.canOpenGame(gameId, row.team_id)) return { reason };
+    }
     let r: Awaited<ReturnType<typeof becomeScorer>>;
     try { r = await becomeScorer(this.ctx, row.team_id, gameId, mode, row.authority_epoch); }
     catch (e) { return { reason: commandFailure(e) }; }
