@@ -26,11 +26,12 @@ async function startQuick(page: Page, opponent = 'Owls', date = '2026-11-25'): P
   await expect(page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
   await expect(page.getByText('● Saved on this device')).toBeVisible();
 }
-/** A reload reopens the active game (the new game exists only after Start), so go back to New Game the way a scorer would. */
+/** A reload of New Game stays in Setup and leaves the active slot intact until Start. */
 async function reloadToNewGame(page: Page): Promise<void> {
+  const before = (await storedGame(page)).config.id;
   await page.reload();
-  await expect(page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
-  page.once('dialog', d => void d.accept()); await gameTab(page, 'More').click(); await tap(page, 'Set up a new game');
+  await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
+  expect((await storedGame(page)).config.id).toBe(before);
 }
 const withoutId = (c: GameConfig) => { const { id: _id, ...rest } = c; return rest; };
 
@@ -192,6 +193,8 @@ test.describe('Quick setup · when it does not apply', () => {
     await tap(page, 'Manage teams & rosters');
     await tap(page, `Delete ${SLUGGERS.name}`); await tap(page, 'Delete team');
     await expect(page.getByRole('status').filter({ hasText: `Deleted ${SLUGGERS.name}.` })).toBeVisible();
+    await tap(page, '← Back to setup');
+    await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
     await reloadToNewGame(page);
     await expect(page.getByRole('button', { name: 'Start game →' }), 'v0.8.1: the setup without remembered selections has no Start on the Game page').toHaveCount(0);
     await expect(page.getByText('Quick setup', { exact: true })).toHaveCount(0);

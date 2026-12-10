@@ -48,6 +48,7 @@ test.describe('Review · error details', () => {
     await mike.getByRole('button', { name: 'On throw' }).click();
     await expect(mike.getByRole('button', { name: 'Error details' })).toHaveCount(0);
     await tap(page, /^Save single/);
+    await expect(dialog(page)).toHaveCount(0);
     const movement = (await lastPlay(page)).movements.find(m => m.advanceCause === 'throw')!;
     expect(movement.wouldBeOutAt).toBeUndefined();
   });
@@ -81,6 +82,7 @@ test.describe('Review · scorer note', () => {
     await tap(page, 'Done');
     await expect(dialog(page).getByRole('heading', { name: /^Review:/ })).toBeVisible();
     await tap(page, /^Save single/);
+    await expect(dialog(page)).toHaveCount(0);
     expect((await lastPlay(page)).note).toBe('Wind-aided; runner from 2B waved home');
     await gameTab(page, 'Scorebook').click();
     const entry = page.locator('.book-list li').filter({ hasText: 'Chris — single.' }).first();
@@ -225,6 +227,7 @@ test.describe('Review · over-limit fence HR ruling (More → umpire ruling)', (
     await dialog(page).getByRole('button', { name: 'Contact only (penalty ledger)' }).click();
     await expect(dialog(page)).not.toContainText('stay PENDING');
     await tap(page, /^Save umpire fence ruling/);
+    await expect(dialog(page)).toHaveCount(0);
     const saved = await storedGame(page);
     expect(saved.view.pending).toHaveLength(0);
     expect(saved.view.outs).toBe(1);

@@ -311,6 +311,16 @@ export function validatePlayRules(state: GameState, proposal: PlayProposal, acti
   if (sacFlyEligible(state.view.outs ?? 0, action, sacFlyRuleOf(state.config)) && action.movements.some(m => m.to === 'home' && !m.rbi)) return 'Sacrifice fly: every run scoring after the catch carries an RBI.';
   return null;
 }
+/** The third-to-first preset uses the existing ordered groundout payload. */
+export function isThirdToFirstDP(action: PlayAction): boolean {
+  if (action.outcome !== 'groundout' || action.movements.length !== 3 || action.outOrder?.length !== 2) return false;
+  const [forceId, batterId] = action.outOrder;
+  const force = action.movements.find(m => m.runnerId === forceId);
+  const batter = action.movements.find(m => m.runnerId === batterId);
+  return force?.to === 'out' && force.outKind === 'force' && force.outAt === 3 && !force.forceBaseReached
+    && batter?.to === 'out' && batter.outKind === 'batter-before-first' && batter.outAt === 1
+    && action.movements.some(m => m.to === 2);
+}
 export function groundForceDP(proposal: PlayProposal, action: PlayAction): boolean {
   const outs = action.movements.filter(m => m.to === 'out');
   if (!isGround(action.outcome) || outs.length < 2) return false;

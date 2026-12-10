@@ -2,7 +2,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { storedGame, tap } from './support.ts';
-import { coedOn, openRules, openSetup, toConfirm, toLineup } from './setup-helpers.ts';
+import { coedOn, openRules, openSetup, startGame, toConfirm, toLineup } from './setup-helpers.ts';
 import type { LeagueProfile } from '../../src/domain/profiles.ts';
 
 const profileSelect = (page: Page) => page.getByLabel('League profile');
@@ -52,8 +52,7 @@ test.describe('League rules based on an association', () => {
     const saved = (await savedProfiles(page)).find(p => p.name === 'Whitby Tuesday')!;
     expect(saved.basedOn).toBe('NSA');
     expect([saved.gameplay.fence.mode, saved.gameplay.fence.total, saved.gameplay.fence.penalty, saved.gameplay.sacFly]).toEqual(['fixed', 3, 'dead-ball-out', 'outfield']);
-    await page.getByRole('group', { name: 'ROE for this game' }).getByRole('button', { name: 'ROE OFF' }).click();
-    await tap(page, 'Start game →');
+    await startGame(page);
     const g = await storedGame(page);
     expect(g.config.league.gameplay.sacFly).toBe('outfield');
     expect(g.config.league.gameplay.coed.femaleOptionOuts).toEqual([0, 1, 2]);

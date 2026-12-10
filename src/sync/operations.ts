@@ -125,6 +125,7 @@ export class CloudIntegrityError extends Error {}
  *  `head` (from listGames) lets a cache that no longer matches the cloud (restored from a backup) be detected and replaced. */
 export async function downloadGame(ctx: SyncContext, teamId: string, gameId: string, head?: Pick<GameHead, 'version' | 'head_hash'>): Promise<{ state: GameState; cached: CachedGame }> {
   let cached = await ctx.store.getGameCache(ctx.userId, gameId);
+  if (cached?.teamId !== teamId) cached = null;
   if (cached && head && (head.version < cached.events.length || (head.version === cached.events.length && head.head_hash !== cached.hashes[cached.hashes.length - 1]))) cached = null;
   try { return await fetchVerified(ctx, teamId, gameId, cached); }
   catch (e) {
@@ -135,6 +136,7 @@ export async function downloadGame(ctx: SyncContext, teamId: string, gameId: str
 async function fetchVerified(ctx: SyncContext, teamId: string, gameId: string, cached: CachedGame | null): Promise<{ state: GameState; cached: CachedGame }> {
   const config = cached?.config ?? await ctx.gateway.gameConfig(gameId);
   if (!config) throw new GatewayError('forbidden', 'This game is not available to you.');
+  if (config.id !== gameId) throw new CloudIntegrityError(`Cloud game ${gameId} has a mismatched scorebook ID.`);
   const from = cached?.events.length ?? 0;
   const rows = await ctx.gateway.gameEvents(gameId, from);
   const hashes = cached ? [...cached.hashes] : [configHash(config)];
@@ -217,7 +219,7 @@ export type TeamPushResult =
   | { kind: 'offline'; reason: 'unreachable' | 'signed-out' };
 
 /** Sends only the records that changed since they were last synced, each checked against the row version it was based on. */
-export async function pushTeam(ctx: SyncContext, team: Team): Promise<TeamPushResult> {
+export async function pushTeam(ctx: SyncContext, team: Team, createName: string | null = team.name): Promise<TeamPushResult> {
   const conflicts: string[] = [];
   const conflictResult = async (): Promise<TeamPushResult> => {
     // One copy per (team, conflicting records, local content): timer retries never pile up copies.
@@ -229,17 +231,22 @@ export async function pushTeam(ctx: SyncContext, team: Team): Promise<TeamPushRe
   try {
     const synced = await ctx.store.getRecords(ctx.userId, team.teamId);
     if (!synced.has(`team:${team.teamId}`)) {
-      const created = await ctx.gateway.createTeam(team.teamId, team.name);
-      if (!created.ok) return { kind: 'refused', code: created.code, detail: created.detail };
-      const fresh = { name: team.name.trim(), playerOrder: [] as string[], defaultLineup: null };
+      if (createName === null) return { kind: 'refused', code: 'NOT_A_MEMBER' };
+      const created = await ctx.gateway.createTeam(team.teamId, createName);
+      if (!created.ok) {
+        if (created.code === 'ID_TAKEN') { conflicts.push(`team:${team.teamId}`); return conflictResult(); }
+        return { kind: 'refused', code: created.code, detail: created.detail };
+      }
+      const fresh = { name: createName.trim(), playerOrder: [] as string[], defaultLineup: null };
       if (!created.created) {
         // The team already exists in the cloud. Continue only if it is still exactly as this device would have created it
         // (a retry after a lost answer). Otherwise the cloud copy is someone's work: adopt it first (pullTeams + adoptCloudTeam).
         const row = (await ctx.gateway.listTeams()).find(t => t.id === team.teamId);
         if (!row || row.row_version !== 1 || row.name !== fresh.name || row.player_order.length || row.default_lineup) { conflicts.push(`team:${team.teamId}`); return conflictResult(); }
       }
+      if (created.team_id !== team.teamId) return { kind: 'invalid', message: 'The cloud returned a different team ID.' };
       synced.set(`team:${team.teamId}`, { rowVersion: created.row_version, hash: contentHash(fresh) });
-      await ctx.store.setRecords(ctx.userId, team.teamId, synced);
+      await ctx.store.recordTeamRegistration(ctx.userId, team.teamId, synced);
     }
     const push = planTeamPush(team, synced);
     let sent = 0;

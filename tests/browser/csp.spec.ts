@@ -65,8 +65,11 @@ test('the cloud build signs in, syncs and scores under the production Content Se
   await allow(page, owner);
   await signIn(page, owner); await makeTeam(page, team);
   await openAccount(page);
-  await page.getByRole('region', { name: 'Teams in the cloud' }).getByRole('button', { name: 'Put this team in the cloud' }).click();
-  await expect(page.getByText(`${team} is in the cloud. You are its owner.`)).toBeVisible();
+  const teams = page.getByRole('region', { name: 'Teams in the cloud' });
+  const manualUpload = teams.getByRole('button', { name: 'Put this team in the cloud' });
+  expect(await manualUpload.count()).toBe(0);
+  await expect(teams).toContainText(`${team} · In the cloud · Owner`);
+  await expect(manualUpload).toHaveCount(0);
   await startFor(page, team);
   await strikeout(page); await expect(pill(page)).toHaveText('✓ Cloud Saved');
   expect(await violations()).toEqual([]);

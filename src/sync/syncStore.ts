@@ -4,7 +4,7 @@
 // conflict copies (never deleted automatically) and a cache of the cloud's teams and games.
 import { newId } from '../newId.ts';
 import type { GameConfig, GameEvent } from '../domain/types.ts';
-import type { CloudGameRow, CloudTeam, TeamRecords } from './gateway.ts';
+import type { CloudGameRow, CloudTeam, Role, TeamRecords } from './gateway.ts';
 import type { GameAck, RecordKey, RecordSync } from './model.ts';
 
 export const SYNC_DB_NAME = 'diamond-ledger-sync-1';
@@ -22,10 +22,24 @@ export interface ConflictCopy {
 export interface CachedTeam { team: CloudTeam; records: TeamRecords; games: CloudGameRow[]; fetchedAt: string }
 export interface CachedGame { gameId: string; teamId: string; config: GameConfig; events: GameEvent[]; hashes: string[]; fetchedAt: string }
 
+export interface RosterRoleSnapshot { version: number; roles: ReadonlyMap<string, Role>; seen: ReadonlySet<string> }
+export const readableTeam = (membership: RosterRoleSnapshot, teamId: string, pendingCreate = false): boolean =>
+  membership.version === 0 || membership.roles.has(teamId) || (pendingCreate && !membership.seen.has(teamId));
+export const readableGameTeam = (membership: RosterRoleSnapshot | null | undefined, teamId: string, pendingCreate = false): boolean =>
+  !!membership && ((membership.version > 0 && membership.roles.has(teamId)) || (pendingCreate && !membership.seen.has(teamId)));
+interface StoredRosterRoles { requested: number; confirmed: number; roles: [string, Role][]; seen?: string[]; registrations?: [string, number][] }
+const emptyRosterRoles = (): StoredRosterRoles => ({ requested: 0, confirmed: 0, roles: [] });
+const rosterSnapshot = (state: StoredRosterRoles): RosterRoleSnapshot => ({ version: state.confirmed, roles: new Map(state.roles), seen: new Set(state.seen ?? state.roles.map(([teamId]) => teamId)) });
+
 interface CacheEntry { userId: string; kind: 'team' | 'game'; value: CachedTeam | CachedGame }
 export class AckRegressionError extends Error {}
 
 const key = (...parts: string[]) => parts.map(p => encodeURIComponent(p)).join('|');
+
+function membershipChannel(name: string): BroadcastChannel | null {
+  try { return typeof BroadcastChannel === 'function' ? new BroadcastChannel(`${name}:roster-roles`) : null; }
+  catch { return null; }
+}
 
 export class SyncStore {
   private dbPromise: Promise<IDBDatabase> | undefined;
@@ -99,6 +113,64 @@ export class SyncStore {
     return this.tx<void>('meta', 'readwrite', s => { const k = key('hidden', userId), r = s.get(k); r.onsuccess = () => { const list = (r.result as string[] | undefined) ?? []; if (!list.includes(gameId)) s.put([...list, gameId], k); }; });
   }
 
+  // ---- Last confirmed membership, for local roster staging only (never remote authorization) ----
+  async rosterRoles(userId: string): Promise<RosterRoleSnapshot> {
+    return rosterSnapshot(await this.get<StoredRosterRoles>('meta', key('roster-roles', userId)) ?? emptyRosterRoles());
+  }
+
+  /** Notifications contain only the account key. Every tab loads the confirmed result from disk. */
+  watchRosterRoles(userId: string, receive: (snapshot: RosterRoleSnapshot | null) => void) {
+    let closed = false, sequence = 0;
+    const reload = async () => {
+      const read = ++sequence;
+      const snapshot = await this.rosterRoles(userId).catch(() => null);
+      if (!closed && read === sequence) receive(snapshot);
+    };
+    const channel = membershipChannel(this.name);
+    if (channel) channel.onmessage = event => { if (event.data === userId) void reload(); };
+    void reload();
+    return { reload, close: () => { closed = true; channel?.close(); } };
+  }
+
+  beginRosterRoleCheck(userId: string): Promise<number> {
+    return this.tx<number>('meta', 'readwrite', (s, done) => {
+      const k = key('roster-roles', userId), r = s.get(k);
+      r.onsuccess = () => {
+        const state = (r.result as StoredRosterRoles | undefined) ?? emptyRosterRoles();
+        state.requested++;
+        s.put(state, k); done(state.requested);
+      };
+    });
+  }
+
+  async confirmRosterRoles(userId: string, check: number, roles: [string, Role][]): Promise<RosterRoleSnapshot> {
+    const { snapshot, changed } = await this.tx<{ snapshot: RosterRoleSnapshot; changed: boolean }>('meta', 'readwrite', (s, done) => {
+      const k = key('roster-roles', userId), r = s.get(k);
+      r.onsuccess = () => {
+        let state = (r.result as StoredRosterRoles | undefined) ?? emptyRosterRoles();
+        let changed = false;
+        // A complete response replaces the whole list, so downgrades and omissions survive reload. A slower older request cannot undo that.
+        if (check > state.confirmed && check <= state.requested) {
+          const old = new Map(state.roles), seen = new Set(rosterSnapshot(state).seen), oldSeen = seen.size;
+          const registrations = new Map(state.registrations);
+          for (const [teamId, requested] of registrations) {
+            if (check > requested) { seen.add(teamId); registrations.delete(teamId); }
+          }
+          for (const [teamId] of roles) { seen.add(teamId); registrations.delete(teamId); }
+          changed = state.confirmed === 0 || old.size !== roles.length || seen.size !== oldSeen || roles.some(([teamId, role]) => old.get(teamId) !== role);
+          state = { ...state, confirmed: check, roles, seen: [...seen], registrations: [...registrations] };
+          s.put(state, k);
+        }
+        done({ snapshot: rosterSnapshot(state), changed });
+      };
+    });
+    if (changed) {
+      const channel = membershipChannel(this.name);
+      try { channel?.postMessage(userId); } catch { /* Tabs also reread on focus and visibility. */ } finally { channel?.close(); }
+    }
+    return snapshot;
+  }
+
   // ---- Record sync state (teams, players, presets): row version and content hash last confirmed ----
   async getRecords(userId: string, teamId: string): Promise<Map<RecordKey, RecordSync>> {
     const v = await this.get<[RecordKey, RecordSync][]>('records', key(userId, teamId));
@@ -106,10 +178,65 @@ export class SyncStore {
   }
   setRecords(userId: string, teamId: string, records: ReadonlyMap<RecordKey, RecordSync>): Promise<void> { return this.put('records', key(userId, teamId), [...records]); }
 
+  /** A validated registration and its first synced record commit together; only a later membership check can treat an omission as revocation. */
+  recordTeamRegistration(userId: string, teamId: string, records: ReadonlyMap<RecordKey, RecordSync>): Promise<void> {
+    return this.db().then(db => new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(['meta', 'records'], 'readwrite'), meta = tx.objectStore('meta');
+      const k = key('roster-roles', userId), r = meta.get(k);
+      r.onsuccess = () => {
+        const state = (r.result as StoredRosterRoles | undefined) ?? emptyRosterRoles();
+        const registrations = new Map(state.registrations);
+        if (!rosterSnapshot(state).seen.has(teamId) && !registrations.has(teamId)) {
+          registrations.set(teamId, state.requested);
+          meta.put({ ...state, registrations: [...registrations] }, k);
+        }
+        tx.objectStore('records').put([...records], key(userId, teamId));
+      };
+      tx.oncomplete = () => resolve();
+      tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('Team registration not recorded.'));
+    }));
+  }
+
+  /** v0.9.0 snapshots lived in the device-wide teams store; never treat a known cloud ID as a legacy local team. */
+  async knownTeamIds(): Promise<Set<string>> {
+    const keys = await this.tx<IDBValidKey[]>('records', 'readonly', (s, done) => { const r = s.getAllKeys(); r.onsuccess = () => done(r.result); });
+    const ids = new Set((await this.all<CacheEntry>('cache')).flatMap(e => e.kind === 'team' ? [(e.value as CachedTeam).team.id] : []));
+    for (const id of await this.get<string[]>('meta', 'known-legacy-teams') ?? []) ids.add(id);
+    for (const k of keys) if (typeof k === 'string') {
+      const t = k.split('|')[1]; if (t) ids.add(decodeURIComponent(t));
+    }
+    return ids;
+  }
+
   // ---- Conflict copies: kept until the user removes them ----
   async addConflict(c: Omit<ConflictCopy, 'id'>): Promise<ConflictCopy> { const copy = { ...c, id: newId() }; await this.put('conflicts', copy.id, copy); return copy; }
   async listConflicts(userId: string): Promise<ConflictCopy[]> { return (await this.all<ConflictCopy>('conflicts')).filter(c => c.userId === userId).sort((a, b) => a.createdAt.localeCompare(b.createdAt)); }
   removeConflict(id: string): Promise<void> { return this.del('conflicts', id); }
+
+  /** Legacy ownership uses only durable per-account acknowledgements and assignments. Cache IDs identify protected, unattributed copies. */
+  async legacyGameRefs(): Promise<{ known: Set<string>; owners: Map<string, { userId: string; teamId: string } | null> }> {
+    // Clearing cache records its IDs before deleting them. Read cache first so a concurrent sign-out cannot hide both sources.
+    const cache = await this.all<CacheEntry>('cache');
+    const known = new Set(await this.get<string[]>('meta', 'known-legacy-games') ?? []);
+    const owners = new Map<string, { userId: string; teamId: string } | null>();
+    const add = (gameId: string, userId: string, teamId: string) => {
+      known.add(gameId);
+      const old = owners.get(gameId);
+      if (old === undefined) owners.set(gameId, { userId, teamId });
+      else if (old && (old.userId !== userId || old.teamId !== teamId)) owners.set(gameId, null);
+    };
+    for (const a of await this.all<GameAck & { userId: string }>('acks')) add(a.gameId, a.userId, a.teamId);
+    const keys = await this.tx<IDBValidKey[]>('meta', 'readonly', (s, done) => { const q = s.getAllKeys(); q.onsuccess = () => done(q.result); });
+    for (const k of keys) if (typeof k === 'string' && k.startsWith('assign|')) {
+      const userId = decodeURIComponent(k.slice('assign|'.length));
+      for (const [gameId, teamId] of await this.assignments(userId)) add(gameId, userId, teamId);
+    }
+    for (const e of cache) {
+      if (e.kind === 'game') known.add((e.value as CachedGame).gameId);
+      else for (const g of (e.value as CachedTeam).games) known.add(g.id);
+    }
+    return { known, owners };
+  }
 
   // ---- Cache of the cloud (per user): what teammates see and what Stats replays ----
   putTeamCache(userId: string, teamId: string, value: CachedTeam): Promise<void> { return this.put('cache', key(userId, 'team', teamId), { userId, kind: 'team', value }); }
@@ -123,6 +250,17 @@ export class SyncStore {
   /** Sign-out on a shared device may clear the cached copies of teammates' data. Acknowledgements, conflict copies and local games stay. */
   async clearCache(userId: string): Promise<void> {
     const { teams, games } = await this.listCache(userId);
+    const gameIds = [...games.map(g => g.gameId), ...teams.flatMap(t => t.games.map(g => g.id))];
+    const teamIds = teams.map(t => t.team.id);
+    if (gameIds.length || teamIds.length) await this.tx<void>('meta', 'readwrite', s => {
+      const retain = (k: string, ids: string[]) => {
+        if (!ids.length) return;
+        const q = s.get(k);
+        q.onsuccess = () => s.put([...new Set([...(q.result as string[] | undefined ?? []), ...ids])], k);
+      };
+      retain('known-legacy-games', gameIds);
+      retain('known-legacy-teams', teamIds);
+    });
     await this.tx<void>('cache', 'readwrite', s => {
       for (const t of teams) s.delete(key(userId, 'team', t.team.id));
       for (const g of games) s.delete(key(userId, 'game', g.gameId));

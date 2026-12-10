@@ -33,7 +33,7 @@ const isAuthRejection = (d: Record<string, unknown>): boolean => d.error === 'in
 
 export class AuthClient {
   private cfg: CloudConfig; private store: SessionStorage; private fetchFn: Fetch; private now: () => number;
-  private refreshing: Promise<Session> | null = null;
+  private refreshing: { userId: string; work: Promise<Session> } | null = null;
   private listeners = new Set<(s: Session | null) => void>();
   constructor(cfg: CloudConfig, store: SessionStorage, fetchFn: Fetch = (i, init) => globalThis.fetch(i, init), now: () => number = () => Date.now()) {
     this.cfg = { url: cfg.url.replace(/\/+$/, ''), key: cfg.key }; this.store = store; this.fetchFn = fetchFn; this.now = now;
@@ -105,22 +105,28 @@ export class AuthClient {
   }
   /** Refreshes once even if many requests need it at the same moment. */
   refresh(stale?: Session): Promise<Session> {
-    if (!this.refreshing) this.refreshing = this.doRefresh(stale ?? this.store.load()).finally(() => { this.refreshing = null; });
-    return this.refreshing;
+    const session = stale ?? this.store.load();
+    if (!session) return Promise.reject(new GatewayError('signed-out', 'Not signed in.'));
+    if (this.refreshing?.userId === session.userId) return this.refreshing.work;
+    const work = this.doRefresh(session).finally(() => { if (this.refreshing?.work === work) this.refreshing = null; });
+    this.refreshing = { userId: session.userId, work };
+    return work;
   }
   private async doRefresh(stale: Session | null): Promise<Session> {
     if (!stale) throw new GatewayError('signed-out', 'Not signed in.');
     // Another tab may already have rotated the refresh token: use its newer session instead of spending the old token.
     const current = this.store.load();
-    if (current && current.userId === stale.userId && current.refreshToken !== stale.refreshToken && current.expiresAt - 60_000 > this.now()) return current;
-    const r = await this.post('/token?grant_type=refresh_token', { refresh_token: (current ?? stale).refreshToken });
-    if (r.status >= 200 && r.status < 300) { const s = this.sessionFrom(r.data); if (s) { this.set(s); return s; } }
+    if (!current || current.userId !== stale.userId) throw new GatewayError('signed-out', 'This cloud session is no longer active.');
+    if (current.refreshToken !== stale.refreshToken && current.expiresAt - 60_000 > this.now()) return current;
+    const r = await this.post('/token?grant_type=refresh_token', { refresh_token: current.refreshToken });
+    const latest = this.store.load();
+    if (!latest || latest.userId !== current.userId) throw new GatewayError('signed-out', 'This cloud session is no longer active.');
+    if (latest.refreshToken !== current.refreshToken) return latest;
+    if (r.status >= 200 && r.status < 300) { const s = this.sessionFrom(r.data); if (s?.userId === current.userId) { this.set(s); return s; } }
     if (r.status >= 500 || r.status === 429 || r.status === 0) throw new GatewayError('unreachable', 'The cloud is not available right now.', r.status);
     if ((r.status === 400 || r.status === 401 || r.status === 403) && isAuthRejection(r.data)) {
       // Supabase Auth itself says this session is over (expired, revoked, already used, or the account was removed).
       // Another tab may have stored a newer session meanwhile: keep that one. Local data is never touched.
-      const now = this.store.load();
-      if (now && now.refreshToken !== (current ?? stale).refreshToken) return now;
       this.set(null); throw new GatewayError('signed-out', 'Your cloud session ended. Sign in again; nothing on this device was lost.', r.status);
     }
     // Anything else (a captive portal, a proxy, an unexpected answer) is treated as "cannot reach the cloud": the session is kept.

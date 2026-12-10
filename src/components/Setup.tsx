@@ -42,8 +42,9 @@ function Roster({ title, players, onChange, note, coed, across }: { title: strin
       </li>)}</ol>
     <button type="button" className="secondary" onClick={() => onChange([...players, { id: uid(), name: '', number: '' }])}>+ Add {title === 'Batting order' ? 'batter' : 'bench player'}</button></section>;
 }
-export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManageTeams, onSaveTeam, quick, profiles = [], globals, onQuickStart }: {
-  busy: boolean; onNext: (basics: Basics) => void; legacyBanner?: ReactNode; initial?: Basics | null; teams?: Team[]; onManageTeams?: () => void; onSaveTeam?: (team: Team) => Promise<boolean>;
+export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManageTeams, onSaveTeam, canEditTeam, quick, profiles = [], globals, onQuickStart, step: routeStep, onStep }: {
+  busy: boolean; onNext: (basics: Basics) => void; legacyBanner?: ReactNode; initial?: Basics | null; teams?: Team[]; onManageTeams?: () => void; onSaveTeam?: (team: Team, isNew: false, expected: Team) => Promise<boolean>; canEditTeam?: (team: Team) => boolean;
+  step?: 'game' | 'lineup'; onStep?: (step: 'game' | 'lineup', back?: boolean) => void;
   quick?: QuickPrefs | null; profiles?: LeagueProfile[]; globals?: GlobalDefaults; onQuickStart?: (config: GameConfig, basics: Basics) => void;
 }) {
   // v0.6 Task 4: a returning user (last game started from a saved team that still exists) gets the quick layout, starting from the remembered selections.
@@ -72,22 +73,24 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
   const loadTeam = (teamId: string) => { setSavedTeam(teamId); setLineupChoice('default'); const t = teams.find(x => x.teamId === teamId); if (!t) return; setTeamName(t.name); applyLineup(t, 'default'); };
   const chooseLineup = (choice: string) => { setLineupChoice(choice); if (team) applyLineup(team, choice); };
   const saveLineup = async (kind: 'default' | 'preset') => {
-    if (!team || !onSaveTeam) return;
+    if (!team || !onSaveTeam || (canEditTeam && !canEditTeam(team))) return;
     const { spec, skipped } = specFromPlayers(team, lineup, bench), now = new Date().toISOString();
     if (!spec.lineup.length) { setLineupNote('Put at least one saved player in the batting order first.'); return; }
     if (kind === 'preset' && !presetName.trim()) { setLineupNote('Name the preset first.'); return; }
     const next = kind === 'default' ? withDefaultLineup(team, spec, now) : withPreset(team, presetName, spec, uid(), now);
-    if (!await onSaveTeam(next)) { setLineupNote('Lineup not saved.'); return; }
+    if (!await onSaveTeam(next, false, team)) { setLineupNote('Lineup not saved.'); return; }
     const saved = kind === 'preset' ? next.presets?.find(x => x.name === presetName.trim()) : undefined;
     if (saved) { setLineupChoice(saved.id); setPresetName(''); }
     setLineupNote(`${kind === 'default' ? 'Saved as the default lineup' : `Saved preset “${presetName.trim()}”`} for ${team.name}.${skipped ? ` ${skipped} player${skipped === 1 ? '' : 's'} added only for this game ${skipped === 1 ? 'was' : 'were'} left out. Add them under Teams & rosters to save them.` : ''}`);
   };
   const deletePreset = async () => {
-    const preset = team?.presets?.find(x => x.id === lineupChoice); if (!team || !preset || !onSaveTeam) return;
-    if (await onSaveTeam(withoutPreset(team, preset.id, new Date().toISOString()))) { setLineupChoice('default'); setLineupNote(`Deleted preset “${preset.name}”. The batting order below is unchanged.`); }
+    const preset = team?.presets?.find(x => x.id === lineupChoice); if (!team || !preset || !onSaveTeam || (canEditTeam && !canEditTeam(team))) return;
+    if (await onSaveTeam(withoutPreset(team, preset.id, new Date().toISOString()), false, team)) { setLineupChoice('default'); setLineupNote(`Deleted preset “${preset.name}”. The batting order below is unchanged.`); }
   };
   // v0.8.1: two pages, Game then Lineup (League rules is the next screen). One form, so nothing typed is lost moving between them.
-  const [step, setStep] = useState<'game' | 'lineup'>(initial ? 'lineup' : 'game');
+  const [localStep, setLocalStep] = useState<'game' | 'lineup'>(initial ? 'lineup' : 'game');
+  const step = routeStep ?? localStep;
+  const setStep = (next: 'game' | 'lineup', back = false) => onStep ? onStep(next, back) : setLocalStep(next);
   const [error, setError] = useState(''); const [coed, setCoed] = useState(initial?.coed ?? remembered?.coed ?? false);
   /** Everything on the form as Basics. Opponent and date are uncontrolled inputs, so they are read from the form itself. */
   const currentBasics = (data: FormData): Basics => ({ teamName: String(data.get('teamName') ?? '').trim(), opponent: String(data.get('opponent') ?? '').trim(), date: String(data.get('date') ?? ''), side,
@@ -142,12 +145,12 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
   const lineupPicker = team && <div className="rule-field">
     <div className="team-card"><Monogram name={team.name} /><div><strong>{team.name}</strong><span className="muted">{lineup.length} batting · {bench.length} on the bench</span></div></div>
     <label>Lineup<select value={lineupChoice} onChange={e => chooseLineup(e.target.value)}><option value="default">{team.defaultLineup ? 'Default lineup' : 'All active players (no default saved)'}</option>{(team.presets ?? []).map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
-    <div className="button-row"><button type="button" className="secondary small" onClick={() => chooseLineup(lineupChoice)}>Reset to saved lineup</button>{team.presets?.some(x => x.id === lineupChoice) && <button type="button" className="secondary small" disabled={busy} onClick={() => void deletePreset()}>Delete this preset</button>}</div>
-    <details><summary>Save this lineup</summary>
+    <div className="button-row"><button type="button" className="secondary small" onClick={() => chooseLineup(lineupChoice)}>Reset to saved lineup</button>{(!canEditTeam || canEditTeam(team)) && team.presets?.some(x => x.id === lineupChoice) && <button type="button" className="secondary small" disabled={busy} onClick={() => void deletePreset()}>Delete this preset</button>}</div>
+    {(!canEditTeam || canEditTeam(team)) && <details><summary>Save this lineup</summary>
       <p className="muted">Saves the batting order and bench. Names, numbers and M/F come from the roster.</p>
       <div className="button-row"><button type="button" className="secondary" disabled={busy} onClick={() => void saveLineup('default')}>Save as default lineup</button></div>
       <label>Preset name<input value={presetName} maxLength={100} placeholder="e.g. vs lefty pitchers" onChange={e => setPresetName(e.target.value)} /></label>
-      <div className="button-row"><button type="button" className="secondary" disabled={busy} onClick={() => void saveLineup('preset')}>Save as preset</button></div></details>
+      <div className="button-row"><button type="button" className="secondary" disabled={busy} onClick={() => void saveLineup('preset')}>Save as preset</button></div></details>}
     {lineupNote && <p className="info" role="status">{lineupNote}</p>}</div>;
   const rosters = <>
     <Roster title="Batting order" players={lineup} onChange={setLineup} note="Stable slots" coed={coed} across={{ label: 'Bench', aria: 'to bench', onMove: p => { setLineup(lineup.filter(x => x.id !== p.id)); setBench([...bench, p]); } }} />
@@ -193,7 +196,7 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
         <div className="sticky-actions"><button type="button" className={`${plan ? 'secondary' : 'primary'} full big`} disabled={busy} onClick={toLineup}>Next · lineup →</button></div>
       </div>
       <div hidden={step !== 'lineup'}>
-        <div className="section-heading"><h2>2 · Lineup</h2><button type="button" className="quiet small" onClick={() => { setError(''); setStep('game'); }}>← Game</button></div>
+        <div className="section-heading"><h2>2 · Lineup</h2><button type="button" className="quiet small" onClick={() => { setError(''); setStep('game', true); }}>← Game</button></div>
         <StepBar at="lineup" />
         {lineupPicker}
         {rosters}
@@ -210,8 +213,8 @@ function Status({ status, field, origin, onChange }: { status: FieldStatus; fiel
   return <span style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}><select aria-label={`${FIELD_LABELS[field]} status`} className={`status-chip ${status}`} style={{ width: 'auto', minHeight: 44, padding: '4px 8px' }} value={status} onChange={e => onChange(e.target.value as FieldStatus)}><option value="confirmed">confirmed</option><option value="proposed">proposed</option><option value="unconfirmed">unconfirmed</option></select>{origin === 'override' && <span className="status-chip override">changed for this game</span>}{origin === 'global' && <span className="status-chip proposed">global default</span>}</span>;
 }
 const MODES: [FenceMode, string][] = [['none', 'No fence (N/A)'], ['unlimited', 'Unlimited'], ['fixed', 'Fixed total C'], ['match', 'Match, then lead by K'], ['unconfirmed', 'Unconfirmed named mode']];
-export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, onSaveProfile, onSaveGlobals, preferredProfile }: {
-  basics: Basics; profiles: LeagueProfile[]; globals: GlobalDefaults; busy: boolean; preferredProfile?: string;
+export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, onSaveProfile, onSaveGlobals, preferredProfile, canSaveProfile = true }: {
+  basics: Basics; profiles: LeagueProfile[]; globals: GlobalDefaults; busy: boolean; preferredProfile?: string; canSaveProfile?: boolean;
   onBack: () => void; onStart: (config: GameConfig) => void; onSaveProfile: (profile: LeagueProfile) => Promise<LeagueProfile | null>; onSaveGlobals: (g: GlobalDefaults) => void;
 }) {
   // v0.6: open on the profile the scorer saved most recently (else the first listed), with a compact rule summary; the detailed editor is behind Edit rules.
@@ -313,10 +316,10 @@ export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, 
     {problems.length > 0 && <div className="error" role="alert"><strong>Before Start:</strong><ul className="summary-list">{problems.map(p => <li key={p}>{p}</li>)}</ul></div>}
     {message && <p className="info" role="status">{message}</p>}
     {message && roeNote && <p className="muted">{roeNote}</p>}
-    <details><summary>Save these rules as a profile version</summary><p className="muted">Saving makes a new version; games already played keep theirs.</p>
+    {canSaveProfile && <details><summary>Save these rules as a profile version</summary><p className="muted">Saving makes a new version; games already played keep theirs.</p>
       <div className="button-row"><button type="button" className="secondary" disabled={busy} onClick={() => void save(false)}>Save as {profile.name} v{profile.version + 1}</button></div>
       <label>New profile name (clone)<input value={newName} maxLength={80} onChange={e => setNewName(e.target.value)} placeholder={`${profile.name} (copy)`} /></label>
-      <div className="button-row"><button type="button" className="secondary" disabled={busy} onClick={() => void save(true)}>Save as new profile</button></div></details>
+      <div className="button-row"><button type="button" className="secondary" disabled={busy} onClick={() => void save(true)}>Save as new profile</button></div></details>}
     <div className="sticky-actions"><button className="primary full big" disabled={busy || problems.length > 0} onClick={start}>Start game →</button></div>
   </div>;
 }

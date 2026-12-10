@@ -1,9 +1,9 @@
 import { confirmationAction, editDestination, reconcileOrders } from './controller.ts';
 import { availableActions, capFor, proposePlay, transition } from './engine.ts';
-import { baseNumber, canReorderOut, causeChoices, defaultRbi, destinationOptions, forceActive, groundForceDP, hitCreditOptions, HIT_BASES, isCaught, needsCause as ruleNeedsCause, sacFlyEligible, sacFlyRuleOf, timingRunOptions, TIMING_KINDS, validatePlayRules } from './rules.ts';
+import { baseNumber, canReorderOut, causeChoices, defaultRbi, destinationOptions, forceActive, groundForceDP, hitCreditOptions, HIT_BASES, isCaught, isThirdToFirstDP, needsCause as ruleNeedsCause, sacFlyEligible, sacFlyRuleOf, timingRunOptions, TIMING_KINDS, validatePlayRules } from './rules.ts';
 import type { AdvanceCause, AppealKind, Base, CaughtBy, CaughtKind, CountEffect, Destination, GameState, Movement, Outcome, Participant, PlayAction, PlayProposal } from './types.ts';
 
-export interface ReviewDraft { action: PlayAction; timingAcknowledgment?: string; validationError?: string | null }
+export interface ReviewDraft { action: PlayAction; timingAcknowledgment?: string; validationError?: string | null; displayOutcome?: 'GIDP' }
 /** v0.5: Review opens only when the proposal needs a scorer fact (see needsConfirmation / docs/v0.5-confirm-audit.md). Everything else saves at once with Edit / Undo. */
 export function shouldReviewPlay(proposal: PlayProposal): boolean { return proposal.requiresConfirmation; }
 export const reviewRows = (proposal: PlayProposal): Participant[] => [...proposal.participants].sort((a, b) => a.from === 0 ? -1 : b.from === 0 ? 1 : b.from - a.from);
@@ -53,7 +53,8 @@ function finishEdit(state: GameState, proposal: PlayProposal, old: ReviewDraft, 
   const { observedBeforeThirdOutIds: _observed, ...withoutObservation } = reconciled;
   const retained = key && key === old.timingAcknowledgment;
   const next = retained ? reconciled : withoutObservation;
-  const result = { action: next, ...(retained ? { timingAcknowledgment: key } : {}) };
+  const result: ReviewDraft = { action: next, ...(retained ? { timingAcknowledgment: key } : {}),
+    ...(old.displayOutcome && isThirdToFirstDP(next) ? { displayOutcome: old.displayOutcome } : {}) };
   return { ...result, validationError: reviewError(state, p, result) };
 }
 export function createReview(state: GameState, proposal: PlayProposal): ReviewDraft {
@@ -141,6 +142,9 @@ export function reviewTiming(state: GameState, proposal: PlayProposal, draft: Re
 }
 export function reviewOutcome(state: GameState, proposal: PlayProposal, draft: ReviewDraft, outcome: Outcome, eventId: string): ReviewDraft {
   if (!availableActions(state).find(o => o.value === outcome)?.enabled) return draft;
+  if (isThirdToFirstDP(draft.action) && (outcome === 'groundout' || outcome === 'GIDP')) {
+    return { ...draft, displayOutcome: outcome === 'GIDP' ? 'GIDP' : undefined };
+  }
   if (outcome === draft.action.outcome) return draft;
   const fresh = confirmationAction(proposePlay(state, outcome, eventId));
   const freshP = { ...proposal, outcome, award: fresh.award };
@@ -212,14 +216,35 @@ export function reviewOverride(state: GameState, proposal: PlayProposal, draft: 
 }
 export interface SequenceChoice { id: string; label: string; draft: ReviewDraft; error: string | null }
 export function dpChoices(state: GameState, proposal: PlayProposal, draft: ReviewDraft): SequenceChoice[] {
-  if (draft.action.outcome !== 'GIDP') return [];
-  const batter = proposal.participants.find(p => p.from === 0)!, runner = proposal.participants.find(p => p.from === 1)!;
-  return (['conventional', 'reverse'] as const).map(id => {
-    const action = { ...draft.action, outOrder: id === 'conventional' ? [runner.runner.id, batter.runner.id] : [batter.runner.id, runner.runner.id],
-      movements: draft.action.movements.map(m => m.runnerId === runner.runner.id ? { runnerId: m.runnerId, to: 'out' as const, outAt: 2 as const, outKind: id === 'conventional' ? 'force' as const : 'tag' as const, rbi: false } : m.runnerId === batter.runner.id ? { runnerId: m.runnerId, to: 'out' as const, outAt: 1 as const, outKind: 'batter-before-first' as const, rbi: false } : { ...m, rbi: false }) };
-    const next = finishEdit(state, proposal, draft, action);
-    return { id, label: id === 'conventional' ? `${runner.label}: force at 2B → batter before first` : `Batter before first → ${runner.label}: tag at 2B (force removed)`, draft: next, error: validatePlayRules(state, reviewProposal(proposal, next), next.action) };
-  });
+  const { outcome } = draft.action;
+  const batter = proposal.participants.find(p => p.from === 0), runner = proposal.participants.find(p => p.from === 1);
+  const second = proposal.participants.find(p => p.from === 2);
+  if (!batter || !runner || (state.view.outs ?? 0) >= 2) return [];
+  const thirdToFirst = second && proposal.participants.length === 3 && (outcome === 'groundout' || outcome === 'GIDP');
+  const choices: SequenceChoice[] = [];
+  if (outcome === 'GIDP' || (thirdToFirst && isThirdToFirstDP(draft.action))) {
+    for (const id of ['conventional', 'reverse'] as const) {
+      const action: PlayAction = { ...draft.action, outcome: 'GIDP', outOrder: id === 'conventional' ? [runner.runner.id, batter.runner.id] : [batter.runner.id, runner.runner.id],
+        movements: draft.action.movements.map(m => {
+          if (m.runnerId === runner.runner.id) return { runnerId: m.runnerId, to: 'out', outAt: 2, outKind: id === 'conventional' ? 'force' : 'tag', rbi: false };
+          if (m.runnerId === batter.runner.id) return { runnerId: m.runnerId, to: 'out', outAt: 1, outKind: 'batter-before-first', rbi: false };
+          if (outcome === 'groundout' && m.runnerId === second?.runner.id) return { runnerId: m.runnerId, to: 2, rbi: false };
+          return { ...m, rbi: false };
+        }) };
+      const next = finishEdit(state, proposal, draft, action);
+      choices.push({ id, label: id === 'conventional' ? `${runner.label}: force at 2B → batter before first` : `Batter before first → ${runner.label}: tag at 2B (force removed)`, draft: next, error: validatePlayRules(state, reviewProposal(proposal, next), next.action) });
+    }
+  }
+  if (thirdToFirst) {
+    const action: PlayAction = { ...draft.action, outcome: 'groundout', outOrder: [second.runner.id, batter.runner.id], movements: [
+      { runnerId: batter.runner.id, to: 'out', outAt: 1, outKind: 'batter-before-first', rbi: false },
+      { runnerId: second.runner.id, to: 'out', outAt: 3, outKind: 'force', rbi: false },
+      { runnerId: runner.runner.id, to: 2, rbi: false },
+    ] };
+    const next = isThirdToFirstDP(draft.action) && !draft.validationError ? draft : finishEdit(state, proposal, outcome === 'GIDP' ? { ...draft, displayOutcome: 'GIDP' } : draft, action);
+    choices.push({ id: 'third-to-first', label: `Third to first · ${second.label}: force at 3B → batter before first; ${runner.label} safe at 2B`, draft: next, error: next.validationError ?? null });
+  }
+  return choices;
 }
 export function selectDP(state: GameState, proposal: PlayProposal, draft: ReviewDraft, id: string): ReviewDraft {
   const choice = dpChoices(state, proposal, draft).find(c => c.id === id);

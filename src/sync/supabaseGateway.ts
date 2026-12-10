@@ -13,16 +13,21 @@ const GAME_COLUMNS = 'id,team_id,config_hash,version,head_hash,status,us,them,re
 
 export class SupabaseGateway implements CloudGateway {
   readonly deviceId: string; private auth: AuthClient; private fetchFn: Fetch;
-  constructor(auth: AuthClient, deviceId: string, fetchFn: Fetch = (i, init) => globalThis.fetch(i, init)) { this.auth = auth; this.deviceId = deviceId; this.fetchFn = fetchFn; }
-  get userId(): string | null { return this.auth.session()?.userId ?? null; }
+  private readonly accountId: string | null;
+  constructor(auth: AuthClient, deviceId: string, fetchFn: Fetch = (i, init) => globalThis.fetch(i, init)) { this.auth = auth; this.deviceId = deviceId; this.fetchFn = fetchFn; this.accountId = auth.session()?.userId ?? null; }
+  get userId(): string | null { return this.auth.session()?.userId === this.accountId ? this.accountId : null; }
+  private assertAccount() { if (!this.userId) throw new GatewayError('signed-out', 'This cloud session is no longer active.'); }
 
   /** One HTTP call with the user's token; refreshes and retries once when the token has just expired. */
   private async request(method: 'GET' | 'POST', path: string, body?: string, retried = false): Promise<unknown> {
+    this.assertAccount();
     const token = await this.auth.accessToken();
+    this.assertAccount();
     let res: Response;
     try { res = await this.fetchFn(`${this.auth.config.url}/rest/v1${path}`, { method, headers: { ...this.auth.headers(token), Accept: 'application/json' }, body }); }
     catch { throw new GatewayError('unreachable', 'The cloud cannot be reached.'); }
     const text = await res.text().catch(() => '');
+    this.assertAccount();
     let data: unknown = null;
     try { data = text ? JSON.parse(text) : null; } catch { data = null; }
     if (res.ok) return data;

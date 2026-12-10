@@ -50,6 +50,8 @@ test.describe('Scorebook undo', () => {
     await entries(page).first().getByRole('button', { name: /^Undo:/ }).click();
     await expect.poll(() => storedEventCount(page), { message: 'wait for the undo to be written before reloading' }).toBe(2);
     await page.reload();
+    await expect(entries(page).first()).toContainText('UNDONE');
+    await gameTab(page, 'Score').click();
     await expect(page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
     expect(await score(page)).toEqual({ us: '0', them: '0' });
     await gameTab(page, 'Scorebook').click();

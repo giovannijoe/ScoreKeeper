@@ -21,7 +21,15 @@ async function seed(page: Page, teams: Team[] = [SLUGGERS]): Promise<void> {
   await expect(page.getByRole('status').filter({ hasText: /Imported/ })).toBeVisible();
   await tap(page, '← Back to setup');
 }
-const pick = async (page: Page) => { if (await page.getByRole('heading', { name: '2 · Lineup' }).isVisible()) await tap(page, '← Game'); await page.getByLabel('Playing for').selectOption({ label: OPTION }); await toLineup(page); }; // v0.8.1: team on the Game page, rosters on Lineup
+const pick = async (page: Page) => {
+  const game = page.getByRole('heading', { name: '1 · Game' });
+  const lineup = page.getByRole('heading', { name: '2 · Lineup' });
+  await expect(game.or(lineup)).toBeVisible();
+  if (await lineup.isVisible()) await tap(page, '← Game');
+  await expect(game).toBeVisible();
+  await page.getByLabel('Playing for').selectOption({ label: OPTION });
+  await toLineup(page);
+};
 const storedTeams = (page: Page): Promise<Team[]> => page.evaluate(() => new Promise((resolve, reject) => {
   const open = indexedDB.open('diamond-ledger-v4');
   open.onerror = () => reject(open.error);
@@ -209,6 +217,7 @@ test.describe('Games, substitutions and history', () => {
     await page.getByLabel('Player 1 name').fill('Annie'); await page.getByLabel('Player 1 number').fill('77');
     await rowAction(page, 'Remove player 3');
     await tap(page, 'Save team');
+    await expect(page.getByRole('status').filter({ hasText: 'Saved Sluggers.' })).toBeVisible();
     const team = (await storedTeams(page))[0];
     expect(team.players[0]).toMatchObject({ name: 'Annie', number: '77' });
     expect(team.defaultLineup!.lineup).not.toContain('c');

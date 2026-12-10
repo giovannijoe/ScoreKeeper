@@ -84,3 +84,23 @@ test('not signed in: no request is made at all', async () => {
   await assert.rejects(gw.listGames('t'), (e: unknown) => isGatewayError(e, 'signed-out'));
   assert.deepEqual(calls, []);
 });
+
+
+test('account switch stops old team requests and a delayed refresh cannot replace the new session', async () => {
+  const initial = { accessToken: 'one', refreshToken: 'one-refresh', expiresAt: T0, userId: 'a', email: 'a@example.test' };
+  const next = { accessToken: 'two', refreshToken: 'two-refresh', expiresAt: T0 + 3600_000, userId: 'b', email: 'b@example.test' };
+  const store = memorySessionStorage(initial), calls: string[] = [];
+  let finish!: (answer: Response) => void;
+  const answer = new Promise<Response>(resolve => { finish = resolve; });
+  const mock = async (url: string) => { calls.push(url); return answer; };
+  const auth = new AuthClient({ url: 'https://cloud.example.test', key: 'public' }, store, mock, () => T0);
+  const old = new SupabaseGateway(auth, 'device-1', mock);
+  const delayed = old.createTeam('first-account-team', 'Old account');
+  store.save(next);
+  const rejected = assert.rejects(delayed, (e: unknown) => isGatewayError(e, 'signed-out'));
+  finish(new Response(JSON.stringify({ access_token: 'new-a', refresh_token: 'new-a-refresh', user: { id: 'a' } }), { status: 200 }));
+  await rejected;
+  await assert.rejects(old.createTeam('queued', 'Queued'), (e: unknown) => isGatewayError(e, 'signed-out'));
+  assert.deepEqual(store.load(), next);
+  assert.deepEqual(calls, ['https://cloud.example.test/auth/v1/token?grant_type=refresh_token']);
+});

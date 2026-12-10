@@ -10,8 +10,12 @@ import type { Team } from '../../src/domain/teams.ts';
 import { backupJson } from '../../src/domain/export.ts';
 
 const openTeams = async (page: Page) => {
-  await tap(page, 'Manage teams & rosters');
-  await expect(page.getByRole('region', { name: 'Teams and rosters' })).toBeVisible();
+  const list = page.getByRole('region', { name: 'Teams and rosters' });
+  if (!await list.isVisible()) {
+    await expect(list.or(page.getByRole('button', { name: 'Manage teams & rosters' })).first()).toBeVisible();
+    if (!await list.isVisible()) await tap(page, 'Manage teams & rosters');
+  }
+  await expect(list).toBeVisible();
 };
 const row = (page: Page, n: number) => page.locator('section[aria-label="Edit team"] ol.roster-list > li').nth(n - 1);
 async function createTeam(page: Page, name: string): Promise<void> {
@@ -65,7 +69,7 @@ test.describe('Team Management', () => {
     await expect(page.getByRole('button', { name: 'Player 3 inactive' })).toBeVisible();
   });
 
-  test('edit a team: rename, change a player, reorder, remove; saved ids stay the same; Cancel discards', async ({ page }) => {
+  test('edit a team: rename, change a player, reorder, remove; saved ids stay the same; discard is explicit', async ({ page }) => {
     await openSetup(page); await openTeams(page); await makeSluggers(page);
     const before = (await storedTeams(page))[0];
     await tap(page, 'Edit Sluggers');
@@ -83,10 +87,11 @@ test.describe('Team Management', () => {
     expect(after.name).toBe('Sluggers 2');
     expect(after.players.map(p => [p.name, p.number, p.category ?? null])).toEqual([['Bo', '12', 'M'], ['Annie', '17', null]]);
     expect(after.players.map(p => p.id)).toEqual([before.players[1].id, before.players[0].id]);
-    // Cancel throws the draft away.
+    // Only explicit, confirmed discard throws the draft away.
     await tap(page, 'Edit Sluggers 2');
     await page.getByLabel('Team name').fill('Never saved');
-    await tap(page, 'Cancel');
+    page.once('dialog', d => void d.accept());
+    await tap(page, 'Discard draft');
     await expect(teamItem(page, 'Sluggers 2')).toBeVisible();
     await expect(page.getByText('Never saved')).toHaveCount(0);
     expect((await storedTeams(page))[0].name).toBe('Sluggers 2');
