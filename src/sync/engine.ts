@@ -14,7 +14,7 @@ import type { CloudGameRow, CloudTeam, Role } from './gateway.ts';
 import { backupJson, importBackup } from '../domain/export.ts';
 import { chainHashes } from './canonical.ts';
 import { compareLogs, deriveUnsynced, syncStatus } from './model.ts';
-import type { SyncStatus } from './model.ts';
+import type { RecordKey, RecordSync, SyncStatus } from './model.ts';
 import { adoptCloudGame, adoptCloudTeam, becomeScorer, downloadGame, hasUnsentTeamEdits, pullTeams, pushProfile, pushTeam, resendAfterRollback, uploadGame } from './operations.ts';
 import type { SyncContext, UploadResult } from './operations.ts';
 import { readableTeam } from './syncStore.ts';
@@ -58,6 +58,8 @@ export interface GameSync {
 export type TeamStatus = 'cloud-saved' | 'pending' | 'offline' | 'unverified' | 'conflict' | 'blocked';
 export interface TeamSync { teamId: string; name: string; role: Role | null; problem: string | null; status: TeamStatus; updatedAt?: string; accessRemoved?: true }
 export type Phase = 'idle' | 'syncing' | 'offline' | 'signed-out';
+/** One read of a team as the cloud holds it (see cloudTeamSnapshot). */
+export interface TeamSnapshot { teamId: string; role: Role; records: ReadonlyMap<RecordKey, RecordSync>; json: string }
 export interface SyncSnapshot {
   phase: Phase; lastSyncAt: string | null; nextRetryAt: number | null; message: string | null;
   games: GameSync[]; teams: TeamSync[]; conflicts: ConflictCopy[]; membership: RosterRoleSnapshot;
@@ -580,19 +582,20 @@ export class SyncEngine {
     if (r.kind === 'conflict') return 'The team already has a different profile with this name and version. Save these rules as a new version first, then share that one.';
     return r.code === 'BUILT_IN_PROFILE' ? 'Built-in profiles are part of the app and are never shared.' : r.code === 'QUOTA' ? 'The team has reached its limit of shared profile versions.' : `The cloud did not accept this profile (${r.code}).`;
   }
-  /** v0.9.2: the cloud's current copy of a team as a teams file, so the screen can save it BEFORE "Keep my team" replaces it. */
-  async cloudTeamJson(teamId: string): Promise<string | null> {
+  /** v0.9.2: ONE read of the cloud's copy of a team. Its file (for the person to keep) and the row versions "Keep my team" later builds on come
+   *  from this same read, so a teammate's change made after it can never be replaced without being in the file or a new Conflict. */
+  async cloudTeamSnapshot(teamId: string): Promise<TeamSnapshot | null> {
     const p = (await pullTeams(this.ctx)).find(x => x.team.teamId === teamId);
     this.assertAccount();
-    return p ? teamsExportJson([p.team], new Date(this.now()).toISOString()) : null;
+    return p ? { teamId, role: p.role, records: p.records, json: teamsExportJson([p.team], new Date(this.now()).toISOString()) } : null;
   }
   /** v0.9.2 "Keep my team" for a roster, lineup or preset Conflict: this device's team becomes the one the cloud holds. Nothing is sent
    *  here. The cloud copy's row versions are adopted, so the next sync sends this device's content ON TOP of them, every record
    *  version-checked as usual (a teammate who changes it again in the meantime is a new Conflict, never a silent overwrite).
-   *  The screen has already saved the cloud's version as a file. */
-  async keepMyTeam(teamId: string): Promise<string | null> {
-    const p = (await pullTeams(this.ctx)).find(x => x.team.teamId === teamId);
-    if (!p) return 'You are no longer a member of this team.';
+   *  The screen has already saved the snapshot's file; the row versions adopted here are the snapshot's own (no second read). */
+  async keepMyTeam(teamId: string, snapshot: TeamSnapshot): Promise<string | null> {
+    const p = snapshot;
+    if (p.teamId !== teamId) return 'The saved copy is of a different team. Nothing changed.';
     if (!canEditRoster(p.role)) return ROSTER_ROLE;
     const mine = (await this.o.local.teams()).find(t => t.teamId === teamId);
     if (!mine) return 'This device has no copy of the team to keep. Nothing changed.';
@@ -625,4 +628,4 @@ export function commandFailure(e: unknown): string {
 }
 const signedOut = () => new GatewayError('signed-out', 'Your cloud session ended. Sign in again; nothing on this device was lost.');
 /** What a team looks like to its members (local timestamps are not part of it). */
-const teamBody = (t: Team) => ({ name: t.name, players: t.players, defaultLineup: t.defaultLineup ?? null, presets: t.presets ?? [] });
+const teamBody = (t: Team) => ({ name: t.name, teamType: t.teamType ?? null, players: t.players, defaultLineup: t.defaultLineup ?? null, presets: t.presets ?? [] });

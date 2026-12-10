@@ -391,8 +391,8 @@ test('v0.9.2: a roster Conflict can be resolved with "Keep my team": the cloud v
   const conflict = b.engine.snapshot().conflicts.find(c => c.teamId === 't-keep' && c.gameId === null);
   assert.ok(conflict, 'the scorer\'s edit is a Conflict, nothing was overwritten'); assert.equal(w.cloud.players.get('t-keep')!.get('p1')!.number, '17');
   assert.equal((await b.local.teams()).find(t => t.teamId === 't-keep')!.players[0].number, '71', 'and the device still holds its own version');
-  const saved = JSON.parse((await b.engine.cloudTeamJson('t-keep'))!); assert.equal(saved.teams[0].players[0].number, '17', 'the cloud version can be saved as a file first');
-  assert.equal(await b.engine.keepMyTeam('t-keep'), null);
+  const snap = (await b.engine.cloudTeamSnapshot('t-keep'))!; assert.equal(JSON.parse(snap.json).teams[0].players[0].number, '17', 'the cloud version can be saved as a file first');
+  assert.equal(await b.engine.keepMyTeam('t-keep', snap), null);
   assert.equal(w.cloud.players.get('t-keep')!.get('p1')!.number, '71', 'this device\'s team is now the cloud\'s');
   assert.deepEqual(w.cloud.teams.get('t-keep')!.default_lineup, { lineup: ['p3', 'p2', 'p1'], bench: [] });
   assert.equal(b.engine.snapshot().conflicts.some(c => c.teamId === 't-keep'), false, 'the Conflict is closed');
@@ -400,13 +400,50 @@ test('v0.9.2: a roster Conflict can be resolved with "Keep my team": the cloud v
   await a.engine.syncNow(); assert.equal((await a.local.teams()).find(t => t.teamId === 't-keep')!.players[0].number, '71', 'the owner\'s device receives it');
 });
 
-test('v0.9.2: "Keep my team" is refused for a viewer, and never overwrites a change made after the cloud version was read', async () => {
+test('v0.9.2: "Keep my team" is refused for a viewer', async () => {
   const w = world(); const a = w.device(w.owner, 'a'), v = w.device(w.viewer, 'v');
   await a.local.saveTeam(team('t-keep2')); assert.equal(await a.engine.shareTeam(team('t-keep2')), null);
   await invite(w, a, 't-keep2', w.viewer, 'viewer'); await v.engine.syncNow();
   await v.local.saveTeam({ ...team('t-keep2'), name: 'Viewer rename' });
-  assert.match(String(await v.engine.keepMyTeam('t-keep2')), /role/i, 'a viewer\'s role cannot change the roster');
+  const snap = (await v.engine.cloudTeamSnapshot('t-keep2'))!;
+  assert.match(String(await v.engine.keepMyTeam('t-keep2', snap)), /role/i, 'a viewer\'s role cannot change the roster');
   assert.equal(w.cloud.teams.get('t-keep2')!.name, 'Mavericks');
+});
+
+test('v0.9.2: a teammate\'s change made AFTER the cloud version was saved is never replaced by "Keep my team": it becomes a new Conflict', async () => {
+  const w = world(); const a = w.device(w.owner, 'a'), b = w.device(w.mate, 'b');
+  await a.local.saveTeam(team('t-keep3')); assert.equal(await a.engine.shareTeam(team('t-keep3')), null);
+  await invite(w, a, 't-keep3', w.mate, 'scorer'); await b.engine.syncNow();
+  const edit = (t: Team, number: string): Team => ({ ...t, players: t.players.map(p => p.id === 'p1' ? { ...p, number } : p) });
+  await a.local.saveTeam(edit(team('t-keep3'), '17')); await a.engine.syncNow();
+  await b.local.saveTeam(edit(team('t-keep3'), '71')); await b.engine.syncNow();
+  assert.ok(b.engine.snapshot().conflicts.some(c => c.teamId === 't-keep3'));
+  const snap = (await b.engine.cloudTeamSnapshot('t-keep3'))!;                         // the file the person saved: Ana is #17
+  assert.equal(JSON.parse(snap.json).teams[0].players[0].number, '17');
+  await a.local.saveTeam(edit(team('t-keep3'), '18')); await a.engine.syncNow();       // the teammate changes Ana again, after that read
+  assert.equal(w.cloud.players.get('t-keep3')!.get('p1')!.number, '18');
+  const result = await b.engine.keepMyTeam('t-keep3', snap);
+  assert.notEqual(result, null, 'the person is told it did not finish');
+  assert.equal(w.cloud.players.get('t-keep3')!.get('p1')!.number, '18', 'the teammate\'s newer change is still in the cloud');
+  assert.ok(b.engine.snapshot().conflicts.some(c => c.teamId === 't-keep3'), 'and the device has a Conflict again instead of a silent overwrite');
+});
+
+test('v0.9.2: a team type set on one device reaches the other through the sync engine, and the cloud stops changing once both agree', async () => {
+  const w = world(); const a = w.device(w.owner, 'a'), b = w.device(w.mate, 'b');
+  await a.local.saveTeam(team('t-type')); assert.equal(await a.engine.shareTeam(team('t-type')), null);
+  await invite(w, a, 't-type', w.mate, 'scorer'); await b.engine.syncNow();
+  assert.equal((await b.local.teams()).find(t => t.teamId === 't-type')!.teamType, undefined);
+  await a.local.saveTeam({ ...team('t-type'), teamType: 'coed' }); await a.engine.syncNow();
+  await b.engine.syncNow(); await b.engine.syncNow();
+  assert.equal((await b.local.teams()).find(t => t.teamId === 't-type')!.teamType, 'coed', 'the second device received the type');
+  assert.equal(w.cloud.teams.get('t-type')!.team_type, 'coed');
+  const settled = w.cloud.teams.get('t-type')!.row_version;
+  for (let i = 0; i < 3; i++) { await a.engine.syncNow(); await b.engine.syncNow(); }
+  assert.equal(w.cloud.teams.get('t-type')!.row_version, settled, 'no device keeps re-sending the team');
+  // The other device changes the type: it wins everywhere, with no flip-flopping.
+  await b.local.saveTeam({ ...(await b.local.teams()).find(t => t.teamId === 't-type')!, teamType: 'mens' }); await b.engine.syncNow();
+  await a.engine.syncNow(); await a.engine.syncNow();
+  assert.equal((await a.local.teams()).find(t => t.teamId === 't-type')!.teamType, 'mens'); assert.equal(w.cloud.teams.get('t-type')!.team_type, 'mens');
 });
 
 test('v0.9.2: the engine knows whether this account may create teams; a non-admin is told why a new team cannot go to the cloud', async () => {

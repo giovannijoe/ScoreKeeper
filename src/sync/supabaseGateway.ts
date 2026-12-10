@@ -6,7 +6,7 @@ import type { TeamType } from '../domain/teams.ts';
 import type { GameConfig, GameEvent } from '../domain/types.ts';
 import type { AuthClient, Fetch } from './auth.ts';
 import { canonicalJson, eventPayload } from './canonical.ts';
-import { GatewayError } from './gateway.ts';
+import { GatewayError, isGatewayError } from './gateway.ts';
 import type { CloudEvent, CloudGameRow, CloudGateway, CloudPlayer, CloudPreset, CloudProfile, CloudTeam, GameHead, GameSummary, InvitationPreview, Member, PlayerWrite, Refusal, Result, Role, TeamRecords } from './gateway.ts';
 
 const PAGE = 1000; // supabase/config.toml max_rows
@@ -51,13 +51,22 @@ export class SupabaseGateway implements CloudGateway {
       if (!page || page.length < PAGE) return out;
     }
   }
+  /** v0.9.2: a server that has not had the v0.9.2 migration yet answers 400 "column … does not exist" for the new columns. Read without them
+   *  instead, so syncing (and every play upload) keeps working; the new features simply have nothing to show until the migration is applied. */
+  private async selectNewColumns<T>(table: string, columns: string, oldColumns: string, rest: string, newColumn: string): Promise<T[]> {
+    try { return await this.select<T>(table, `select=${columns}&${rest}`); }
+    catch (e) {
+      if (!(isGatewayError(e, 'server') && e.status === 400 && e.message.includes(newColumn))) throw e;
+      return this.select<T>(table, `select=${oldColumns}&${rest}`);
+    }
+  }
   private eq(v: string) { return `eq.${encodeURIComponent(v)}`; }
 
   // ---- Reads ----
   async listTeams(): Promise<CloudTeam[]> {
     const uid = this.userId; if (!uid) throw new GatewayError('signed-out', 'Not signed in.');
     const [teams, mine] = await Promise.all([
-      this.select<Omit<CloudTeam, 'role'>>('teams', 'select=id,name,player_order,default_lineup,team_type,row_version,created_at,updated_at&order=id.asc'),
+      this.selectNewColumns<Omit<CloudTeam, 'role'>>('teams', 'id,name,player_order,default_lineup,team_type,row_version,created_at,updated_at', 'id,name,player_order,default_lineup,row_version,created_at,updated_at', 'order=id.asc', 'team_type'),
       this.select<{ team_id: string; role: Role }>('team_members', `select=team_id,role&user_id=${this.eq(uid)}`),
     ]);
     const roles = new Map(mine.map(m => [m.team_id, m.role]));
@@ -66,7 +75,7 @@ export class SupabaseGateway implements CloudGateway {
   async teamRecords(teamId: string): Promise<TeamRecords> {
     const t = this.eq(teamId);
     const [players, presets, profiles] = await Promise.all([
-      this.select<CloudPlayer>('team_players', `select=player_id,name,number,category,active,roster_status,removed_at,row_version&team_id=${t}&order=player_id.asc`),
+      this.selectNewColumns<CloudPlayer>('team_players', 'player_id,name,number,category,active,roster_status,removed_at,row_version', 'player_id,name,number,category,active,removed_at,row_version', `team_id=${t}&order=player_id.asc`, 'roster_status'),
       this.select<CloudPreset>('lineup_presets', `select=preset_id,name,lineup,bench,row_version,deleted_at&team_id=${t}&order=preset_id.asc`),
       this.select<{ profile_id: string; version: number; body: LeagueProfile; content_hash: string }>('league_profiles', `select=profile_id,version,body,content_hash&team_id=${t}&order=profile_id.asc,version.asc`),
     ]);

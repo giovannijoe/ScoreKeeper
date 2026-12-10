@@ -105,6 +105,7 @@ const CASE_TEXT: Record<string, string> = {
   C10: 'The cloud was restored to an earlier point and is missing plays this device had already uploaded.',
   record: 'This team was changed on another device as well.',
 };
+const KEEP_CONFIRM = 'Keep this device\u2019s team and replace the cloud\u2019s?\n\nThe cloud\u2019s version is saved as a file first. Anything a teammate changed that is not on this device is replaced in the cloud, and players they added are removed from the team. If a teammate changes the team again before this finishes, you get a new Conflict and nothing is replaced.';
 const KEEP_HELP = 'Use the cloud team replaces this device\u2019s roster and lineups with the cloud\u2019s. Keep my team does the opposite: it saves the cloud\u2019s version as a file, then sends this device\u2019s roster and lineups to the cloud.';
 
 /** Who is scoring the open game, and what this user may do about it. Play buttons stay disabled unless this device holds it. */
@@ -218,10 +219,10 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
   const keepMine = (teamId: string, label: string, where: string | null) => run(async () => {
     if (!engine) return null;
     if (!await mayExportSharedTeam(session.userId, cloud.store, teamId, isCurrent) || !isCurrent()) return noAccess;
-    const json = await engine.cloudTeamJson(teamId);
-    if (json === null) return 'You are no longer a member of this team.';
-    onDownload(fileName({ label }, 'cloud-version'), json);
-    const r = await engine.keepMyTeam(teamId);
+    const snapshot = await engine.cloudTeamSnapshot(teamId);
+    if (snapshot === null) return 'You are no longer a member of this team.';
+    onDownload(fileName({ label }, 'cloud-version'), snapshot.json);
+    const r = await engine.keepMyTeam(teamId, snapshot);
     return r ?? 'This device\u2019s team is now the cloud\u2019s. The cloud\u2019s earlier version was saved as a file.';
   }, where);
   const resolveGame = (c: ConflictCopy) => run(async () => {
@@ -265,7 +266,7 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
           {c.gameId && <button className="secondary small" disabled={working || busy} onClick={() => { if (window.confirm('Use the cloud game on this device? Your version is downloaded first.')) void resolveGame(c); }}>Use the cloud game</button>}
           {c.case === 'C10' && c.gameId && g && (t?.role === 'owner' || g.scorer === 'this-device') && <button className="secondary small" disabled={working} onClick={() => { if (window.confirm('Re-send this device\'s plays to the cloud? Only plays after the point the cloud still has are sent.')) void run(async () => { const s = await engineGame(cloud, c.gameId!); return s ? (await engine!.resend(c.gameId!, s.state)) ?? 'Re-sent. The game is Cloud Saved.' : 'This game is no longer on this device.'; }, c.id); }}>Re-send from this device</button>}
           {!c.gameId && c.teamId && <button className="secondary small" disabled={working || !engine} onClick={() => void run(async () => await downloadConflict(c, t?.name ?? 'team') ? engine!.useCloudTeam(c.teamId!) : noAccess, c.id)}>Use the cloud team</button>}
-          {!c.gameId && c.teamId && canEditRoster(t?.role) && <button className="secondary small" disabled={working || !engine} onClick={() => { if (window.confirm('Keep this device\u2019s team and replace the cloud\u2019s? The cloud\u2019s version is saved as a file first. Changes a teammate made that are not on this device are replaced in the cloud.')) void keepMine(c.teamId!, t?.name ?? 'team', c.id); }}>Keep my team</button>}
+          {!c.gameId && c.teamId && canEditRoster(t?.role) && <button className="secondary small" disabled={working || !engine} onClick={() => { if (window.confirm(KEEP_CONFIRM)) void keepMine(c.teamId!, t?.name ?? 'team', c.id); }}>Keep my team</button>}
         </div>{note(c.id)}</li>; })}</ul></section>}
     <section className="panel" aria-label="Games and sync"><h3>Games in the cloud</h3>
       {!visibleGames.length ? <p className="muted">No games in a cloud team on this device yet. Choose a cloud team under “Playing for” when you set up a game.</p>
@@ -293,7 +294,7 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
                 return engine!.useCloudTeam(t.teamId);
               });
             }}>Use the cloud team</button>}
-            {t.problem && canEditRoster(t.role) && <button className="secondary small" disabled={working || !engine} onClick={() => { if (window.confirm('Keep this device\u2019s team and replace the cloud\u2019s? The cloud\u2019s version is saved as a file first.')) void keepMine(t.teamId, t.name, t.teamId); }}>Keep my team</button>}</div>{note(t.teamId)}
+            {t.problem && canEditRoster(t.role) && <button className="secondary small" disabled={working || !engine} onClick={() => { if (window.confirm(KEEP_CONFIRM)) void keepMine(t.teamId, t.name, t.teamId); }}>Keep my team</button>}</div>{note(t.teamId)}
           {access === t.teamId && t.role === 'owner' && gateway && <TeamAccess gateway={gateway} teamId={t.teamId} myId={session.userId} />}</li>)}
         {localOnly.map(t => <li key={t.teamId}><strong>{t.name}</strong> · On this device only
           {snap?.canCreateTeams === false ? <p className="muted">Only a team admin can put a new team in the cloud. Ask the admin of your team to invite you: you will join a team that is already set up.</p>
