@@ -68,7 +68,7 @@ test.describe('Take over scoring with a separate copy on this browser', () => {
     await expect(b.page.getByRole('region', { name: 'Games and sync' })).toContainText('Scoring on another device', { timeout: 20_000 });
     let asked = 0; b.page.on('dialog', d => { asked += 1; void (asked === 1 ? d.accept() : d.dismiss()); });
     await b.page.getByRole('region', { name: 'Games and sync' }).getByRole('button', { name: 'Take over scoring' }).click();
-    await expect(b.page.getByRole('region', { name: 'Account and sync' })).toContainText('Nothing was replaced.');
+    await expect(b.page.getByRole('region', { name: 'Games and sync' })).toContainText('Nothing was replaced.');
     expect(asked).toBe(2);
     expect(await record(b.page, `game:${gameId}`)).toEqual(saved);
     expect(await record(b.page, `cloud-team:${gameId}`)).toEqual(link);
@@ -93,7 +93,7 @@ test.describe('Take over scoring with a separate copy on this browser', () => {
     await expect(b.page.getByRole('region', { name: 'Games and sync' })).toContainText('Scoring on another device', { timeout: 20_000 });
     const messages: string[] = []; b.page.on('dialog', d => { messages.push(d.message()); void d.accept(); });
     await b.page.getByRole('region', { name: 'Games and sync' }).getByRole('button', { name: 'Take over scoring' }).click();
-    await expect(b.page.getByRole('region', { name: 'Account and sync' })).toContainText('belongs to another team. Nothing was replaced.');
+    await expect(b.page.getByRole('region', { name: 'Games and sync' })).toContainText('belongs to another team. Nothing was replaced.');
     expect(messages).toHaveLength(1); // only the usual take-over question; no replacement was offered
     expect(await record(b.page, `game:${gameId}`)).toEqual(saved);
     expect(await record(b.page, `cloud-team:${gameId}`)).toEqual(link);

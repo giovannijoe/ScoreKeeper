@@ -170,8 +170,10 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
   onOpenGame: (state: GameState, source: GameTeamBinding) => Promise<boolean>;
 }) {
   const { auth, session, snap, engine, gateway } = cloud;
-  const [message, setMessage] = useState(''); const [join, setJoin] = useState(''); const [working, setWorking] = useState(false); const [access, setAccess] = useState<string | null>(null);
-  const run = async (fn: () => Promise<string | null | void>) => { setWorking(true); setMessage(''); try { const r = await fn(); if (r) setMessage(r); } catch (e) { setMessage(commandFailure(e)); } finally { setWorking(false); } };
+  const [shown, setShown] = useState<{ where: string | null; text: string }>({ where: null, text: '' }); const [join, setJoin] = useState(''); const [working, setWorking] = useState(false); const [access, setAccess] = useState<string | null>(null);
+  // v0.9.1 fix 2: a result is shown beside the button that was pressed (the page is long and the top may be out of view on a phone).
+  // The text and the item it belongs to are set together when the action finishes, so overlapping actions can never show a result under the wrong item.
+  const run = async (fn: () => Promise<string | null | void>, where: string | null = null) => { setWorking(true); setShown({ where: null, text: '' }); try { const r = await fn(); if (r) setShown({ where, text: r }); } catch (e) { setShown({ where, text: commandFailure(e) }); } finally { setWorking(false); } };
   const head = <div className="section-heading"><h2>Account &amp; sync</h2><button type="button" className="quiet small" onClick={onBack}>← Back</button></div>;
   if (!session) return <>{<section className="panel" aria-label="Account and sync">{head}</section>}<SignIn auth={auth} /></>;
   const visibleTeam = (teamId: string | null) => !teamId || canReadTeam(teamId);
@@ -195,9 +197,12 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
   const noAccess = 'This account no longer has access to this copy.';
   const resolveGame = (c: ConflictCopy) => run(async () => {
     if (!engine || !c.gameId || !await downloadConflict(c, c.gameId)) return noAccess;
-    const r = await engine.useCloudCopy(c.gameId, c.gameId === activeId, onOpenGame);
-    return typeof r === 'string' ? r : 'The cloud game is on this device now. Your version was downloaded.';
-  });
+    let r: Awaited<ReturnType<typeof engine.useCloudCopy>>;
+    try { r = await engine.useCloudCopy(c.gameId, c.gameId === activeId, onOpenGame); }
+    catch (e) { return `Your version was downloaded, but the cloud game could not be fetched, so nothing was replaced and the Conflict stays. ${commandFailure(e)}`; }
+    return typeof r === 'string' ? `Your version was downloaded. ${r}` : 'The cloud game is on this device now. Your version was downloaded.';
+  }, c.id);
+  const note = (id: string) => shown.text && shown.where === id ? <p className="info" role="status">{shown.text}</p> : null;
   const become = (g: GameSync, mode: 'claim' | 'take-over') => run(async () => {
     if (!engine) return null;
     let r = await engine.becomeScorer(g.gameId, mode);
@@ -214,35 +219,35 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
     }
     if ('reason' in r) return r.reason;
     return (await onOpenGame(r.state, r.source)) ? (r.c10 ? 'This device is the scorer. The cloud is missing plays this device had uploaded: see Conflicts.' : 'This device is now the scorer.') : 'Not opened.';
-  });
+  }, g.gameId);
   return <>
     <section className="panel" aria-label="Account and sync">{head}
       <p>Signed in as <strong>{session.email}</strong></p>
       <p className="muted" role="status">{phase}</p>
       <div className="button-row"><button className="secondary" disabled={!engine || working} onClick={() => void run(async () => { await engine!.syncNow(); })}>Sync now</button><button className="quiet" onClick={signOut}>Sign out</button></div>
-      {message && <p className="info" role="status">{message}</p>}
+      {shown.text && (shown.where === null || !(visibleConflicts.some(c => c.id === shown.where) || visibleGames.some(g => g.gameId === shown.where))) && <p className="info" role="status">{shown.text}</p>}
     </section>
     {snap && visibleConflicts.length > 0 && <section className="panel" aria-label="Conflicts"><h3>Conflicts</h3>
       <p className="muted">Nothing was overwritten. Choose what to keep; you can download your version while you have team access.</p>
       <ul className="summary-list">{visibleConflicts.map(c => { const g = visibleGames.find(x => x.gameId === c.gameId); const t = snap.teams.find(x => x.teamId === c.teamId); return <li key={c.id}>
         <strong>{c.gameId ? (g?.label ?? 'A game') : `Team ${t?.name ?? ''}`}</strong> · {CASE_TEXT[c.case] ?? c.case}
         <div className="button-row">
-          <button className="secondary small" onClick={() => void run(async () => await downloadConflict(c, g?.label ?? t?.name ?? 'conflict') ? null : noAccess)}>Download my version</button>
+          <button className="secondary small" onClick={() => void run(async () => await downloadConflict(c, g?.label ?? t?.name ?? 'conflict') ? 'Your version was saved as a file. Nothing else changed: the Conflict is still open.' : noAccess, c.id)}>Download my version</button>
           {c.gameId && <button className="secondary small" disabled={working || busy} onClick={() => { if (window.confirm('Use the cloud game on this device? Your version is downloaded first.')) void resolveGame(c); }}>Use the cloud game</button>}
-          {c.case === 'C10' && c.gameId && g && (t?.role === 'owner' || g.scorer === 'this-device') && <button className="secondary small" disabled={working} onClick={() => { if (window.confirm('Re-send this device\'s plays to the cloud? Only plays after the point the cloud still has are sent.')) void run(async () => { const s = await engineGame(cloud, c.gameId!); return s ? (await engine!.resend(c.gameId!, s.state)) ?? 'Re-sent. The game is Cloud Saved.' : 'This game is no longer on this device.'; }); }}>Re-send from this device</button>}
-          {!c.gameId && c.teamId && <button className="secondary small" disabled={working || !engine} onClick={() => void run(async () => await downloadConflict(c, t?.name ?? 'team') ? engine!.useCloudTeam(c.teamId!) : noAccess)}>Use the cloud team</button>}
-        </div></li>; })}</ul></section>}
+          {c.case === 'C10' && c.gameId && g && (t?.role === 'owner' || g.scorer === 'this-device') && <button className="secondary small" disabled={working} onClick={() => { if (window.confirm('Re-send this device\'s plays to the cloud? Only plays after the point the cloud still has are sent.')) void run(async () => { const s = await engineGame(cloud, c.gameId!); return s ? (await engine!.resend(c.gameId!, s.state)) ?? 'Re-sent. The game is Cloud Saved.' : 'This game is no longer on this device.'; }, c.id); }}>Re-send from this device</button>}
+          {!c.gameId && c.teamId && <button className="secondary small" disabled={working || !engine} onClick={() => void run(async () => await downloadConflict(c, t?.name ?? 'team') ? engine!.useCloudTeam(c.teamId!) : noAccess, c.id)}>Use the cloud team</button>}
+        </div>{note(c.id)}</li>; })}</ul></section>}
     <section className="panel" aria-label="Games and sync"><h3>Games in the cloud</h3>
       {!visibleGames.length ? <p className="muted">No games in a cloud team on this device yet. Choose a cloud team under “Playing for” when you set up a game.</p>
         : <ul className="summary-list">{visibleGames.map(g => <li key={g.gameId}>
           <strong>{g.label}</strong> · {STATUS_LABEL[g.status]}{g.unsynced > 0 ? ` · ${g.unsynced} plays waiting to upload` : ''}{SCORER_TEXT[g.scorer] ? ` · ${SCORER_TEXT[g.scorer]}` : ''}
           {g.problem && <p className="muted">{g.problem}</p>}
           <div className="button-row">
-            {g.unsynced > 0 && <button className="secondary small" onClick={() => void run(async () => { const s = await engineGame(cloud, g.gameId); if (s && visibleTeam(g.teamId) && auth.session()?.userId === session.userId) onDownload(fileName(g, 'unsynced'), s.json); return s ? null : 'Not found on this device.'; })}>Download unsynced changes</button>}
-            {g.scorer === 'this-device' && g.row && g.unsynced === 0 && g.status === 'cloud-saved' && <button className="secondary small" disabled={working} onClick={() => void run(() => engine!.release(g.gameId).then(r => r ?? 'Scoring handed off. Another scorer can now score this game.'))}>Hand off scoring</button>}
+            {g.unsynced > 0 && <button className="secondary small" onClick={() => void run(async () => { const s = await engineGame(cloud, g.gameId); if (s && visibleTeam(g.teamId) && auth.session()?.userId === session.userId) onDownload(fileName(g, 'unsynced'), s.json); return s ? 'Saved as a file. Nothing else changed: the plays are still waiting to upload.' : 'Not found on this device.'; }, g.gameId)}>Download unsynced changes</button>}
+            {g.scorer === 'this-device' && g.row && g.unsynced === 0 && g.status === 'cloud-saved' && <button className="secondary small" disabled={working} onClick={() => void run(() => engine!.release(g.gameId).then(r => r ?? 'Scoring handed off. Another scorer can now score this game.'), g.gameId)}>Hand off scoring</button>}
             {g.scorer === 'nobody' && (engine?.role(g.teamId) === 'owner' || engine?.role(g.teamId) === 'scorer') && <button className="secondary small" disabled={working || busy} onClick={() => void become(g, 'claim')}>Score this game here</button>}
             {g.scorer === 'other-device' && (engine?.role(g.teamId) === 'owner' || (engine?.role(g.teamId) === 'scorer' && g.row?.scorer_user_id === session.userId)) && <button className="secondary small" disabled={working || busy} onClick={() => { if (window.confirm('Take over scoring on this device? Plays the other device has not uploaded yet will not be added automatically.')) void become(g, 'take-over'); }}>Take over scoring</button>}
-          </div></li>)}</ul>}
+          </div>{note(g.gameId)}</li>)}</ul>}
       <p className="muted">Plays are saved on this device first. Teammates see a game once its plays are Cloud Saved.</p>
     </section>
     <section className="panel" aria-label="Teams in the cloud"><h3>Teams</h3>
