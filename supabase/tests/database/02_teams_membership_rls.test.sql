@@ -8,10 +8,10 @@ select plan(84);
 -- Six people: team A's owner, scorer and viewer, team B's owner, an outsider and an invitee.
 insert into auth.users (id, email, email_confirmed_at, aud, role, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
 values
-  ('aaaaaaaa-0000-4000-8000-000000000001', 'a.owner@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{}'::jsonb, '{}'::jsonb),
+  ('aaaaaaaa-0000-4000-8000-000000000001', 'a.owner@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{"can_create_teams": true}'::jsonb, '{}'::jsonb),
   ('aaaaaaaa-0000-4000-8000-000000000002', 'a.scorer@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{}'::jsonb, '{}'::jsonb),
   ('aaaaaaaa-0000-4000-8000-000000000003', 'a.viewer@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{}'::jsonb, '{}'::jsonb),
-  ('bbbbbbbb-0000-4000-8000-000000000001', 'b.owner@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{}'::jsonb, '{}'::jsonb),
+  ('bbbbbbbb-0000-4000-8000-000000000001', 'b.owner@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{"can_create_teams": true}'::jsonb, '{}'::jsonb),
   ('cccccccc-0000-4000-8000-000000000001', 'outsider@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{}'::jsonb, '{}'::jsonb),
   ('dddddddd-0000-4000-8000-000000000001', 'invitee@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{}'::jsonb, '{}'::jsonb);
 
@@ -79,9 +79,15 @@ select is((select name from public.team_players where team_id = 'team-a' and pla
 select is(public.update_team('team-a', 1, 'Alpha', '["p1","p2"]'::jsonb, null) ->> 'row_version', '2', 'a scorer updates the team with the expected version');
 select is(public.update_team('team-a', 1, 'Alpha 2', '["p2","p1"]'::jsonb, null) ->> 'code', 'ROW_VERSION_CONFLICT', 'a stale team update is a conflict');
 select is(public.save_preset('team-a', 'pre1', 0, 'Default', '["p1","p2"]'::jsonb, '[]'::jsonb) ->> 'ok', 'true', 'a scorer saves a lineup preset');
-select is(public.add_profile_version('team-a', '{"profileId":"lg1","version":1,"name":"League"}'::jsonb) ->> 'created', 'true', 'a scorer adds a league profile version');
+reset role;
+select set_config('request.jwt.claims', '{"sub":"aaaaaaaa-0000-4000-8000-000000000001","role":"authenticated"}', true);
+set local role authenticated;
+select is(public.add_profile_version('team-a', '{"profileId":"lg1","version":1,"name":"League"}'::jsonb) ->> 'created', 'true', 'the team owner adds a league profile version');
 select is(public.add_profile_version('team-a', '{"profileId":"lg1","version":1,"name":"League"}'::jsonb) ->> 'created', 'false', 'the same profile version again is a no-op');
 select is(public.add_profile_version('team-a', '{"profileId":"lg1","version":1,"name":"Changed"}'::jsonb) ->> 'code', 'PROFILE_VERSION_EXISTS', 'a saved profile version can never be changed');
+reset role;
+select set_config('request.jwt.claims', '{"sub":"aaaaaaaa-0000-4000-8000-000000000002","role":"authenticated"}', true);
+set local role authenticated;
 select throws_ok($$ select public.create_invitation('team-a', 'x@test.local', 'viewer') $$, '42501', 'FORBIDDEN', 'a scorer cannot invite');
 select throws_ok($$ select public.change_role('team-a', 'aaaaaaaa-0000-4000-8000-000000000003', 'scorer') $$, '42501', 'FORBIDDEN', 'a scorer cannot change roles');
 select throws_ok($$ select public.delete_team('team-a') $$, '42501', 'FORBIDDEN', 'a scorer cannot delete the team');
