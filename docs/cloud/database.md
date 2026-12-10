@@ -27,12 +27,17 @@ The client code that talks to it is described in `docs/cloud/client.md` (Milesto
 - **No secret key anywhere:** `service_role` has no privilege on any table or function.
 - **Invitation-only:** an account can be created only for an email with an open invitation, or on the
   bootstrap list (`private.signup_allowlist`, edited by hand in the SQL editor for the first owner).
+- **Team admins (v0.9.2):** `create_team` refuses anyone who is not a team admin (`NOT_TEAM_ADMIN`): an account on the bootstrap list, or one
+  whose app metadata has `can_create_teams: true` (`private.is_team_admin`). `can_create_teams()` lets the app ask first. Invited people
+  join teams that already exist; owning a team grants no right to create another. `add_profile_version` needs the team's **owner** and
+  refuses built-in profile ids (`seed-…`). `invitation_preview(code)` shows the invited person the team name and role before they accept.
 
 | Action | Owner | Scorer | Viewer | Not a member |
 |---|---|---|---|---|
 | Read team, roster, presets, profiles, games, plays | ✓ | ✓ | ✓ | ✗ |
 | See member emails (`list_team_members`), invitations, audit trail | ✓ | ✗ | ✗ | ✗ |
-| Edit roster, team, presets; add league profile versions | ✓ | ✓ | ✗ | ✗ |
+| Edit roster, team, presets | ✓ | ✓ | ✗ | ✗ |
+| Add a custom league profile version (never a built-in one) | ✓ | ✗ | ✗ | ✗ |
 | Create a game | ✓ | ✓ | ✗ | ✗ |
 | Append plays | holder only | holder only | ✗ | ✗ |
 | Claim a released game | ✓ | ✓ | ✗ | ✗ |
