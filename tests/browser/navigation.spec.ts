@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { CLOUD_URL } from './cloud-support.ts';
 import { backup, fixture, play, SEASON_GAMES, seasonGame } from './fixtures.ts';
 import { openSetup, toConfirm, toLineup } from './setup-helpers.ts';
-import { gameTab, openGame, openWithLibrary, storedEventCount, tap } from './support.ts';
+import { gameTab, openGame, openWithLibrary, storedEventCount, tap, offlineReady } from './support.ts';
 
 const path = (route: string) => new RegExp(`#/${route}$`, 'u');
 
@@ -132,7 +132,7 @@ test.describe('offline production shell', () => {
   test.use({ serviceWorkers: 'allow' });
   test('installed service worker serves a nested reload and Home/Resume with the device offline', async ({ page, context }) => {
     await openGame(page, play(fixture(), 'HRI'));
-    await expect(page.getByText('Offline shell cached')).toBeVisible({ timeout: 20_000 });
+    await offlineReady(page);
     await page.reload(); // The first activation intentionally does not claim the existing client.
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);
     const count = await storedEventCount(page);

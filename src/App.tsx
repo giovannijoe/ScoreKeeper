@@ -37,7 +37,9 @@ import type { AccountTeamCopy, GameTeamBinding } from './storage/persistence.ts'
 import { cloudConfig } from './sync/cloud.ts';
 import { readableGameTeam, readableTeam, SyncStore } from './sync/syncStore.ts';
 import { mergeProfiles, teamProfilesFrom } from './sync/teamProfiles.ts';
-import { AccountSync, cloudPill, ScoringElsewhere, TEAM_STATUS_LABEL, useCloud } from './components/Cloud.tsx';
+import { Monogram } from './components/RosterParts.tsx';
+import { RuleProfiles } from './components/RuleProfiles.tsx';
+import { AccountSync, accountPill, cloudPill, ROLE_LABEL, ScoringElsewhere, TEAM_STATUS_LABEL, useCloud } from './components/Cloud.tsx';
 import { captureArchive, CorruptStorageError, discardGame, importLibrary, importTeams, listLibrary, listProfiles, loadQuickPrefs, readGameCopy, releaseGameCopy, saveQuickPrefs, loadGame, loadGlobals, saveGame, saveGlobals, saveProfileVersion, saveTeam, StaleStorageError } from './storage/persistence.ts';
 import { LEGACY_DB, readLegacySlot, V04_DB } from './storage/legacySource.ts';
 import { watchOfflineStatus } from './offline.ts';
@@ -592,7 +594,26 @@ export default function App() {
   const time = game ? timeOffer(game, now) : null;
   const legacyBanner = legacySlots.length > 0 && <div className="info" role="status">{legacySlots.map(slot => <div key={slot.source}><strong>Previous-version game found in this browser ({slot.kind === 'v3' ? 'v0.4' : 'v0.1–v0.3'}, schema {slot.schema}).</strong> It is kept as it was and opens read-only. <div className="button-row"><button className="secondary small" onClick={() => setLegacyView(slot)}>View read-only</button><button className="secondary small" onClick={() => legacyDownload(slot)('json')}>Download its JSON</button></div></div>)}</div>;
   const showNav = !loading && !legacyView && gameVisible && tab !== null;
-  const pill = gameVisible ? cloudPill(cloud, game?.config.id ?? null, game?.events.length) : null;
+  const pill = gameVisible ? cloudPill(cloud, game?.config.id ?? null, game?.events.length) : accountPill(cloud);
+  // v0.9.2 (SK-06): who is signed in, and the team and role in play, without opening Account & sync. The team and role are shown only
+  // when a game of a cloud team is open, so an account is never mistaken for a team permission.
+  const session = cloud?.session ?? null;
+  const contextTeam = cloudGame ? cloud?.snap?.teams.find(t => t.teamId === cloudGame.teamId) : undefined;
+  const contextRole = cloudGame ? cloud?.engine?.role(cloudGame.teamId) ?? null : null;
+  const identityText = CLOUD && cloud ? (session ? `Signed in: ${session.email}${contextTeam && contextRole ? ` · ${contextTeam.name} · ${ROLE_LABEL[contextRole]}` : ''}` : 'Not signed in · this device only') : null;
+  const accountButton = CLOUD && cloud && !accountOpen
+    ? (session ? <button type="button" className="avatar-btn" aria-label={`${identityText}. Open Account & sync`} onClick={() => go(gameRoute ? 'game/account' : 'account')}><Monogram name={session.email} /></button>
+      : <button type="button" className="secondary small" onClick={() => go(gameRoute ? 'game/account' : 'account')}>Sign in</button>) : null;
+  /** The storage sentence follows the real state: never "this browser only" for a Cloud Saved game, never cloud recovery for a local-only one (observations 9 and 11). */
+  const libraryNote = !CLOUD ? 'Games are saved on this device only. Back them up to one file now and then, and keep it somewhere safe.'
+    : !session ? 'You are not signed in, so these games are saved on this device only. Back them up to one file now and then, and keep it somewhere safe.'
+    : 'A game of a cloud team is also in the cloud once it is Cloud Saved; a game that is not in a cloud team exists only on this device. A backup file is still worth keeping.';
+  const storageLine = !CLOUD ? 'Games and teams are saved on this device only. Back them up from More → Export now and then.'
+    : !session ? 'You are not signed in, so games and teams are saved on this device only. Sign in to keep them in the cloud and share them with your team. You can always back up from More → Export.'
+    : game && gameVisible && cloudGame?.status === 'cloud-saved' ? 'This game is Cloud Saved: teammates and your other signed-in devices can open it. Backups (More → Export) are still available.'
+    : game && gameVisible && cloudGame ? 'Some plays of this game have not reached the cloud yet. They are saved on this device: keep it until the status says Cloud Saved, and back up from More → Export if it could be lost.'
+    : game && gameVisible ? 'This game is saved on this device only: it is not in a cloud team, so teammates cannot see it. Back it up from More → Export.'
+    : 'Teams and games of a cloud team are saved on this device and uploaded whenever the cloud can be reached. The status at the top says what has reached the cloud.';
   /** v0.9.0: opens a cloud game for scoring or viewing in the active slot (the game open now stays in Stats → Games). */
   const openGame = async (state: GameState, binding: GameTeamBinding): Promise<boolean> => {
     if (staleRef.current || saves.current.pending || binding.userId !== accountId || !isCurrentAccount()) return false;
@@ -622,27 +643,31 @@ export default function App() {
     if (window.confirm('Set up a new game? This game stays in Stats → Games.')) go('setup');
   };
   return <div className={`app${showNav ? ' has-nav' : ''}`}><header className="app-header"><a className="brand" href={routeHref('home')} onClick={e => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); setLegacyView(null); go('home'); } }}><span className="brand-mark" aria-hidden="true">◆</span> DIAMOND <strong>LEDGER</strong></a>
-      {gameVisible && gameRoute && !accountOpen ? <div className="header-actions"><button className="secondary small" onClick={() => { setEndPreset(undefined); setDialog('controls'); }}>Game ⋯</button></div> : <span className="badge">{BUILD} · LEAGUE-AWARE</span>}</header>
-    <div className="status-strip" role="status">{pill && !stale && saveStatus === 'saved' ? <span className={`status-pill ${pill.className}`}>{pill.text}</span> : <span className={`status-pill ${saveStatus === 'failed' || stale ? 'status-bad' : gameVisible && saveStatus === 'saved' ? 'is-ok' : ''}`}>{stale ? '◼ Read-only · storage conflict' : saveStatus === 'saving' ? '◌ Saving locally…' : saveStatus === 'failed' ? '● NOT SAVED' : gameVisible ? '● Saved on this device' : '● Local-only scorebook'}</span>}<span className={`status-pill ${offline.ready ? 'is-ok' : 'is-warn'}`}>{offline.ready ? '✓ ' : '○ '}{offline.message}</span>{gameVisible && (cloudGame?.status === 'local-saved' || (!cloudGame && currentGameBinding && currentGameBinding.upload !== false)) && <span className="status-pill is-warn">{cloud?.snap?.phase === 'offline' ? 'Cloud unavailable · Upload pending' : 'Upload pending'}</span>}</div>
-    {offline.updateWaiting && <p className="notice">App update waiting. Finish scoring and back up, then close all scorekeeper tabs and reopen. Never clear site data to switch versions.</p>}
+      {gameVisible && gameRoute && !accountOpen ? <div className="header-actions">{accountButton}<button className="secondary small" onClick={() => { setEndPreset(undefined); setDialog('controls'); }}>Game ⋯</button></div> : accountButton ? <div className="header-actions">{accountButton}</div> : null}</header>
+    <div className="status-strip" role="status">{pill && !stale && saveStatus === 'saved' ? <span className={`status-pill ${pill.className}`}>{pill.text}</span> : <span className={`status-pill ${saveStatus === 'failed' || stale ? 'status-bad' : gameVisible && saveStatus === 'saved' ? 'is-ok' : ''}`}>{stale ? '◼ Read-only · storage conflict' : saveStatus === 'saving' ? '◌ Saving locally…' : saveStatus === 'failed' ? '● NOT SAVED' : gameVisible ? '● Saved on this device' : '● Local-only scorebook'}</span>}{gameVisible && (cloudGame?.status === 'local-saved' || (!cloudGame && currentGameBinding && currentGameBinding.upload !== false)) && <span className="status-pill is-warn">{cloud?.snap?.phase === 'offline' ? 'Cloud unavailable · Upload pending' : 'Upload pending'}</span>}{identityText && <span className="identity-text">{identityText}</span>}</div>
+    {offline.updateWaiting && <p className="notice" role="status"><strong>Update ready.</strong> A newer version of Diamond Ledger is downloaded but not in use yet, and your games are safe. When you are between games, back up (More → Export), then close every Diamond Ledger tab or window and open it again. Never clear site data.</p>}
     {error && <div className="error banner" role="alert">{error}</div>}
     {info && <div className="info" role="status">{info} <button className="quiet small" onClick={() => setInfo('')}>Dismiss</button></div>}
     {gameVisible && (saveStatus === 'failed' || stale) && <div className="notice"><strong>{stale ? 'Scoring blocked to protect local data.' : saves.current.pending ? 'Accepted once but not saved. Scoring is locked; retry this exact state.' : 'Latest state may be unsaved.'}</strong> Export a JSON backup before closing. {game && <button className="small secondary" onClick={() => void withGameRead(game, () => download(BACKUP_NAME, backupJson(game), 'application/json'))}>Backup now</button>}{!stale && game && <button className="small secondary" disabled={busy} onClick={() => void retry()}>Retry save</button>}{stale && <button className="small secondary" onClick={() => window.location.reload()}>Reload latest</button>}</div>}
     <main>{loading ? <section className="panel"><h1>Opening your scorebook…</h1></section>
       : accountOpen && cloud ? <AccountSync key={accountId ?? 'device'} cloud={cloud} teams={teams} activeId={gameVisible ? game?.config.id ?? null : null} busy={disabled} onBack={() => route === 'game/account' ? back('game/more') : back('home', 'setup', 'lineup', 'confirm', 'teams')} onDownload={(name, json) => download(name, json, 'application/json')} onOpenGame={openGame} canReadTeam={canReadScopedGameTeam} canShareTeam={canShareTeam} />
       : legacyView ? <LegacyView schema={legacyView.schema} state={legacyView.state} onClose={() => setLegacyView(null)} onDownload={legacyDownload(legacyView)} />
-      : route === 'stats' ? <StatsScreen game={null} slotId={slotId} records={library} busy={disabled} onRemove={removeGame} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onDownloadCsv={downloadStatsCsv} onBack={() => back('home', 'setup', 'lineup', 'confirm', 'teams')} />
+      : route === 'rules' ? <RuleProfiles deviceProfiles={deviceProfiles} teamProfiles={teamProfiles?.userId === accountId ? teamProfiles.list : []} signedIn={!!session}
+          ownerTeams={(cloud?.snap?.teams ?? []).filter(t => t.role === 'owner' && !t.accessRemoved).map(t => ({ teamId: t.teamId, name: t.name }))}
+          onShare={(teamId, profile) => cloud?.engine ? cloud.engine.shareProfile(teamId, profile) : Promise.resolve('Sign in first.')} onBack={() => back('home', 'setup', 'lineup', 'confirm')} />
+      : route === 'stats' ? <StatsScreen libraryNote={libraryNote} game={null} slotId={slotId} records={library} busy={disabled} onRemove={removeGame} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onDownloadCsv={downloadStatsCsv} onBack={() => back('home', 'setup', 'lineup', 'confirm', 'teams')} />
       : game && !gameVisible && (gameRoute || route === 'home') ? <section className="panel" aria-label="Account scorebook">
         <h2>{wrongGameAccount ? 'Scorebook belongs to another account' : restrictedGame ? 'Scorebook access is not available' : 'Opening scorebook…'}</h2>
         {restrictedGame && <><p>Sign in with an account that can verify access. The plays remain saved on this device.</p>{gameRoute && accountEntry}
           <button className="secondary full" onClick={() => go('setup')}>Set up a new game</button></>}
       </section>
       : route === 'confirm' && currentSetup && basics && !removedSetupTeam(basics.savedTeamId) ? <ConfirmGame basics={basics} profiles={profiles} globals={globals} busy={disabled} onBack={() => back('lineup')} onStart={config => void start(config, basics)} preferredProfile={basics.profileKey ?? quickPrefs?.profileKey} onSaveProfile={saveProfile} canSaveProfile={canSaveProfile} onSaveGlobals={updateGlobals} />
-      : route === 'teams' ? <Teams draftContext={accountId} teams={teams} canEdit={canEditTeam} canDelete={canDeleteTeam} cloudStatus={CLOUD ? teamCloudText : undefined} busy={disabled} message={currentSetup ? teamsMessage : ''} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { back('setup', 'home', 'lineup'); setTeamsMessage(''); }} />
+      : route === 'teams' ? <Teams canCreate={!session || cloud?.snap?.canCreateTeams !== false} games={library ?? []} onOpenStats={() => go('stats')} draftContext={accountId} teams={teams} canEdit={canEditTeam} canDelete={canDeleteTeam} cloudStatus={CLOUD ? teamCloudText : undefined} busy={disabled} message={currentSetup ? teamsMessage : ''} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { back('setup', 'home', 'lineup'); setTeamsMessage(''); }} />
       : route === 'home' && game && gameVisible ? <section className="panel" aria-label="Home"><h1>Home</h1><p>{matchup(game.config)} · {game.config.date}</p><div className="button-row">
         <button className="primary" onClick={() => setTab('score')}>Resume game</button>
         <button className="secondary" disabled={disabled || !!saves.current.pending || saveStatus === 'failed'} onClick={setupNew}>Set up a new game</button>
         <button className="secondary" onClick={() => { setTeamsMessage(''); go('teams'); }}>Manage teams &amp; rosters</button>
+        <button className="secondary" onClick={() => go('rules')}>Rule profiles</button>
       </div>{legacyBanner}</section>
       : game && gameVisible && tab ? <>
         {/* v0.8.1: the scoreboard belongs to the Score view only; the other views use the whole screen. */}
@@ -663,10 +688,18 @@ export default function App() {
             <DueUp state={game} onManage={() => setDialog('lineup')} /></>}
           {!stopped && (ours || game.view.opponentMode === 'live') && <button className="quiet full" disabled={scoringDisabled} onClick={() => { setEarlyNote(''); setDialog('early'); }}>End half early · reason required</button>}
         </section>}
-        {tab === 'stats' && <StatsScreen game={game} records={library} busy={disabled} onRemove={removeGame} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onDownloadCsv={downloadStatsCsv} />}
+        {tab === 'stats' && <StatsScreen libraryNote={libraryNote} game={game} records={library} busy={disabled} onRemove={removeGame} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onDownloadCsv={downloadStatsCsv} />}
         {tab === 'book' && <Scorebook state={game} disabled={scoringDisabled} run={run} />}
-        {tab === 'score' && <div className="game-meta"><span>{BUILD} · {game.config.date} · We are {game.config.side} · {game.config.league.profileName} v{game.config.league.profileVersion}{game.config.league.gameplay.coed.enabled ? ' · coed' : ''}</span><span>{game.config.stat.label.toUpperCase()} stats · ROE {game.config.league.gameplay.roeEnabled ? 'ON' : 'OFF'}</span></div>}
-        {tab === 'teams' && <Teams draftContext={accountId} teams={teams} canEdit={canEditTeam} canDelete={canDeleteTeam} cloudStatus={CLOUD ? teamCloudText : undefined} busy={disabled} message={currentSetup ? teamsMessage : ''} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { back('game/score'); setTeamsMessage(''); }} backLabel="← Back to score" inGame />}
+        {/* v0.9.2: the scattered game labels (date, side, rules, statistics, ROE) are one quiet "Game info" line; the full rules are in Game ⋯ → Rules. */}
+        {tab === 'score' && <details className="game-info"><summary>Game info</summary>
+          <dl className="info-list">
+            <div><dt>Date</dt><dd>{game.config.date}</dd></div>
+            <div><dt>Home or away</dt><dd>We are {game.config.side}</dd></div>
+            <div><dt>Rules</dt><dd>{game.config.league.profileName} v{game.config.league.profileVersion}{game.config.league.gameplay.coed.enabled ? ' · co-ed' : ''}</dd></div>
+            <div><dt>Statistics</dt><dd>{game.config.stat.label === 'strict' ? 'Strict' : 'Custom'}</dd></div>
+            <div><dt>Reached on error (ROE)</dt><dd>{game.config.league.gameplay.roeEnabled ? 'On' : 'Off'}</dd></div></dl>
+          <p className="muted">Every rule in force is under Game ⋯ → Rules.</p></details>}
+        {tab === 'teams' && <Teams canCreate={!session || cloud?.snap?.canCreateTeams !== false} games={library ?? []} onOpenStats={() => go('stats')} draftContext={accountId} teams={teams} canEdit={canEditTeam} canDelete={canDeleteTeam} cloudStatus={CLOUD ? teamCloudText : undefined} busy={disabled} message={currentSetup ? teamsMessage : ''} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { back('game/score'); setTeamsMessage(''); }} backLabel="← Back to score" inGame />}
         {tab === 'more' && <>
         {/* v0.8.1: Export holds what a scorer takes away: this game, the season, every game. Saving a game file is in the Game menu. */}
         <section className="panel" aria-label="Export"><h2>Export</h2>
@@ -685,16 +718,18 @@ export default function App() {
         </section></>}
       </> : null}
       {/* The game setup form remains mounted while visiting another screen, including on browser Back/Forward. */}
-      {!loading && (setupMounted || setupShown) && <div hidden={!setupShown || !!legacyView}><Setup key={JSON.stringify([accountId, removedTeamStamp])} busy={disabled} step={route === 'lineup' ? 'lineup' : 'game'} onStep={(step, goingBack) => { if (goingBack) back('setup', ...(!game ? ['home'] as const : [])); else go(step === 'lineup' ? 'lineup' : 'setup'); }} onNext={b => { setBasics(b); go('confirm'); }} legacyBanner={legacyBanner} teams={teams} onManageTeams={() => { setTeamsMessage(''); go('teams'); }} onSaveTeam={saveTeamRecord} canEditTeam={canEditTeam} quick={quickPrefs} profiles={profiles} globals={globals} onQuickStart={(config, b) => void start(config, b)} /></div>}
+      {!loading && (setupMounted || setupShown) && <div hidden={!setupShown || !!legacyView}><Setup key={JSON.stringify([accountId, removedTeamStamp])} busy={disabled} step={route === 'lineup' ? 'lineup' : 'game'} onStep={(step, goingBack) => { if (goingBack) back('setup', ...(!game ? ['home'] as const : [])); else go(step === 'lineup' ? 'lineup' : 'setup'); }} onNext={b => { setBasics(b); go('confirm'); }} legacyBanner={legacyBanner} teams={teams} onManageRules={() => go('rules')} onManageTeams={() => { setTeamsMessage(''); go('teams'); }} onSaveTeam={saveTeamRecord} canEditTeam={canEditTeam} quick={quickPrefs} profiles={profiles} globals={globals} onQuickStart={(config, b) => void start(config, b)} /></div>}
       {!loading && !legacyView && setupTools && <section className="restore-section">{accountEntry}{library && library.length > 0 && <button className="secondary full library-link" onClick={() => go('stats')}>Season stats and past games ({library.length})</button>}{restorePicker}</section>}
     </main>
     {showNav && tab && <BottomNav tab={tab} onChange={setTab} />}
     {/* v0.8.1: the development-era footer gave way to one "About" box with what matters while scoring. */}
     <footer><details className="about"><summary>About Diamond Ledger {BUILD}</summary><ul>
-      <li><strong>Not league-certified.</strong> League rules here are your own drafts: confirm them with your league.</li>
-      <li>Games are saved in this browser on this device. Back up all games now and then (More → Export).</li>
+      <li><strong>What it is.</strong> A softball scorebook: score plays, keep teams, rosters and lineups, and see game and season statistics, on a phone, with or without a connection.</li>
+      <li><strong>League rules.</strong> Every game follows a rule profile you choose: a built-in one or your team’s own. They are not official league rulings: confirm the rules with your league.</li>
+      <li><strong>Saving.</strong> {storageLine}</li>
+      <li><strong>Works offline:</strong> {offline.ready ? 'ready. The app can open without a connection. This is separate from whether a game has reached the cloud.' : `not ready yet (${offline.message}). Scoring still works while you stay online.`}</li>
       <li>Coed games need M or F for every player.</li>
-      <li>Not supported: interference, obstruction, appeals and courtesy runners. Record the umpire’s ruling in a note.</li>
+      <li>Not supported yet: interference, obstruction, appeals and courtesy runners. Record the umpire’s ruling in a note.</li>
     </ul></details></footer>
     {tab === 'score' && pending && game && gameVisible && <ReviewPlay pending={pending} busy={busy} acceptedId={saves.current.pending?.eventId ?? null} stale={stale} failure={error} onConfirm={pending.editOf ? (action, eventId) => replacePlay(pending.editOf!.id, action, eventId) : run} onRetry={retry} onBackup={() => { const current = gameRef.current; if (current) void withGameRead(current, () => download(BACKUP_NAME, backupJson(current), 'application/json')); }} onCancel={() => setPending(null)} />}
     {gameRoute && !accountOpen && dialog === 'lineup' && game && gameVisible && <LineupManager state={game} disabled={scoringDisabled} run={run} onClose={() => setDialog(null)} />}

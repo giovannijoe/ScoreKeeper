@@ -1,6 +1,7 @@
 // v0.9.1: the offline shell must never leave a device unable to open the app ("This site can't be reached" / ERR_FAILED).
 // Root cause: the v0.9.0 worker stored the redirected answer for /index.html (Cloudflare Pages redirects it to /) and returned it for page
 // loads, which browsers refuse. These tests run the production build behind a host that redirects the same way.
+import { offlineReady } from './support.ts';
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
@@ -17,7 +18,7 @@ const controlled = (page: Page) => page.waitForFunction(() => !!navigator.servic
 
 test('the installed worker opens the app on every reload and history move behind a host that redirects /index.html', async ({ page }) => {
   await page.goto(`${host.origin}/`); await appVisible(page);
-  await expect(page.getByText('Offline shell cached')).toBeVisible({ timeout: 20_000 });
+  await offlineReady(page);
   await page.reload(); await controlled(page); await appVisible(page); // the first activation does not claim the open page
   await page.goto(`${host.origin}/#/teams`); await page.goBack(); await page.goForward(); await page.reload(); await page.reload();
   await page.goto(`${host.origin}/`); await appVisible(page);
@@ -25,7 +26,7 @@ test('the installed worker opens the app on every reload and history move behind
 });
 
 test('a device whose shell copy is missing still opens the app from the network, and says so plainly when it cannot', async ({ page, context }) => {
-  await page.goto(`${host.origin}/`); await expect(page.getByText('Offline shell cached')).toBeVisible({ timeout: 20_000 });
+  await page.goto(`${host.origin}/`); await offlineReady(page);
   await page.reload(); await controlled(page);
   await page.evaluate(async () => { for (const name of await caches.keys()) await caches.delete(name); });
   await page.reload(); await appVisible(page); // network fallback

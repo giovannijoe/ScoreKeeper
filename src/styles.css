@@ -2630,3 +2630,70 @@ html:has(.sticky-actions) {
 .sticky-actions > button + button {
   margin-top: var(--space-2);
 }
+
+/* v0.9.2 (SK-06): who is signed in. A round account button in the header (the person's initial) and one line of text under it
+   with the email and, while a cloud game is open, the team and role. Tokens only, so a later theme change restyles both. */
+.avatar-btn {
+  display: inline-grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  cursor: pointer;
+}
+.avatar-btn > .monogram {
+  border-radius: var(--radius-pill);
+}
+.identity-text {
+  flex: 1 1 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+.status-select {
+  min-height: 44px;
+  max-width: 100%;
+}
+
+/* v0.9.2 (SK-13): the games list narrows by opponent and date as well as by words. */
+.filter-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+}
+.filter-row > label:first-child {
+  grid-column: 1 / -1;
+}
+
+/* v0.9.2: one quiet "Game info" disclosure instead of labels scattered under the scoring buttons (observation 12). */
+.game-info {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  margin: 0 0 var(--space-2);
+}
+.game-info > summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+.info-list {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-2);
+}
+.info-list > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.info-list dt {
+  font-weight: var(--weight-heavy);
+}
+.info-list dd {
+  margin: 0;
+  text-align: right;
+}
