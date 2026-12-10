@@ -297,7 +297,9 @@ export default function App() {
         : await saveGame(state, revision.current, binding ?? existing, allow);
       if (binding) {
         pendingGameLink.current = null;
-        setGameLink({ id: state.config.id, stamp: accessStamp, binding: existing && binding.upload !== true ? existing : binding, readable: true });
+        // The stamp is read live: this save started from an earlier render, and membership can change while it runs (a team just created, a role arriving).
+        // A stamp from that earlier render would hide the scorebook behind "Opening scorebook…" until something else changed.
+        setGameLink({ id: state.config.id, stamp: liveAccessStamp.current, binding: existing && binding.upload !== true ? existing : binding, readable: true });
       }
       setSlotId(state.config.id); setSaveStatus('saved'); channel.current?.postMessage({ revision: revision.current }); nudge(); return true; }
     catch (e) {
