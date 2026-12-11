@@ -154,7 +154,9 @@ test.describe('Rule profiles', () => {
   test('built-in profiles are listed as protected; signed out, nothing can be shared; Back returns to setup', async ({ page }) => {
     await openSetup(page); await tap(page, 'Rule profiles');
     const region = page.getByRole('region', { name: 'Rule profiles' });
-    await expect(region.getByRole('list', { name: 'Built-in profiles' }).getByRole('listitem').first()).toContainText('Built into the app and protected: it cannot be edited or replaced.');
+    // v0.9.3 (F8): the protection note is said once for the section, not on every row.
+    await expect(region).toContainText('Built into the app and protected: they cannot be edited or replaced.');
+    await expect(region.getByRole('list', { name: 'Built-in profiles' }).getByRole('listitem').first()).not.toContainText('protected');
     await expect(region.getByRole('button', { name: /^Share/ })).toHaveCount(0);
     await expect(region).toContainText('None yet.');
     await expect(page).toHaveURL(/#\/rules$/);

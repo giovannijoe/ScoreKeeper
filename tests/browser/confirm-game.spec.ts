@@ -80,7 +80,7 @@ test.describe('Confirm game · league profiles', () => {
     expect(saved.config.rules.runCap).toBe(8);
     expect(saved.config.league.gameplay.mercy.threshold).toBe(10);
   });
-  test('Save as vN+1 adds a new version of the profile and keeps the old one available', async ({ page }) => {
+  test('Save as vN+1 adds a new version of the profile; the old one stays stored and only the new one is listed (v0.9.3, F8)', async ({ page }) => {
     await confirmScreen(page, 'Generic baseline (no association) · v1 · draft');
     await section(page, 'Scheduled innings').getByLabel('Run cap / half').fill('6');
     await page.getByText('Save these rules as a profile version').click();
@@ -90,9 +90,9 @@ test.describe('Confirm game · league profiles', () => {
     const stored = await storedProfiles(page);
     expect(stored.map(p => [p.profileId, p.version])).toEqual([['seed-generic', 2]]);
     expect(stored[0].gameplay.runCap).toBe(6);
-    // Version 1 (the built-in seed) is still selectable and still has the original blank cap.
-    await profileSelect(page).selectOption({ label: 'Generic baseline (no association) · v1 · draft' });
-    await expect(section(page, 'Scheduled innings').getByLabel('Run cap / half')).toHaveValue('5');
+    // v0.9.3 (F8): only the current version is listed. Version 1 (the built-in seed) stays in the app, unchanged and hidden; games played under it keep their own copy.
+    const labels = await profileSelect(page).locator('option').allTextContents();
+    expect(labels.filter(l => l.startsWith('Generic baseline'))).toEqual(['Generic baseline (no association) · v2 · draft']);
   });
 });
 test.describe('Confirm game · run cap, mercy, time and absence', () => {

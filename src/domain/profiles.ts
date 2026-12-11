@@ -170,6 +170,13 @@ export function verifySnapshotHashes(league: RuleSnapshot, stat: StatSnapshot): 
   const { hash: lh, ...l } = league; const { hash: sh, ...s } = stat;
   return fingerprint(l) === lh && fingerprint(s) === sh;
 }
+/** v0.9.3 (F8): the current version of each profile (its highest version), in the order given. Older versions are never deleted: they stay
+ *  stored and are only hidden from lists, because finished games keep the rules they were played under (each game has its own frozen copy). */
+export function currentProfiles<T extends Pick<LeagueProfile, 'profileId' | 'version'>>(list: readonly T[]): T[] {
+  const best = new Map<string, T>();
+  for (const p of list) { const b = best.get(p.profileId); if (!b || p.version > b.version) best.set(p.profileId, p); }
+  return list.filter(p => best.get(p.profileId) === p);
+}
 /** Plain-language preview of the fence rule used at Confirm Game and in Why panels. */
 export function fencePreview(g: GameplayRules): string {
   const f = g.fence; const scope = f.scope === 'game' ? 'across the game' : 'within each half';
