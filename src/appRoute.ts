@@ -1,6 +1,6 @@
 const PATHS = {
   home: '/home', setup: '/setup', lineup: '/setup/lineup', confirm: '/setup/confirm',
-  teams: '/teams', stats: '/stats', account: '/account',
+  teams: '/teams', rules: '/rules', stats: '/stats', account: '/account',
   'game/score': '/game/score', 'game/teams': '/game/teams', 'game/stats': '/game/stats',
   'game/book': '/game/book', 'game/more': '/game/more', 'game/account': '/game/account',
 } as const;

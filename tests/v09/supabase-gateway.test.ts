@@ -104,3 +104,23 @@ test('account switch stops old team requests and a delayed refresh cannot replac
   assert.deepEqual(store.load(), next);
   assert.deepEqual(calls, ['https://cloud.example.test/auth/v1/token?grant_type=refresh_token']);
 });
+
+test('v0.9.2: a server that has not had the v0.9.2 migration answers 400 for the new columns; teams and players are read without them', async () => {
+  const seen: string[] = [];
+  const { gw } = setup(url => {
+    seen.push(url);
+    if (/select=[^&]*team_type/.test(url)) return { status: 400, body: { code: '42703', message: 'column teams.team_type does not exist' } };
+    if (/select=[^&]*roster_status/.test(url)) return { status: 400, body: { code: '42703', message: 'column team_players.roster_status does not exist' } };
+    if (url.includes('/teams?')) return { status: 200, body: [{ id: 't1', name: 'Mavs', player_order: [], default_lineup: null, row_version: 1, created_at: 'x', updated_at: 'x' }] };
+    if (url.includes('/team_members?')) return { status: 200, body: [{ team_id: 't1', role: 'owner' }] };
+    return { status: 200, body: [] };
+  });
+  const teams = await gw.listTeams(); assert.equal(teams.length, 1); assert.equal(teams[0].team_type, undefined);
+  const rec = await gw.teamRecords('t1'); assert.deepEqual(rec.players, []);
+  assert.ok(seen.some(u => /select=[^&]*team_type/.test(u)) && seen.some(u => /select=id,name,player_order,default_lineup,row_version/.test(u)));
+});
+
+test('v0.9.2: any other 400 is still an error, not silently retried', async () => {
+  const { gw } = setup(() => ({ status: 400, body: { code: 'PGRST100', message: 'bad filter' } }));
+  await assert.rejects(gw.listTeams(), (e: unknown) => isGatewayError(e, 'server'));
+});

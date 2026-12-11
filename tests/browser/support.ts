@@ -22,6 +22,12 @@ export async function openGame(page: Page, state: GameState): Promise<void> {
 export const readFixture = (path: string): string => readFileSync(path, 'utf8');
 
 export const dialog = (page: Page): Locator => page.getByRole('dialog');
+/** v0.9.2: offline readiness left the status strip (observation 6: it was noise during scoring) and is stated in About. Opens About, waits for "ready". */
+export async function offlineReady(page: Page, timeout = 20_000): Promise<void> {
+  const about = page.locator('details.about');
+  if (!(await about.evaluate(d => (d as HTMLDetailsElement).open))) await about.locator('summary').click();
+  await expect(page.getByText(/^Works offline: ready/)).toBeVisible({ timeout });
+}
 /** Tap a button by accessible name (regex or string). */
 export const tap = (page: Page, name: string | RegExp, options: { exact?: boolean } = {}): Promise<void> => page.getByRole('button', { name, ...options }).first().click();
 /** Wait for the device save to settle, without requiring success or waiting for cloud sync. */

@@ -22,9 +22,10 @@ async function admin(path: string, body: unknown): Promise<Record<string, unknow
 }
 const verifyFailures: string[] = [];
 /** A confirmed test account, signed in through the app's own email-code verification (the code comes from the admin API instead of an inbox). */
-async function signedIn(label: string, key: string) {
+async function signedIn(label: string, key: string, teamAdmin = true) {
   const email = `${label}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}@example.com`;
-  const user = await admin('/users', { email, email_confirm: true });
+  // v0.9.2: only a team admin creates teams. The Auth admin API sets the same app metadata flag the real project uses (a test account is an admin unless a test says otherwise).
+  const user = await admin('/users', { email, email_confirm: true, app_metadata: { can_create_teams: teamAdmin } });
   const link = await admin('/generate_link', { type: 'magiclink', email });
   const otp = String(link.email_otp ?? (link.properties as Record<string, unknown> | undefined)?.email_otp ?? '');
   const auth = new AuthClient({ url: URL_!, key }, memorySessionStorage());
@@ -43,7 +44,7 @@ async function signedIn(label: string, key: string) {
 
 runContract({
   name: 'supabase',
-  async newUser(label) { const u = await signedIn(label, KEY); return { userId: u.userId, email: u.email, device: (d: string) => new SupabaseGateway(u.auth, d) }; },
+  async newUser(label, opts) { const u = await signedIn(label, KEY, opts?.teamAdmin ?? true); return { userId: u.userId, email: u.email, device: (d: string) => new SupabaseGateway(u.auth, d) }; },
 });
 
 test('[supabase] the app\'s 6-digit email-code verification signs users in (no password)', () => {

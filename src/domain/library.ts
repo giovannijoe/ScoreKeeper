@@ -148,10 +148,20 @@ export function formatRate(value: RateValue): string {
 }
 
 export type GamesFilter = 'all' | 'W' | 'L' | 'live';
-export function filterGames(games: readonly LibraryGame[], search: string, filter: GamesFilter): LibraryGame[] {
-  const q = norm(search);
+/** v0.9.2 (SK-13): narrow the list without typing an exact spelling: one opponent (picked from the list), and/or games from and to a date (inclusive, YYYY-MM-DD). */
+export interface GamesRange { opponent?: string; from?: string; to?: string }
+export function filterGames(games: readonly LibraryGame[], search: string, filter: GamesFilter, range: GamesRange = {}): LibraryGame[] {
+  const q = norm(search), opponent = range.opponent ? norm(range.opponent) : '';
   return sortGames(games).filter(g => (filter === 'all' || g.summary.result === filter)
-    && (!q || norm(g.summary.opponent).includes(q) || norm(g.summary.teamName).includes(q) || g.summary.date.includes(q)));
+    && (!q || norm(g.summary.opponent).includes(q) || norm(g.summary.teamName).includes(q) || g.summary.date.includes(q))
+    && (!opponent || norm(g.summary.opponent) === opponent)
+    && (!range.from || g.summary.date >= range.from) && (!range.to || g.summary.date <= range.to));
+}
+/** Every opponent that appears in the games, once each (spelling and capitalization differences count as the same opponent), A to Z. */
+export function opponentsOf(games: readonly LibraryGame[]): string[] {
+  const seen = new Map<string, string>();
+  for (const g of sortGames(games)) { const key = norm(g.summary.opponent); if (key && !seen.has(key)) seen.set(key, g.summary.opponent.trim()); }
+  return [...seen.values()].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }));
 }
 /** True when `next` continues `previous`: the same events in the same order, possibly followed by more (the event log is append-only;
  *  undo appends too). A backup that is not a continuation of the saved copy would replace plays the device has. */

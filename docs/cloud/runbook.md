@@ -46,6 +46,14 @@ Do this for `scorekeeper-dev` first; repeat for `scorekeeper-prod` before the pi
 7. **First owner (bootstrap):** after D1, in **SQL Editor** run
    `insert into private.signup_allowlist (email, note) values ('<your email>', 'owner');`
    Everyone else joins by invitation from the app.
+   **Team admins (v0.9.2):** only a *team admin* creates teams; invited people join a team that already exists. An account on
+   `private.signup_allowlist` is a team admin. To make another coach a team admin without adding them to the sign-up list, run in the
+   SQL editor (one statement, replace the address):
+   `update auth.users set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb) || '{"can_create_teams": true}'::jsonb where lower(email) = 'coach@example.com';`
+   To take it away: set it to `false` (and delete the allowlist row if there is one). Teams the person already owns, and their
+   members, are not affected. Who is a team admin now:
+   `select u.email, (a.email is not null) as on_signup_list, coalesce(u.raw_app_meta_data ->> 'can_create_teams', '') as flag from auth.users u left join private.signup_allowlist a on a.email = lower(u.email) where a.email is not null or u.raw_app_meta_data ->> 'can_create_teams' = 'true' order by 1;`
+   An in-app screen for granting and revoking team admins is planned for v0.9.4 or later.
 8. **Connect → Session pooler:** this connection string (with the database password) is the `SK_DEV_DB_URL` / `SK_PROD_DB_URL`
    secret in S3. Use the session pooler, not the direct connection: GitHub's runners have no IPv6.
 

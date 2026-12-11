@@ -14,7 +14,8 @@ import { makeConfig, play } from '../v05/helpers.ts';
 import type { Team } from '../../src/domain/teams.ts';
 
 export interface ContractUser { userId: string; email: string; device(deviceId: string): CloudGateway }
-export interface ContractEnv { name: string; newUser(label: string): Promise<ContractUser> }
+/** `teamAdmin` defaults to true: most tests only need an account that can create a team. */
+export interface ContractEnv { name: string; newUser(label: string, opts?: { teamAdmin?: boolean }): Promise<ContractUser> }
 
 let n = 0;
 const uniq = (p: string) => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}-${++n}`;
@@ -132,6 +133,59 @@ export function runContract(env: ContractEnv): void {
     const again = await g.addProfileVersion(team, profile); assert.ok(again.ok && !again.created); assert.equal(again.content_hash, first.content_hash);
     assert.deepEqual(await g.addProfileVersion(team, { ...profile, name: 'Changed' }), { ok: false, code: 'PROFILE_VERSION_EXISTS' });
     assert.equal(first.content_hash, configHash(profile as never), 'the profile hash uses the same canonical JSON');
+  });
+
+  t('v0.9.2 team admins: only a team admin creates teams; an invited person joins a team that already exists and sees its name and role first', async () => {
+    const admin = await env.newUser('admin'), plain = await env.newUser('plain', { teamAdmin: false }), stranger = await env.newUser('stranger', { teamAdmin: false });
+    const ga = admin.device('a1'), gp = plain.device('p1'), gs = stranger.device('s1'); const team = uniq('team');
+    assert.deepEqual(await ga.canCreateTeams(), { ok: true, can_create_teams: true });
+    assert.deepEqual(await gp.canCreateTeams(), { ok: true, can_create_teams: false });
+    const refused = await gp.createTeam(uniq('team'), 'Not allowed'); assert.ok(!refused.ok && refused.code === 'NOT_TEAM_ADMIN');
+    assert.ok((await ga.createTeam(team, 'Mavericks')).ok);
+    const inv = await ga.createInvitation(team, plain.email, 'scorer'); assert.ok(inv.ok);
+    assert.deepEqual(await gs.invitationPreview(inv.code), { ok: false, code: 'INVALID_INVITATION' }, 'a code addressed to someone else shows nothing');
+    assert.deepEqual(await gp.invitationPreview('not-a-real-code'), { ok: false, code: 'INVALID_INVITATION' });
+    const seen = await gp.invitationPreview(` ${inv.code} `); assert.ok(seen.ok); assert.equal(seen.team_name, 'Mavericks'); assert.equal(seen.role, 'scorer');
+    assert.equal((await gp.listTeams()).some(x => x.id === team), false, 'looking at an invitation joins nothing');
+    assert.ok((await gp.acceptInvitation(inv.code)).ok);
+    assert.deepEqual(await gp.invitationPreview(inv.code), { ok: false, code: 'INVALID_INVITATION' }, 'a used invitation previews as invalid');
+    const again = await gp.createTeam(uniq('team'), 'Still not allowed'); assert.ok(!again.ok && again.code === 'NOT_TEAM_ADMIN', 'joining a team does not make anyone a team admin');
+    const mine = await ga.createTeam(team, 'Mavericks'); assert.ok(mine.ok && !mine.created, 'the admin\'s own retry stays an idempotent success');
+  });
+
+  t('v0.9.2 league profiles: a team owner writes custom profiles; a scorer cannot; a built-in profile id is never written', async () => {
+    const o = await env.newUser('owner'), s = await env.newUser('scorer'); const go = o.device('o1'), gs = s.device('s1'); const team = uniq('team');
+    assert.ok((await go.createTeam(team, 'Profiles')).ok);
+    const inv = await go.createInvitation(team, s.email, 'scorer'); assert.ok(inv.ok); assert.ok((await gs.acceptInvitation(inv.code)).ok);
+    const profile = { profileId: 'custom-1', version: 1, name: 'Mine', provenance: 'test', status: 'draft' as const, gameplay: {} as never, extraErrorRbi: 'inherit' as const, fieldStatus: {} as never, notes: '' } as never;
+    await forbidden(gs.addProfileVersion(team, profile), 'a scorer adding a league profile');
+    assert.ok((await go.addProfileVersion(team, profile)).ok);
+    assert.deepEqual(await go.addProfileVersion(team, { ...(profile as object), profileId: 'seed-whitby', version: 9 } as never), { ok: false, code: 'BUILT_IN_PROFILE' });
+    assert.equal((await go.teamRecords(team)).profiles.length, 1);
+  });
+
+  t('v0.9.2 roster status and team type: stored, returned, and left alone by a write that does not mention them', async () => {
+    const o = await env.newUser('owner'); const g = o.device('o1'); const team = uniq('team');
+    assert.ok((await g.createTeam(team, 'Statuses')).ok);
+    const base = (id: string, name: string, extra: Partial<PlayerWrite> = {}): PlayerWrite => ({ player_id: id, name, number: '', category: null, active: true, removed: false, expected_row_version: 0, ...extra });
+    const saved = await g.savePlayers(team, [base('r1', 'Ann', { roster_status: 'call_up', active: false }), base('r2', 'Bo')]); assert.ok(saved.ok);
+    let rows = new Map((await g.teamRecords(team)).players.map(p => [p.player_id, p]));
+    assert.equal(rows.get('r1')?.roster_status, 'call_up'); assert.equal(rows.get('r1')?.active, true, 'a call-up is active: the status wins over the flag');
+    assert.equal(rows.get('r2')?.roster_status ?? null, null, 'a player saved without a status has none');
+    assert.ok((await g.savePlayers(team, [base('r1', 'Ann 2', { expected_row_version: 1 })])).ok);
+    rows = new Map((await g.teamRecords(team)).players.map(p => [p.player_id, p]));
+    assert.equal(rows.get('r1')?.roster_status, 'call_up', 'a write that only says active keeps the call-up');
+    assert.ok((await g.savePlayers(team, [base('r1', 'Ann 2', { active: false, expected_row_version: 2 })])).ok);
+    rows = new Map((await g.teamRecords(team)).players.map(p => [p.player_id, p]));
+    assert.equal(rows.get('r1')?.roster_status ?? null, null); assert.equal(rows.get('r1')?.active, false);
+    assert.ok((await g.savePlayers(team, [base('r2', 'Bo', { roster_status: 'inactive', expected_row_version: 1 })])).ok);
+    assert.equal((await g.teamRecords(team)).players.find(p => p.player_id === 'r2')?.active, false, 'inactive sets active to false');
+    await invalid(g.savePlayers(team, [base('r2', 'Bo', { roster_status: 'bench' as never, expected_row_version: 2 })]), 'bench is a game-day choice, not a roster status');
+    const typed = await g.updateTeam(team, 1, 'Statuses', ['r1', 'r2'], null, undefined, 'coed'); assert.ok(typed.ok); assert.equal(typed.row_version, 2);
+    assert.equal((await g.listTeams()).find(x => x.id === team)?.team_type, 'coed');
+    const plain = await g.updateTeam(team, 2, 'Statuses', ['r1', 'r2'], null); assert.ok(plain.ok);
+    assert.equal((await g.listTeams()).find(x => x.id === team)?.team_type, 'coed', 'an update that does not name a type leaves it');
+    await invalid(g.updateTeam(team, 3, 'Statuses', ['r1', 'r2'], null, undefined, 'mixed' as never), 'an unknown team type');
   });
 
   t('game appends: version-checked, hash-chained, idempotent on retry; reused ids, stale bases and gaps are refused', async () => {

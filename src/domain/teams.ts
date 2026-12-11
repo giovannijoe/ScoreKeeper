@@ -6,17 +6,34 @@ export const TEAMS_FORMAT = 'diamond-ledger-teams';
 export const TEAMS_SCHEMA = 1;
 export const MAX_NAME = 100, MAX_NUMBER = 12, MAX_PLAYERS = 60, MAX_TEAMS = 200, MAX_PRESETS = 20;
 
-export interface RosterPlayer { id: string; name: string; number: string; category?: RuleCategory; active: boolean }
+/** v0.9.2 (SK-08): a team's type. It only sets what a NEW player starts as; it never rewrites a player already on the roster. */
+export type TeamType = 'mens' | 'womens' | 'coed';
+export const TEAM_TYPES: readonly TeamType[] = ['mens', 'womens', 'coed'];
+export const TEAM_TYPE_LABEL: Record<TeamType, string> = { mens: 'Men\u2019s', womens: 'Women\u2019s', coed: 'Co-ed' };
+/** Men's teams start new players as M, Women's as F, Co-ed as M (one tap to F). No type: nothing is assumed. */
+export const defaultCategory = (type: TeamType | undefined): RuleCategory | undefined => type === 'mens' || type === 'coed' ? 'M' : type === 'womens' ? 'F' : undefined;
+/** v0.9.2 (SK-07): a player's relationship to the TEAM. Game-day participation (starter, bench, not attending) is a separate choice made
+ *  in game setup; neither stands in for the other. */
+export type RosterStatus = 'regular' | 'call_up' | 'inactive';
+export const ROSTER_STATUSES: readonly RosterStatus[] = ['regular', 'call_up', 'inactive'];
+export const ROSTER_STATUS_LABEL: Record<RosterStatus, string> = { regular: 'Regular', call_up: 'Call-up', inactive: 'Inactive' };
+/** A player's status. Records made before v0.9.2 have none: an active player is Regular and an inactive one is Inactive. */
+export const rosterStatusOf = (p: { active: boolean; rosterStatus?: RosterStatus }): RosterStatus => p.rosterStatus ?? (p.active ? 'regular' : 'inactive');
+/** Changing the status keeps `active` in step with it (a call-up can start a game; only Inactive stays out of new games). */
+export const withRosterStatus = (p: RosterPlayer, status: RosterStatus): RosterPlayer => ({ ...p, rosterStatus: status, active: status !== 'inactive' });
+
+export interface RosterPlayer { id: string; name: string; number: string; category?: RuleCategory; active: boolean; rosterStatus?: RosterStatus }
 /** `players` order is the default batting order when the team is loaded into Setup. */
-export interface Team { teamId: string; name: string; players: RosterPlayer[]; createdAt: string; updatedAt: string; defaultLineup?: LineupSpec; presets?: LineupPreset[] }
+export interface Team { teamId: string; name: string; players: RosterPlayer[]; createdAt: string; updatedAt: string; teamType?: TeamType; defaultLineup?: LineupSpec; presets?: LineupPreset[] }
 /** v0.6 Task 2: a saved batting order and bench as roster player ids only (names, numbers and M/F always come from the roster).
  *  Optional on Team, so Task 1 records and exports stay valid. */
 export interface LineupSpec { lineup: string[]; bench: string[] }
 export interface LineupPreset extends LineupSpec { id: string; name: string }
 export interface TeamsExport { format: typeof TEAMS_FORMAT; schema: number; exportedAt: string; teams: Team[] }
 
-export function createTeam(name: string, teamId: string, now: string): Team { return { teamId, name: name.trim(), players: [], createdAt: now, updatedAt: now }; }
-export function newRosterPlayer(id: string): RosterPlayer { return { id, name: '', number: '', active: true }; }
+export function createTeam(name: string, teamId: string, now: string, teamType?: TeamType): Team { return { teamId, name: name.trim(), players: [], createdAt: now, updatedAt: now, ...(teamType ? { teamType } : {}) }; }
+/** A blank row for a new player; the team type picks M or F (observation 13). */
+export function newRosterPlayer(id: string, teamType?: TeamType): RosterPlayer { const category = defaultCategory(teamType); return { id, name: '', number: '', ...(category ? { category } : {}), active: true }; }
 
 /** Returns user-facing problems; an empty list means the team may be saved. */
 export function teamProblems(team: Team): string[] {
@@ -54,7 +71,7 @@ export function pruneSpec(spec: LineupSpec, team: Pick<Team, 'players'>): Lineup
 /** Trim text fields; drop an unset category instead of storing `undefined`. */
 export function cleanTeam(team: Team, now: string): Team {
   const { defaultLineup, presets, ...rest } = team;
-  const cleaned: Team = { ...rest, name: team.name.trim(), updatedAt: now, players: team.players.map(p => ({ id: p.id, name: p.name.trim(), number: p.number.trim(), ...(p.category ? { category: p.category } : {}), active: p.active })) };
+  const cleaned: Team = { ...rest, name: team.name.trim(), updatedAt: now, players: team.players.map(p => ({ id: p.id, name: p.name.trim(), number: p.number.trim(), ...(p.category ? { category: p.category } : {}), active: p.rosterStatus ? p.rosterStatus !== 'inactive' : p.active, ...(p.rosterStatus ? { rosterStatus: p.rosterStatus } : {}) })) };
   // Removing a player from the roster also removes them from saved lineups; an inactive player keeps their saved place for when they return.
   if (defaultLineup) cleaned.defaultLineup = pruneSpec(defaultLineup, cleaned);
   if (presets?.length) cleaned.presets = presets.map(x => ({ id: x.id, name: x.name.trim(), ...pruneSpec(x, cleaned) }));
@@ -99,20 +116,23 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const isoTime = (v: unknown): v is string => typeof v === 'string' && v.length <= 40 && !Number.isNaN(Date.parse(v));
 function readPlayer(raw: unknown): RosterPlayer | null {
   if (!isObject(raw)) return null;
-  const { id, name, number, category, active } = raw;
+  const { id, name, number, category, active, rosterStatus } = raw;
   if (typeof id !== 'string' || !id || id.length > 100 || typeof name !== 'string' || typeof number !== 'string') return null;
   if (category !== undefined && category !== 'M' && category !== 'F') return null;
   if (typeof active !== 'boolean') return null;
-  return { id, name, number, ...(category ? { category } : {}), active };
+  if (rosterStatus !== undefined && !ROSTER_STATUSES.includes(rosterStatus as RosterStatus)) return null;
+  // `active` always follows an explicit status, so an edited or imported file cannot hold two answers.
+  return { id, name, number, ...(category ? { category } : {}), active: rosterStatus ? rosterStatus !== 'inactive' : active, ...(rosterStatus ? { rosterStatus: rosterStatus as RosterStatus } : {}) };
 }
 /** Strict structural check used for imported files and for records read back from storage. */
 export function readTeam(raw: unknown): Team | null {
   if (!isObject(raw)) return null;
-  const { teamId, name, players, createdAt, updatedAt } = raw;
+  const { teamId, name, players, createdAt, updatedAt, teamType } = raw;
   if (typeof teamId !== 'string' || !teamId || teamId.length > 100 || typeof name !== 'string' || !isoTime(createdAt) || !isoTime(updatedAt) || !Array.isArray(players)) return null;
   const read = players.map(readPlayer);
   if (read.some(p => p === null)) return null;
-  const team: Team = { teamId, name, players: read as RosterPlayer[], createdAt, updatedAt };
+  if (teamType !== undefined && !TEAM_TYPES.includes(teamType as TeamType)) return null;
+  const team: Team = { teamId, name, players: read as RosterPlayer[], createdAt, updatedAt, ...(teamType ? { teamType: teamType as TeamType } : {}) };
   // Saved lineups (Task 2) are optional. A malformed one invalidates the team; ids of players no longer on the roster are simply dropped.
   if (raw.defaultLineup !== undefined) { const spec = readSpec(raw.defaultLineup); if (!spec) return null; team.defaultLineup = pruneSpec(spec, team); }
   if (raw.presets !== undefined) {

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { importBackup } from '../domain/export.ts';
-import { filterGames, formatLeader, formatRate, LEADER_METRICS, leaders, libraryGames, matchup, seasonCsv, seasonKey, seasons, seasonView } from '../domain/library.ts';
+import { filterGames, opponentsOf, formatLeader, formatRate, LEADER_METRICS, leaders, libraryGames, matchup, seasonCsv, seasonKey, seasons, seasonView } from '../domain/library.ts';
 import type { GamesFilter, LeaderMetric, LibraryGame, LibraryRecord, SeasonFilter } from '../domain/library.ts';
 import type { GameState } from '../domain/types.ts';
 import { StatsView } from './Panels.tsx';
@@ -17,6 +17,8 @@ interface Props {
   onExportAll?: () => void; onImportAll?: (file: File | undefined) => void;
   /** v0.8.1: downloads a CSV the Stats views built (the season stats). */
   onDownloadCsv?: (name: string, csv: string) => void;
+  /** v0.9.2: the storage sentence for the games list, worked out from the real sync state (never "this browser only" for a cloud game). */
+  libraryNote?: string;
 }
 const RESULT_TEXT = { W: 'Win', L: 'Loss', T: 'Tie', live: 'In progress' } as const;
 const RESULT_MARK = { W: 'W', L: 'L', T: 'T', live: '•' } as const;
@@ -33,7 +35,7 @@ function GameRow({ g, onOpen }: { g: LibraryGame; onOpen: () => void }) {
     <span className="game-row-score">{s.us}–{s.them}</span></button></li>;
 }
 
-export function StatsScreen({ game, slotId = null, records, busy, onRemove, onDownload, onBack, onExportAll, onImportAll, onDownloadCsv }: Props) {
+export function StatsScreen({ game, slotId = null, records, busy, onRemove, onDownload, onBack, onExportAll, onImportAll, onDownloadCsv, libraryNote }: Props) {
   const [tab, setTab] = useState<StatsTab>(game ? 'game' : 'season');
   const [openId, setOpenId] = useState<string | null>(null);
   /** Replay each saved game once. The game in the active slot always comes from memory, so it is never behind the screen. */
@@ -54,7 +56,7 @@ export function StatsScreen({ game, slotId = null, records, busy, onRemove, onDo
     {tab === 'game' && game && <StatsView state={game} />}
     {tab === 'season' && records !== null && <Season games={games} seasonKey={season} onDownloadCsv={onDownloadCsv} onOpen={id => { setTab('games'); setOpenId(id); }} onAll={() => { setTab('games'); setOpenId(null); }} />}
     {tab === 'games' && records !== null && (opened ? <GameDetail g={opened} inSlot={!opened.current && opened.summary.gameId === slotId} busy={busy} onBack={() => setOpenId(null)} onThisGame={() => { setOpenId(null); setTab('game'); }} onDownload={() => onDownload(opened.state)} onRemove={async () => { if (await onRemove(opened.summary.gameId, `${matchup(opened.summary)} (${dateText(opened.summary.date)})`)) setOpenId(null); }} />
-      : <Games games={games.filter(g => seasonKey(g.summary.teamName, g.summary.date) === season || list.length < 2)} busy={busy} onOpen={setOpenId} onExportAll={onExportAll} onImportAll={onImportAll} />)}
+      : <Games games={games.filter(g => seasonKey(g.summary.teamName, g.summary.date) === season || list.length < 2)} busy={busy} onOpen={setOpenId} onExportAll={onExportAll} onImportAll={onImportAll} libraryNote={libraryNote} />)}
   </div>;
 }
 
@@ -103,16 +105,24 @@ function Season({ games, seasonKey: key, onOpen, onAll, onDownloadCsv }: { games
   </>;
 }
 
-function Games({ games, busy, onOpen, onExportAll, onImportAll }: { games: LibraryGame[]; busy: boolean; onOpen: (id: string) => void; onExportAll?: () => void; onImportAll?: (file: File | undefined) => void }) {
+function Games({ games, busy, onOpen, onExportAll, onImportAll, libraryNote }: { games: LibraryGame[]; busy: boolean; onOpen: (id: string) => void; onExportAll?: () => void; onImportAll?: (file: File | undefined) => void; libraryNote?: string }) {
   const [search, setSearch] = useState(''), [filter, setFilter] = useState<GamesFilter>('all');
-  const shown = filterGames(games, search, filter);
+  const [opponent, setOpponent] = useState(''), [from, setFrom] = useState(''), [to, setTo] = useState('');
+  const opponents = useMemo(() => opponentsOf(games), [games]);
+  const shown = filterGames(games, search, filter, { opponent, from, to });
+  const narrowed = !!(search || opponent || from || to || filter !== 'all');
   const counts = { all: games.length, W: games.filter(g => g.summary.result === 'W').length, L: games.filter(g => g.summary.result === 'L').length, live: games.filter(g => g.summary.result === 'live').length };
   const chips: [GamesFilter, string][] = [['all', 'All'], ['W', 'Wins'], ['L', 'Losses'], ['live', 'In progress']];
   return <section className="panel" aria-labelledby="games-heading"><div className="section-heading"><h2 id="games-heading">Games</h2><span className="badge">{games.length} saved</span></div>
     <label className="search-field">Search games<input type="search" value={search} maxLength={60} placeholder="Opponent, team or date" onChange={e => setSearch(e.target.value)} /></label>
+    <div className="filter-row">
+      <label>Opponent<select value={opponent} onChange={e => setOpponent(e.target.value)}><option value="">All opponents</option>{opponents.map(o => <option key={o} value={o}>{o}</option>)}</select></label>
+      <label>From date<input type="date" value={from} max={to || undefined} onChange={e => setFrom(e.target.value)} /></label>
+      <label>To date<input type="date" value={to} min={from || undefined} onChange={e => setTo(e.target.value)} /></label></div>
     <div className="chip-row" role="group" aria-label="Game filters">{chips.map(([key, label]) => <button key={key} className="chip" aria-pressed={filter === key} onClick={() => setFilter(key)}>{label} {counts[key]}</button>)}</div>
+    {narrowed && <p className="muted" role="status">Showing {shown.length} of {games.length} games. <button type="button" className="quiet small" onClick={() => { setSearch(''); setFilter('all'); setOpponent(''); setFrom(''); setTo(''); }}>Clear filters</button></p>}
     {shown.length ? <ul className="game-list">{shown.map(g => <GameRow key={g.summary.gameId} g={g} onOpen={() => onOpen(g.summary.gameId)} />)}</ul> : <p className="muted">No game matches.</p>}
-    {(onExportAll || onImportAll) && <div className="library-file"><h3>All games</h3><p className="muted">Games are kept in this browser. Back them up to one file now and then, and keep it somewhere safe.</p>
+    {(onExportAll || onImportAll) && <div className="library-file"><h3>All games</h3><p className="muted">{libraryNote ?? 'Games are saved on this device only. Back them up to one file now and then, and keep it somewhere safe.'}</p>
       <div className="button-row">{onExportAll && <button className="secondary" disabled={busy || games.length === 0} onClick={onExportAll}>Back up all games</button>}
         {onImportAll && <label className="secondary file-picker">Import games (JSON)<input type="file" accept="application/json,.json" disabled={busy} onChange={e => { onImportAll(e.target.files?.[0]); e.target.value = ''; }} /></label>}</div></div>}
   </section>;

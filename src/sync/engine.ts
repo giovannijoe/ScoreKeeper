@@ -6,6 +6,7 @@ import type { GameTeamBinding } from '../storage/persistence.ts';
 //   with a downloadable copy, never a silent overwrite.
 // - One tab at a time (Web Locks). Retries back off from 2 seconds to 5 minutes, with jitter. "Unreachable" never signs anyone out.
 import type { LeagueProfile } from '../domain/profiles.ts';
+import { teamsExportJson } from '../domain/teams.ts';
 import type { Team } from '../domain/teams.ts';
 import type { GameState } from '../domain/types.ts';
 import { canEditRoster, GatewayError, isGatewayError } from './gateway.ts';
@@ -13,8 +14,8 @@ import type { CloudGameRow, CloudTeam, Role } from './gateway.ts';
 import { backupJson, importBackup } from '../domain/export.ts';
 import { chainHashes } from './canonical.ts';
 import { compareLogs, deriveUnsynced, syncStatus } from './model.ts';
-import type { SyncStatus } from './model.ts';
-import { adoptCloudGame, adoptCloudTeam, becomeScorer, downloadGame, hasUnsentTeamEdits, pullTeams, pushTeam, resendAfterRollback, uploadGame } from './operations.ts';
+import type { RecordKey, RecordSync, SyncStatus } from './model.ts';
+import { adoptCloudGame, adoptCloudTeam, becomeScorer, downloadGame, hasUnsentTeamEdits, pullTeams, pushProfile, pushTeam, resendAfterRollback, uploadGame } from './operations.ts';
 import type { SyncContext, UploadResult } from './operations.ts';
 import { readableTeam } from './syncStore.ts';
 import type { ConflictCopy, RosterRoleSnapshot } from './syncStore.ts';
@@ -57,9 +58,13 @@ export interface GameSync {
 export type TeamStatus = 'cloud-saved' | 'pending' | 'offline' | 'unverified' | 'conflict' | 'blocked';
 export interface TeamSync { teamId: string; name: string; role: Role | null; problem: string | null; status: TeamStatus; updatedAt?: string; accessRemoved?: true }
 export type Phase = 'idle' | 'syncing' | 'offline' | 'signed-out';
+/** One read of a team as the cloud holds it (see cloudTeamSnapshot). */
+export interface TeamSnapshot { teamId: string; role: Role; records: ReadonlyMap<RecordKey, RecordSync>; json: string }
 export interface SyncSnapshot {
   phase: Phase; lastSyncAt: string | null; nextRetryAt: number | null; message: string | null;
   games: GameSync[]; teams: TeamSync[]; conflicts: ConflictCopy[]; membership: RosterRoleSnapshot;
+  /** v0.9.2: may this account create teams? `undefined`/null until the cloud has answered (nothing is hidden before then). */
+  canCreateTeams?: boolean | null;
 }
 
 export interface EngineOptions {
@@ -85,6 +90,7 @@ const PROBLEM: Partial<Record<string, string>> = {
   QUOTA: 'The team has reached its limit of games in the cloud.',
   ID_TAKEN: 'Another team already uses this game id.',
   DISCARDED: 'This game was discarded for the team.',
+  NOT_TEAM_ADMIN: 'Only a team admin can put a new team in the cloud. Ask the admin of your team to invite you: you will join a team that is already set up.',
 };
 
 export class SyncEngine {
@@ -150,6 +156,7 @@ export class SyncEngine {
         if (await this.o.local.adoptLegacyGames(trusted)) this.o.onLocalChange?.('games');
       }
       await this.readRoles();
+      await this.readCapabilities();
       const created = await this.pushTeams();
       if (created.length) {
         await this.readRoles();
@@ -165,12 +172,20 @@ export class SyncEngine {
       this.failures++;
       const wait = retryDelay(this.failures, this.random);
       const offline = isGatewayError(e, 'unreachable') || e instanceof OfflineSignal;
-      await this.refresh({ phase: 'offline', nextRetryAt: this.now() + wait, message: offline ? 'The cloud cannot be reached. Plays stay saved on this device and upload when it is back.' : `Sync stopped: ${e instanceof Error ? e.message : String(e)}` });
+      await this.refresh({ phase: 'offline', nextRetryAt: this.now() + wait, message: offline ? `The cloud cannot be reached. Plays stay saved on this device and upload when it is back.${isGatewayError(e, 'unreachable') && e.status ? ` (The cloud answered with HTTP ${e.status}.)` : ''}` : `Sync stopped: ${e instanceof Error ? e.message : String(e)}` });
       this.schedule(wait);
     } finally { this.inFlight.clear(); }
   }
 
   // ---- Push ----
+  /** v0.9.2: whether this account may create teams. Any failure keeps the last answer: this must never stop a sync round. */
+  private async readCapabilities(): Promise<void> {
+    try {
+      const c = await this.ctx.gateway.canCreateTeams();
+      this.assertAccount();
+      if (c.ok && c.can_create_teams !== this.snap.canCreateTeams) this.emit({ canCreateTeams: c.can_create_teams });
+    } catch (e) { if (isGatewayError(e, 'signed-out')) throw e; }
+  }
   private readRoles(): Promise<void> {
     if (this.roleRequest) return this.roleRequest;
     this.roleRequest = (async () => {
@@ -557,6 +572,42 @@ export class SyncEngine {
     this.o.onLocalChange?.('teams'); await this.refresh({});
     return null;
   }
+  /** v0.9.2 (SK-12): share a profile saved on this device with a team this account OWNS. A version is insert-only: once shared it never changes. */
+  async shareProfile(teamId: string, profile: LeagueProfile): Promise<string | null> {
+    if (this.role(teamId) !== 'owner') return 'Only a team owner can share a rule profile with the team.';
+    let r: Awaited<ReturnType<typeof pushProfile>>;
+    try { r = await pushProfile(this.ctx, teamId, profile); } catch (e) { return isGatewayError(e, 'forbidden') ? 'Only a team owner can share a rule profile with the team.' : commandFailure(e); }
+    if (r.kind === 'cloud-saved') { await this.syncNow(); return null; }
+    if (r.kind === 'offline') return r.reason === 'signed-out' ? 'Sign in again first.' : 'The cloud cannot be reached. Try again when you are online.';
+    if (r.kind === 'conflict') return 'The team already has a different profile with this name and version. Save these rules as a new version first, then share that one.';
+    return r.code === 'BUILT_IN_PROFILE' ? 'Built-in profiles are part of the app and are never shared.' : r.code === 'QUOTA' ? 'The team has reached its limit of shared profile versions.' : `The cloud did not accept this profile (${r.code}).`;
+  }
+  /** v0.9.2: ONE read of the cloud's copy of a team. Its file (for the person to keep) and the row versions "Keep my team" later builds on come
+   *  from this same read, so a teammate's change made after it can never be replaced without being in the file or a new Conflict. */
+  async cloudTeamSnapshot(teamId: string): Promise<TeamSnapshot | null> {
+    const p = (await pullTeams(this.ctx)).find(x => x.team.teamId === teamId);
+    this.assertAccount();
+    return p ? { teamId, role: p.role, records: p.records, json: teamsExportJson([p.team], new Date(this.now()).toISOString()) } : null;
+  }
+  /** v0.9.2 "Keep my team" for a roster, lineup or preset Conflict: this device's team becomes the one the cloud holds. Nothing is sent
+   *  here. The cloud copy's row versions are adopted, so the next sync sends this device's content ON TOP of them, every record
+   *  version-checked as usual (a teammate who changes it again in the meantime is a new Conflict, never a silent overwrite).
+   *  The screen has already saved the snapshot's file; the row versions adopted here are the snapshot's own (no second read). */
+  async keepMyTeam(teamId: string, snapshot: TeamSnapshot): Promise<string | null> {
+    const p = snapshot;
+    if (p.teamId !== teamId) return 'The saved copy is of a different team. Nothing changed.';
+    if (!canEditRoster(p.role)) return ROSTER_ROLE;
+    const mine = (await this.o.local.teams()).find(t => t.teamId === teamId);
+    if (!mine) return 'This device has no copy of the team to keep. Nothing changed.';
+    this.assertAccount();
+    await adoptCloudTeam(this.ctx, teamId, p.records);
+    for (const c of await this.ctx.store.listConflicts(this.ctx.userId)) if (c.teamId === teamId && c.gameId === null) await this.ctx.store.removeConflict(c.id);
+    this.problems.delete(`team:${teamId}`);
+    await this.refresh({});
+    await this.syncNow();
+    const sync = this.snap.teams.find(t => t.teamId === teamId);
+    return sync?.status === 'cloud-saved' ? null : sync?.problem ?? 'Your team is kept on this device and will upload when the cloud can be reached.';
+  }
   /** The cloud's copy of a game someone else is scoring, verified and replayed (for "Load it" on the open game). */
   async latest(gameId: string): Promise<{ state: GameState; source: GameTeamBinding } | null> {
     const row = this.rows.get(gameId);
@@ -570,10 +621,11 @@ class OfflineSignal extends Error {}
 /** A command's failure in plain words (the command changed nothing on this device). */
 export function commandFailure(e: unknown): string {
   if (isGatewayError(e, 'forbidden')) return 'Your role in this team does not allow this.';
-  if (isGatewayError(e, 'unreachable')) return 'The cloud cannot be reached. Try again when you are online.';
+  // v0.9.2: a server error (HTTP 5xx, 429, 408) is not "cannot be reached": say which, so the cause of "Use the cloud game" failing while Sync works can be found.
+  if (isGatewayError(e, 'unreachable')) return e.status ? `The cloud cannot be reached right now: it answered with an error (HTTP ${e.status}). Nothing on this device changed. Try again in a minute.` : 'The cloud cannot be reached. Try again when you are online.';
   if (isGatewayError(e, 'signed-out')) return 'Sign in again first.';
   return e instanceof Error ? e.message : String(e);
 }
 const signedOut = () => new GatewayError('signed-out', 'Your cloud session ended. Sign in again; nothing on this device was lost.');
 /** What a team looks like to its members (local timestamps are not part of it). */
-const teamBody = (t: Team) => ({ name: t.name, players: t.players, defaultLineup: t.defaultLineup ?? null, presets: t.presets ?? [] });
+const teamBody = (t: Team) => ({ name: t.name, teamType: t.teamType ?? null, players: t.players, defaultLineup: t.defaultLineup ?? null, presets: t.presets ?? [] });

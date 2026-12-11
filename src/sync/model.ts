@@ -2,7 +2,7 @@
 // this module only compares event logs, plans uploads, classifies server answers and maps local records to cloud rows.
 import { finalScore } from '../domain/library.ts';
 import type { LeagueProfile } from '../domain/profiles.ts';
-import type { LineupPreset, LineupSpec, RosterPlayer, Team } from '../domain/teams.ts';
+import type { LineupPreset, LineupSpec, RosterPlayer, RosterStatus, Team, TeamType } from '../domain/teams.ts';
 import type { GameConfig, GameEvent, GameState } from '../domain/types.ts';
 import { CanonicalError, canonicalJson, chainHashes, contentHash, jsonbTextBytes, eventPayload } from './canonical.ts';
 import type { CloudPlayer, CloudPreset, CloudTeam, ConflictCode, GameHead, GameSummary, PlayerWrite } from './gateway.ts';
@@ -122,11 +122,13 @@ export function syncStatus(s: { localSaveFailed: boolean; conflict: boolean; inF
 // ---------------------------------------------------------------------------------------------
 // Teams, rosters, presets and league profiles <-> cloud rows
 // ---------------------------------------------------------------------------------------------
-export interface TeamShape { name: string; playerOrder: string[]; defaultLineup: LineupSpec | null }
-export interface PlayerShape { name: string; number: string; category: 'M' | 'F' | null; active: boolean }
+// v0.9.2: `teamType` and `rosterStatus` are present only when set. A team or player that never had one hashes exactly as it did in v0.9.1,
+// so upgrading does not make every synced record look changed (and nothing is re-sent or flagged as a conflict).
+export interface TeamShape { name: string; playerOrder: string[]; defaultLineup: LineupSpec | null; teamType?: TeamType }
+export interface PlayerShape { name: string; number: string; category: 'M' | 'F' | null; active: boolean; rosterStatus?: RosterStatus }
 export interface PresetShape { name: string; lineup: string[]; bench: string[] }
-export const teamShape = (t: Team): TeamShape => ({ name: t.name, playerOrder: t.players.map(p => p.id), defaultLineup: t.defaultLineup ? { lineup: [...t.defaultLineup.lineup], bench: [...t.defaultLineup.bench] } : null });
-export const playerShape = (p: RosterPlayer): PlayerShape => ({ name: p.name, number: p.number, category: p.category ?? null, active: p.active });
+export const teamShape = (t: Team): TeamShape => ({ name: t.name, playerOrder: t.players.map(p => p.id), defaultLineup: t.defaultLineup ? { lineup: [...t.defaultLineup.lineup], bench: [...t.defaultLineup.bench] } : null, ...(t.teamType ? { teamType: t.teamType } : {}) });
+export const playerShape = (p: RosterPlayer): PlayerShape => ({ name: p.name, number: p.number, category: p.category ?? null, active: p.active, ...(p.rosterStatus ? { rosterStatus: p.rosterStatus } : {}) });
 export const presetShape = (p: LineupPreset): PresetShape => ({ name: p.name, lineup: [...p.lineup], bench: [...p.bench] });
 
 /** Last synced state of one record: its row version and the content hash that version had. */
@@ -144,7 +146,7 @@ export function planTeamPush(team: Team, synced: ReadonlyMap<RecordKey, RecordSy
   const ids = new Set<string>();
   for (const p of team.players) {
     ids.add(p.id); const shape = playerShape(p);
-    if (changed(`player:${p.id}`, shape)) push.players.push({ player_id: p.id, ...shape, removed: false, expected_row_version: synced.get(`player:${p.id}`)?.rowVersion ?? 0 });
+    if (changed(`player:${p.id}`, shape)) push.players.push({ player_id: p.id, name: shape.name, number: shape.number, category: shape.category, active: shape.active, ...(shape.rosterStatus ? { roster_status: shape.rosterStatus } : {}), removed: false, expected_row_version: synced.get(`player:${p.id}`)?.rowVersion ?? 0 });
   }
   const presetIds = new Set<string>();
   for (const x of team.presets ?? []) {
@@ -172,12 +174,13 @@ export function teamFromCloud(row: CloudTeam, players: readonly CloudPlayer[], p
   const live = players.filter(p => p.removed_at === null);
   const order = new Map(row.player_order.map((id, i) => [id, i]));
   const sorted = [...live].sort((a, b) => (order.get(a.player_id) ?? Infinity) - (order.get(b.player_id) ?? Infinity));
-  const roster: RosterPlayer[] = sorted.map(p => ({ id: p.player_id, name: p.name, number: p.number, ...(p.category ? { category: p.category } : {}), active: p.active }));
+  const roster: RosterPlayer[] = sorted.map(p => ({ id: p.player_id, name: p.name, number: p.number, ...(p.category ? { category: p.category } : {}), active: p.active, ...(p.roster_status ? { rosterStatus: p.roster_status } : {}) }));
   for (const p of players) synced.set(`player:${p.player_id}`, { rowVersion: p.row_version, hash: p.removed_at === null ? contentHash(playerShape(roster.find(r => r.id === p.player_id)!)) : REMOVED });
   const livePresets = presets.filter(x => x.deleted_at === null);
   for (const x of presets) synced.set(`preset:${x.preset_id}`, { rowVersion: x.row_version, hash: x.deleted_at === null ? contentHash({ name: x.name, lineup: x.lineup, bench: x.bench }) : REMOVED });
   const team: Team = {
     teamId: row.id, name: row.name, players: roster, createdAt: row.created_at, updatedAt: row.updated_at,
+    ...(row.team_type ? { teamType: row.team_type } : {}),
     ...(row.default_lineup ? { defaultLineup: { lineup: [...row.default_lineup.lineup], bench: [...row.default_lineup.bench] } } : {}),
     ...(livePresets.length ? { presets: livePresets.map(x => ({ id: x.preset_id, name: x.name, lineup: [...x.lineup], bench: [...x.bench] })) } : {}),
   };

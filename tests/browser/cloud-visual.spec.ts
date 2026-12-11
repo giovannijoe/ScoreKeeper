@@ -1,9 +1,10 @@
 // v0.9.0 Milestone 4 visual baselines: the NEW cloud screens only (Account & sync signed out and signed in, unsynced changes, a
 // conflict, and the scoring-authority notice), at both phone sizes, plus the sign-in screen at 200% text. The existing 88 baselines
-// use the build without cloud settings and must not change. Values that differ on every run (emails, times) are masked.
+// use the build without cloud settings and must not change. Values that differ on every run (emails, times) are masked; the email is one fixed address per screen size (v0.9.2), so the masked text and the header line are identical every run.
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { allow, back, device, email, makeTeam, openAccount, pill, signIn, startFor, strikeout } from './cloud-support.ts';
+import { allow, back, device, makeTeam, openAccount, pill, signIn, startFor, strikeout } from './cloud-support.ts';
+import { visualEmail } from './fixed-email.ts';
 import { gameTab } from './support.ts';
 
 const FULL_PAGE_CSS = 'tests/browser/visual-fullpage.css';
@@ -17,7 +18,7 @@ async function shot(page: Page, name: string) {
 test('cloud screens: sign in, account and team access, unsynced changes, a conflict, and scoring on another device', async ({ browser }, info) => {
   test.setTimeout(180_000);
   const viewport = info.project.use.viewport ?? { width: 390, height: 844 };
-  const owner = email('visual-owner'), team = 'Riverside Mavericks';
+  const owner = visualEmail(viewport), team = 'Riverside Mavericks';
   const a = await device(browser, viewport), a2 = await device(browser, viewport);
   await allow(a.page, owner);
   await a.page.clock.install();

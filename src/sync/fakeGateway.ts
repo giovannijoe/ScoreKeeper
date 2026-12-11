@@ -3,6 +3,7 @@
 // Tests only. Nothing in the app imports it, so it is never part of a production build.
 // The shared contract suite (tests/v09/contract.ts) runs against this fake and against a real local Supabase stack in CI.
 import type { LeagueProfile } from '../domain/profiles.ts';
+import type { TeamType } from '../domain/teams.ts';
 import type { GameConfig, GameEvent } from '../domain/types.ts';
 import { canonicalJson, jsonbTextBytes, nextChainHash, sha256Hex } from './canonical.ts';
 import { GatewayError } from './gateway.ts';
@@ -16,7 +17,7 @@ const isId = (x: unknown): x is string => typeof x === 'string' && x.trim() !== 
 const clone = <T>(x: T): T => structuredClone(x);
 
 interface User { id: string; email: string }
-interface TeamRow { id: string; name: string; player_order: string[]; default_lineup: { lineup: string[]; bench: string[] } | null; row_version: number; created_by: string; created_at: string; updated_at: string; deleted_at: string | null }
+interface TeamRow { id: string; name: string; player_order: string[]; default_lineup: { lineup: string[]; bench: string[] } | null; team_type: TeamType | null; row_version: number; created_by: string; created_at: string; updated_at: string; deleted_at: string | null }
 interface Invitation { id: string; team_id: string; email: string; role: Role; code_hash: string; expires_at: number; accepted_at: string | null; revoked_at: string | null; created_by: string }
 interface GameRow { id: string; team_id: string; config: GameConfig; config_hash: string; version: number; head_hash: string; active_stack: string[]; status: 'active' | 'complete'; us: number | null; them: number | null; result: 'W' | 'L' | 'T' | null; scorer_user_id: string | null; scorer_device_id: string | null; authority_epoch: number; discarded_at: string | null; created_at: string; updated_at: string; events: CloudEvent[]; ids: Set<string> }
 
@@ -28,6 +29,9 @@ export class FakeCloud {
   presets = new Map<string, Map<string, CloudPreset>>();
   profiles = new Map<string, Map<string, CloudProfile>>();
   invitations: Invitation[] = [];
+  /** Accounts that may create teams (v0.9.2). The real server: the sign-up list or app_metadata can_create_teams. */
+  admins = new Set<string>();
+  failedPreviews = new Map<string, number[]>();
   games = new Map<string, GameRow>();
   mutations = new Map<string, unknown>();
   failedCodes = new Map<string, number[]>();
@@ -40,7 +44,9 @@ export class FakeCloud {
   private id = (p: string) => `${p}-${++this.seq}`;
   private iso = () => new Date(this.now()).toISOString();
 
-  addUser(email: string): User { const u = { id: `00000000-0000-4000-8000-${String(++this.seq).padStart(12, '0')}`, email: email.toLowerCase() }; this.users.set(u.id, u); return u; }
+  /** Test accounts are team admins unless said otherwise, so tests that only need a team to exist stay short. */
+  addUser(email: string, opts: { teamAdmin?: boolean } = {}): User { const u = { id: `00000000-0000-4000-8000-${String(++this.seq).padStart(12, '0')}`, email: email.toLowerCase() }; this.users.set(u.id, u); if (opts.teamAdmin ?? true) this.admins.add(u.id); return u; }
+  isTeamAdmin(userId: string | null): boolean { return !!userId && this.admins.has(userId); }
   gateway(userId: string | null, deviceId: string): FakeGateway { return new FakeGateway(this, userId, deviceId); }
 
   /** Runs one server call: offline check, then the call, then optionally "lose" the response after the work was committed. */
@@ -76,7 +82,7 @@ export class FakeGateway implements CloudGateway {
   constructor(server: FakeCloud, userId: string | null, deviceId: string) { this.s = server; this.userId = userId; this.deviceId = deviceId; }
 
   listTeams(): Promise<CloudTeam[]> {
-    return this.s.call(() => { const uid = this.s.uid(this.userId); return [...this.s.teams.values()].flatMap(t => { const role = this.s.roleOf(t.id, uid); return role ? [{ id: t.id, name: t.name, player_order: t.player_order, default_lineup: t.default_lineup, row_version: t.row_version, created_at: t.created_at, updated_at: t.updated_at, role }] : []; }); });
+    return this.s.call(() => { const uid = this.s.uid(this.userId); return [...this.s.teams.values()].flatMap(t => { const role = this.s.roleOf(t.id, uid); return role ? [{ id: t.id, name: t.name, player_order: t.player_order, default_lineup: t.default_lineup, team_type: t.team_type, row_version: t.row_version, created_at: t.created_at, updated_at: t.updated_at, role }] : []; }); });
   }
   teamRecords(teamId: string): Promise<TeamRecords> {
     return this.s.call(() => {
@@ -109,22 +115,24 @@ export class FakeGateway implements CloudGateway {
         if (t.created_by === uid && !t.deleted_at && this.s.members.get(teamId)?.get(uid)?.role === 'owner') return { ok: true as const, created: false, team_id: t.id, row_version: t.row_version };
         return { ok: false as const, code: 'ID_TAKEN' as const };
       }
+      if (!this.s.isTeamAdmin(uid)) return { ok: false as const, code: 'NOT_TEAM_ADMIN' as const, detail: 'Only a team admin can create a team. Ask the admin of an existing team to invite you.' };
       if ([...this.s.teams.values()].filter(x => x.created_by === uid && !x.deleted_at).length >= 20) return { ok: false as const, code: 'QUOTA' as const, detail: 'At most 20 teams per account' };
       const now = this.s.nowIso();
-      this.s.teams.set(teamId, { id: teamId, name: name.trim(), player_order: [], default_lineup: null, row_version: 1, created_by: uid, created_at: now, updated_at: now, deleted_at: null });
+      this.s.teams.set(teamId, { id: teamId, name: name.trim(), player_order: [], default_lineup: null, team_type: null, row_version: 1, created_by: uid, created_at: now, updated_at: now, deleted_at: null });
       this.s.members.set(teamId, new Map([[uid, { role: 'owner', joined_at: now }]]));
       return { ok: true as const, created: true, team_id: teamId, row_version: 1 };
     });
   }
-  updateTeam(teamId: string, expectedRowVersion: number, name: string, playerOrder: string[], defaultLineup: { lineup: string[]; bench: string[] } | null, mutationId?: string) {
+  updateTeam(teamId: string, expectedRowVersion: number, name: string, playerOrder: string[], defaultLineup: { lineup: string[]; bench: string[] } | null, mutationId?: string, teamType?: TeamType) {
     return this.s.call(() => {
       this.s.requireRole(teamId, this.userId, 'scorer'); const uid = this.userId!;
       const prior = this.s.remembered(uid, mutationId, 'update_team'); if (prior) return prior as { ok: true; row_version: number };
       if (typeof name !== 'string' || !name.trim() || [...name].length > 100) throw invalid('team name');
+      if (teamType !== undefined && !['mens', 'womens', 'coed'].includes(teamType)) throw invalid('team type');
       if (!Array.isArray(playerOrder) || playerOrder.length > 60 || !playerOrder.every(isId)) throw invalid('player order');
       const t = this.s.teams.get(teamId)!;
       if (t.row_version !== expectedRowVersion) return { ok: false as const, code: 'ROW_VERSION_CONFLICT' as const, row_version: t.row_version };
-      Object.assign(t, { name: name.trim(), player_order: [...playerOrder], default_lineup: defaultLineup ? clone(defaultLineup) : null, row_version: t.row_version + 1, updated_at: this.s.nowIso() });
+      Object.assign(t, { name: name.trim(), player_order: [...playerOrder], default_lineup: defaultLineup ? clone(defaultLineup) : null, team_type: teamType ?? t.team_type, row_version: t.row_version + 1, updated_at: this.s.nowIso() });
       return this.s.remember(uid, mutationId, 'update_team', { ok: true as const, row_version: t.row_version });
     });
   }
@@ -140,6 +148,7 @@ export class FakeGateway implements CloudGateway {
         if (typeof r.name !== 'string' || [...r.name].length > 100) throw invalid('player name');
         if (typeof r.number !== 'string' || [...r.number].length > 12) throw invalid('player number');
         if (r.category !== null && r.category !== 'M' && r.category !== 'F') throw invalid('player category');
+        if (r.roster_status !== undefined && r.roster_status !== null && !['regular', 'call_up', 'inactive'].includes(r.roster_status)) throw invalid('roster status');
         if (!Number.isSafeInteger(r.expected_row_version) || r.expected_row_version < 0) throw invalid('expected_row_version');
         const current = table.get(r.player_id)?.row_version ?? 0;
         if (current !== r.expected_row_version) conflicts.push({ player_id: r.player_id, row_version: current });
@@ -149,7 +158,10 @@ export class FakeGateway implements CloudGateway {
       const next = new Map(table); const versions: Record<string, number> = {}; const now = this.s.nowIso();
       for (const r of rows) {
         const old = next.get(r.player_id);
-        const row: CloudPlayer = { player_id: r.player_id, name: r.name, number: r.number ?? '', category: r.category, active: r.active, removed_at: r.removed ? (old?.removed_at ?? now) : null, row_version: (old?.row_version ?? 0) + 1 };
+        // A status wins over `active`; a device that sends only `active` leaves a call-up a call-up and moves players to or from inactive.
+        const status = r.roster_status ?? null; const active = status ? status !== 'inactive' : r.active;
+        const kept = status ?? (active && old?.roster_status !== 'inactive' ? old?.roster_status ?? null : null);
+        const row: CloudPlayer = { player_id: r.player_id, name: r.name, number: r.number ?? '', category: r.category, active, roster_status: kept, removed_at: r.removed ? (old?.removed_at ?? now) : null, row_version: (old?.row_version ?? 0) + 1 };
         next.set(r.player_id, row); versions[r.player_id] = row.row_version;
       }
       if ([...next.values()].filter(p => p.removed_at === null).length > 60) throw invalid('a roster holds at most 60 players');
@@ -176,9 +188,10 @@ export class FakeGateway implements CloudGateway {
   }
   addProfileVersion(teamId: string, profile: LeagueProfile) {
     return this.s.call(() => {
-      this.s.requireRole(teamId, this.userId, 'scorer');
+      this.s.requireRole(teamId, this.userId, 'owner'); // v0.9.2: a team's custom profiles are managed by its owners
       if (!profile || typeof profile !== 'object' || !isId(profile.profileId)) throw invalid('profileId');
       if (!Number.isSafeInteger(profile.version) || profile.version < 1 || profile.version > 100000) throw invalid('profile version');
+      if (profile.profileId.startsWith('seed-')) return { ok: false as const, code: 'BUILT_IN_PROFILE' as const };
       const hash = sha256Hex(canonicalJson(profile));
       const table = this.s.profiles.get(teamId) ?? new Map<string, CloudProfile>(); const key = `${profile.profileId}@${profile.version}`;
       const existing = table.get(key);
@@ -232,6 +245,24 @@ export class FakeGateway implements CloudGateway {
       this.s.members.get(inv.team_id)!.set(uid, { role: inv.role, joined_at: this.s.nowIso() });
       inv.accepted_at = this.s.nowIso();
       return { ok: true as const, team_id: inv.team_id, role: inv.role };
+    });
+  }
+  canCreateTeams() {
+    return this.s.call(() => ({ ok: true as const, can_create_teams: this.s.isTeamAdmin(this.s.uid(this.userId)) }));
+  }
+  invitationPreview(code: string) {
+    return this.s.call(() => {
+      const uid = this.s.uid(this.userId); const hour = this.s.now() - 3600000;
+      const fails = (this.s.failedPreviews.get(uid) ?? []).filter(t => t > hour); this.s.failedPreviews.set(uid, fails);
+      if (fails.length >= 10) return { ok: false as const, code: 'RATE_LIMITED' as const };
+      const inv = typeof code === 'string' ? this.s.invitations.find(i => i.code_hash === sha256Hex(code.trim())) : undefined;
+      const team = inv ? this.s.teams.get(inv.team_id) : undefined;
+      if (!inv || !team || team.deleted_at || inv.accepted_at || inv.revoked_at || inv.expires_at <= this.s.now() || inv.email !== this.s.users.get(uid)!.email) {
+        fails.push(this.s.now()); return { ok: false as const, code: 'INVALID_INVITATION' as const };
+      }
+      const existing = this.s.members.get(inv.team_id)?.get(uid);
+      if (existing) return { ok: false as const, code: 'ALREADY_MEMBER' as const, team_name: team.name, role: existing.role };
+      return { ok: true as const, team_name: team.name, role: inv.role, expires_at: new Date(inv.expires_at).toISOString() };
     });
   }
   listMembers(teamId: string): Promise<Member[]> {

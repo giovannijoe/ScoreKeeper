@@ -81,7 +81,13 @@ select throws_ok($$ select public.append_game_events('g1', 6, (select head_hash 
   '22023', null, 'a batch over 200 events is refused');
 select throws_ok($$ select public.append_game_events('g1', 6, (select head_hash from public.games where id = 'g1'), 1, 'dev-sa-1', '[{"id":"e7","at":"2026-05-01T18:07:00.000Z","action":{"type":"endHalf","reason":"three-outs"}},{"id":"e7","at":"2026-05-01T18:07:00.000Z","action":{"type":"teleport"}}]'::jsonb) $$, '22023', null, 'one bad event rejects the whole batch');
 select throws_ok($$ select public.append_game_events('g1', 6, (select head_hash from public.games where id = 'g1'), 1, 'dev-sa-1', '[{"id":"e7","at":"2026-05-01T18:07:00.000Z","action":{"type":"endHalf","reason":"three-outs"}}]'::jsonb, '{"status":"active","us":"5","them":0}'::jsonb) $$, '22023', null, 'a malformed score summary is refused');
-select is(public.add_profile_version('team-a', '{"profileId":"lg1","version":1,"name":"League"}'::jsonb) ->> 'created', 'true', 'the team has a league profile');
+reset role;
+select set_config('request.jwt.claims', '{"sub":"aaaaaaaa-0000-4000-8000-000000000011","role":"authenticated"}', true);
+set local role authenticated;
+select is(public.add_profile_version('team-a', '{"profileId":"lg1","version":1,"name":"League"}'::jsonb) ->> 'created', 'true', 'the team has a league profile (added by its owner)');
+reset role;
+select set_config('request.jwt.claims', '{"sub":"aaaaaaaa-0000-4000-8000-000000000012","role":"authenticated"}', true);
+set local role authenticated;
 select is((select count(*)::int from public.game_events where game_id = 'g1'), 6, 'a rejected batch writes nothing (all or nothing)');
 
 -- ===== One official scorer per game =====

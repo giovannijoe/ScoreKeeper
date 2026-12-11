@@ -160,8 +160,10 @@ if (legacyJson) { const r = await readDb('diamond-ledger'); check('v0.1–v0.3 d
 const small = await page.evaluate(() => Array.from(document.querySelectorAll('button')).filter(b => b.getClientRects().length && getComputedStyle(b).visibility !== 'hidden').map(b => { const r = b.getBoundingClientRect(); return { t: (b.textContent ?? '').trim().slice(0, 30), w: Math.round(r.width), h: Math.round(r.height) }; }).filter(b => b.w < 40 || b.h < 40));
 check('visible buttons are at least 40×40 CSS px', small.length === 0, JSON.stringify(small));
 // 9. Offline shell.
-await page.waitForFunction(() => document.body.innerText.includes('Offline shell cached'), null, { timeout: 15000 }).catch(() => {});
-const cached = await page.getByText('Offline shell cached').isVisible(); check('production offline shell cached', cached);
+// v0.9.2: offline readiness is stated in About (observation 6), no longer in the status strip.
+if (!(await page.locator('details.about').evaluate(d => d.open))) await page.locator('details.about > summary').click();
+await page.waitForFunction(() => document.body.innerText.includes('Works offline: ready'), null, { timeout: 15000 }).catch(() => {});
+const cached = await page.getByText(/Works offline: ready/).isVisible(); check('production offline shell cached', cached);
 if (cached) { await context.setOffline(true); await page.reload(); const ok = await page.waitForSelector('text=NORTHSIDE OWLS BATTING', { timeout: 10000 }).then(() => true).catch(() => false); check('offline reload renders the saved game', ok); await context.setOffline(false); }
 check('no uncaught page errors', pageErrors.length === 0, pageErrors.join(' | '));
 console.log(`(console resource messages, informational: ${consoleErrors.length ? consoleErrors.join(' | ') : 'none'})`);

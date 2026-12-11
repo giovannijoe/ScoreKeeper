@@ -8,5 +8,5 @@ const cloud = new FakeCloud();
 let n = 0;
 runContract({
   name: 'fake',
-  async newUser(label) { const u = cloud.addUser(`${label}-${++n}@example.com`); return { userId: u.id, email: u.email, device: (d: string) => cloud.gateway(u.id, d) }; },
+  async newUser(label, opts) { const u = cloud.addUser(`${label}-${++n}@example.com`, opts); return { userId: u.id, email: u.email, device: (d: string) => cloud.gateway(u.id, d) }; },
 });

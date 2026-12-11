@@ -8,6 +8,7 @@ export const SIM_URL = 'http://127.0.0.1:54399', CLOUD_URL = 'http://127.0.0.1:4
 export const phone = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1, serviceWorkers: 'block' as const, timezoneId: 'UTC', locale: 'en-US' };
 let seq = 0;
 export const nextSeq = () => ++seq;
+export { fixedEmail } from './fixed-email.ts';
 export const email = (label: string) => `${label}-${Date.now().toString(36)}-${nextSeq()}-${Math.random().toString(36).slice(2, 6)}@example.com`;
 export async function allow(page: Page, address: string) { const r = await page.request.post(`${SIM_URL}/__sim/allow`, { data: { email: address } }); expect(r.ok()).toBe(true); }
 export async function device(browser: Browser, viewport = phone.viewport): Promise<{ context: BrowserContext; page: Page }> { const context = await browser.newContext({ ...phone, viewport, baseURL: CLOUD_URL }); return { context, page: await context.newPage() }; }
