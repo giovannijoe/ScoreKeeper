@@ -10,3 +10,12 @@ export function fixedEmail(label: string): string {
   const rand = Math.random().toString(36).slice(2, 6).padEnd(4, '0');
   return `${head}-${time}${seq}${rand}@example.com`;
 }
+
+// v0.9.2 r3: the same LENGTH was not enough. In a proportional font random letters have different widths, so the header line
+// "Signed in: <email>" was up to 15 px wider on some runs and wrapped to a second line at 360 px (CI run 48692470802:
+// cloud-account-unsynced and cloud-conflict, 390x844 by 660 px, 360x800 by 15 px of page height). The visual spec now uses one
+// fixed address per screen size: nothing random is drawn. Each CI job starts a new in-memory cloud, so the address is new there.
+// Locally, run the visual projects against freshly started test servers (a reused one already has this owner and team).
+export function visualEmail(viewport: { width: number; height: number }): string {
+  return `visual-owner-${viewport.width}x${viewport.height}@example.com`;
+}
