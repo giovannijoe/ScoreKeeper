@@ -1,36 +1,38 @@
 import { useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import { applyAssociation, ASSOCIATION_KEYS, ASSOCIATIONS, associationStatus, assumedRules, COED_CHOICES, COED_PRESETS, coedPreset, FIELD_LABELS, fencePreview, resolveSnapshots, roePreload, ruleRows, statusOf, unresolvedRules } from '../domain/profiles.ts';
+import { applyAssociation, ASSOCIATION_KEYS, ASSOCIATIONS, associationStatus, assumedRules, COED_CHOICES, COED_PRESETS, coedPreset, currentProfiles, FIELD_LABELS, fencePreview, resolveSnapshots, roePreload, ruleRows, statusOf, unresolvedRules } from '../domain/profiles.ts';
 import type { Association } from '../domain/profiles.ts';
 import type { GlobalDefaults, LeagueProfile } from '../domain/profiles.ts';
 import { activePlayers, defaultCategory, MAX_PLAYERS, resolveLineup, specFromPlayers, withDefaultLineup, withoutPreset, withPreset } from '../domain/teams.ts';
 import type { Team } from '../domain/teams.ts';
 import { configFrom, initialGameplay, lineupLabel, pickProfile, profileKey, quickPlan, quickStartLineup } from '../domain/quickSetup.ts';
 import type { GameBasics, QuickPrefs } from '../domain/quickSetup.ts';
-import type { FenceMode, FieldStatus, GameConfig, GameplayRules, Player, RuleCategory, RuleField } from '../domain/types.ts';
+import type { CourtesyPolicy, FenceMode, FieldStatus, GameConfig, GameplayRules, Player, RuleCategory, RuleField } from '../domain/types.ts';
+import { COURTESY_POLICIES, COURTESY_POLICY_LABEL, courtesyText } from '../domain/courtesy.ts';
 
 import { newId } from '../newId.ts';
 import { SidePicker, StepBar, Stepper } from './SetupParts.tsx';
-import { Monogram, moveItem, RowMenu, useDragReorder } from './RosterParts.tsx';
+import { Monogram, moveItem, RowMenu, useDragLists } from './RosterParts.tsx';
+import type { DragBinding } from './RosterParts.tsx';
 
 const uid = () => newId();
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 /** Setup values handed to Confirm Game. savedTeamId / lineupChoice / profileKey (v0.6) are selections, remembered after Start; they never enter the game record. */
 interface Basics extends GameBasics { savedTeamId?: string; lineupChoice?: string; profileKey?: string }
 const SAMPLE: Player[] = [['Mike', '12'], ['Giovanni', '24'], ['Chris', '7'], ['Alex', '18'], ['Taylor', '31'], ['Jordan', '9'], ['Sam', '42'], ['Riley', '5'], ['Morgan', '16'], ['Casey', '33']].map(([name, number]) => ({ id: `${name.toLowerCase()}-${number}`, name, number }));
-function Roster({ title, players, onChange, note, coed, across, badge }: { title: string; players: Player[]; onChange: (p: Player[]) => void; note: string; coed: boolean; across?: { label: string; aria: string; onMove: (p: Player) => void }; /** v0.9.2: a small label after the name (a call-up is marked so nobody is mistaken for a regular). */ badge?: (p: Player) => ReactNode }) {
+function Roster({ title, players, onChange, note, coed, across, badge, dnd }: { title: string; players: Player[]; onChange: (p: Player[]) => void; note: string; coed: boolean; across?: { label: string; aria: string; onMove: (p: Player) => void }; /** v0.9.2: a small label for a player (a call-up is marked so nobody is mistaken for a regular). v0.9.3 (F1): on the row's second line, so the ⋮ menu keeps its place. */ badge?: (p: Player) => ReactNode;
+  /** v0.9.3 (F4): the shared drag binding, so a row can be dragged to the other list as well as within this one. */ dnd: DragBinding }) {
   const move = (from: number, to: number) => onChange(moveItem(players, from, to));
   const edit = (id: string, change: Partial<Player>) => onChange(players.map(p => p.id === id ? { ...p, ...change } : p));
-  const { listRef, handle, rowClass } = useDragReorder(players.length, move);
+  const { listRef, listClass, handle, rowClass } = dnd;
   const last = players.length - 1;
   return <section><div className="section-heading"><h2>{title}</h2><span className="muted">{note}</span></div>
-    {/* Compact rows: drag grip, slot, jersey badge, name and a ⋮ menu (move to top / up / down / bottom, bench, remove). M / F sits on a second line in coed games. */}
-    <ol className="roster-list" ref={listRef}>{players.map((p, i) => <li key={p.id} className={`roster-row has-grip${rowClass(i)}`}>
+    {/* Compact rows: drag grip, slot, jersey badge, name and a ⋮ menu (move to top / up / down / bottom, bench, remove). M / F and the call-up mark sit on a second line. */}
+    <ol className={`roster-list${listClass}`} ref={listRef} aria-label={title}>{players.map((p, i) => { const mark = badge?.(p); return <li key={p.id} className={`roster-row has-grip${rowClass(i)}`}>
       <button {...handle(i, p.name || `player ${i + 1}`)}><span aria-hidden="true">⠿</span></button>
       <span className="order-number">{i + 1}</span>
       <input className="jersey" aria-label={`${title} ${i + 1} number`} value={p.number} maxLength={12} placeholder="#" onChange={e => edit(p.id, { number: e.target.value })} />
       <input className="player-name" aria-label={`${title} ${i + 1} name`} value={p.name} maxLength={100} required placeholder="Name" onChange={e => edit(p.id, { name: e.target.value })} />
-      {badge?.(p)}
       <RowMenu label={`${p.name || 'Player'}: move or remove`}>
         <button type="button" aria-label={`Move ${p.name} to the top`} disabled={i === 0} onClick={() => move(i, 0)}><span aria-hidden="true">⤒</span> Move {p.name || 'player'} to the top</button>
         <button type="button" aria-label={`Move ${p.name} up`} disabled={i === 0} onClick={() => move(i, i - 1)}><span aria-hidden="true">↑</span> Move {p.name || 'player'} up</button>
@@ -39,8 +41,8 @@ function Roster({ title, players, onChange, note, coed, across, badge }: { title
         {across && <button type="button" aria-label={`Move ${p.name || 'player'} ${across.aria}`} onClick={() => across.onMove(p)}><span aria-hidden="true">⇄</span> Move {p.name || 'player'} {across.aria}</button>}
         <button type="button" className="menu-danger" aria-label={`Remove ${p.name}`} onClick={() => onChange(players.filter(x => x.id !== p.id))}><span aria-hidden="true">✕</span> Remove {p.name || 'player'}</button>
       </RowMenu>
-      {coed && <div className="row-extra"><span className="mf-toggle" role="group" aria-label={`${p.name || 'Player'}: male or female (coed walk rule)`}>{(['M', 'F'] as RuleCategory[]).map(cat => <button type="button" key={cat} className={`mf-btn${p.category === cat ? ' on' : ''}${!p.category ? ' missing' : ''}`} aria-pressed={p.category === cat} onClick={() => edit(p.id, { category: cat })}>{cat}</button>)}</span></div>}
-      </li>)}</ol>
+      {(coed || mark) && <div className="row-extra">{coed && <span className="mf-toggle" role="group" aria-label={`${p.name || 'Player'}: male or female (coed walk rule)`}>{(['M', 'F'] as RuleCategory[]).map(cat => <button type="button" key={cat} className={`mf-btn${p.category === cat ? ' on' : ''}${!p.category ? ' missing' : ''}`} aria-pressed={p.category === cat} onClick={() => edit(p.id, { category: cat })}>{cat}</button>)}</span>}{mark}</div>}
+      </li>; })}</ol>
     <button type="button" className="secondary" onClick={() => onChange([...players, { id: uid(), name: '', number: '' }])}>+ Add {title === 'Batting order' ? 'batter' : 'bench player'}</button></section>;
 }
 export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManageTeams, onManageRules, onSaveTeam, canEditTeam, quick, profiles = [], globals, onQuickStart, step: routeStep, onStep }: {
@@ -143,7 +145,7 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
     {teams.length > 0 && <label>Playing for<select value={savedTeam} onChange={e => loadTeam(e.target.value)}><option value="">Enter a team by hand</option>{teams.map(t => <option key={t.teamId} value={t.teamId}>{t.name} · {activePlayers(t).length} active</option>)}</select></label>}
     {onManageTeams && <button type="button" className="secondary small" onClick={onManageTeams}>Manage teams &amp; rosters</button>}
     {onManageRules && <button type="button" className="secondary small" onClick={onManageRules}>Rule profiles</button>}</div>;
-  const leagueField = profile && <label>League rules<select value={profileKey(profile)} onChange={e => { setQuickProfile(e.target.value); setQuickErrors([]); }}>{profiles.map(p => <option key={profileKey(p)} value={profileKey(p)}>{p.name} · v{p.version}{p.status === 'draft' ? ' · draft' : ' · partly confirmed'}</option>)}</select></label>;
+  const leagueField = profile && <label>League rules<select value={profileKey(profile)} onChange={e => { setQuickProfile(e.target.value); setQuickErrors([]); }}>{currentProfiles(profiles).map(p => <option key={profileKey(p)} value={profileKey(p)}>{p.name} · v{p.version}{p.status === 'draft' ? ' · draft' : ' · partly confirmed'}</option>)}</select></label>;
   const lineupPicker = team && <div className="rule-field">
     <div className="team-card"><Monogram name={team.name} /><div><strong>{team.name}</strong><span className="muted">{lineup.length} batting · {bench.length} on the bench</span></div></div>
     <label>Lineup<select value={lineupChoice} onChange={e => chooseLineup(e.target.value)}><option value="default">{team.defaultLineup ? 'Default lineup' : 'All active players (no default saved)'}</option>{(team.presets ?? []).map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
@@ -155,7 +157,8 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
       <div className="button-row"><button type="button" className="secondary" disabled={busy} onClick={() => void saveLineup('preset')}>Save as preset</button></div></details>}
     {lineupNote && <p className="info" role="status">{lineupNote}</p>}</div>;
   // v0.9.2 (SK-07): a call-up is marked in the lineup. Roster status (Regular, Call-up, Inactive) belongs to the team; Starter, Bench and Not attending are today's choices.
-  const callUp = (p: Player) => team?.players.find(x => x.id === p.id)?.rosterStatus === 'call_up' ? <span className="chip" aria-label={`${p.name || 'Player'} is a call-up`}>Call-up</span> : null;
+  // v0.9.3 (F1): the mark is a small badge on the row's second line (it used to sit between the name and the ⋮ menu and pushed the menu onto its own line).
+  const callUp = (p: Pick<Player, 'id' | 'name'>) => team?.players.find(x => x.id === p.id)?.rosterStatus === 'call_up' ? <span className="badge call-up" aria-label={`${p.name || 'Player'} is a call-up`}>Call-up</span> : null;
   // v0.9.2 (SK-08): players typed in for today only can be added to the team's roster, once, with the same ids (so the saved lineup includes them).
   const [rosterNote, setRosterNote] = useState('');
   const rosterIds = new Set(team?.players.map(p => p.id) ?? []);
@@ -176,10 +179,30 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
     if (!await onSaveTeam({ ...team, players: [...team.players, ...add], updatedAt: new Date().toISOString() }, false, team)) { setRosterNote('The roster was not changed.'); return; }
     setRosterNote(`Added ${add.map(p => p.name).join(', ')} to ${team.name}’s roster.${same.length ? ` ${same.join(', ')} ${same.length === 1 ? 'was' : 'were'} already on the roster under the same name and ${same.length === 1 ? 'was' : 'were'} not added again.` : ''} Today’s lineup did not change.`);
   };
+  // v0.9.3 (F4): one drag binding for both lists, so a grip can be dropped in the other list too (the ⋮ menu does the same without dragging).
+  const dragLists = useDragLists({ lineup: lineup.length, bench: bench.length }, (from, to) => {
+    const lists = { lineup, bench }, set = { lineup: setLineup, bench: setBench } as const;
+    const a = from.list as keyof typeof lists, b = to.list as keyof typeof lists;
+    if (a === b) { set[a](moveItem(lists[a], from.index, to.index)); return; }
+    const player = lists[a][from.index]; if (!player) return;
+    set[a](lists[a].filter((_, i) => i !== from.index)); set[b]([...lists[b].slice(0, to.index), player, ...lists[b].slice(to.index)]);
+  });
+  // v0.9.3 (F3, and F2 before the game): roster players who are neither batting nor on the bench today are listed as Not attending, each with Bat
+  // and Bench to bring them back with their roster identity (same id). Inactive players are not listed. Nothing here is written to the game record.
+  const hereToday = new Set([...lineup, ...bench].map(p => p.id));
+  const away = team ? team.players.filter(p => p.active && !hereToday.has(p.id)) : [];
+  const fromRoster = (id: string): Player | undefined => { const p = team?.players.find(x => x.id === id); return p && { id: p.id, name: p.name, number: p.number, ...(p.category ? { category: p.category } : {}) }; };
+  const bringBack = (id: string, to: 'lineup' | 'bench') => { const p = fromRoster(id); if (!p) return; if (to === 'lineup') setLineup([...lineup, p]); else setBench([...bench, p]); };
+  const notAttending = team && <section aria-label="Not attending today"><div className="section-heading"><h2>Not attending today</h2><span className="muted">{away.length === 0 ? 'Nobody' : `${away.length} on the roster`}</span></div>
+    {away.length === 0 ? <p className="muted">Every Regular and Call-up on the roster is batting or on the bench.</p>
+      : <ul className="roster-list away-list">{away.map(p => <li key={p.id} className="away-row">
+        <span className="away-name"><strong>{p.name || 'Unnamed player'}</strong>{p.number && <span className="muted"> #{p.number}</span>}{callUp(p)}</span>
+        <span className="away-actions"><button type="button" className="secondary small" aria-label={`Put ${p.name} in the batting order`} onClick={() => bringBack(p.id, 'lineup')}>Bat</button><button type="button" className="secondary small" aria-label={`Put ${p.name} on the bench`} onClick={() => bringBack(p.id, 'bench')}>Bench</button></span></li>)}</ul>}</section>;
   const rosters = <>
-    <p className="muted">Starter: in the batting order. Bench: here today, not batting. Not attending: removed from today’s list with the ⋮ menu; they stay on the team roster.</p>
-    <Roster title="Batting order" players={lineup} badge={callUp} onChange={setLineup} note="Stable slots" coed={coed} across={{ label: 'Bench', aria: 'to bench', onMove: p => { setLineup(lineup.filter(x => x.id !== p.id)); setBench([...bench, p]); } }} />
-    <Roster title="Bench" players={bench} badge={callUp} onChange={setBench} note="Substitutes" coed={coed} across={{ label: 'Bat', aria: 'to batting order', onMove: p => { setBench(bench.filter(x => x.id !== p.id)); setLineup([...lineup, p]); } }} />
+    <p className="muted">Starter: in the batting order. Bench: here today, not batting. {team ? 'Not attending today: on the roster but not here; Bat or Bench brings a player back.' : 'Not attending: removed from today’s list with the ⋮ menu.'} Drag a grip to reorder, or into the other list to move a player between the batting order and the bench; the ⋮ menu does the same.</p>
+    <Roster title="Batting order" players={lineup} badge={callUp} onChange={setLineup} note="Stable slots" coed={coed} dnd={dragLists('lineup')} across={{ label: 'Bench', aria: 'to bench', onMove: p => { setLineup(lineup.filter(x => x.id !== p.id)); setBench([...bench, p]); } }} />
+    <Roster title="Bench" players={bench} badge={callUp} onChange={setBench} note="Substitutes" coed={coed} dnd={dragLists('bench')} across={{ label: 'Bat', aria: 'to batting order', onMove: p => { setBench(bench.filter(x => x.id !== p.id)); setLineup([...lineup, p]); } }} />
+    {notAttending}
     {coed && <p className="muted">Coed: tap M or F for every player.</p>}
     {team && newPlayers.length > 0 && (!canEditTeam || canEditTeam(team)) && onSaveTeam && <section className="rule-field" aria-label="New players"><h3>New players</h3>
       <p className="muted">{newPlayers.map(p => p.name.trim()).join(', ')} {newPlayers.length === 1 ? 'is' : 'are'} only in today’s lineup, not on {team.name}’s roster. Add them so they are there next time.</p>
@@ -271,6 +294,8 @@ export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, 
   const problems = [...resolved.problems, ...(roe === null ? ['Choose whether ROE is enabled for this game (explicit per-game choice).'] : []), ...(coedMissing ? [`Coed is on: go back and tap M or F for ${unmarked.map(p => p.name).join(', ')}.`] : [])];
   const set = (change: Partial<GameplayRules>) => setG(old => ({ ...old, ...change }));
   const setFence = (change: Partial<GameplayRules['fence']>) => setG(old => ({ ...old, fence: { ...old.fence, ...change } }));
+  // "Not allowed" removes the rule (absent), so a profile or game without courtesy runners is stored exactly as before v0.9.3.
+  const setCourtesy = (policy: CourtesyPolicy, sameBatterOnce: boolean) => setG(old => { const { courtesy: _old, ...rest } = old; return policy === 'none' ? rest : { ...rest, courtesy: { policy, sameBatterOnce } }; });
   const num = (v: string) => v === '' ? null : Number(v);
   const start = () => {
     if (problems.length) return;
@@ -292,11 +317,12 @@ export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, 
   return <div className="panel">
     <div className="section-heading"><h2>3 · League rules</h2><button className="quiet small" onClick={onBack}>← Lineup</button></div>
     <StepBar at="rules" />
-    <label>League profile<select value={profileKey} onChange={e => choose(e.target.value)}>{profiles.map(p => <option key={`${p.profileId}@${p.version}`} value={`${p.profileId}@${p.version}`}>{p.name} · v{p.version}{p.status === 'draft' ? ' · draft' : ' · partly confirmed'}</option>)}</select></label>
+    <label>League profile<select value={profileKey} onChange={e => choose(e.target.value)}>{currentProfiles(profiles).map(p => <option key={`${p.profileId}@${p.version}`} value={`${p.profileId}@${p.version}`}>{p.name} · v{p.version}{p.status === 'draft' ? ' · draft' : ' · partly confirmed'}</option>)}</select></label>
     <p className="info"><strong>{profile.status === 'draft' ? 'Draft' : 'Draft / partly confirmed'} — never an official rulebook.</strong> {profile.provenance}</p>
     <details><summary>What confirmed / proposed / unconfirmed mean</summary><p className="muted">How sure you are about each rule. The label never changes what the game does: the value shown is the value used. Mark a rule <em>confirmed</em> once your league has said so.</p></details>
     {!editing && <section className="rule-field" aria-label="Effective rules"><header><h3>Rules for this game</h3><span className="badge">{resolved.league.hash}</span></header>
-      <ul className="rule-summary"><li><span className="rule-name">Based on</span><strong>{basedOn ? ASSOCIATIONS[basedOn].name : 'No association'}</strong></li>{summary.map(r => <li key={r.field}><span className="rule-name">{r.label}</span><strong>{r.value}</strong><span className={`status-chip ${r.status}`}>{r.status}</span></li>)}</ul></section>}
+      <ul className="rule-summary"><li><span className="rule-name">Based on</span><strong>{basedOn ? ASSOCIATIONS[basedOn].name : 'No association'}</strong></li>{summary.map(r => <li key={r.field}><span className="rule-name">{r.label}</span><strong>{r.value}</strong><span className={`status-chip ${r.status}`}>{r.status}</span></li>)}
+        <li><span className="rule-name">Courtesy runners</span><strong>{courtesyText(gameplay.courtesy)}</strong></li></ul></section>}
     {!editing && <section className="rule-field" aria-label="ROE availability"><header><h3>{FIELD_LABELS.roe}</h3><span className={`status-chip ${status.roe}`}>{status.roe}</span></header>{roeControl}</section>}
     {unresolved.length > 0 && <div className="notice" role="note" aria-label="Rules that may need an umpire ruling"><strong>Not settled: the umpire may have to rule during the game</strong><ul className="summary-list">{unresolved.map(u => <li key={u.field}><strong>{u.label}.</strong> {u.detail}</li>)}</ul><p className="muted">Settle them under Edit rules to avoid those prompts. They are never treated as “off”.</p></div>}
     {assumed.length > 0 && <p className="muted" aria-label="Rules not confirmed with your league">Not confirmed with your league (shown as currently set, not known): {assumed.map(a => `${a.label.toLowerCase()} — ${a.value}`).join('; ')}.</p>}
@@ -331,6 +357,11 @@ export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, 
         {coedMissing && <div className="notice"><p>Coed needs M or F for: {unmarked.map(p => p.name).join(', ')}.</p><button type="button" className="secondary small" onClick={onBack}>← Back to the lineup card</button></div>}
         <p className="muted">If she takes first base it is scored as a walk (BB, no at-bat).</p></>}</>, 'One switch: coed or not. The walk option follows the rulebook your league uses.')}
     {field('sacFly', <div className="seg" role="group" aria-label="Sacrifice fly catch"><button type="button" className="secondary" aria-pressed={(g.sacFly ?? 'outfield') === 'outfield'} onClick={() => set({ sacFly: 'outfield' })}>Outfielder’s catch only</button><button type="button" className="secondary" aria-pressed={g.sacFly === 'any-fielder'} onClick={() => set({ sacFly: 'any-fielder' })}>Any fielder’s catch</button></div>, 'Fewer than two out, a caught fly or liner, and a run scores after the catch.')}
+    {/* v0.9.3 (SK-11): courtesy runners. Not allowed unless the league says so; no field status (absent = not allowed, as in every earlier profile). */}
+    <section className="rule-field" aria-label="Courtesy runners"><header><h3>Courtesy runners</h3></header>
+      <label>Courtesy runners<select value={g.courtesy?.policy ?? 'none'} onChange={e => setCourtesy(e.target.value as CourtesyPolicy, g.courtesy?.sameBatterOnce ?? false)}>{COURTESY_POLICIES.map(k => <option key={k} value={k}>{COURTESY_POLICY_LABEL[k]}</option>)}</select></label>
+      {g.courtesy && g.courtesy.policy !== 'none' && <label className="check"><input type="checkbox" checked={g.courtesy.sameBatterOnce} onChange={e => setCourtesy(g.courtesy!.policy, e.target.checked)} />The same courtesy runner may not run for the same player twice in a game</label>}
+      <p className="muted">A courtesy runner runs for a player on base (not a substitution). A run counts for the player who reached base; the courtesy runner is tracked as a CR. With a limit, the app keeps track and notes a choice outside it; it never blocks the umpire’s call.</p></section>
     {field('time', <div className="inline-fields"><label>Minutes (blank = unconfigured)<input type="number" min={1} max={300} value={g.time.minutes ?? ''} onChange={e => set({ time: { ...g.time, minutes: num(e.target.value) } })} /></label>
       <label>When time is reached<select value={g.time.expiry} onChange={e => set({ time: { ...g.time, expiry: e.target.value as GameplayRules['time']['expiry'] } })}><option value="finish-inning">No new inning / finish the inning</option><option value="finish-pa">Finish the current PA</option><option value="hard-stop">Umpire hard stop</option></select></label></div>, 'Time reached never ends the game by itself: it asks for the umpire decision.')}
     {field('mercy', <><label className="check"><input type="checkbox" checked={g.mercy.enabled} onChange={e => set({ mercy: { ...g.mercy, enabled: e.target.checked } })} />Mercy / run-ahead enabled</label>

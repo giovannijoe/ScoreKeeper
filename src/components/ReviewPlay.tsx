@@ -129,7 +129,7 @@ export function ReviewPlay({ pending, busy, acceptedId, stale, failure, onConfir
         {panel.kind === 'details' && <>
           <label>Optional scorer note<textarea maxLength={300} disabled={locked} value={action.note ?? ''} onChange={e => setDraft(old => reviewNote(state, pending.proposal, old, e.target.value))} /></label><p className="muted">{action.note?.length ?? 0}/300</p>
           {!!homes.length && <section><h4>Crossings</h4><ol>{action.scoringOrder.map(runnerId => <li key={runnerId}>{label(runnerId)}{preview?.creditedRunIds.includes(runnerId) ? ' · credited' : preview ? ' · not credited' : ' · pending validation'}</li>)}</ol></section>}
-          <details><summary>Why? · supported scope</summary><p>Interference, obstruction, missed-base/fourth-out appeals, dropped-fly sacrifices and courtesy runners remain unsupported. Use a note and a supported classification, or LIFO undo.</p></details>
+          <details><summary>Why? · supported scope</summary><p>Interference, obstruction, missed-base/fourth-out appeals and dropped-fly sacrifices remain unsupported. Use a note and a supported classification, or LIFO undo. Courtesy runners are recorded from the Score screen when the league rules allow them.</p></details>
         </>}
       </section> : <>
         {award && <p className="info"><strong>Dead-ball award: {award.award === 2 ? 'two bases (BB2)' : 'one base'}.</strong> {award.reason} Forced runners move only as far as needed; BB / PA, not a hit or AB.</p>}

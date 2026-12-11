@@ -4,6 +4,7 @@ import { isThirdToFirstDP } from '../domain/rules.ts';
 import { fencePreview, FIELD_LABELS, RULE_FIELDS, statusOf } from '../domain/profiles.ts';
 import { unknownFenceHalves } from '../domain/fence.ts';
 import { playerById, playerName, upcoming } from '../domain/lineup.ts';
+import { courtesyAllowed } from '../domain/courtesy.ts';
 import { officialProjection, policyLine, STAT_FIELDS, STAT_LABELS } from '../domain/export.ts';
 import type { Action, CreditField, GameEndReason, GameState, PlayerStats } from '../domain/types.ts';
 import type { GameState as FrozenState } from '../frozen/v03/domain/types.ts';
@@ -17,7 +18,7 @@ type Run = (a: Action) => Promise<boolean>;
 export function LineupManager({ state, disabled, run, onClose }: { state: GameState; disabled: boolean; run: Run; onClose: () => void }) {
   const c = state.config, v = state.view, [editing, setEditing] = useState<string | null>(null);
   const [replacement, setReplacement] = useState(''), [note, setNote] = useState(''), [reason, setReason] = useState('');
-  const active = new Set(Object.values(v.membership)), onBase = new Set(Object.values(v.bases).map(r => r?.playerId));
+  const active = new Set(Object.values(v.membership)), onBase = new Set(Object.values(v.bases).flatMap(r => r ? [r.playerId, ...(r.runBy ? [r.runBy] : [])] : []));
   const candidates = c.roster.filter(p => !active.has(p.id));
   const reentry = (pid: string) => v.departed.includes(pid);
   const g = c.league.gameplay;
@@ -34,7 +35,7 @@ export function LineupManager({ state, disabled, run, onClose }: { state: GameSt
         {editing === `avail-${slot.slotId}` && <div className="rule-field"><label>Reason (optional)<input value={reason} maxLength={100} onChange={e => setReason(e.target.value)} placeholder="e.g. late, injured" /></label><div className="button-row"><button className="primary" disabled={disabled} onClick={() => void run({ type: 'availability', slotId: slot.slotId, available: false, ...(reason.trim() ? { reason: reason.trim() } : {}) }).then(ok => { if (ok) { setEditing(null); setReason(''); } })}>Mark unavailable</button><button className="secondary" onClick={() => setEditing(null)}>Cancel</button></div></div>}
       </div><div style={{ display: 'grid', gap: 6 }}><button className="secondary small" disabled={disabled || state.view.status !== 'active'} onClick={() => { setEditing(slot.slotId); setReplacement(''); setNote(''); }}>Replace</button>
         {available ? <button className="secondary small" disabled={disabled || state.view.status !== 'active'} onClick={() => setEditing(`avail-${slot.slotId}`)}>Unavailable</button> : <button className="secondary small" disabled={disabled} onClick={() => void run({ type: 'availability', slotId: slot.slotId, available: true })}>Available</button>}</div></li>; })}</ol>
-    <p className="muted">Bench: {c.roster.filter(p => !active.has(p.id)).map(p => `${p.name} #${p.number}`).join(', ') || 'none'}. Courtesy runners are not supported.</p>
+    <p className="muted">Bench: {c.roster.filter(p => !active.has(p.id)).map(p => `${p.name} #${p.number}`).join(', ') || 'none'}. {courtesyAllowed(c) ? 'A courtesy runner is not a substitution: use Courtesy runner… on the Score screen.' : 'Courtesy runners are not allowed by this game’s league rules.'}</p>
   </Dialog>;
 }
 export function GameControls({ state, disabled, run, onClose, now, initialEnd, onSave, onDiscard }: { state: GameState; disabled: boolean; run: Run; onClose: () => void; now: number; initialEnd?: GameEndReason; onSave?: () => void; onDiscard?: () => void }) {

@@ -1791,6 +1791,11 @@ button,
 .scoring .upcoming .slot-label {
   font-size: var(--text-2xs);
 }
+/* v0.9.3 (F6): the batter's line in this game sits on the NOW label line (where it adds no height), not after the name. */
+.upcoming .slot-label .game-line {
+  letter-spacing: normal;
+  font-weight: var(--weight-semibold);
+}
 .scoring .upcoming li.now .who {
   font-size: var(--text-lg);
 }
@@ -2707,4 +2712,105 @@ html:has(.sticky-actions) {
 .info-list dd {
   margin: 0;
   text-align: right;
+}
+
+/* v0.9.3 (F1): the call-up mark is a small badge on a row's second line, so the ⋮ menu keeps its own column. */
+.badge.call-up {
+  white-space: nowrap;
+}
+/* v0.9.3 (F4): while a grip is dragged, an empty list still has room to receive a row, and the list under the finger is marked. */
+.roster-list.drag-active {
+  min-height: var(--tap-min);
+}
+.roster-list.drop-target {
+  background: var(--accent-soft);
+  border-radius: var(--radius-sm);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+/* v0.9.3 (F3): Not attending today. One row per roster player who is not here, with Bat and Bench; it wraps instead of scrolling sideways. */
+.away-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.away-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-1) 0;
+  border-bottom: 1px solid var(--line);
+}
+.away-row:last-child {
+  border-bottom: 0;
+}
+.away-name {
+  display: flex;
+  flex: 1 1 10rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.away-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-left: auto;
+  max-width: 100%;
+}
+/* v0.9.3 (F5): the team's lineup editor. Rows show the roster name (not editable here): grip, order, name, ⋮. */
+.roster-list .roster-row.has-grip.lineup-edit-row {
+  grid-template-columns: var(--tap-min) 1.25rem minmax(0, 1fr) var(--tap-min);
+}
+.lineup-edit-row .who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: var(--weight-semibold);
+}
+/* v0.9.3 (SK-11): a courtesy runner is marked on the base with a small CR tag; the base still names the player who reached.
+   A first, plain treatment (shared variables only); the redesign may restyle it. */
+.base .cr-tag {
+  display: inline-block;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--on-fill);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-heavy);
+  letter-spacing: var(--tracking-label);
+  vertical-align: middle;
+}
+.cr-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+.cr-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.cr-pick > span {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+.cr-check {
+  color: var(--amber-ink);
+  font-weight: var(--weight-heavy);
+}
+.cr-bases {
+  flex-wrap: wrap;
 }

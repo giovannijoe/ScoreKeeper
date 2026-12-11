@@ -143,7 +143,10 @@ test.describe('Copy that follows the real state', () => {
     await expect(about).toContainText('Games and teams are saved on this device only.');
     await expect(about).toContainText('Works offline:');
     await expect(about).not.toContainText('in this browser');
-    await expect(about).toContainText('Not supported yet: interference, obstruction, appeals and courtesy runners.');
+    await expect(about).toContainText('Not supported yet: interference, obstruction and appeals.');
+    // v0.9.3 (F7): the version is inside About, never on the closed summary that every screenshot shows.
+    await expect(about.locator('summary')).toHaveText('About Diamond Ledger');
+    await expect(about).toContainText(/Version: v\d+\.\d+\.\d+/);
   });
 });
 
@@ -151,7 +154,9 @@ test.describe('Rule profiles', () => {
   test('built-in profiles are listed as protected; signed out, nothing can be shared; Back returns to setup', async ({ page }) => {
     await openSetup(page); await tap(page, 'Rule profiles');
     const region = page.getByRole('region', { name: 'Rule profiles' });
-    await expect(region.getByRole('list', { name: 'Built-in profiles' }).getByRole('listitem').first()).toContainText('Built into the app and protected: it cannot be edited or replaced.');
+    // v0.9.3 (F8): the protection note is said once for the section, not on every row.
+    await expect(region).toContainText('Built into the app and protected: they cannot be edited or replaced.');
+    await expect(region.getByRole('list', { name: 'Built-in profiles' }).getByRole('listitem').first()).not.toContainText('protected');
     await expect(region.getByRole('button', { name: /^Share/ })).toHaveCount(0);
     await expect(region).toContainText('None yet.');
     await expect(page).toHaveURL(/#\/rules$/);

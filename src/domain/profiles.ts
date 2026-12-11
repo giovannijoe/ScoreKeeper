@@ -1,3 +1,4 @@
+import { courtesyProblem } from './courtesy.ts';
 import type { CoedRules, FieldStatus, GameplayRules, RuleField, RuleSnapshot, SacFlyRule, StatSnapshot, ValueOrigin } from './types.ts';
 
 /** Profile gameplay may leave basic play values to the setup form (null = review the scorer's setup values). */
@@ -137,6 +138,7 @@ export function gameplayProblems(g: GameplayRules): string[] {
   if (!['actual', 'revert', 'unconfirmed'].includes(g.calledScore)) p.push('Called-score treatment is invalid.');
   if (typeof g.roeEnabled !== 'boolean') p.push('Choose whether ROE is enabled for this game.');
   if (g.sacFly !== undefined && !['outfield', 'any-fielder'].includes(g.sacFly)) p.push('Sacrifice-fly rule is invalid.');
+  const courtesy = courtesyProblem(g.courtesy); if (courtesy) p.push(courtesy);
   return p;
 }
 export interface ResolveInput { profile: LeagueProfile; gameplay: GameplayRules; extraErrorRbiSelection: 'inherit' | 'on' | 'off'; globals: GlobalDefaults }
@@ -169,6 +171,13 @@ export function profileGameplayDefaults(profile: LeagueProfile, setup: { innings
 export function verifySnapshotHashes(league: RuleSnapshot, stat: StatSnapshot): boolean {
   const { hash: lh, ...l } = league; const { hash: sh, ...s } = stat;
   return fingerprint(l) === lh && fingerprint(s) === sh;
+}
+/** v0.9.3 (F8): the current version of each profile (its highest version), in the order given. Older versions are never deleted: they stay
+ *  stored and are only hidden from lists, because finished games keep the rules they were played under (each game has its own frozen copy). */
+export function currentProfiles<T extends Pick<LeagueProfile, 'profileId' | 'version'>>(list: readonly T[]): T[] {
+  const best = new Map<string, T>();
+  for (const p of list) { const b = best.get(p.profileId); if (!b || p.version > b.version) best.set(p.profileId, p); }
+  return list.filter(p => best.get(p.profileId) === p);
 }
 /** Plain-language preview of the fence rule used at Confirm Game and in Why panels. */
 export function fencePreview(g: GameplayRules): string {

@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog } from './Dialog.tsx';
-import { activePlayers, cleanTeam, createTeam, defaultCategory, MAX_PLAYERS, newRosterPlayer, ROSTER_STATUS_LABEL, ROSTER_STATUSES, rosterStatusOf, teamProblems, TEAM_TYPE_LABEL, TEAM_TYPES, withRosterStatus } from '../domain/teams.ts';
-import type { RosterPlayer, RosterStatus, Team, TeamType } from '../domain/teams.ts';
+import { activePlayers, cleanTeam, createTeam, defaultCategory, keepInactive, MAX_PLAYERS, MAX_PRESETS, newRosterPlayer, pruneSpec, resolveLineup, ROSTER_STATUS_LABEL, ROSTER_STATUSES, rosterStatusOf, teamProblems, TEAM_TYPE_LABEL, TEAM_TYPES, withRosterStatus } from '../domain/teams.ts';
+import type { LineupSpec, RosterPlayer, RosterStatus, Team, TeamType } from '../domain/teams.ts';
 import type { LibrarySummary } from '../domain/library.ts';
 import type { RuleCategory } from '../domain/types.ts';
 import { newId } from '../newId.ts';
-import { Monogram, moveItem, RowMenu, useDragReorder } from './RosterParts.tsx';
+import { Monogram, moveItem, RowMenu, useDragLists, useDragReorder } from './RosterParts.tsx';
 import { rosterDraftKey, rosterDraftStore, sameSavedTeam } from '../storage/rosterDrafts.ts';
 import type { DraftContext, RosterDraft } from '../storage/rosterDrafts.ts';
 
@@ -183,24 +183,92 @@ function TeamRosterList({ players, onChange }: { players: RosterPlayer[]; onChan
         </div></li>)}</ol>;
 }
 
-/** v0.9.2 (SK-09): this team's saved batting orders. They are made in game setup; here they can be reviewed and removed (committed with Save team). */
+/** v0.9.2 (SK-09): this team's saved batting orders. v0.9.3 (F5): they can also be made and changed here (committed with Save team, like the roster). */
 function TeamLineups({ team, onChange, disabled }: { team: Team; onChange: (change: Partial<Team>) => void; disabled: boolean }) {
+  const [editing, setEditing] = useState<{ kind: 'default' } | { kind: 'preset'; id: string | null } | null>(null);
   const name = (id: string) => team.players.find(p => p.id === id)?.name || 'Unnamed player';
   const list = (ids: string[]) => ids.length ? ids.map(name).join(', ') : 'nobody';
   const presets = team.presets ?? [];
+  if (editing) {
+    const preset = editing.kind === 'preset' && editing.id ? presets.find(x => x.id === editing.id) : undefined;
+    const spec = editing.kind === 'default' ? team.defaultLineup : preset;
+    const save = (label: string, next: LineupSpec): string | null => {
+      const clean = pruneSpec(keepInactive(team, spec, next), team);
+      if (!clean.lineup.length) return 'Put at least one player in the batting order.';
+      if (editing.kind === 'default') { onChange({ defaultLineup: clean }); setEditing(null); return null; }
+      const trimmed = label.trim(), key = trimmed.toLowerCase();
+      if (!trimmed) return 'Name this lineup first.';
+      if (presets.some(x => x.id !== preset?.id && x.name.trim().toLowerCase() === key)) return `There is already a lineup named “${trimmed}”. Choose another name, or edit that one.`;
+      onChange({ presets: preset ? presets.map(x => x.id === preset.id ? { id: x.id, name: trimmed, ...clean } : x) : [...presets, { id: newId(), name: trimmed, ...clean }] });
+      setEditing(null); return null;
+    };
+    return <LineupEditor key={editing.kind === 'default' ? 'default' : editing.id ?? 'new'} team={team} spec={spec} named={editing.kind === 'preset'} initialName={preset?.name ?? ''}
+      title={editing.kind === 'default' ? 'Default lineup' : preset ? `Lineup “${preset.name}”` : 'New lineup'} disabled={disabled} onSave={save} onCancel={() => setEditing(null)} />;
+  }
   return <section aria-label="Saved lineups">
     <div className="section-heading"><h2>Lineups</h2></div>
-    <p className="muted">Saved batting orders and benches for this team. Make or change one in game setup (Lineup, then Save this lineup). Remove the ones you no longer use here, then select Save team.</p>
+    <p className="muted">Saved batting orders and benches for this team. Make or change one here, or in game setup (Lineup, then Save this lineup). Changes here are part of this team’s draft until you select Save team.</p>
     <ul className="summary-list">
       <li><strong>Default lineup</strong>{team.defaultLineup ? <p className="muted">Bats: {list(team.defaultLineup.lineup)}. Bench: {list(team.defaultLineup.bench)}.</p> : <p className="muted">None saved: a new game starts with every active player in roster order.</p>}
-        {team.defaultLineup && <button type="button" className="secondary small" disabled={disabled} onClick={() => onChange({ defaultLineup: undefined })}>Remove default lineup</button>}</li>
+        <div className="button-row"><button type="button" className="secondary small" disabled={disabled || !team.players.some(p => p.active)} onClick={() => setEditing({ kind: 'default' })}>{team.defaultLineup ? 'Edit default lineup' : 'Make a default lineup'}</button>
+        {team.defaultLineup && <button type="button" className="secondary small" disabled={disabled} onClick={() => onChange({ defaultLineup: undefined })}>Remove default lineup</button>}</div></li>
       {presets.map(x => <li key={x.id}><strong>{x.name}</strong><p className="muted">Bats: {list(x.lineup)}. Bench: {list(x.bench)}.</p>
-        <button type="button" className="secondary small" aria-label={`Remove lineup ${x.name}`} disabled={disabled} onClick={() => onChange({ presets: presets.filter(p => p.id !== x.id) })}>Remove</button></li>)}
+        <div className="button-row"><button type="button" className="secondary small" aria-label={`Edit lineup ${x.name}`} disabled={disabled} onClick={() => setEditing({ kind: 'preset', id: x.id })}>Edit</button>
+        <button type="button" className="secondary small" aria-label={`Remove lineup ${x.name}`} disabled={disabled} onClick={() => onChange({ presets: presets.filter(p => p.id !== x.id) })}>Remove</button></div></li>)}
     </ul>
+    <button type="button" className="secondary" disabled={disabled || presets.length >= MAX_PRESETS || !team.players.some(p => p.active)} onClick={() => setEditing({ kind: 'preset', id: null })}>+ New lineup</button>
+    {!team.players.some(p => p.active) && <p className="muted">Add Regular or Call-up players to the roster first.</p>}
   </section>;
 }
 
-/** v0.9.2 (SK-09): the games this device has saved for the team. Scheduling several games ahead is v0.9.3. */
+/** v0.9.3 (F5): batting order and bench for a saved lineup, from the roster's Regulars and Call-ups only (names and numbers come from the roster).
+ *  Drag a grip within or between the lists, or use the ⋮ menu. A player not in the batting order is on the bench. */
+function LineupEditor({ team, spec, named, initialName, title, disabled, onSave, onCancel }: {
+  team: Team; spec: LineupSpec | undefined; named: boolean; initialName: string; title: string; disabled: boolean;
+  onSave: (name: string, spec: LineupSpec) => string | null; onCancel: () => void;
+}) {
+  const [lists, setLists] = useState(() => { const r = resolveLineup(team, spec); return { bat: r.lineup.map(p => p.id), bench: r.bench.map(p => p.id) }; });
+  const [label, setLabel] = useState(initialName); const [problem, setProblem] = useState('');
+  type Key = keyof typeof lists;
+  const moveTo = (from: { list: Key; index: number }, to: { list: Key; index: number }) => setLists(old => {
+    if (from.list === to.list) return { ...old, [from.list]: moveItem(old[from.list], from.index, to.index) };
+    const id = old[from.list][from.index]; if (!id) return old;
+    return { ...old, [from.list]: old[from.list].filter((_, i) => i !== from.index), [to.list]: [...old[to.list].slice(0, to.index), id, ...old[to.list].slice(to.index)] };
+  });
+  const drag = useDragLists({ bat: lists.bat.length, bench: lists.bench.length }, (from, to) => moveTo(from as { list: Key; index: number }, to as { list: Key; index: number }));
+  const player = (id: string) => team.players.find(p => p.id === id);
+  const kept = spec ? pruneSpec(spec, team).lineup.concat(pruneSpec(spec, team).bench).filter(id => player(id)?.active === false).map(id => player(id)?.name || 'Unnamed player') : [];
+  const group = (key: Key, heading: string) => {
+    const ids = lists[key], d = drag(key), last = ids.length - 1, other: Key = key === 'bat' ? 'bench' : 'bat';
+    return <section aria-label={heading}><div className="section-heading"><h3>{heading}</h3><span className="muted">{ids.length}</span></div>
+      <ol className={`roster-list${d.listClass}`} ref={d.listRef} aria-label={heading}>{ids.map((id, i) => { const p = player(id), who = p?.name || 'Unnamed player'; return <li key={id} className={`roster-row has-grip lineup-edit-row${d.rowClass(i)}`}>
+        <button {...d.handle(i, who)}><span aria-hidden="true">⠿</span></button>
+        <span className="order-number">{key === 'bat' ? i + 1 : ''}</span>
+        <span className="who">{who}{p?.number ? <span className="muted"> #{p.number}</span> : null}{p?.rosterStatus === 'call_up' && <span className="badge call-up">Call-up</span>}</span>
+        <RowMenu label={`${who}: move`}>
+          <button type="button" aria-label={`Move ${who} to the top`} disabled={i === 0} onClick={() => moveTo({ list: key, index: i }, { list: key, index: 0 })}><span aria-hidden="true">⤒</span> Move {who} to the top</button>
+          <button type="button" aria-label={`Move ${who} up`} disabled={i === 0} onClick={() => moveTo({ list: key, index: i }, { list: key, index: i - 1 })}><span aria-hidden="true">↑</span> Move {who} up</button>
+          <button type="button" aria-label={`Move ${who} down`} disabled={i === last} onClick={() => moveTo({ list: key, index: i }, { list: key, index: i + 1 })}><span aria-hidden="true">↓</span> Move {who} down</button>
+          <button type="button" aria-label={`Move ${who} to the bottom`} disabled={i === last} onClick={() => moveTo({ list: key, index: i }, { list: key, index: last })}><span aria-hidden="true">⤓</span> Move {who} to the bottom</button>
+          <button type="button" aria-label={`Move ${who} ${key === 'bat' ? 'to bench' : 'to batting order'}`} onClick={() => moveTo({ list: key, index: i }, { list: other, index: lists[other].length })}><span aria-hidden="true">⇄</span> Move {who} {key === 'bat' ? 'to bench' : 'to batting order'}</button>
+        </RowMenu></li>; })}</ol>
+      {ids.length === 0 && <p className="muted">{key === 'bat' ? 'Nobody bats yet: drag a player here or use ⋮ on the bench.' : 'Nobody on the bench.'}</p>}</section>;
+  };
+  return <section className="lineup-editor" aria-label={title}>
+    <div className="section-heading"><h2>{title}</h2><button type="button" className="quiet small" onClick={onCancel}>Cancel</button></div>
+    {named && <label>Lineup name<input value={label} maxLength={100} placeholder="e.g. vs lefty pitchers" onChange={e => setLabel(e.target.value)} /></label>}
+    <p className="muted">Regulars and Call-ups from the roster. Drag a grip to reorder or to move a player between the batting order and the bench; the ⋮ menu does the same. Anyone added to the roster later starts on the bench.</p>
+    {group('bat', 'Batting order')}
+    {group('bench', 'Bench')}
+    {kept.length > 0 && <p className="muted">Inactive, keeping their saved place for when they return: {kept.join(', ')}.</p>}
+    {problem && <p className="error" role="alert">{problem}</p>}
+    <div className="button-row"><button type="button" className="secondary" disabled={disabled} onClick={onCancel}>Cancel</button>
+      <button type="button" className="primary" disabled={disabled} onClick={() => setProblem(onSave(label, { lineup: lists.bat, bench: lists.bench }) ?? '')}>Done</button></div>
+    <p className="muted">Done keeps this lineup in the team’s draft; select Save team to save it.</p>
+  </section>;
+}
+
+/** v0.9.2 (SK-09): the games this device has saved for the team. Scheduling several games ahead is planned for v0.9.4 (SK-10). */
 function TeamGames({ team, games, onOpenStats }: { team: Team; games: readonly LibrarySummary[]; onOpenStats?: () => void }) {
   const mine = games.filter(g => g.teamName.trim().toLowerCase() === team.name.trim().toLowerCase()).sort((a, b) => b.date.localeCompare(a.date));
   const text = { W: 'Win', L: 'Loss', T: 'Tie', live: 'In progress' } as const;

@@ -10,7 +10,7 @@ import { isGatewayError } from '../../src/sync/gateway.ts';
 import type { CloudGateway, PlayerWrite } from '../../src/sync/gateway.ts';
 import { downloadGame, pullTeams, pushTeam, uploadGame } from '../../src/sync/operations.ts';
 import { SyncStore } from '../../src/sync/syncStore.ts';
-import { makeConfig, play } from '../v05/helpers.ts';
+import { exec, makeConfig, play } from '../v05/helpers.ts';
 import type { Team } from '../../src/domain/teams.ts';
 
 export interface ContractUser { userId: string; email: string; device(deviceId: string): CloudGateway }
@@ -212,6 +212,25 @@ export function runContract(env: ContractEnv): void {
     const rows = await g.gameEvents(id, 0);
     assert.deepEqual(rows.map(r => r.event_id), s.events.map(e => e.id)); assert.deepEqual(rows.map(r => r.chain_hash), h.slice(1));
     const listed = (await g.listGames(team)).find(x => x.id === id); assert.equal(listed?.version, 5); assert.equal(listed?.us, 1);
+  });
+
+  t('v0.9.3 courtesy runners: a courtesy-runner play is stored, and a teammate replays the game with the run credited to the player who reached, not the courtesy runner', async () => {
+    const owner = await env.newUser('owner'), mate = await env.newUser('viewer');
+    const { installed } = await syncStores();
+    const teamId = uniq('team'), ctxA = { gateway: owner.device('phone-a'), store: installed('a'), userId: owner.userId };
+    assert.ok((await ctxA.gateway.createTeam(teamId, 'Courtesy')).ok);
+    const created = engineGame({ ...makeConfig({ gameplay: g => ({ ...g, courtesy: { policy: 'unlimited', sameBatterOnce: false } }) }), id: uniq('game') });
+    if (!created.ok) throw Error(created.error.message);
+    let s = play(created.state, '1B');
+    s = exec(s, { type: 'courtesyRunner', runnerId: s.view.bases[1]!.id, playerId: 'p10' });
+    s = play(s, 'HR');
+    const up = await uploadGame(ctxA, teamId, s); assert.equal(up.kind, 'cloud-saved'); assert.equal(up.kind === 'cloud-saved' && up.version, 3);
+    const inv = await ctxA.gateway.createInvitation(teamId, mate.email, 'viewer'); assert.ok(inv.ok);
+    const ctxB = { gateway: mate.device('phone-b'), store: installed('b'), userId: mate.userId };
+    assert.ok((await ctxB.gateway.acceptInvitation(inv.code)).ok);
+    const seen = await downloadGame(ctxB, teamId, s.config.id);
+    assert.equal(seen.state.view.stats.p0.R, 1, 'the run is credited to the player who reached'); assert.equal(seen.state.view.stats.p10.R, 0, 'not the courtesy runner');
+    assert.deepEqual(seen.state.view.stats, s.view.stats, 'the teammate replays identical statistics');
   });
 
   t('one scoring device per game: take-over, release and claim move the authority; the old device is refused', async () => {

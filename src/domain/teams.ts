@@ -94,6 +94,14 @@ export function specFromPlayers(team: Team, lineup: readonly Player[], bench: re
   const ids = (list: readonly Player[]) => list.filter(p => known.has(p.id)).map(p => p.id);
   return { spec: { lineup: ids(lineup), bench: ids(bench) }, skipped: lineup.length + bench.length - ids(lineup).length - ids(bench).length };
 }
+/** v0.9.3 (F5): Inactive players are not shown in the lineup editor, but they keep their saved place for when they return (as cleanTeam does):
+ *  each goes back into the list it was in, at its old position (or at the end when the list is now shorter). */
+export function keepInactive(team: Pick<Team, 'players'>, before: LineupSpec | undefined, edited: LineupSpec): LineupSpec {
+  if (!before) return edited;
+  const inactive = new Set(team.players.filter(p => !p.active).map(p => p.id));
+  const restore = (old: string[], now: string[]) => { const out = now.filter(id => !inactive.has(id)); old.forEach((id, i) => { if (inactive.has(id) && !out.includes(id)) out.splice(Math.min(i, out.length), 0, id); }); return out; };
+  return { lineup: restore(before.lineup, edited.lineup), bench: restore(before.bench, edited.bench) };
+}
 export const withDefaultLineup = (team: Team, spec: LineupSpec, now: string): Team => ({ ...team, defaultLineup: pruneSpec(spec, team), updatedAt: now });
 /** A preset with the same name (ignoring case) is replaced in place and keeps its id; otherwise a new preset is added. */
 export function withPreset(team: Team, name: string, spec: LineupSpec, newPresetId: string, now: string): Team {

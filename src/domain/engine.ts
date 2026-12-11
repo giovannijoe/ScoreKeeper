@@ -1,5 +1,5 @@
 import type {
-  Action, Activity, Base, Command, ControlAction, CreditField, EndReason, GameConfig, GameEvent, GameState, GroupChild, InningScore,
+  Action, Activity, Base, Command, ControlAction, CourtesyUse, CreditField, EndReason, GameConfig, GameEvent, GameState, GroupChild, InningScore,
   CaughtKind, Movement, Outcome, Participant, PendingCredit, PlayAction, PlayerStats, PlayProposal, ReplayResult, Runner, TransitionResult, UnitSummary, ViewState,
 } from './types.ts';
 import { awardDestinations, availableActions, capFor, defaultRbi, groundForceDP, HIT_BASES, isCaught, isOurHalf, requiredBatterKind, sacFlyEligible, sacFlyRuleOf, TIMING_KINDS, validatePlayRules } from './rules.ts';
@@ -7,6 +7,7 @@ import { bbAward, entitlementAfterBB2 } from './coed.ts';
 import { absenceTreatment, allUnavailable, currentBatterId, dueSlot, isAvailable, playerName } from './lineup.ts';
 import { allowanceCount as allowanceCountFor, fenceGate, fenceHalf, fenceHeadroom } from './fence.ts';
 import { gameplayProblems, verifySnapshotHashes } from './profiles.ts';
+import { courtesyBlock, courtesyChecks, courtesyRulesOf, runnerLabel, runnerPerson } from './courtesy.ts';
 export { availableActions, capFor, isOurHalf } from './rules.ts';
 
 const BASES: readonly Base[] = [1, 2, 3];
@@ -60,11 +61,12 @@ function validateConfig(config: GameConfig) {
 export function zeroStats(): PlayerStats { return { PA: 0, AB: 0, H: 0, '2B': 0, '3B': 0, BB: 0, TB: 0, R: 0, RBI: 0, SF: 0, GIDP: 0, HR_F: 0, HR_I: 0, BB2: 0 }; }
 const zeroActivity = (): Activity => ({ BB2: 0, electedBB: 0, skips: 0, autoOuts: 0, subsIn: 0 });
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
-type MutableView = Omit<Mutable<ViewState>, 'bases' | 'innings' | 'stats' | 'activity' | 'creditedRuns' | 'membership' | 'availability' | 'autoOuts' | 'everInLineup' | 'departed' | 'pending' | 'fence' | 'statsAtInning' | 'customLabels'> & {
+type MutableView = Omit<Mutable<ViewState>, 'bases' | 'innings' | 'stats' | 'activity' | 'creditedRuns' | 'membership' | 'availability' | 'autoOuts' | 'everInLineup' | 'departed' | 'pending' | 'fence' | 'statsAtInning' | 'customLabels' | 'courtesy' | 'outsBy'> & {
   bases: Partial<Record<Base, Runner>>; innings: InningScore[]; stats: Record<string, PlayerStats>; activity: Record<string, Activity>;
   creditedRuns: Record<string, readonly string[]>; membership: Record<string, string>; availability: Record<string, { available: boolean; reason: string }>;
   autoOuts: Record<string, number>; everInLineup: string[]; departed: string[]; pending: PendingCredit[]; fence: Mutable<ViewState['fence'][number]>[];
   statsAtInning: Record<number, Record<string, PlayerStats>>; customLabels: string[];
+  courtesy: CourtesyUse[]; outsBy: string[];
 };
 function initialView(config: GameConfig): MutableView {
   const g = config.league.gameplay;
@@ -75,7 +77,7 @@ function initialView(config: GameConfig): MutableView {
     everInLineup: config.lineup.map(s => s.playerId), departed: [], halfRuns: 0, halfUnits: 0, opponentMode: 'live', quickScoreRecorded: false,
     stats: Object.create(null) as Record<string, PlayerStats>, activity: Object.create(null) as Record<string, Activity>, creditedRuns: Object.create(null) as Record<string, readonly string[]>,
     pending: [], fence: [], control: { scheduledFinal: g.innings, finalInning: g.innings, finalOpen: g.openLastInning, timer: { startedAt: null, pausedAt: null, pausedMs: 0, adjustMs: 0, minutes: g.time.minutes } },
-    statsAtInning: {}, customLabels: [],
+    statsAtInning: {}, customLabels: [], courtesy: [], outsBy: [],
   };
   for (const player of config.roster) { view.stats[player.id] = zeroStats(); view.activity[player.id] = zeroActivity(); }
   beginHalf(config, view);
@@ -112,16 +114,26 @@ function validateBases(config: GameConfig, view: Pick<ViewState, 'bases'>) {
     assert(config.roster.some(p => p.id === runner.playerId), 'An active runner has an unknown player identity.');
     assert(!players.has(runner.playerId) && !runnerIds.has(runner.id), 'A runner cannot occupy multiple bases.');
     players.add(runner.playerId); runnerIds.add(runner.id);
+    // v0.9.3 (SK-11): the courtesy runner is a person on base too.
+    if (runner.runBy !== undefined) {
+      assert(config.roster.some(p => p.id === runner.runBy), 'A courtesy runner has an unknown player identity.');
+      assert(!players.has(runner.runBy), 'A runner cannot occupy multiple bases.'); players.add(runner.runBy);
+    }
   }
 }
 function participants(config: GameConfig, view: ViewState | MutableView, eventId: string): Participant[] {
   validateBases(config, view);
   const batterId = currentBatterId(config, view), batter = config.roster.find(p => p.id === batterId)!;
   assert(!Object.values(view.bases).some(runner => runner?.playerId === batterId), 'The current batter is already an active runner on base. Replace the slot occupant or resolve the lineup.');
+  const running = BASES.find(base => view.bases[base]?.runBy === batterId);
+  assert(running === undefined, `${playerName(config, batterId)} is running as a courtesy runner on ${running}B. Record another courtesy runner for that base, or resolve the lineup.`);
   const result: Participant[] = [{ runner: { id: `${eventId}:b`, playerId: batterId }, from: 0, label: `${batter.name} #${batter.number} · batter` }];
   for (const base of BASES) {
     const runner = view.bases[base];
-    if (runner) { const player = config.roster.find(p => p.id === runner.playerId)!; result.push({ runner, from: base, label: `${player.name} #${player.number} · on ${base}B` }); }
+    if (runner) {
+      const player = config.roster.find(p => p.id === runner.playerId)!, by = runner.runBy ? config.roster.find(p => p.id === runner.runBy) : undefined;
+      result.push({ runner, from: base, label: by ? `${by.name} #${by.number} (CR for ${player.name}) · on ${base}B` : `${player.name} #${player.number} · on ${base}B` });
+    }
   }
   return result;
 }
@@ -257,7 +269,7 @@ function applyPlay(config: GameConfig, view: MutableView, id: string, action: Pl
   let rbi = 0;
   for (const runnerId of credited) {
     const actor = list.find(p => p.runner.id === runnerId)!, m = action.movements.find(m => m.runnerId === runnerId)!;
-    view.stats[actor.runner.playerId].R += 1;
+    view.stats[actor.runner.playerId].R += 1; // v0.9.3 (SK-11): in slowpitch the run belongs to the player who reached, never to a courtesy runner (tracked as CR)
     if (action.outcome !== 'XFR' && m.rbi) {
       rbi += 1;
       if ((m.advanceCause === 'throw' || m.advanceCause === 'error') && config.stat.extraErrorRbi) labels.push('custom extra throw/error RBI');
@@ -280,6 +292,7 @@ function applyPlay(config: GameConfig, view: MutableView, id: string, action: Pl
   view.bases = {};
   for (const m of action.movements) if (typeof m.to === 'number') view.bases[m.to] = list.find(p => p.runner.id === m.runnerId)!.runner;
   validateBases(config, view); view.outs = outCount; view.cursor = (view.cursor + 1) % config.lineup.length; view.halfUnits += 1;
+  for (const runnerId of action.outOrder ?? outs.map(m => m.runnerId)) { const actor = list.find(p => p.runner.id === runnerId); if (actor && outs.some(m => m.runnerId === runnerId)) view.outsBy.push(runnerPerson(actor.runner)); }
   addRuns(config, view, credited.length); updateStop(config, view);
   if (action.outcome === 'BB' && action.award === 2 && !action.elected) {
     const entitlement = entitlementAfterBB2(config, view, id);
@@ -299,16 +312,17 @@ function applyPlay(config: GameConfig, view: MutableView, id: string, action: Pl
   if (batterMove.to === 'out' && !requiredBatterKind(action.outcome)) parts.push(`${name(batterId)} out at ${destText(batterMove.outAt)} (${KIND_TEXT[batterMove.outKind ?? 'tag']})`);
   for (const p of [...list].filter(p => p.from > 0).sort((a, b) => b.from - a.from)) {
     const m = action.movements.find(m => m.runnerId === p.runner.id)!;
-    if (m.to === 'out') parts.push(runnerOutText(name(p.runner.playerId), m, isCaught(action.outcome)));
-    else if (m.to === 'home') parts.push(credited.includes(p.runner.id) ? `${name(p.runner.playerId)} scores${m.advanceCause && !['batted-ball'].includes(m.advanceCause) && !['HR', 'BB'].includes(action.outcome) ? ` ${CAUSE_TEXT[m.advanceCause]}` : ''}` : `${name(p.runner.playerId)} crosses — not counted`);
-    else if (m.to !== p.from) parts.push(`${name(p.runner.playerId)} to ${destText(m.to)}${m.advanceCause ? ` ${CAUSE_TEXT[m.advanceCause]}` : ''}`);
+    const who = runnerLabel(config, p.runner);
+    if (m.to === 'out') parts.push(runnerOutText(who, m, isCaught(action.outcome)));
+    else if (m.to === 'home') parts.push(credited.includes(p.runner.id) ? `${who} scores${m.advanceCause && !['batted-ball'].includes(m.advanceCause) && !['HR', 'BB'].includes(action.outcome) ? ` ${CAUSE_TEXT[m.advanceCause]}` : ''}` : `${who} crosses — not counted`);
+    else if (m.to !== p.from) parts.push(`${who} to ${destText(m.to)}${m.advanceCause ? ` ${CAUSE_TEXT[m.advanceCause]}` : ''}`);
   }
   if (batterMove.to === 'home' && !['HR', 'HRI'].includes(action.outcome)) parts.push(credited.includes(list[0].runner.id) ? `${name(batterId)} scores` : `${name(batterId)} crosses — not counted`);
   const crossed = action.scoringOrder.length;
   const detail = [crossed > credited.length ? `${crossed - credited.length} crossing${crossed - credited.length === 1 ? '' : 's'} not counted (third-out timing, appeal, cap or winning-run rule).` : '',
     action.ruling ? `Umpire: ${action.ruling.note} · fence count effect: ${action.ruling.countEffect}.` : '', action.umpireOverride ? `Umpire: ${action.umpireOverride}` : '',
     action.fcAttempt ? action.fcAttempt.explanation : '', action.note ?? '', pending.length ? `Pending credit: ${pending.join(', ')}.` : ''].filter(Boolean).join(' ');
-  return summary(config, view, id, 'play', `${head}.${parts.length ? ` ${parts.join('; ')}.` : ''} ${outsText(view.outs)}, ${runsText(view.halfRuns)}.`, { detail, credited: credited.length, rbi, labels, playerIds: [batterId, ...list.slice(1).map(p => p.runner.playerId)] });
+  return summary(config, view, id, 'play', `${head}.${parts.length ? ` ${parts.join('; ')}.` : ''} ${outsText(view.outs)}, ${runsText(view.halfRuns)}.`, { detail, credited: credited.length, rbi, labels, playerIds: [batterId, ...list.slice(1).flatMap(p => p.runner.runBy ? [p.runner.playerId, p.runner.runBy] : [p.runner.playerId])] });
 }
 // ---------- half / game control ----------
 function inningComplete(view: MutableView, inning: number): boolean { const r = view.innings[inning - 1]; return !!r && r.usEnded && r.opponentEnded; }
@@ -360,8 +374,8 @@ function applyControl(config: GameConfig, view: MutableView, id: string, at: str
     case 'runnerOut': {
       playable(view); assert(ours, 'Runner outs are only tracked for our team.');
       const base = BASES.find(b => view.bases[b]?.id === action.runnerId); assert(base, 'That runner is not currently on base.');
-      const runner = view.bases[base]!; delete view.bases[base]; view.outs = (view.outs ?? 0) + 1; view.halfUnits += 1; updateStop(config, view);
-      return unit('runnerOut', `${name(runner.playerId)} tagged out between plays at ${base}B. ${outsText(view.outs)}, ${runsText(view.halfRuns)}.`, { playerIds: [runner.playerId] });
+      const runner = view.bases[base]!; delete view.bases[base]; view.outs = (view.outs ?? 0) + 1; view.halfUnits += 1; view.outsBy.push(runnerPerson(runner)); updateStop(config, view);
+      return unit('runnerOut', `${runnerLabel(config, runner)} tagged out between plays at ${base}B. ${outsText(view.outs)}, ${runsText(view.halfRuns)}.`, { playerIds: runner.runBy ? [runner.playerId, runner.runBy] : [runner.playerId] });
     }
     case 'opponentMode':
       playable(view);
@@ -435,7 +449,7 @@ function applyControl(config: GameConfig, view: MutableView, id: string, at: str
       const old = view.membership[slot.slotId];
       assert(old !== action.playerId, 'That player already occupies this slot.');
       assert(!Object.values(view.membership).includes(action.playerId), 'That player already occupies another batting slot. No duplicate active identity.');
-      assert(!Object.values(view.bases).some(r => r?.playerId === action.playerId), 'That player is currently a runner on base; a slot replacement cannot create a duplicate active identity.');
+      assert(!Object.values(view.bases).some(r => r?.playerId === action.playerId || r?.runBy === action.playerId), 'That player is currently a runner on base; a slot replacement cannot create a duplicate active identity.');
       if (view.departed.includes(action.playerId)) {
         assert(g.reentry !== 'not-allowed', 'Re-entry is not allowed by this game’s rules.');
         if (g.reentry === 'unconfirmed') text(action.note, 'Re-entry legality is unconfirmed: record the umpire check', 300);
@@ -447,6 +461,23 @@ function applyControl(config: GameConfig, view: MutableView, id: string, at: str
       if (view.entitlement?.slotId === slot.slotId) expireEntitlement(view, 'slot occupant changed (no implicit transfer)');
       const order = config.lineup.indexOf(slot) + 1;
       return unit('substitute', `Lineup: ${name(action.playerId)} replaces ${name(old)} in slot ${order} (future turns). Runners and earlier statistics unchanged.${action.note ? ` Note: ${action.note}` : ''}`, { playerIds: [action.playerId, old] });
+    }
+    case 'courtesyRunner': {
+      // v0.9.3 (SK-11). Physical facts are enforced; league limits are checked and recorded with the play, never blocked ("just track").
+      playable(view); assert(ours, 'Courtesy runners are recorded for our team only.');
+      assert(courtesyRulesOf(config).policy !== 'none', 'Courtesy runners are not allowed by this game’s league rules.');
+      const base = BASES.find(b => view.bases[b]?.id === action.runnerId); assert(base, 'That runner is not currently on base.');
+      text(action.playerId, 'Courtesy runner'); optionalText(action.note, 'Courtesy-runner note');
+      const runner = view.bases[base]!;
+      assert(action.playerId !== runner.playerId, `${name(runner.playerId)} is the player on ${base}B.`);
+      assert(action.playerId !== runner.runBy, `${name(action.playerId)} is already running for ${name(runner.playerId)}.`);
+      const blocked = courtesyBlock(config, view, action.playerId); assert(!blocked, blocked ?? '');
+      const checks = courtesyChecks(config, view, runner, action.playerId), replaced = runner.runBy;
+      view.bases[base] = { ...runner, runBy: action.playerId };
+      validateBases(config, view);
+      view.courtesy.push({ unitId: id, runnerId: runner.id, forPlayerId: runner.playerId, byPlayerId: action.playerId, base, inning: view.inning, half: view.half, checks });
+      return unit('courtesyRunner', `Courtesy runner: ${name(action.playerId)} runs for ${name(runner.playerId)} at ${base}B${replaced ? ` (replacing ${name(replaced)})` : ''}. Not a substitution: ${name(runner.playerId)} keeps the batting slot.${action.note ? ` Note: ${action.note}` : ''}`,
+        { playerIds: [action.playerId, runner.playerId], labels: ['courtesy runner', ...(checks.length ? ['rule check'] : [])], ...(checks.length ? { detail: `Rule check: ${checks.join(' ')} Recorded as entered.` } : {}) });
     }
     case 'availability': {
       assert(view.status === 'active', 'The game is complete.');
@@ -581,7 +612,7 @@ function apply(config: GameConfig, view: MutableView, event: GameEvent): UnitSum
   if (action.type === 'play') return applyPlay(config, view, event.id, action);
   if (action.type === 'group') { if (action.label !== undefined) text(action.label, 'Group label', 100); return applyGroup(config, view, event, action.children); }
   if (action.type === 'undo') throw new Invalid('Undo is not a scoring unit.');
-  const known = ['runnerOut', 'opponentMode', 'opponentRun', 'opponentOut', 'opponentFence', 'quickScore', 'fenceReconcile', 'endHalf', 'substitute', 'availability', 'slotSkip', 'absentOut', 'coedChoice', 'declareFinal', 'timer', 'statResolve', 'endGame'];
+  const known = ['runnerOut', 'opponentMode', 'opponentRun', 'opponentOut', 'opponentFence', 'quickScore', 'fenceReconcile', 'endHalf', 'substitute', 'courtesyRunner', 'availability', 'slotSkip', 'absentOut', 'coedChoice', 'declareFinal', 'timer', 'statResolve', 'endGame'];
   assert(known.includes(action.type), `Unsupported event action: ${String(action.type)}.`);
   return applyControl(config, view, event.id, event.at, action as ControlAction);
 }

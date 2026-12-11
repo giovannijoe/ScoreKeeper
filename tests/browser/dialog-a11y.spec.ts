@@ -12,6 +12,8 @@ const OPENERS: Opener[] = [
   { name: 'End half early', title: 'End half early', locator: p => p.getByRole('button', { name: /End half early/ }) },
   { name: 'Call last inning', title: 'Call last inning', locator: p => p.getByRole('button', { name: 'Call last inning' }) },
   { name: 'Review play', title: 'Review play', locator: p => p.getByRole('button', { name: /^1B/ }), setup: () => withBases(fixture(), 0b010) },
+  // v0.9.3 (SK-11): shown only when the league rules allow courtesy runners and someone is on base.
+  { name: 'Courtesy runner', title: 'Courtesy runner', locator: p => p.getByRole('button', { name: 'Courtesy runner…' }), setup: () => play(fixture({ gameplay: g => ({ ...g, courtesy: { policy: 'unlimited', sameBatterOnce: false } }) }), '1B') },
 ];
 const focusInside = (page: Page) => page.evaluate(() => !!document.activeElement?.closest('[role=dialog]'));
 const activeLabel = (page: Page) => page.evaluate(() => { const e = document.activeElement as HTMLElement | null; return e ? (e.getAttribute('aria-label') ?? e.textContent ?? '').trim().slice(0, 40) : ''; });

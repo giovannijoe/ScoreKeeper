@@ -1,4 +1,4 @@
-import type { GameConfig, LineupSlot, Player, ViewState } from './types.ts';
+import type { GameConfig, LineupSlot, Player, PlayerStats, ViewState } from './types.ts';
 
 type LineupView = Pick<ViewState, 'cursor' | 'membership' | 'availability' | 'autoOuts'>;
 export const slotAt = (config: GameConfig, index: number): LineupSlot => config.lineup[((index % config.lineup.length) + config.lineup.length) % config.lineup.length];
@@ -35,4 +35,10 @@ export function nextEligibleTurn(config: GameConfig, view: LineupView, fromIndex
     if (absenceTreatment(config, view, slot.slotId) !== 'skip') return { index, slotId: slot.slotId, playerId: view.membership[slot.slotId], intervening: true };
   }
   return null;
+}
+/** v0.9.3 (F6): a batter's line in THIS game for the Now / On deck / In the hole strip, e.g. "2-for-3, 2 RBI".
+ *  Hits for at-bats always; RBI and walks only when there are some. Before the first plate appearance: "First time up". */
+export function gameLine(stats: Pick<PlayerStats, 'PA' | 'AB' | 'H' | 'RBI' | 'BB'> | undefined): string {
+  if (!stats || stats.PA === 0) return 'First time up';
+  return [`${stats.H}-for-${stats.AB}`, ...(stats.RBI > 0 ? [`${stats.RBI} RBI`] : []), ...(stats.BB > 0 ? [`${stats.BB} BB`] : [])].join(', ');
 }
