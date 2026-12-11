@@ -10,7 +10,7 @@ import { GatewayError } from './gateway.ts';
 import type { CloudEvent, CloudGameRow, CloudGateway, CloudPlayer, CloudPreset, CloudProfile, CloudTeam, GameHead, GameSummary, Member, PlayerWrite, Role, TeamRecords } from './gateway.ts';
 
 const RANK: Record<Role, number> = { viewer: 1, scorer: 2, owner: 3 };
-const ACTION_TYPES = new Set(['play', 'runnerOut', 'opponentMode', 'opponentRun', 'opponentOut', 'opponentFence', 'quickScore', 'fenceReconcile', 'endHalf', 'substitute', 'availability', 'slotSkip', 'absentOut', 'coedChoice', 'declareFinal', 'timer', 'statResolve', 'endGame', 'group', 'undo']);
+const ACTION_TYPES = new Set(['play', 'runnerOut', 'opponentMode', 'opponentRun', 'opponentOut', 'opponentFence', 'quickScore', 'fenceReconcile', 'endHalf', 'substitute', 'courtesyRunner', 'availability', 'slotSkip', 'absentOut', 'coedChoice', 'declareFinal', 'timer', 'statResolve', 'endGame', 'group', 'undo']);
 const forbidden = () => new GatewayError('forbidden', 'FORBIDDEN', 403);
 const invalid = (detail: string) => new GatewayError('invalid', `INVALID: ${detail}`, 400);
 const isId = (x: unknown): x is string => typeof x === 'string' && x.trim() !== '' && [...x].length <= 100;

@@ -7,7 +7,8 @@ import { activePlayers, defaultCategory, MAX_PLAYERS, resolveLineup, specFromPla
 import type { Team } from '../domain/teams.ts';
 import { configFrom, initialGameplay, lineupLabel, pickProfile, profileKey, quickPlan, quickStartLineup } from '../domain/quickSetup.ts';
 import type { GameBasics, QuickPrefs } from '../domain/quickSetup.ts';
-import type { FenceMode, FieldStatus, GameConfig, GameplayRules, Player, RuleCategory, RuleField } from '../domain/types.ts';
+import type { CourtesyPolicy, FenceMode, FieldStatus, GameConfig, GameplayRules, Player, RuleCategory, RuleField } from '../domain/types.ts';
+import { COURTESY_POLICIES, COURTESY_POLICY_LABEL, courtesyText } from '../domain/courtesy.ts';
 
 import { newId } from '../newId.ts';
 import { SidePicker, StepBar, Stepper } from './SetupParts.tsx';
@@ -293,6 +294,8 @@ export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, 
   const problems = [...resolved.problems, ...(roe === null ? ['Choose whether ROE is enabled for this game (explicit per-game choice).'] : []), ...(coedMissing ? [`Coed is on: go back and tap M or F for ${unmarked.map(p => p.name).join(', ')}.`] : [])];
   const set = (change: Partial<GameplayRules>) => setG(old => ({ ...old, ...change }));
   const setFence = (change: Partial<GameplayRules['fence']>) => setG(old => ({ ...old, fence: { ...old.fence, ...change } }));
+  // "Not allowed" removes the rule (absent), so a profile or game without courtesy runners is stored exactly as before v0.9.3.
+  const setCourtesy = (policy: CourtesyPolicy, sameBatterOnce: boolean) => setG(old => { const { courtesy: _old, ...rest } = old; return policy === 'none' ? rest : { ...rest, courtesy: { policy, sameBatterOnce } }; });
   const num = (v: string) => v === '' ? null : Number(v);
   const start = () => {
     if (problems.length) return;
@@ -318,7 +321,8 @@ export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, 
     <p className="info"><strong>{profile.status === 'draft' ? 'Draft' : 'Draft / partly confirmed'} — never an official rulebook.</strong> {profile.provenance}</p>
     <details><summary>What confirmed / proposed / unconfirmed mean</summary><p className="muted">How sure you are about each rule. The label never changes what the game does: the value shown is the value used. Mark a rule <em>confirmed</em> once your league has said so.</p></details>
     {!editing && <section className="rule-field" aria-label="Effective rules"><header><h3>Rules for this game</h3><span className="badge">{resolved.league.hash}</span></header>
-      <ul className="rule-summary"><li><span className="rule-name">Based on</span><strong>{basedOn ? ASSOCIATIONS[basedOn].name : 'No association'}</strong></li>{summary.map(r => <li key={r.field}><span className="rule-name">{r.label}</span><strong>{r.value}</strong><span className={`status-chip ${r.status}`}>{r.status}</span></li>)}</ul></section>}
+      <ul className="rule-summary"><li><span className="rule-name">Based on</span><strong>{basedOn ? ASSOCIATIONS[basedOn].name : 'No association'}</strong></li>{summary.map(r => <li key={r.field}><span className="rule-name">{r.label}</span><strong>{r.value}</strong><span className={`status-chip ${r.status}`}>{r.status}</span></li>)}
+        <li><span className="rule-name">Courtesy runners</span><strong>{courtesyText(gameplay.courtesy)}</strong></li></ul></section>}
     {!editing && <section className="rule-field" aria-label="ROE availability"><header><h3>{FIELD_LABELS.roe}</h3><span className={`status-chip ${status.roe}`}>{status.roe}</span></header>{roeControl}</section>}
     {unresolved.length > 0 && <div className="notice" role="note" aria-label="Rules that may need an umpire ruling"><strong>Not settled: the umpire may have to rule during the game</strong><ul className="summary-list">{unresolved.map(u => <li key={u.field}><strong>{u.label}.</strong> {u.detail}</li>)}</ul><p className="muted">Settle them under Edit rules to avoid those prompts. They are never treated as “off”.</p></div>}
     {assumed.length > 0 && <p className="muted" aria-label="Rules not confirmed with your league">Not confirmed with your league (shown as currently set, not known): {assumed.map(a => `${a.label.toLowerCase()} — ${a.value}`).join('; ')}.</p>}
@@ -353,6 +357,11 @@ export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, 
         {coedMissing && <div className="notice"><p>Coed needs M or F for: {unmarked.map(p => p.name).join(', ')}.</p><button type="button" className="secondary small" onClick={onBack}>← Back to the lineup card</button></div>}
         <p className="muted">If she takes first base it is scored as a walk (BB, no at-bat).</p></>}</>, 'One switch: coed or not. The walk option follows the rulebook your league uses.')}
     {field('sacFly', <div className="seg" role="group" aria-label="Sacrifice fly catch"><button type="button" className="secondary" aria-pressed={(g.sacFly ?? 'outfield') === 'outfield'} onClick={() => set({ sacFly: 'outfield' })}>Outfielder’s catch only</button><button type="button" className="secondary" aria-pressed={g.sacFly === 'any-fielder'} onClick={() => set({ sacFly: 'any-fielder' })}>Any fielder’s catch</button></div>, 'Fewer than two out, a caught fly or liner, and a run scores after the catch.')}
+    {/* v0.9.3 (SK-11): courtesy runners. Not allowed unless the league says so; no field status (absent = not allowed, as in every earlier profile). */}
+    <section className="rule-field" aria-label="Courtesy runners"><header><h3>Courtesy runners</h3></header>
+      <label>Courtesy runners<select value={g.courtesy?.policy ?? 'none'} onChange={e => setCourtesy(e.target.value as CourtesyPolicy, g.courtesy?.sameBatterOnce ?? false)}>{COURTESY_POLICIES.map(k => <option key={k} value={k}>{COURTESY_POLICY_LABEL[k]}</option>)}</select></label>
+      {g.courtesy && g.courtesy.policy !== 'none' && <label className="check"><input type="checkbox" checked={g.courtesy.sameBatterOnce} onChange={e => setCourtesy(g.courtesy!.policy, e.target.checked)} />The same courtesy runner may not run for the same player twice in a game</label>}
+      <p className="muted">A courtesy runner runs for a player on base (not a substitution) and is credited with the run. With a limit, the app keeps track and notes a choice outside it; it never blocks the umpire’s call.</p></section>
     {field('time', <div className="inline-fields"><label>Minutes (blank = unconfigured)<input type="number" min={1} max={300} value={g.time.minutes ?? ''} onChange={e => set({ time: { ...g.time, minutes: num(e.target.value) } })} /></label>
       <label>When time is reached<select value={g.time.expiry} onChange={e => set({ time: { ...g.time, expiry: e.target.value as GameplayRules['time']['expiry'] } })}><option value="finish-inning">No new inning / finish the inning</option><option value="finish-pa">Finish the current PA</option><option value="hard-stop">Umpire hard stop</option></select></label></div>, 'Time reached never ends the game by itself: it asks for the umpire decision.')}
     {field('mercy', <><label className="check"><input type="checkbox" checked={g.mercy.enabled} onChange={e => set({ mercy: { ...g.mercy, enabled: e.target.checked } })} />Mercy / run-ahead enabled</label>

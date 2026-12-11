@@ -2773,3 +2773,44 @@ html:has(.sticky-actions) {
   overflow-wrap: anywhere;
   font-weight: var(--weight-semibold);
 }
+/* v0.9.3 (SK-11): a courtesy runner is marked on the base with a small CR tag; the base still names the player who reached.
+   A first, plain treatment (shared variables only); the redesign may restyle it. */
+.base .cr-tag {
+  display: inline-block;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--on-fill);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-heavy);
+  letter-spacing: var(--tracking-label);
+  vertical-align: middle;
+}
+.cr-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+.cr-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.cr-pick > span {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+.cr-check {
+  color: var(--amber-ink);
+  font-weight: var(--weight-heavy);
+}
+.cr-bases {
+  flex-wrap: wrap;
+}

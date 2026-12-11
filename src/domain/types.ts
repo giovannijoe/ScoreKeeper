@@ -37,7 +37,13 @@ export interface GameplayRules {
   calledScore: 'actual' | 'revert' | 'unconfirmed';
   /** v0.8.1: which catch can be a sacrifice fly. Absent on games started before v0.8.1, which keep the outfield-only rule they were scored with. */
   sacFly?: SacFlyRule;
+  /** v0.9.3 (SK-11): courtesy runners. Absent on every profile and game before v0.9.3, and whenever the league does not allow them. */
+  courtesy?: CourtesyRules;
 }
+/** v0.9.3 (SK-11): 'none' not allowed · 'unlimited' no limit · 'once' once per player per game · 'last-out' the player who made our last out.
+ *  sameBatterOnce: the same courtesy runner may not run for the same player twice in a game. Limits are tracked and reported, never enforced. */
+export type CourtesyPolicy = 'none' | 'unlimited' | 'once' | 'last-out';
+export interface CourtesyRules { policy: CourtesyPolicy; sameBatterOnce: boolean }
 /** 'outfield': an outfielder's catch only (official scoring 9.08(d)). 'any-fielder': any fielder's catch (SPN, USSSA). */
 export type SacFlyRule = 'outfield' | 'any-fielder';
 export type RuleField = 'innings' | 'runCap' | 'openLastInning' | 'fence' | 'fenceCount' | 'fencePenalty' | 'roe' | 'extraErrorRbi' | 'absence' | 'reentry' | 'coed' | 'time' | 'mercy' | 'calledScore' | 'sacFly';
@@ -58,7 +64,9 @@ export interface GameConfig {
   rules: LeagueRules; policy: ScoringPolicy; league: RuleSnapshot; stat: StatSnapshot;
 }
 
-export interface Runner { id: string; playerId: string }
+/** playerId: the player who reached base (shown on the diamond, keeps the batting slot). v0.9.3 (SK-11) runBy: the courtesy runner actually
+ *  running for them, credited with the run. Absent for every runner before v0.9.3 and whenever no courtesy runner was used. */
+export interface Runner { id: string; playerId: string; runBy?: string }
 export interface Movement { runnerId: string; to: Destination; outKind?: OutKind; outAt?: OutBase; wouldBeOutAt?: OutBase; forceBaseReached?: boolean; advanceCause?: AdvanceCause; appealKind?: AppealKind; rbi: boolean }
 export interface ThirdOut { runnerId: string; countedRunIds: readonly string[] }
 export type EndReason = 'three-outs' | 'run-cap' | 'walkoff' | 'quick-score-completed' | 'early';
@@ -89,6 +97,8 @@ export type ControlAction =
   | { type: 'fenceReconcile'; side: 'us' | 'opponent'; inning: number; half: Half; count: number; note: string }
   | { type: 'endHalf'; reason: EndReason; note?: string }
   | { type: 'substitute'; slotId: string; playerId: string; note?: string }
+  /** v0.9.3 (SK-11): playerId runs for the runner on base (not a substitution). Only when the game's league rules allow courtesy runners. */
+  | { type: 'courtesyRunner'; runnerId: string; playerId: string; note?: string }
   | { type: 'availability'; slotId: string; available: boolean; reason?: string }
   | { type: 'slotSkip'; slotId: string; note?: string }
   | { type: 'absentOut'; slotId: string; note?: string }
@@ -107,6 +117,8 @@ export interface PlayerStats {
   HR_F: number; HR_I: number; BB2: number;
 }
 export interface Activity { BB2: number; electedBB: number; skips: number; autoOuts: number; subsIn: number }
+/** v0.9.3 (SK-11): one courtesy runner, as recorded; checks are the league-limit notes recorded with it (empty when within the rules). */
+export interface CourtesyUse { unitId: string; runnerId: string; forPlayerId: string; byPlayerId: string; base: Base; inning: number; half: Half; checks: readonly string[] }
 export interface PendingCredit { unitId: string; playerId: string; fields: readonly CreditField[]; reason: string; maxRbi: number; inning: number; half: Half }
 export interface InningScore { us: number | null; opponent: number | null; usEnded: boolean; opponentEnded: boolean }
 export interface FenceHalf { inning: number; half: Half; side: 'us' | 'opponent'; credited: number | null; allowance: number | null; contacts: number }
@@ -136,6 +148,8 @@ export interface ViewState {
   control: ControlState; officialStats?: Readonly<Record<string, PlayerStats>>;
   statsAtInning: Readonly<Record<number, Readonly<Record<string, PlayerStats>>>>;
   customLabels: readonly string[];
+  /** v0.9.3 (SK-11): courtesy runners used in this game, and who made each of our team's outs (in order), for the league's limits. */
+  courtesy?: readonly CourtesyUse[]; outsBy?: readonly string[];
 }
 export interface GameState { config: GameConfig; events: readonly GameEvent[]; version: number; view: ViewState; units: Readonly<Record<string, UnitSummary>> }
 export interface EngineError { code: 'INVALID' | 'STALE' | 'DUPLICATE' | 'REPLAY_INVALID'; message: string }

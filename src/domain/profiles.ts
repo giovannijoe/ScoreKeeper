@@ -1,3 +1,4 @@
+import { courtesyProblem } from './courtesy.ts';
 import type { CoedRules, FieldStatus, GameplayRules, RuleField, RuleSnapshot, SacFlyRule, StatSnapshot, ValueOrigin } from './types.ts';
 
 /** Profile gameplay may leave basic play values to the setup form (null = review the scorer's setup values). */
@@ -137,6 +138,7 @@ export function gameplayProblems(g: GameplayRules): string[] {
   if (!['actual', 'revert', 'unconfirmed'].includes(g.calledScore)) p.push('Called-score treatment is invalid.');
   if (typeof g.roeEnabled !== 'boolean') p.push('Choose whether ROE is enabled for this game.');
   if (g.sacFly !== undefined && !['outfield', 'any-fielder'].includes(g.sacFly)) p.push('Sacrifice-fly rule is invalid.');
+  const courtesy = courtesyProblem(g.courtesy); if (courtesy) p.push(courtesy);
   return p;
 }
 export interface ResolveInput { profile: LeagueProfile; gameplay: GameplayRules; extraErrorRbiSelection: 'inherit' | 'on' | 'off'; globals: GlobalDefaults }

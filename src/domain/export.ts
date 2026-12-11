@@ -1,5 +1,6 @@
 import { pendingFieldsFor, rates, replay, undoneIds, zeroStats } from './engine.ts';
 import type { CreditField, GameState, PlayerStats, ReplayResult } from './types.ts';
+import { courtesyAllowed, courtesyText } from './courtesy.ts';
 
 export const EXPORT_VERSION = 'diamond-ledger-v0.5-export-1';
 export function csvCell(value: string | number): string {
@@ -50,13 +51,16 @@ export function statsCsv(state: GameState, mode: 'strict' | 'provisional' = 'str
   return { ok: true, csv: csv([title, header, ...rows]) };
 }
 export function activityCsv(state: GameState): string {
-  const rows: (string | number)[][] = [[`ACTIVITY · ${policyLine(state)}`, '', '', '', '', '', '', ''], ['Player', 'Number', 'BB2 (two-base coed walks; also counted once in BB)', 'Coed walks taken by choice (counted as BB, 0 AB)', 'Absent skips (no PA/AB/out)', 'Absent auto-outs', 'Pending auto-out attribution', 'Subbed in']];
+  // v0.9.3 (SK-11): a game whose rules allow courtesy runners gains one column (times run as a courtesy runner); every other game's file is unchanged.
+  const cr = courtesyAllowed(state.config), uses = state.view.courtesy ?? [], blank = cr ? [''] : [];
+  const rows: (string | number)[][] = [[`ACTIVITY · ${policyLine(state)}`, '', '', '', '', '', '', '', ...blank], ['Player', 'Number', 'BB2 (two-base coed walks; also counted once in BB)', 'Coed walks taken by choice (counted as BB, 0 AB)', 'Absent skips (no PA/AB/out)', 'Absent auto-outs', 'Pending auto-out attribution', 'Subbed in', ...(cr ? ['Courtesy runner (CR) times'] : [])]];
   for (const p of state.config.roster) {
     const a = state.view.activity[p.id];
-    rows.push([p.name, p.number, a.BB2, a.electedBB, a.skips, a.autoOuts, state.view.pending.filter(x => x.playerId === p.id && x.fields.includes('PA')).length, a.subsIn]);
+    rows.push([p.name, p.number, a.BB2, a.electedBB, a.skips, a.autoOuts, state.view.pending.filter(x => x.playerId === p.id && x.fields.includes('PA')).length, a.subsIn, ...(cr ? [uses.filter(u => u.byPlayerId === p.id).length] : [])]);
   }
   const g = state.config.league.gameplay;
-  rows.push(['Absent-slot policy', '', `${g.absence.policy} · ${g.absence.repeat} · stat ${g.absence.stat === 'pending' ? 'attribution pending until confirmed' : 'team-only (player PA 0 / AB 0)'}`, '', '', '', '', '']);
+  rows.push(['Absent-slot policy', '', `${g.absence.policy} · ${g.absence.repeat} · stat ${g.absence.stat === 'pending' ? 'attribution pending until confirmed' : 'team-only (player PA 0 / AB 0)'}`, '', '', '', '', '', ...blank]);
+  if (cr) rows.push(['Courtesy runners', '', courtesyText(g.courtesy), '', '', '', '', '', '']);
   return csv(rows);
 }
 export function playByPlayCsv(state: GameState): string {

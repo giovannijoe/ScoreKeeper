@@ -4,6 +4,7 @@ import { availableActions, capFor, isOurHalf, mercyOffer, opponentWalkoffMargin 
 import { allowanceCount, fenceGate, fenceHalf, fenceHeadroom } from '../domain/fence.ts';
 import { absenceTreatment, allUnavailable, dueSlot, gameLine, playerById, playerName, upcoming } from '../domain/lineup.ts';
 import { fenceTap } from '../domain/overLimit.ts';
+import { courtesyAllowed } from '../domain/courtesy.ts';
 import type { Action, CaughtKind, GameState, Outcome, TimerState } from '../domain/types.ts';
 
 export function timerRemainingMs(t: TimerState, now: number): number | null {
@@ -57,14 +58,18 @@ export function ScoreHeader({ state, now, clockSuspect, onWhyFence, onLastInning
     </div>
   </section>;
 }
-export function FieldAndLineup({ state, onManage }: { state: GameState; onManage: () => void }) {
+export function FieldAndLineup({ state, onManage, onCourtesy }: { state: GameState; onManage: () => void; /** v0.9.3 (SK-11): shown only when the league allows courtesy runners and someone is on base in our half. */ onCourtesy?: () => void }) {
   const v = state.view, c = state.config;
+  const courtesy = onCourtesy && courtesyAllowed(c) && isOurHalf(c, v) && v.status === 'active' && !v.stopReason && Object.values(v.bases).some(Boolean);
   const strip = upcoming(c, v), labels = ['NOW', 'ON DECK', 'IN HOLE'], cls = ['now', 'deck', 'hole'];
   return <div className="field-lineup">
     <div className="field" aria-label="Bases">
-      <div className="diamond" aria-hidden="true" />{([1, 2, 3] as const).map(base => { const r = v.bases[base]; const p = r && playerById(c, r.playerId); return <div className={`base base-${base}${r ? ' occupied' : ''}`} key={base}><span>{base}B</span><strong>{p ? p.name : 'Empty'}</strong></div>; })}<div className="home-plate" aria-hidden="true">⌂</div></div>
+      <div className="diamond" aria-hidden="true" />{([1, 2, 3] as const).map(base => { const r = v.bases[base]; const p = r && playerById(c, r.playerId), cr = r?.runBy ? playerById(c, r.runBy) : undefined;
+        // v0.9.3 (SK-11): the base keeps showing the player who reached; a courtesy runner adds a small CR tag (the name is read out).
+        return <div className={`base base-${base}${r ? ' occupied' : ''}`} key={base}><span>{base}B</span><strong>{p ? p.name : 'Empty'}{cr && <> <span className="cr-tag" aria-hidden="true">CR</span><span className="sr-only">, courtesy runner {cr.name}</span></>}</strong></div>; })}<div className="home-plate" aria-hidden="true">⌂</div></div>
     <div><ol className="upcoming" aria-label="Batting order: now, on deck, in the hole">{strip.map((u, i) => { const p = playerById(c, u.playerId); return <li key={u.slotId + i} className={cls[i]}><span className="slot-label">{labels[i]}{i === 0 && <span className="game-line"> · {gameLine(v.stats[u.playerId])}</span>}</span><span className="who">{p?.name} <span className="muted">#{p?.number}</span>{c.league.gameplay.coed.enabled && p?.category && <span className={`mf mf-${p.category}`} aria-label={p.category === 'F' ? 'female' : 'male'}>{p.category}</span>}</span>{u.marker && <span className="marker">{u.marker}</span>}</li>; })}</ol>
-      <button className="secondary full" onClick={onManage}>Manage lineup / substitutes</button></div>
+      <button className="secondary full" onClick={onManage}>Manage lineup / substitutes</button>
+      {courtesy && <button className="secondary full" onClick={onCourtesy}>Courtesy runner…</button>}</div>
   </div>;
 }
 /** Opponent half: our lineup is secondary information, shown compactly BELOW the opponent scoring panel. */
@@ -105,7 +110,7 @@ export function PlayGrid({ state, disabled, onPick, onOverLimit, extra }: { stat
         {!options.find(a => a.value === 'HR')!.enabled && override.enabled && <button className="secondary" disabled={disabled} onClick={() => onPick('HR', { umpireOverride: true })}>Umpire-confirmed legal fence HR</button>}
       </div>
       {runners.length > 0 && extra}
-      <p className="muted">Not supported: interference, obstruction, appeals and courtesy runners. Record the umpire’s ruling in a note.</p></details>
+      <p className="muted">Not supported: interference, obstruction and appeals. Record the umpire’s ruling in a note.{courtesyAllowed(state.config) ? '' : ' Courtesy runners are not allowed by this game’s league rules.'}</p></details>
   </div>;
 }
 /** Grid stays visible but gray and inert underneath the large completion panel. */
