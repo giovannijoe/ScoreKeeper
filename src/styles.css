@@ -2713,3 +2713,63 @@ html:has(.sticky-actions) {
   margin: 0;
   text-align: right;
 }
+
+/* v0.9.3 (F1): the call-up mark is a small badge on a row's second line, so the ⋮ menu keeps its own column. */
+.badge.call-up {
+  white-space: nowrap;
+}
+/* v0.9.3 (F4): while a grip is dragged, an empty list still has room to receive a row, and the list under the finger is marked. */
+.roster-list.drag-active {
+  min-height: var(--tap-min);
+}
+.roster-list.drop-target {
+  background: var(--accent-soft);
+  border-radius: var(--radius-sm);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+/* v0.9.3 (F3): Not attending today. One row per roster player who is not here, with Bat and Bench; it wraps instead of scrolling sideways. */
+.away-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.away-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-1) 0;
+  border-bottom: 1px solid var(--line);
+}
+.away-row:last-child {
+  border-bottom: 0;
+}
+.away-name {
+  display: flex;
+  flex: 1 1 10rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.away-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-left: auto;
+  max-width: 100%;
+}
+/* v0.9.3 (F5): the team's lineup editor. Rows show the roster name (not editable here): grip, order, name, ⋮. */
+.roster-list .roster-row.has-grip.lineup-edit-row {
+  grid-template-columns: var(--tap-min) 1.25rem minmax(0, 1fr) var(--tap-min);
+}
+.lineup-edit-row .who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: var(--weight-semibold);
+}

@@ -11,26 +11,27 @@ import type { FenceMode, FieldStatus, GameConfig, GameplayRules, Player, RuleCat
 
 import { newId } from '../newId.ts';
 import { SidePicker, StepBar, Stepper } from './SetupParts.tsx';
-import { Monogram, moveItem, RowMenu, useDragReorder } from './RosterParts.tsx';
+import { Monogram, moveItem, RowMenu, useDragLists } from './RosterParts.tsx';
+import type { DragBinding } from './RosterParts.tsx';
 
 const uid = () => newId();
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 /** Setup values handed to Confirm Game. savedTeamId / lineupChoice / profileKey (v0.6) are selections, remembered after Start; they never enter the game record. */
 interface Basics extends GameBasics { savedTeamId?: string; lineupChoice?: string; profileKey?: string }
 const SAMPLE: Player[] = [['Mike', '12'], ['Giovanni', '24'], ['Chris', '7'], ['Alex', '18'], ['Taylor', '31'], ['Jordan', '9'], ['Sam', '42'], ['Riley', '5'], ['Morgan', '16'], ['Casey', '33']].map(([name, number]) => ({ id: `${name.toLowerCase()}-${number}`, name, number }));
-function Roster({ title, players, onChange, note, coed, across, badge }: { title: string; players: Player[]; onChange: (p: Player[]) => void; note: string; coed: boolean; across?: { label: string; aria: string; onMove: (p: Player) => void }; /** v0.9.2: a small label after the name (a call-up is marked so nobody is mistaken for a regular). */ badge?: (p: Player) => ReactNode }) {
+function Roster({ title, players, onChange, note, coed, across, badge, dnd }: { title: string; players: Player[]; onChange: (p: Player[]) => void; note: string; coed: boolean; across?: { label: string; aria: string; onMove: (p: Player) => void }; /** v0.9.2: a small label for a player (a call-up is marked so nobody is mistaken for a regular). v0.9.3 (F1): on the row's second line, so the ⋮ menu keeps its place. */ badge?: (p: Player) => ReactNode;
+  /** v0.9.3 (F4): the shared drag binding, so a row can be dragged to the other list as well as within this one. */ dnd: DragBinding }) {
   const move = (from: number, to: number) => onChange(moveItem(players, from, to));
   const edit = (id: string, change: Partial<Player>) => onChange(players.map(p => p.id === id ? { ...p, ...change } : p));
-  const { listRef, handle, rowClass } = useDragReorder(players.length, move);
+  const { listRef, listClass, handle, rowClass } = dnd;
   const last = players.length - 1;
   return <section><div className="section-heading"><h2>{title}</h2><span className="muted">{note}</span></div>
-    {/* Compact rows: drag grip, slot, jersey badge, name and a ⋮ menu (move to top / up / down / bottom, bench, remove). M / F sits on a second line in coed games. */}
-    <ol className="roster-list" ref={listRef}>{players.map((p, i) => <li key={p.id} className={`roster-row has-grip${rowClass(i)}`}>
+    {/* Compact rows: drag grip, slot, jersey badge, name and a ⋮ menu (move to top / up / down / bottom, bench, remove). M / F and the call-up mark sit on a second line. */}
+    <ol className={`roster-list${listClass}`} ref={listRef} aria-label={title}>{players.map((p, i) => { const mark = badge?.(p); return <li key={p.id} className={`roster-row has-grip${rowClass(i)}`}>
       <button {...handle(i, p.name || `player ${i + 1}`)}><span aria-hidden="true">⠿</span></button>
       <span className="order-number">{i + 1}</span>
       <input className="jersey" aria-label={`${title} ${i + 1} number`} value={p.number} maxLength={12} placeholder="#" onChange={e => edit(p.id, { number: e.target.value })} />
       <input className="player-name" aria-label={`${title} ${i + 1} name`} value={p.name} maxLength={100} required placeholder="Name" onChange={e => edit(p.id, { name: e.target.value })} />
-      {badge?.(p)}
       <RowMenu label={`${p.name || 'Player'}: move or remove`}>
         <button type="button" aria-label={`Move ${p.name} to the top`} disabled={i === 0} onClick={() => move(i, 0)}><span aria-hidden="true">⤒</span> Move {p.name || 'player'} to the top</button>
         <button type="button" aria-label={`Move ${p.name} up`} disabled={i === 0} onClick={() => move(i, i - 1)}><span aria-hidden="true">↑</span> Move {p.name || 'player'} up</button>
@@ -39,8 +40,8 @@ function Roster({ title, players, onChange, note, coed, across, badge }: { title
         {across && <button type="button" aria-label={`Move ${p.name || 'player'} ${across.aria}`} onClick={() => across.onMove(p)}><span aria-hidden="true">⇄</span> Move {p.name || 'player'} {across.aria}</button>}
         <button type="button" className="menu-danger" aria-label={`Remove ${p.name}`} onClick={() => onChange(players.filter(x => x.id !== p.id))}><span aria-hidden="true">✕</span> Remove {p.name || 'player'}</button>
       </RowMenu>
-      {coed && <div className="row-extra"><span className="mf-toggle" role="group" aria-label={`${p.name || 'Player'}: male or female (coed walk rule)`}>{(['M', 'F'] as RuleCategory[]).map(cat => <button type="button" key={cat} className={`mf-btn${p.category === cat ? ' on' : ''}${!p.category ? ' missing' : ''}`} aria-pressed={p.category === cat} onClick={() => edit(p.id, { category: cat })}>{cat}</button>)}</span></div>}
-      </li>)}</ol>
+      {(coed || mark) && <div className="row-extra">{coed && <span className="mf-toggle" role="group" aria-label={`${p.name || 'Player'}: male or female (coed walk rule)`}>{(['M', 'F'] as RuleCategory[]).map(cat => <button type="button" key={cat} className={`mf-btn${p.category === cat ? ' on' : ''}${!p.category ? ' missing' : ''}`} aria-pressed={p.category === cat} onClick={() => edit(p.id, { category: cat })}>{cat}</button>)}</span>}{mark}</div>}
+      </li>; })}</ol>
     <button type="button" className="secondary" onClick={() => onChange([...players, { id: uid(), name: '', number: '' }])}>+ Add {title === 'Batting order' ? 'batter' : 'bench player'}</button></section>;
 }
 export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManageTeams, onManageRules, onSaveTeam, canEditTeam, quick, profiles = [], globals, onQuickStart, step: routeStep, onStep }: {
@@ -155,7 +156,8 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
       <div className="button-row"><button type="button" className="secondary" disabled={busy} onClick={() => void saveLineup('preset')}>Save as preset</button></div></details>}
     {lineupNote && <p className="info" role="status">{lineupNote}</p>}</div>;
   // v0.9.2 (SK-07): a call-up is marked in the lineup. Roster status (Regular, Call-up, Inactive) belongs to the team; Starter, Bench and Not attending are today's choices.
-  const callUp = (p: Player) => team?.players.find(x => x.id === p.id)?.rosterStatus === 'call_up' ? <span className="chip" aria-label={`${p.name || 'Player'} is a call-up`}>Call-up</span> : null;
+  // v0.9.3 (F1): the mark is a small badge on the row's second line (it used to sit between the name and the ⋮ menu and pushed the menu onto its own line).
+  const callUp = (p: Pick<Player, 'id' | 'name'>) => team?.players.find(x => x.id === p.id)?.rosterStatus === 'call_up' ? <span className="badge call-up" aria-label={`${p.name || 'Player'} is a call-up`}>Call-up</span> : null;
   // v0.9.2 (SK-08): players typed in for today only can be added to the team's roster, once, with the same ids (so the saved lineup includes them).
   const [rosterNote, setRosterNote] = useState('');
   const rosterIds = new Set(team?.players.map(p => p.id) ?? []);
@@ -176,10 +178,30 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
     if (!await onSaveTeam({ ...team, players: [...team.players, ...add], updatedAt: new Date().toISOString() }, false, team)) { setRosterNote('The roster was not changed.'); return; }
     setRosterNote(`Added ${add.map(p => p.name).join(', ')} to ${team.name}’s roster.${same.length ? ` ${same.join(', ')} ${same.length === 1 ? 'was' : 'were'} already on the roster under the same name and ${same.length === 1 ? 'was' : 'were'} not added again.` : ''} Today’s lineup did not change.`);
   };
+  // v0.9.3 (F4): one drag binding for both lists, so a grip can be dropped in the other list too (the ⋮ menu does the same without dragging).
+  const dragLists = useDragLists({ lineup: lineup.length, bench: bench.length }, (from, to) => {
+    const lists = { lineup, bench }, set = { lineup: setLineup, bench: setBench } as const;
+    const a = from.list as keyof typeof lists, b = to.list as keyof typeof lists;
+    if (a === b) { set[a](moveItem(lists[a], from.index, to.index)); return; }
+    const player = lists[a][from.index]; if (!player) return;
+    set[a](lists[a].filter((_, i) => i !== from.index)); set[b]([...lists[b].slice(0, to.index), player, ...lists[b].slice(to.index)]);
+  });
+  // v0.9.3 (F3, and F2 before the game): roster players who are neither batting nor on the bench today are listed as Not attending, each with Bat
+  // and Bench to bring them back with their roster identity (same id). Inactive players are not listed. Nothing here is written to the game record.
+  const hereToday = new Set([...lineup, ...bench].map(p => p.id));
+  const away = team ? team.players.filter(p => p.active && !hereToday.has(p.id)) : [];
+  const fromRoster = (id: string): Player | undefined => { const p = team?.players.find(x => x.id === id); return p && { id: p.id, name: p.name, number: p.number, ...(p.category ? { category: p.category } : {}) }; };
+  const bringBack = (id: string, to: 'lineup' | 'bench') => { const p = fromRoster(id); if (!p) return; if (to === 'lineup') setLineup([...lineup, p]); else setBench([...bench, p]); };
+  const notAttending = team && <section aria-label="Not attending today"><div className="section-heading"><h2>Not attending today</h2><span className="muted">{away.length === 0 ? 'Nobody' : `${away.length} on the roster`}</span></div>
+    {away.length === 0 ? <p className="muted">Every Regular and Call-up on the roster is batting or on the bench.</p>
+      : <ul className="roster-list away-list">{away.map(p => <li key={p.id} className="away-row">
+        <span className="away-name"><strong>{p.name || 'Unnamed player'}</strong>{p.number && <span className="muted"> #{p.number}</span>}{callUp(p)}</span>
+        <span className="away-actions"><button type="button" className="secondary small" aria-label={`Put ${p.name} in the batting order`} onClick={() => bringBack(p.id, 'lineup')}>Bat</button><button type="button" className="secondary small" aria-label={`Put ${p.name} on the bench`} onClick={() => bringBack(p.id, 'bench')}>Bench</button></span></li>)}</ul>}</section>;
   const rosters = <>
-    <p className="muted">Starter: in the batting order. Bench: here today, not batting. Not attending: removed from today’s list with the ⋮ menu; they stay on the team roster.</p>
-    <Roster title="Batting order" players={lineup} badge={callUp} onChange={setLineup} note="Stable slots" coed={coed} across={{ label: 'Bench', aria: 'to bench', onMove: p => { setLineup(lineup.filter(x => x.id !== p.id)); setBench([...bench, p]); } }} />
-    <Roster title="Bench" players={bench} badge={callUp} onChange={setBench} note="Substitutes" coed={coed} across={{ label: 'Bat', aria: 'to batting order', onMove: p => { setBench(bench.filter(x => x.id !== p.id)); setLineup([...lineup, p]); } }} />
+    <p className="muted">Starter: in the batting order. Bench: here today, not batting. {team ? 'Not attending today: on the roster but not here; Bat or Bench brings a player back.' : 'Not attending: removed from today’s list with the ⋮ menu.'} Drag a grip to reorder, or into the other list to move a player between the batting order and the bench; the ⋮ menu does the same.</p>
+    <Roster title="Batting order" players={lineup} badge={callUp} onChange={setLineup} note="Stable slots" coed={coed} dnd={dragLists('lineup')} across={{ label: 'Bench', aria: 'to bench', onMove: p => { setLineup(lineup.filter(x => x.id !== p.id)); setBench([...bench, p]); } }} />
+    <Roster title="Bench" players={bench} badge={callUp} onChange={setBench} note="Substitutes" coed={coed} dnd={dragLists('bench')} across={{ label: 'Bat', aria: 'to batting order', onMove: p => { setBench(bench.filter(x => x.id !== p.id)); setLineup([...lineup, p]); } }} />
+    {notAttending}
     {coed && <p className="muted">Coed: tap M or F for every player.</p>}
     {team && newPlayers.length > 0 && (!canEditTeam || canEditTeam(team)) && onSaveTeam && <section className="rule-field" aria-label="New players"><h3>New players</h3>
       <p className="muted">{newPlayers.map(p => p.name.trim()).join(', ')} {newPlayers.length === 1 ? 'is' : 'are'} only in today’s lineup, not on {team.name}’s roster. Add them so they are there next time.</p>

@@ -84,3 +84,57 @@ export function useDragReorder(count: number, onMove: (from: number, to: number)
   const rowClass = (i: number) => !drag || drag.from === drag.to ? (drag?.from === i ? ' dragging' : '') : i === drag.from ? ' dragging' : i === drag.to ? (drag.to < drag.from ? ' drop-before' : ' drop-after') : '';
   return { listRef, handle, rowClass };
 }
+
+/** A row's place while dragging between lists: which list, and the index it would take there. */
+export interface DragPos { list: string; index: number }
+export interface DragBinding {
+  listRef: (el: HTMLOListElement | null) => void; listClass: string;
+  handle: (i: number, name: string) => ReturnType<ReturnType<typeof useDragReorder>['handle']>; rowClass: (i: number) => string;
+}
+/**
+ * v0.9.3 (F4) drag between lists: the same grip as useDragReorder, but a row can also be dropped on ANOTHER list (bench into the batting
+ * order and back). The list under the finger (or the nearest one) receives the row at the place marked. Arrow keys still reorder within a
+ * list, and the ⋮ menu keeps "Move … to batting order / to bench", so nothing depends on dragging.
+ */
+export function useDragLists(counts: Readonly<Record<string, number>>, onMove: (from: DragPos, to: DragPos) => void): (list: string) => DragBinding {
+  const lists = useRef(new Map<string, HTMLOListElement>());
+  const [drag, setDrag] = useState<{ from: DragPos; to: DragPos } | null>(null);
+  const locate = (from: DragPos, y: number): DragPos => {
+    let best: { list: string; el: HTMLOListElement; d: number } | null = null;
+    for (const [list, el] of lists.current) {
+      if (!el.isConnected) continue;
+      const r = el.getBoundingClientRect(), d = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+      if (!best || d < best.d) best = { list, el, d };
+    }
+    if (!best) return from;
+    const target = best, rows = [...target.el.children] as HTMLElement[];
+    return { list: target.list, index: rows.filter((row, i) => !(target.list === from.list && i === from.index) && y > row.getBoundingClientRect().top + row.getBoundingClientRect().height / 2).length };
+  };
+  const same = (a: DragPos, b: DragPos) => a.list === b.list && a.index === b.index;
+  return (list: string): DragBinding => {
+    const count = counts[list] ?? 0;
+    const across = !!drag && drag.to.list !== drag.from.list;
+    return {
+      listRef: el => { if (el) lists.current.set(list, el); else lists.current.delete(list); },
+      listClass: `${drag ? ' drag-active' : ''}${across && drag?.to.list === list ? ' drop-target' : ''}`,
+      handle: (i: number, name: string) => ({
+        type: 'button' as const, className: 'drag-handle', 'aria-label': `Drag ${name} to reorder (arrow keys also move it)`,
+        onPointerDown: (e: ReactPointerEvent<HTMLButtonElement>) => { e.preventDefault(); e.currentTarget.setPointerCapture?.(e.pointerId); setDrag({ from: { list, index: i }, to: { list, index: i } }); },
+        onPointerMove: (e: ReactPointerEvent<HTMLButtonElement>) => { if (drag) { const to = locate(drag.from, e.clientY); if (!same(to, drag.to)) setDrag({ ...drag, to }); } },
+        onPointerUp: () => { if (drag) { if (!same(drag.to, drag.from)) onMove(drag.from, drag.to); setDrag(null); } },
+        onPointerCancel: () => setDrag(null),
+        onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) => {
+          if (e.key === 'ArrowUp' && i > 0) { e.preventDefault(); onMove({ list, index: i }, { list, index: i - 1 }); }
+          if (e.key === 'ArrowDown' && i < count - 1) { e.preventDefault(); onMove({ list, index: i }, { list, index: i + 1 }); }
+        },
+      }),
+      rowClass: (i: number) => {
+        if (!drag) return '';
+        if (drag.from.list === list && drag.from.index === i) return ' dragging';
+        if (drag.to.list !== list || same(drag.to, drag.from)) return '';
+        if (drag.from.list === list) return i === drag.to.index ? (drag.to.index < drag.from.index ? ' drop-before' : ' drop-after') : '';
+        return i === drag.to.index ? ' drop-before' : i === count - 1 && drag.to.index === count ? ' drop-after' : '';
+      },
+    };
+  };
+}
