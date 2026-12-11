@@ -151,7 +151,8 @@ GitHub Actions runs every gate on every push and pull request. A test that is sk
 - One game in progress per device. Without signing in, nothing is shared. Signed in, a teammate's device shows new plays within about 30 seconds while the app is open (no push); one device scores each game
 - Drag to reorder is for the lineup before a game; during a game, substitutions go through Manage lineup
 - The NSA sacrifice-fly rule is set to an outfielder's catch until it is checked against the NSA rulebook
-- Not supported: interference, obstruction, missed-base appeals, courtesy runners, fielding-error stats, tie-breaker extra innings, and editing any play except the latest (by undo)
+- Not supported: interference, obstruction, missed-base appeals, fielding-error stats, tie-breaker extra innings, and editing any play except the latest (by undo)
+- Courtesy runners (v0.9.3) are recorded only when a game's league rules allow them. League limits (once per player, last out, never twice for the same player) are tracked and noted, not enforced. A device on v0.9.2 or older cannot open a game that contains a courtesy runner; update it first
 - CI tests in Chromium only; Safari on iPhone is checked by hand
 
 ## Licence
