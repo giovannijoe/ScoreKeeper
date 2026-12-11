@@ -31,6 +31,6 @@ export function CourtesyDialog({ state, disabled, run, onClose }: { state: GameS
             <p className="muted">The app only keeps track: it records your choice with this note.</p>
             <div className="button-row"><button type="button" className="primary" disabled={disabled} onClick={() => record(x.playerId)}>Record anyway</button><button type="button" className="secondary" onClick={() => setPick(null)}>Pick someone else</button></div></div>}</li>)}</ul>}
     </> : <p className="muted">Choose the runner first.</p>}
-    <p className="muted">A run scored by a courtesy runner counts for the courtesy runner (like a pinch runner); the batter’s RBI does not change. Undo removes it.</p>
+    <p className="muted">If this runner scores, the run counts for the player who reached base; the courtesy runner is tracked as a CR. The batter’s RBI does not change. Undo removes it.</p>
   </Dialog>;
 }

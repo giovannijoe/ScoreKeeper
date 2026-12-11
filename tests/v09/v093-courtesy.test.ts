@@ -1,5 +1,5 @@
 // v0.9.3 (SK-11): courtesy runners. Physical facts are enforced; league limits are tracked and noted, never blocked. A courtesy runner
-// is not a substitution: the base keeps the player who reached (same runner id), the courtesy runner is credited with the run.
+// is not a substitution: the base keeps the player who reached (same runner id), the run is credited to the player who reached (the courtesy runner is tracked as CR).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { replay } from '../../src/domain/engine.ts';
@@ -26,7 +26,7 @@ test('not allowed unless the league says so: a game without the rule refuses a c
   rejects(none, { type: 'courtesyRunner', runnerId: at(none, 1).id, playerId: 'p10' }, /not allowed/);
 });
 
-test('allowed, no limit: one entry, no checks; the base keeps who reached; the run is the courtesy runner’s and the batter’s RBI is unchanged', () => {
+test('allowed, no limit: one entry, no checks; the base keeps who reached; the run is credited to the player who reached, not the courtesy runner, and the batter’s RBI is unchanged', () => {
   let s = allow('unlimited'); s = play(s, '1B');
   const before = at(s, 1);
   assert.ok(courtesyCandidates(s.config, s.view, before.id).every(x => x.checks.length === 0), 'no friction: nothing to check');
@@ -36,7 +36,7 @@ test('allowed, no limit: one entry, no checks; the base keeps who reached; the r
   assert.deepEqual(last(s).labels, ['courtesy runner']);
   assert.equal(s.view.membership.s0, 'p0', 'P0 keeps the batting slot');
   s = play(s, 'HR');
-  assert.equal(s.view.stats.p10.R, 1); assert.equal(s.view.stats.p0.R, 0); assert.equal(s.view.stats.p10.PA, 0);
+  assert.equal(s.view.stats.p0.R, 1); assert.equal(s.view.stats.p10.R, 0); assert.equal(s.view.stats.p10.PA, 0);
   assert.equal(s.view.stats.p1.RBI, 2); assert.equal(s.view.stats.p1.R, 1);
   assert.match(last(s).text, /P10 \(CR for P0\)/);
 });
@@ -137,14 +137,15 @@ test('exports: the activity file gains a CR column only when the rules allow cou
   assert.match(playByPlayCsv(s), /Courtesy runner: P10 runs for P0 at 1B/);
 });
 
-test('season stats (found in the independent review): a bench player who only ran as a courtesy runner and scored is in the player lines, and the lines add up to the team', () => {
+test('season stats (found in the independent review): the run is in the line of the player who reached, a bench player who only ran as a courtesy runner gets no run, and the lines add up to the team', () => {
   let s = game({ innings: 1, gameplay: g => ({ ...g, courtesy: { policy: 'unlimited', sameBatterOnce: false } }) });
   s = play(s, '1B'); s = exec(s, { type: 'courtesyRunner', runnerId: s.view.bases[1]!.id, playerId: 'p10' }); s = play(s, 'HR');
   s = quick(finishOurHalf(s), 0, 0);
   const g: LibraryGame = { summary: summarize(s), state: s, current: false, savedAt: '2026-11-18T23:00:00.000Z' };
   const view = seasonView([g], seasonKey(s.config.teamName, s.config.date));
   assert.ok(view, 'season found');
-  const p10 = view.players.find(l => l.name === 'P10');
-  assert.equal(p10?.stats.R, 1); assert.equal(p10?.stats.PA, 0);
+  const p0 = view.players.find(l => l.name === 'P0');
+  assert.equal(p0?.stats.R, 1); assert.equal(p0?.stats.PA, 1);
+  assert.equal(view.players.find(l => l.name === 'P10'), undefined, 'a courtesy runner with no plate appearance and no run has no season line');
   assert.equal(view.players.reduce((n, l) => n + l.stats.R, 0), 2);
 });

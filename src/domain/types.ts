@@ -65,7 +65,7 @@ export interface GameConfig {
 }
 
 /** playerId: the player who reached base (shown on the diamond, keeps the batting slot). v0.9.3 (SK-11) runBy: the courtesy runner actually
- *  running for them, credited with the run. Absent for every runner before v0.9.3 and whenever no courtesy runner was used. */
+ *  running for them (tracked as CR; the run is credited to playerId). Absent for every runner before v0.9.3 and whenever no courtesy runner was used. */
 export interface Runner { id: string; playerId: string; runBy?: string }
 export interface Movement { runnerId: string; to: Destination; outKind?: OutKind; outAt?: OutBase; wouldBeOutAt?: OutBase; forceBaseReached?: boolean; advanceCause?: AdvanceCause; appealKind?: AppealKind; rbi: boolean }
 export interface ThirdOut { runnerId: string; countedRunIds: readonly string[] }

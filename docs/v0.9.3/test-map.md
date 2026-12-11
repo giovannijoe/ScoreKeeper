@@ -48,7 +48,7 @@ your approval; each would be checked line by line before any change (planned for
 | csp, error-reports, shell-recovery, roster-drafts | 2, 1, 3, 2 | Content Security Policy, error reports, offline shell, roster drafts (v0.9.0, v0.9.1) |
 | v092-cloud, v092-teams-games | 2, 8 | SK-06 to SK-09, SK-12, SK-14 (v0.9.2) |
 | **v093-lineups** (new) | 11 | F1 call-up ⋮ at 360/390/820 px and 200 % text; F3 Not attending today; F4 drag between lists; F5 team lineup editor; F6 the NOW line; F8 current profile versions |
-| **v093-courtesy** (new) | 7 | SK-11: no-limit and limited rules, CR tag, run credit, League rules setting, sheet at 360/390/820 px |
+| **v093-courtesy** (new) | 7 | SK-11: no-limit and limited rules, CR tag, run credited to the player who reached, League rules setting, sheet at 360/390/820 px |
 
 Unit suites: `tests/v03` and `tests/v04` keep the frozen v0.3 and v0.4 game formats readable (invariant: never removed); `tests/v05` the
 engine and Review; `tests/v06` teams, lineups, profiles and quick setup; `tests/v08` the library and over-limit rules; `tests/v09` cloud,

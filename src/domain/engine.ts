@@ -269,7 +269,7 @@ function applyPlay(config: GameConfig, view: MutableView, id: string, action: Pl
   let rbi = 0;
   for (const runnerId of credited) {
     const actor = list.find(p => p.runner.id === runnerId)!, m = action.movements.find(m => m.runnerId === runnerId)!;
-    view.stats[runnerPerson(actor.runner)].R += 1; // v0.9.3 (SK-11): a courtesy runner is credited with the run, like a pinch runner
+    view.stats[actor.runner.playerId].R += 1; // v0.9.3 (SK-11): in slowpitch the run belongs to the player who reached, never to a courtesy runner (tracked as CR)
     if (action.outcome !== 'XFR' && m.rbi) {
       rbi += 1;
       if ((m.advanceCause === 'throw' || m.advanceCause === 'error') && config.stat.extraErrorRbi) labels.push('custom extra throw/error RBI');

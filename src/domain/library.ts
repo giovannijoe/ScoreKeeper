@@ -108,7 +108,7 @@ export function seasonView(all: readonly LibraryGame[], key: string, filter: Sea
     for (const p of g.state.config.roster) {
       const st = stats[p.id]; if (!st) continue;
       for (const f of STAT_FIELDS) team[f] += st[f];
-      // v0.9.3 (SK-11): a courtesy runner who did not bat can still score, so a run alone puts a player in the season line.
+      // v0.9.3 (SK-11): a run alone (no plate appearance) still puts a player in the season line.
       if (st.PA === 0 && st.R === 0 && !pending.some(x => x.playerId === p.id)) continue;
       const k = personKey(p.name, p.number), line = lines.get(k) ?? { key: k, name: '', number: '', games: 0, stats: zeroStats(), pending: false, AVG: 0, OBP: 0, SLG: 0, HR: 0 };
       line.name = p.name; line.number = p.number; if (p.category) line.category = p.category; else delete line.category;

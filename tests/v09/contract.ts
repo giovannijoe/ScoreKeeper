@@ -214,7 +214,7 @@ export function runContract(env: ContractEnv): void {
     const listed = (await g.listGames(team)).find(x => x.id === id); assert.equal(listed?.version, 5); assert.equal(listed?.us, 1);
   });
 
-  t('v0.9.3 courtesy runners: a courtesy-runner play is stored, and a teammate replays the game with the run credited to the courtesy runner', async () => {
+  t('v0.9.3 courtesy runners: a courtesy-runner play is stored, and a teammate replays the game with the run credited to the player who reached, not the courtesy runner', async () => {
     const owner = await env.newUser('owner'), mate = await env.newUser('viewer');
     const { installed } = await syncStores();
     const teamId = uniq('team'), ctxA = { gateway: owner.device('phone-a'), store: installed('a'), userId: owner.userId };
@@ -229,7 +229,7 @@ export function runContract(env: ContractEnv): void {
     const ctxB = { gateway: mate.device('phone-b'), store: installed('b'), userId: mate.userId };
     assert.ok((await ctxB.gateway.acceptInvitation(inv.code)).ok);
     const seen = await downloadGame(ctxB, teamId, s.config.id);
-    assert.equal(seen.state.view.stats.p10.R, 1, 'the courtesy runner scored'); assert.equal(seen.state.view.stats.p0.R, 0, 'not the player who reached');
+    assert.equal(seen.state.view.stats.p0.R, 1, 'the run is credited to the player who reached'); assert.equal(seen.state.view.stats.p10.R, 0, 'not the courtesy runner');
     assert.deepEqual(seen.state.view.stats, s.view.stats, 'the teammate replays identical statistics');
   });
 

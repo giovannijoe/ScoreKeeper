@@ -1,7 +1,8 @@
 // v0.9.3 (SK-11) courtesy runners. Pure rules; no storage or UI.
 // A courtesy runner runs for a player already on base (often the pitcher or catcher). It is NOT a substitution: the player who reached keeps
 // their batting slot and their place on the diamond, and the runner on base keeps its identity (undo, pending credits and the diamond are
-// unchanged). The runner gains `runBy`: the person actually running, who is credited with the run (like a pinch runner).
+// unchanged). The runner gains `runBy`: the person actually running. The run is credited to the player who reached (slowpitch rule);
+// the courtesy runner is tracked as a CR, not credited with the run.
 // The league decides how often a courtesy runner may be used. Physical facts are enforced (the courtesy runner is in today's game, is not on
 // base and is not batting). League limits are TRACKED, never enforced: a choice that breaks one is recorded with a rule-check note.
 import { currentBatterId, playerById, playerName } from './lineup.ts';

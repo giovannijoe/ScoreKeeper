@@ -1,5 +1,5 @@
 // v0.9.3 (SK-11): courtesy runners on the Score screen. The base keeps the player who reached, with a CR tag; the courtesy runner is
-// credited with the run. "Allowed, no limit" has no friction; a limited rule is tracked and explained, never enforced.
+// tracked as CR; the run is credited to the player who reached. "Allowed, no limit" has no friction; a limited rule is tracked and explained, never enforced.
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { fixture, play } from './fixtures.ts';
@@ -11,7 +11,7 @@ const allow = (policy: CourtesyPolicy, sameBatterOnce = false) => fixture({ game
 const sideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
 test.describe('Courtesy runners (v0.9.3)', () => {
-  test('allowed, no limit: one tap records it; the base keeps Mike with a CR tag; Pat is credited with the run', async ({ page }) => {
+  test('allowed, no limit: one tap records it; the base keeps Mike with a CR tag; the run is Mike’s, not Pat’s', async ({ page }) => {
     await openGame(page, play(allow('unlimited'), '1B')); // Mike on first
     await tap(page, 'Courtesy runner…');
     await expect(dialog(page)).toContainText('Running for Mike #10 on 1B');
@@ -25,7 +25,7 @@ test.describe('Courtesy runners (v0.9.3)', () => {
     await page.getByRole('button', { name: /^HR\(F\)/ }).click();
     await expect(page.locator('.base-1')).toContainText('Empty');
     const game = await storedGame(page);
-    expect(game.view.stats.p10.R).toBe(1); expect(game.view.stats.p0.R).toBe(0); expect(game.view.stats.p1.RBI).toBe(2);
+    expect(game.view.stats.p0.R).toBe(1); expect(game.view.stats.p10.R).toBe(0); expect(game.view.stats.p1.RBI).toBe(2);
     await gameTab(page, 'Scorebook').click();
     await expect(page.getByText(/Courtesy runner: Pat runs for Mike at 1B/).first()).toBeVisible();
     await expect(page.getByText(/Pat \(CR for Mike\) scores/).first()).toBeVisible();
