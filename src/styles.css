@@ -1791,6 +1791,11 @@ button,
 .scoring .upcoming .slot-label {
   font-size: var(--text-2xs);
 }
+/* v0.9.3 (F6): the batter's line in this game sits on the NOW label line (where it adds no height), not after the name. */
+.upcoming .slot-label .game-line {
+  letter-spacing: normal;
+  font-weight: var(--weight-semibold);
+}
 .scoring .upcoming li.now .who {
   font-size: var(--text-lg);
 }

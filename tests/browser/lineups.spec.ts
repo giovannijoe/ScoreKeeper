@@ -186,7 +186,7 @@ test.describe('Games, substitutions and history', () => {
     await toBench(page, 'Ed'); await toBench(page, 'Flo');
     await toConfirm(page); await startGame(page);
     const strip = page.locator('.upcoming li').first();
-    await expect(strip).toContainText('Ann'); await expect(strip).toContainText('#7 · slot 1');
+    await expect(strip).toContainText('Ann'); await expect(strip).toContainText('#7'); await expect(strip).toContainText('NOW · First time up');
     await tap(page, 'Manage lineup / substitutes');
     const slot = (n: number) => dialog(page).locator('ol.book-list > li').nth(n - 1);
     await expect(slot(1)).toContainText('1. Ann #7'); await expect(slot(4)).toContainText('4. Di #9');

@@ -168,7 +168,7 @@ test.describe('Saved team in game setup', () => {
     expect(game.config.roster.map(p => [p.name, p.number, p.category])).toEqual([['Ann', '7', 'F'], ['Bo', '12', 'M']]);
     // The scorer sees order and jersey numbers; technical slot ids never appear.
     const upcoming = page.locator('.upcoming li').first();
-    await expect(upcoming).toContainText('Ann'); await expect(upcoming).toContainText('#7 · slot 1');
+    await expect(upcoming).toContainText('Ann'); await expect(upcoming).toContainText('#7'); await expect(upcoming).toContainText('NOW · First time up');
     expect(await page.locator('body').innerText()).not.toContain('slot-');
     await tap(page, 'Manage lineup / substitutes');
     await expect(dialog(page).locator('ol.book-list > li').first()).toContainText('1. Ann #7');

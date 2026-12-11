@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { availableActions, capFor, isOurHalf, mercyOffer, opponentWalkoffMargin } from '../domain/engine.ts';
 import { allowanceCount, fenceGate, fenceHalf, fenceHeadroom } from '../domain/fence.ts';
-import { absenceTreatment, allUnavailable, dueSlot, playerById, playerName, upcoming } from '../domain/lineup.ts';
+import { absenceTreatment, allUnavailable, dueSlot, gameLine, playerById, playerName, upcoming } from '../domain/lineup.ts';
 import { fenceTap } from '../domain/overLimit.ts';
 import type { Action, CaughtKind, GameState, Outcome, TimerState } from '../domain/types.ts';
 
@@ -63,7 +63,7 @@ export function FieldAndLineup({ state, onManage }: { state: GameState; onManage
   return <div className="field-lineup">
     <div className="field" aria-label="Bases">
       <div className="diamond" aria-hidden="true" />{([1, 2, 3] as const).map(base => { const r = v.bases[base]; const p = r && playerById(c, r.playerId); return <div className={`base base-${base}${r ? ' occupied' : ''}`} key={base}><span>{base}B</span><strong>{p ? p.name : 'Empty'}</strong></div>; })}<div className="home-plate" aria-hidden="true">⌂</div></div>
-    <div><ol className="upcoming" aria-label="Batting order: now, on deck, in the hole">{strip.map((u, i) => { const p = playerById(c, u.playerId); return <li key={u.slotId + i} className={cls[i]}><span className="slot-label">{labels[i]}</span><span className="who">{p?.name} <span className="muted">#{p?.number}{i === 0 ? ` · slot ${u.order}` : ''}</span>{c.league.gameplay.coed.enabled && p?.category && <span className={`mf mf-${p.category}`} aria-label={p.category === 'F' ? 'female' : 'male'}>{p.category}</span>}</span>{u.marker && <span className="marker">{u.marker}</span>}</li>; })}</ol>
+    <div><ol className="upcoming" aria-label="Batting order: now, on deck, in the hole">{strip.map((u, i) => { const p = playerById(c, u.playerId); return <li key={u.slotId + i} className={cls[i]}><span className="slot-label">{labels[i]}{i === 0 && <span className="game-line"> · {gameLine(v.stats[u.playerId])}</span>}</span><span className="who">{p?.name} <span className="muted">#{p?.number}</span>{c.league.gameplay.coed.enabled && p?.category && <span className={`mf mf-${p.category}`} aria-label={p.category === 'F' ? 'female' : 'male'}>{p.category}</span>}</span>{u.marker && <span className="marker">{u.marker}</span>}</li>; })}</ol>
       <button className="secondary full" onClick={onManage}>Manage lineup / substitutes</button></div>
   </div>;
 }
