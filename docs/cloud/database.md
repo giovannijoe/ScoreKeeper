@@ -13,6 +13,7 @@ The client code that talks to it is described in `docs/cloud/client.md` (Milesto
 | `supabase/migrations/20261129000100_v090_schema.sql` | Tables, integrity triggers, Row Level Security, privileges |
 | `supabase/migrations/20261129000200_v090_functions.sql` | The write functions (the only way to change data) |
 | `supabase/migrations/20261129000300_v090_signup_hook.sql` | Invitation-only sign-up (Before User Created hook) |
+| `supabase/migrations/20261211000100_v093_courtesy_runner_events.sql` | v0.9.3: `append_game_events` accepts `courtesyRunner` plays (same body, one more play type; nothing rewritten) |
 | `supabase/tests/database/*.test.sql` | pgTAP tests: privileges, cross-team attacks, games, hook |
 | `supabase/config.toml`, `supabase/seed.sql` | Local stack for CI and for a Mac with Docker. No secrets. |
 | `scripts/check-db-conventions.mjs` | Static rules: pinned `search_path`, `SECURITY DEFINER`, RLS on every table, test plans |
