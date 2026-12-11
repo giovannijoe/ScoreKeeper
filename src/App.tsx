@@ -722,14 +722,16 @@ export default function App() {
       {!loading && !legacyView && setupTools && <section className="restore-section">{accountEntry}{library && library.length > 0 && <button className="secondary full library-link" onClick={() => go('stats')}>Season stats and past games ({library.length})</button>}{restorePicker}</section>}
     </main>
     {showNav && tab && <BottomNav tab={tab} onChange={setTab} />}
-    {/* v0.8.1: the development-era footer gave way to one "About" box with what matters while scoring. */}
-    <footer><details className="about"><summary>About Diamond Ledger {BUILD}</summary><ul>
+    {/* v0.8.1: the development-era footer gave way to one "About" box with what matters while scoring.
+        v0.9.3 (F7): the version is inside the box, never on the closed summary, so a release does not change every screenshot. */}
+    <footer><details className="about"><summary>About Diamond Ledger</summary><ul>
+      <li><strong>Version:</strong> {BUILD}</li>
       <li><strong>What it is.</strong> A softball scorebook: score plays, keep teams, rosters and lineups, and see game and season statistics, on a phone, with or without a connection.</li>
       <li><strong>League rules.</strong> Every game follows a rule profile you choose: a built-in one or your team’s own. They are not official league rulings: confirm the rules with your league.</li>
       <li><strong>Saving.</strong> {storageLine}</li>
       <li><strong>Works offline:</strong> {offline.ready ? 'ready. The app can open without a connection. This is separate from whether a game has reached the cloud.' : `not ready yet (${offline.message}). Scoring still works while you stay online.`}</li>
       <li>Coed games need M or F for every player.</li>
-      <li>Not supported yet: interference, obstruction, appeals and courtesy runners. Record the umpire’s ruling in a note.</li>
+      <li>Not supported yet: interference, obstruction and appeals. Record the umpire’s ruling in a note. Courtesy runners are recorded only when the game’s league rules allow them.</li>
     </ul></details></footer>
     {tab === 'score' && pending && game && gameVisible && <ReviewPlay pending={pending} busy={busy} acceptedId={saves.current.pending?.eventId ?? null} stale={stale} failure={error} onConfirm={pending.editOf ? (action, eventId) => replacePlay(pending.editOf!.id, action, eventId) : run} onRetry={retry} onBackup={() => { const current = gameRef.current; if (current) void withGameRead(current, () => download(BACKUP_NAME, backupJson(current), 'application/json')); }} onCancel={() => setPending(null)} />}
     {gameRoute && !accountOpen && dialog === 'lineup' && game && gameVisible && <LineupManager state={game} disabled={scoringDisabled} run={run} onClose={() => setDialog(null)} />}
