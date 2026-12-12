@@ -91,6 +91,7 @@ const PROBLEM: Partial<Record<string, string>> = {
   QUOTA: 'The team has reached its limit of games in the cloud.',
   ID_TAKEN: 'Another team already uses this game id.',
   DISCARDED: 'This game was discarded for the team.',
+  GAME_COMPLETE: 'This game is Final in the cloud. A Captain or Co-Captain can reopen it (Game info); until then, changes stay on this device.',
   NOT_TEAM_ADMIN: 'Only a Captain account can put a new team in the cloud. Ask your team’s Captain to invite you: you will join a team that is already set up.',
 };
 
@@ -310,6 +311,8 @@ export class SyncEngine {
         continue;
       }
       if (conflicted.has(id)) continue; // a Conflict waits for the user's choice; retrying would only repeat it
+      // v0.9.4 (B-106): a Final game the cloud refused waits for a reopening (its row turns active) instead of being re-sent every round.
+      if (this.problems.get(id) === PROBLEM.GAME_COMPLETE && this.rows.get(id)?.status === 'complete') continue;
       const ack = await this.ctx.store.getAck(this.ctx.userId, id);
       const u = deriveUnsynced(g.state.config, g.state.events, ack);
       if (u.kind === 'events' && u.events.length === 0 && !ack?.review) continue; // Cloud Saved: no call needed
@@ -512,7 +515,7 @@ export class SyncEngine {
     let r: Awaited<ReturnType<typeof becomeScorer>>;
     try { r = await becomeScorer(this.ctx, row.team_id, gameId, mode, row.authority_epoch); }
     catch (e) { return { reason: commandFailure(e) }; }
-    if (!r.ok) return { reason: r.code === 'AUTHORITY_CHANGED' || r.code === 'AUTHORITY_HELD' ? 'Someone else changed who scores this game. Sync and try again.' : `Not allowed (${r.code}).` };
+    if (!r.ok) return { reason: r.code === 'AUTHORITY_CHANGED' || r.code === 'AUTHORITY_HELD' ? 'Someone else changed who scores this game. Sync and try again.' : r.code === 'GAME_COMPLETE' ? 'This game is Final. A Captain or Co-Captain can reopen it in Game info first.' : `Not allowed (${r.code}).` };
     await this.ctx.store.assignGame(this.ctx.userId, gameId, row.team_id);
     const { state: cloud, cached } = await downloadGame(this.ctx, row.team_id, gameId, r.head);
     // This device's own copy may hold plays the cloud does not have (scored here offline). They are never dropped: if the cloud is

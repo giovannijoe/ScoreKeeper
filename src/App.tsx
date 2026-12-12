@@ -45,6 +45,7 @@ import { AccountSync, accountPill, cloudPill, ROLE_LABEL, ScoringElsewhere, TEAM
 import { captureArchive, CorruptStorageError, discardGame, importLibrary, importTeams, listLibrary, listProfiles, loadQuickPrefs, readGameCopy, releaseGameCopy, saveQuickPrefs, loadGame, loadGlobals, saveGame, saveGlobals, saveProfileVersion, saveTeam, StaleStorageError } from './storage/persistence.ts';
 import { LEGACY_DB, readLegacySlot, V04_DB } from './storage/legacySource.ts';
 import { mayDiscardForTeam, mayReopen } from './sync/gameIntegrity.ts';
+import { canEditRoster } from './sync/gateway.ts';
 import { watchOfflineStatus } from './offline.ts';
 import type { OfflineStatus } from './offline.ts';
 import { resolveAppRoute, routeHref } from './appRoute.ts';
@@ -190,7 +191,7 @@ export default function App() {
   const canEditTeam = (team: Team) => {
     if (!isCurrentAccount() || !teams.some(t => t.teamId === team.teamId)) return false;
     const copy = teamCopy(team.teamId), role = cloud?.engine?.role(team.teamId);
-    return !copy ? !role : (!!copy.createName && role !== 'viewer' && !cloud?.snap?.teams.some(t => t.teamId === team.teamId && t.status === 'blocked')) || !!cloud?.engine?.canEditShared(team.teamId);
+    return !copy ? !role : (!!copy.createName && (role == null || canEditRoster(role)) && !cloud?.snap?.teams.some(t => t.teamId === team.teamId && t.status === 'blocked')) || !!cloud?.engine?.canEditShared(team.teamId);
   };
   const canDeleteTeam = (team: Team) => canEditTeam(team) && !teamCopy(team.teamId);
   const teamCloudText = (team: Team) => {

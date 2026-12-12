@@ -277,6 +277,8 @@ export function runContract(env: ContractEnv): void {
     await forbidden(gk.changeRole(team, sc.userId, 'viewer'), 'a Co-Captain role change');
     await forbidden(gk.deleteTeam(team), 'a Co-Captain deleting the team');
     assert.ok((await gk.listMembers(team)).every(m => m.email === null), 'a Co-Captain does not see emails');
+    const profile = { profileId: uniq('custom'), version: 1, name: 'Mine', provenance: 'test', status: 'draft' as const, gameplay: {} as never, extraErrorRbi: 'inherit' as const, fieldStatus: {} as never, notes: '' } as never;
+    await forbidden(gk.addProfileVersion(team, profile), 'a Co-Captain sharing a league profile');
     assert.ok((await go.changeRole(team, sc.userId, 'co_captain')).ok, 'the Captain promotes the Scorer');
     assert.ok((await gs.savePlayers(team, players(['p3']))).ok, 'now a Co-Captain, they edit the roster');
     await invalid(go.changeRole(team, sc.userId, 'captain' as never), 'an unknown role');

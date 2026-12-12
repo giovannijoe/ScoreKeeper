@@ -137,12 +137,14 @@ export function useScorerRole(gateway: CloudGateway | null | undefined, teamId: 
 
 /** Who is scoring the open game, and what this user may do about it. Play buttons stay disabled unless this device holds it. */
 export function ScoringElsewhere({ game, role, isMe, scorerRole, busy, onBecome, onLoadNewer }: { game: GameSync; role: Role | null; isMe: boolean; scorerRole?: Role | null; busy: boolean; onBecome: (mode: 'claim' | 'take-over') => void; onLoadNewer: (() => void) | null }) {
-  const canClaim = game.scorer === 'nobody' && hasRole(role, 'scorer');
+  const final = game.row?.status === 'complete';   // v0.9.4 (B-106): a Final game is never claimed or taken over
+  const canClaim = !final && game.scorer === 'nobody' && hasRole(role, 'scorer');
   // The server allows a take-over by the Captain, or by the same person from another device (take_over_scoring).
-  const canTake = game.scorer === 'other-device' && hasRole(role, 'scorer') && (role === 'owner' || isMe);
+  const canTake = !final && game.scorer === 'other-device' && hasRole(role, 'scorer') && (role === 'owner' || isMe);
   const follower = !hasRole(role, 'scorer');
   // v0.9.4 (B-104): say who is scoring, and why there is no take-over button when there is none.
   const why = follower ? 'You can follow it here; plays cannot be recorded on this device.'
+    : final ? 'This game is Final. To change it, a Captain or Co-Captain reopens it in Game info.'
     : game.scorer === 'other-device' && !canTake ? 'Ask them to hand off scoring on their device, or ask the Captain to take over.'
     : 'Plays cannot be recorded here unless this device becomes the scorer.';
   return <div className="notice" role="status" aria-label="Scoring authority">
@@ -329,8 +331,8 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
           <div className="button-row">
             {g.unsynced > 0 && <button className="secondary small" onClick={() => void run(async () => { const s = await engineGame(cloud, g.gameId); if (s && visibleTeam(g.teamId) && auth.session()?.userId === session.userId) onDownload(fileName(g, 'unsynced'), s.json); return s ? 'Saved as a file. Nothing else changed: the plays are still waiting to upload.' : 'Not found on this device.'; }, g.gameId)}>Download unsynced changes</button>}
             {g.scorer === 'this-device' && g.row && g.unsynced === 0 && g.status === 'cloud-saved' && <button className="secondary small" disabled={working} onClick={() => void run(() => engine!.release(g.gameId).then(r => r ?? 'Scoring handed off. Another scorer can now score this game.'), g.gameId)}>Hand off scoring</button>}
-            {g.scorer === 'nobody' && hasRole(engine?.role(g.teamId), 'scorer') && <button className="secondary small" disabled={working || busy} onClick={() => void become(g, 'claim')}>Score this game here</button>}
-            {g.scorer === 'other-device' && (engine?.role(g.teamId) === 'owner' || (hasRole(engine?.role(g.teamId), 'scorer') && g.row?.scorer_user_id === session.userId)) && <button className="secondary small" disabled={working || busy} onClick={() => { if (window.confirm('Take over scoring on this device? Plays the other device has not uploaded yet will not be added automatically.')) void become(g, 'take-over'); }}>Take over scoring</button>}
+            {g.scorer === 'nobody' && g.row?.status !== 'complete' && hasRole(engine?.role(g.teamId), 'scorer') && <button className="secondary small" disabled={working || busy} onClick={() => void become(g, 'claim')}>Score this game here</button>}
+            {g.scorer === 'other-device' && g.row?.status !== 'complete' && (engine?.role(g.teamId) === 'owner' || (hasRole(engine?.role(g.teamId), 'scorer') && g.row?.scorer_user_id === session.userId)) && <button className="secondary small" disabled={working || busy} onClick={() => { if (window.confirm('Take over scoring on this device? Plays the other device has not uploaded yet will not be added automatically.')) void become(g, 'take-over'); }}>Take over scoring</button>}
           </div>{note(g.gameId)}</li>)}</ul>}
       <p className="muted">Plays are saved on this device first. Teammates see a game once its plays are Cloud Saved.</p>
     </section>

@@ -4,7 +4,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(66);
+select plan(69);
 
 insert into auth.users (id, email, email_confirmed_at, aud, role, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
 values
@@ -170,6 +170,18 @@ reset role;
 select set_config('request.jwt.claims', '{"sub":"94000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
 set local role authenticated;
 select throws_ok($$ select public.reopen_game('no-such-game', 0) $$, '42501', 'FORBIDDEN', 'an unknown game id gives nothing away');
+
+-- ===== Review additions: take-over, invitation revoke and the last Captain =====
+reset role;
+select set_config('t.inv94', (select id::text from public.team_invitations where email = 'new.cocaptain@test.local'), true);
+select set_config('request.jwt.claims', '{"sub":"94000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
+set local role authenticated;
+select throws_ok($$ select public.take_over_scoring('g94a', 'dev-k', 2) $$, '42501', 'FORBIDDEN', 'a Co-Captain cannot take over another person''s game (Captain or the same person only)');
+select throws_ok($$ select public.revoke_invitation(current_setting('t.inv94')::uuid) $$, '42501', 'FORBIDDEN', 'a Co-Captain cannot revoke an invitation');
+reset role;
+select set_config('request.jwt.claims', '{"sub":"94000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+set local role authenticated;
+select throws_ok($$ select public.change_role('t94', '94000000-0000-4000-8000-000000000001', 'co_captain') $$, '55000', null, 'the last Captain cannot step down to Co-Captain');
 
 reset role;
 select * from finish();

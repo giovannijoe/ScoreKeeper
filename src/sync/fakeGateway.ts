@@ -362,7 +362,7 @@ export class FakeGateway implements CloudGateway {
       if (reached > 10000) return conflict('QUOTA', { detail: 'A game holds at most 10,000 events' });
       if (summary !== null && summary !== undefined) {
         const okNum = (x: unknown) => x === null || x === undefined || (Number.isSafeInteger(x) && (x as number) >= 0 && (x as number) <= 999);
-        if (typeof summary !== 'object' || !['active', 'complete'].includes(summary.status ?? 'active') || !okNum(summary.us) || !okNum(summary.them) || !(summary.result === null || summary.result === undefined || ['W', 'L', 'T'].includes(summary.result))) throw invalid('summary');
+        if (typeof summary !== 'object' || summary.status === null || !['active', 'complete'].includes(summary.status ?? 'active') || !okNum(summary.us) || !okNum(summary.them) || !(summary.result === null || summary.result === undefined || ['W', 'L', 'T'].includes(summary.result))) throw invalid('summary');
         if (g.status === 'complete' && (summary.status ?? 'complete') !== 'complete') return { ok: false as const, code: 'GAME_COMPLETE' as const, ...this.s.head(g) }; // v0.9.4 (B-106)
       }
       g.events.push(...fresh); freshIds.forEach(i => g.ids.add(i));
