@@ -174,12 +174,12 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
       const have = byName.get(key(p.name));
       if (have) { same.push(`${have.name}${have.number ? ` (#${have.number})` : ''}`); continue; }
       const category = p.category ?? defaultCategory(team.teamType);
-      add.push({ id: p.id, name: p.name.trim(), number: p.number.trim(), ...(category ? { category } : {}), active: true }); byName.set(key(p.name), add[add.length - 1]);
+      add.push({ id: p.id, name: p.name.trim(), number: p.number.trim(), ...(category ? { category } : {}), active: true, rosterStatus: 'call_up' }); // v0.9.4 (D-07): a promoted today-only player joins as a Call-up, same id byName.set(key(p.name), add[add.length - 1]);
     }
     if (team.players.length + add.length > MAX_PLAYERS) { setRosterNote(`A roster holds at most ${MAX_PLAYERS} players.`); return; }
     if (!add.length) { setRosterNote(`${same.join(', ')} ${same.length === 1 ? 'is' : 'are'} already on the roster under the same name, so nobody was added twice. Remove the duplicate from today’s lineup and pick the roster player instead.`); return; }
     if (!await onSaveTeam({ ...team, players: [...team.players, ...add], updatedAt: new Date().toISOString() }, false, team)) { setRosterNote('The roster was not changed.'); return; }
-    setRosterNote(`Added ${add.map(p => p.name).join(', ')} to ${team.name}’s roster.${same.length ? ` ${same.join(', ')} ${same.length === 1 ? 'was' : 'were'} already on the roster under the same name and ${same.length === 1 ? 'was' : 'were'} not added again.` : ''} Today’s lineup did not change.`);
+    setRosterNote(`Added ${add.map(p => p.name).join(', ')} to ${team.name}’s roster as ${add.length === 1 ? 'a Call-up' : 'Call-ups'}.${same.length ? ` ${same.join(', ')} ${same.length === 1 ? 'was' : 'were'} already on the roster under the same name and ${same.length === 1 ? 'was' : 'were'} not added again.` : ''} Today’s lineup did not change.`);
   };
   // v0.9.3 (F4): one drag binding for both lists, so a grip can be dropped in the other list too (the ⋮ menu does the same without dragging).
   const dragLists = useDragLists({ lineup: lineup.length, bench: bench.length }, (from, to) => {

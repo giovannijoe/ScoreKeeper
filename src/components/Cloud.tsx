@@ -8,7 +8,7 @@ import { exclusive } from '../sync/cloud.ts';
 import { commandFailure, SyncEngine } from '../sync/engine.ts';
 import type { GameSync, LocalData, SyncSnapshot, TeamStatus } from '../sync/engine.ts';
 import { canEditRoster, hasRole, ROLES } from '../sync/gateway.ts';
-import type { CloudGateway, Member, Role } from '../sync/gateway.ts';
+import type { CloudGameRow, CloudGateway, Member, Role } from '../sync/gateway.ts';
 import { STATUS_LABEL } from '../sync/model.ts';
 import type { SyncStatus } from '../sync/model.ts';
 import { SupabaseGateway } from '../sync/supabaseGateway.ts';
@@ -175,6 +175,25 @@ function SignIn({ auth }: { auth: AuthClient }) {
   </section>;
 }
 
+/** v0.9.4 (B-101, D-25): the Captain restores a game that was discarded for the team. */
+function DiscardedGames({ gateway, teamId }: { gateway: CloudGateway; teamId: string }) {
+  const [rows, setRows] = useState<CloudGameRow[] | null>(null); const [note, setNote] = useState('');
+  const load = async () => { try { setRows((await gateway.listGames(teamId)).filter(r => !!r.discarded_at)); } catch (e) { setRows([]); setNote(`Discarded games could not be loaded. ${commandFailure(e)}`); } };
+  useEffect(() => { void load(); }, [teamId]);
+  const restore = async (r: CloudGameRow) => {
+    setNote('');
+    try { const done = await gateway.undiscardGame(r.id); setNote(done.ok ? 'Restored. Teammates see it again after their next sync.' : `Not restored (${done.code}).`); await load(); }
+    catch (e) { setNote(commandFailure(e)); }
+  };
+  if (!rows?.length && !note) return null;
+  return <>
+    <h4>Discarded games</h4>
+    <ul className="summary-list" aria-label="Discarded games">{(rows ?? []).map(r => <li key={r.id}>
+      <span>{r.side === 'home' ? 'vs' : '@'} {r.opponent || 'Opponent'} · {r.game_date ?? ''}</span>{' '}
+      <button className="secondary small" onClick={() => void restore(r)}>Restore</button></li>)}</ul>
+    {note && <p className="muted" role="status">{note}</p>}</>;
+}
+
 function TeamAccess({ gateway, teamId, myId }: { gateway: CloudGateway; teamId: string; myId: string }) {
   const [members, setMembers] = useState<Member[] | null>(null); const [message, setMessage] = useState('');
   const [email, setEmail] = useState(''); const [role, setRole] = useState<Role>('scorer'); const [invite, setInvite] = useState<{ email: string; code: string; expires: string } | null>(null);
@@ -202,6 +221,7 @@ function TeamAccess({ gateway, teamId, myId }: { gateway: CloudGateway; teamId: 
       <label>Their email<input type="email" value={email} maxLength={254} onChange={e => setEmail(e.target.value)} /></label>
       <label>Invite as<select value={role} onChange={e => setRole(e.target.value as Role)}>{(['scorer', 'co_captain', 'viewer', 'owner'] as const).map(r => <option key={r} value={r}>{ROLE_HELP[r]}</option>)}</select></label>
       <button className="secondary" disabled={!email.trim()}>Create invitation</button></form>
+    <DiscardedGames gateway={gateway} teamId={teamId} />
     {invite && <div className="info" role="status"><p>Invitation for <strong>{invite.email}</strong>, valid until {invite.expires}. Send them this code. They open ScoreKeeper, sign in with that email, then enter the code under Join a team.</p>
       <label>Code to send<input readOnly value={invite.code} onFocus={e => e.target.select()} /></label></div>}
     {message && <p className="muted" role="status">{message}</p>}

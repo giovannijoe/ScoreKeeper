@@ -101,10 +101,11 @@ test.describe('Add to team roster', () => {
     const panel = page.getByRole('region', { name: 'New players' });
     await expect(panel).toContainText('Zed is only in today’s lineup');
     await tap(page, 'Add to team roster');
-    await expect(page.getByRole('status').filter({ hasText: 'Added Zed to Sluggers’s roster.' })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Added Zed to Sluggers’s roster as a Call-up.' })).toBeVisible();
     await expect(panel).toHaveCount(0);
     let sluggers = (await storedTeams(page)).find(t => t.name === 'Sluggers')!;
     expect(sluggers.players.filter(p => p.name === 'Zed')).toHaveLength(1);
+    expect(sluggers.players.find(p => p.name === 'Zed')?.rosterStatus, 'v0.9.4 (D-07): promoted as a Call-up').toBe('call_up');
     expect(sluggers.defaultLineup).toBeDefined(); // saving the roster did not disturb the saved lineups
     // The same name again (different capitalization) is reported, not added.
     await tap(page, '+ Add batter');

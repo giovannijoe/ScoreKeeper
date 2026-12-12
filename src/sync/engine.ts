@@ -10,6 +10,7 @@ import { teamsExportJson } from '../domain/teams.ts';
 import type { Team } from '../domain/teams.ts';
 import type { GameState } from '../domain/types.ts';
 import { canEditRoster, canScore, GatewayError, isGatewayError } from './gateway.ts';
+import { duplicateGames, inProgressElsewhere } from './gameIntegrity.ts';
 import type { CloudGameRow, CloudTeam, Role } from './gateway.ts';
 import { backupJson, importBackup } from '../domain/export.ts';
 import { chainHashes } from './canonical.ts';
@@ -404,7 +405,7 @@ export class SyncEngine {
     // Games in progress elsewhere in the user's teams (for Score this game / Take over scoring), shown from the cloud's game list.
     const listed = new Set(games.map(g => g.gameId)), hidden = await this.ctx.store.hiddenGames(this.ctx.userId);
     for (const row of this.rows.values()) {
-      if (!canRead(row.team_id) || listed.has(row.id) || hidden.has(row.id) || row.discarded_at || row.status !== 'active') continue;
+      if (!canRead(row.team_id) || listed.has(row.id) || hidden.has(row.id) || !inProgressElsewhere(row)) continue;   // v0.9.4: and not empty
       const teamName = this.roles.get(row.team_id)?.name ?? 'Team';
       games.push({ gameId: row.id, teamId: row.team_id, label: `${teamName} ${row.side === 'home' ? 'vs' : '@'} ${row.opponent ?? ''} · ${row.game_date ?? ''}`, unsynced: 0, localEvents: null, row, conflict: null, problem: this.problems.get(row.id) ?? null, scorer: this.scorerOf(row.id), status: 'cloud-saved' });
     }
@@ -618,6 +619,37 @@ export class SyncEngine {
   async latest(gameId: string): Promise<{ state: GameState; source: GameTeamBinding } | null> {
     const row = this.rows.get(gameId);
     return row && this.roles.has(row.team_id) ? { state: (await downloadGame(this.ctx, row.team_id, gameId, row)).state, source: { userId: this.ctx.userId, teamId: row.team_id, upload: false } } : null;
+  }
+  /** v0.9.4 (D-26): active cloud games of the team with the same date and opponent, from the last list this device read. */
+  duplicates(teamId: string, date: string, opponent: string, newGameId?: string): CloudGameRow[] {
+    return this.roles.has(teamId) ? duplicateGames([...this.rows.values()], teamId, date, opponent, newGameId) : [];
+  }
+  /** When this device last read the team's games (null: never). */
+  get lastChecked(): string | null { return this.snap.lastSyncAt; }
+  /** v0.9.4 (B-101): discard a game for the whole team (soft; the Captain can restore it). Null when done, else the reason in plain words. */
+  async discardForTeam(gameId: string): Promise<string | null> {
+    const row = this.rows.get(gameId); if (!row) return 'This game is not in the cloud list yet. Sync first.';
+    try {
+      const r = await this.ctx.gateway.discardGame(gameId, row.version);
+      if (!r.ok) return r.code === 'VERSION_CONFLICT' ? 'The cloud has newer plays for this game. Sync, then try again.' : `Not discarded (${r.code}).`;
+    } catch (e) { return commandFailure(e); }
+    this.rows.set(gameId, { ...row, discarded_at: new Date(this.now()).toISOString() }); await this.refresh({}); this.nudge(0); return null;
+  }
+  /** v0.9.4: the team's discarded games, for the Captain's restore list. */
+  async discardedGames(teamId: string): Promise<CloudGameRow[]> { return (await this.ctx.gateway.listGames(teamId)).filter(r => !!r.discarded_at); }
+  async restoreGame(gameId: string): Promise<string | null> {
+    try { const r = await this.ctx.gateway.undiscardGame(gameId); if (!r.ok) return `Not restored (${r.code}).`; } catch (e) { return commandFailure(e); }
+    await this.refresh({}); this.nudge(0); return null;
+  }
+  /** v0.9.4 (B-106, D-27): a Captain or Co-Captain reopens a Final game in the cloud. */
+  async reopen(gameId: string): Promise<string | null> {
+    const row = this.rows.get(gameId); if (!row) return 'This game is not in the cloud list yet. Sync first.';
+    try {
+      const r = await this.ctx.gateway.reopenGame(gameId, row.version);
+      if (!r.ok) return r.code === 'VERSION_CONFLICT' ? 'The cloud has newer plays for this game. Sync, then try again.' : `Not reopened (${r.code}).`;
+      this.rows.set(gameId, { ...row, status: 'active', reopened_at: r.reopened_at ?? null });
+    } catch (e) { return commandFailure(e); }
+    await this.refresh({}); this.nudge(0); return null;
   }
   /** A game removed from this device stays in the cloud for the team; it is not downloaded here again. */
   async forget(gameId: string): Promise<void> { await this.ctx.store.hideGame(this.ctx.userId, gameId); await this.refresh({}); }
