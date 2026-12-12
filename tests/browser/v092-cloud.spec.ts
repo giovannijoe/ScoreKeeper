@@ -20,7 +20,7 @@ test.describe('Cloud: identity, team admins and invitations', () => {
     await expect(pill(a.page)).toHaveText('✓ Cloud Saved', { timeout: 20_000 }); // no game open: the status of the account's teams
     await startFor(a.page, team); await strikeout(a.page);
     await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
-    await expect(a.page.locator('.identity-text')).toHaveText(`Signed in: ${owner} · ${team} · Owner`);
+    await expect(a.page.locator('.identity-text')).toHaveText(`Signed in: ${owner} · ${team} · Captain`);
     await expect(a.page.getByText('Offline shell cached')).toHaveCount(0);
     await a.context.close();
   });

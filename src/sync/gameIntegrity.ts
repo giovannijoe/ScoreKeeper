@@ -14,7 +14,7 @@ export const mayReopen = (role: Role | null | undefined, row: Pick<CloudGameRow,
 
 const same = (a: string | null | undefined, b: string | null | undefined) => (a ?? '').trim().toLowerCase().replace(/\s+/g, ' ') === (b ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 /** D-26: active cloud games of the same team, date and opponent as a game about to start (a warning, never a block).
- *  Games that were discarded, are Final, or have no plays yet in the cloud and are this same game are not counted. */
+ *  Discarded and Final games, and the new game itself, are not counted. A game with no plays yet is counted: it is still a duplicate. */
 export function duplicateGames(rows: readonly CloudGameRow[], teamId: string, date: string, opponent: string, newGameId?: string): CloudGameRow[] {
   return rows.filter(r => r.team_id === teamId && r.id !== newGameId && !r.discarded_at && r.status === 'active' && r.game_date === date && same(r.opponent, opponent));
 }

@@ -112,6 +112,10 @@ export class SyncStore {
   hideGame(userId: string, gameId: string): Promise<void> {
     return this.tx<void>('meta', 'readwrite', s => { const k = key('hidden', userId), r = s.get(k); r.onsuccess = () => { const list = (r.result as string[] | undefined) ?? []; if (!list.includes(gameId)) s.put([...list, gameId], k); }; });
   }
+  /** v0.9.4 (B-101): a game the Captain restored is downloaded into this device again. */
+  unhideGame(userId: string, gameId: string): Promise<void> {
+    return this.tx<void>('meta', 'readwrite', s => { const k = key('hidden', userId), r = s.get(k); r.onsuccess = () => { const list = (r.result as string[] | undefined) ?? []; if (list.includes(gameId)) s.put(list.filter(x => x !== gameId), k); }; });
+  }
 
   // ---- Last confirmed membership, for local roster staging only (never remote authorization) ----
   async rosterRoles(userId: string): Promise<RosterRoleSnapshot> {

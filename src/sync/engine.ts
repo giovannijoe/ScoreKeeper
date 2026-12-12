@@ -631,25 +631,27 @@ export class SyncEngine {
   get lastChecked(): string | null { return this.snap.lastSyncAt; }
   /** v0.9.4 (B-101): discard a game for the whole team (soft; the Captain can restore it). Null when done, else the reason in plain words. */
   async discardForTeam(gameId: string): Promise<string | null> {
+    this.assertAccount();
     const row = this.rows.get(gameId); if (!row) return 'This game is not in the cloud list yet. Sync first.';
     try {
       const r = await this.ctx.gateway.discardGame(gameId, row.version);
-      if (!r.ok) return r.code === 'VERSION_CONFLICT' ? 'The cloud has newer plays for this game. Sync, then try again.' : `Not discarded (${r.code}).`;
+      if (!r.ok) { if (r.code === 'VERSION_CONFLICT') this.nudge(0); return r.code === 'VERSION_CONFLICT' ? 'The cloud has newer plays for this game. Sync, then try again.' : `Not discarded (${r.code}).`; }
     } catch (e) { return commandFailure(e); }
     this.rows.set(gameId, { ...row, discarded_at: new Date(this.now()).toISOString() }); await this.refresh({}); this.nudge(0); return null;
   }
-  /** v0.9.4: the team's discarded games, for the Captain's restore list. */
-  async discardedGames(teamId: string): Promise<CloudGameRow[]> { return (await this.ctx.gateway.listGames(teamId)).filter(r => !!r.discarded_at); }
   async restoreGame(gameId: string): Promise<string | null> {
+    this.assertAccount();
     try { const r = await this.ctx.gateway.undiscardGame(gameId); if (!r.ok) return `Not restored (${r.code}).`; } catch (e) { return commandFailure(e); }
+    await this.ctx.store.unhideGame(this.ctx.userId, gameId);   // it comes back on this device too, even if it was discarded here
     await this.refresh({}); this.nudge(0); return null;
   }
   /** v0.9.4 (B-106, D-27): a Captain or Co-Captain reopens a Final game in the cloud. */
   async reopen(gameId: string): Promise<string | null> {
+    this.assertAccount();
     const row = this.rows.get(gameId); if (!row) return 'This game is not in the cloud list yet. Sync first.';
     try {
       const r = await this.ctx.gateway.reopenGame(gameId, row.version);
-      if (!r.ok) return r.code === 'VERSION_CONFLICT' ? 'The cloud has newer plays for this game. Sync, then try again.' : `Not reopened (${r.code}).`;
+      if (!r.ok) { if (r.code === 'VERSION_CONFLICT') this.nudge(0); return r.code === 'VERSION_CONFLICT' ? 'The cloud has newer plays for this game. Sync, then try again.' : `Not reopened (${r.code}).`; }
       this.rows.set(gameId, { ...row, status: 'active', reopened_at: r.reopened_at ?? null });
     } catch (e) { return commandFailure(e); }
     await this.refresh({}); this.nudge(0); return null;

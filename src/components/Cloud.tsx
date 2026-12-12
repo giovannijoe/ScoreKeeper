@@ -178,13 +178,14 @@ function SignIn({ auth }: { auth: AuthClient }) {
 }
 
 /** v0.9.4 (B-101, D-25): the Captain restores a game that was discarded for the team. */
-function DiscardedGames({ gateway, teamId }: { gateway: CloudGateway; teamId: string }) {
+function DiscardedGames({ gateway, teamId, onRestore }: { gateway: CloudGateway; teamId: string; onRestore: (gameId: string) => Promise<string | null> }) {
   const [rows, setRows] = useState<CloudGameRow[] | null>(null); const [note, setNote] = useState('');
-  const load = async () => { try { setRows((await gateway.listGames(teamId)).filter(r => !!r.discarded_at)); } catch (e) { setRows([]); setNote(`Discarded games could not be loaded. ${commandFailure(e)}`); } };
+  // Offline or refused: nothing is shown here (the member list above already says the cloud cannot be reached).
+  const load = async () => { try { setRows((await gateway.listGames(teamId)).filter(r => !!r.discarded_at)); } catch { setRows([]); } };
   useEffect(() => { void load(); }, [teamId]);
   const restore = async (r: CloudGameRow) => {
     setNote('');
-    try { const done = await gateway.undiscardGame(r.id); setNote(done.ok ? 'Restored. Teammates see it again after their next sync.' : `Not restored (${done.code}).`); await load(); }
+    try { const why = await onRestore(r.id); setNote(why ?? 'Restored. It comes back on every device, this one included, with the next sync.'); await load(); }
     catch (e) { setNote(commandFailure(e)); }
   };
   if (!rows?.length && !note) return null;
@@ -196,7 +197,7 @@ function DiscardedGames({ gateway, teamId }: { gateway: CloudGateway; teamId: st
     {note && <p className="muted" role="status">{note}</p>}</>;
 }
 
-function TeamAccess({ gateway, teamId, myId }: { gateway: CloudGateway; teamId: string; myId: string }) {
+function TeamAccess({ gateway, teamId, myId, onRestore }: { gateway: CloudGateway; teamId: string; myId: string; onRestore?: (gameId: string) => Promise<string | null> }) {
   const [members, setMembers] = useState<Member[] | null>(null); const [message, setMessage] = useState('');
   const [email, setEmail] = useState(''); const [role, setRole] = useState<Role>('scorer'); const [invite, setInvite] = useState<{ email: string; code: string; expires: string } | null>(null);
   const load = async () => { try { setMembers(await gateway.listMembers(teamId)); } catch (e) { setMembers(old => old ?? []); setMessage(`Members could not be loaded. ${commandFailure(e)}`); } };
@@ -223,7 +224,7 @@ function TeamAccess({ gateway, teamId, myId }: { gateway: CloudGateway; teamId: 
       <label>Their email<input type="email" value={email} maxLength={254} onChange={e => setEmail(e.target.value)} /></label>
       <label>Invite as<select value={role} onChange={e => setRole(e.target.value as Role)}>{(['scorer', 'co_captain', 'viewer', 'owner'] as const).map(r => <option key={r} value={r}>{ROLE_HELP[r]}</option>)}</select></label>
       <button className="secondary" disabled={!email.trim()}>Create invitation</button></form>
-    <DiscardedGames gateway={gateway} teamId={teamId} />
+    {onRestore && <DiscardedGames gateway={gateway} teamId={teamId} onRestore={onRestore} />}
     {invite && <div className="info" role="status"><p>Invitation for <strong>{invite.email}</strong>, valid until {invite.expires}. Send them this code. They open ScoreKeeper, sign in with that email, then enter the code under Join a team.</p>
       <label>Code to send<input readOnly value={invite.code} onFocus={e => e.target.select()} /></label></div>}
     {message && <p className="muted" role="status">{message}</p>}
@@ -350,7 +351,7 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
               });
             }}>Use the cloud team</button>}
             {t.problem && canEditRoster(t.role) && <button className="secondary small" disabled={working || !engine} onClick={() => { if (window.confirm(KEEP_CONFIRM)) void keepMine(t.teamId, t.name, t.teamId); }}>Keep my team</button>}</div>{note(t.teamId)}
-          {access === t.teamId && t.role === 'owner' && gateway && <TeamAccess gateway={gateway} teamId={t.teamId} myId={session.userId} />}</li>)}
+          {access === t.teamId && t.role === 'owner' && gateway && <TeamAccess gateway={gateway} teamId={t.teamId} myId={session.userId} onRestore={engine ? id => engine.restoreGame(id) : undefined} />}</li>)}
         {localOnly.map(t => <li key={t.teamId}><strong>{t.name}</strong> · On this device only
           {snap?.canCreateTeams === false ? <p className="muted">Only a Captain account can put a new team in the cloud. Ask your team’s Captain to invite you: you will join a team that is already set up.</p>
             : <div className="button-row"><button className="secondary small" disabled={working || !engine} onClick={() => void run(async () => (await engine!.shareTeam(t)) ?? `${t.name} is in the cloud. You are its owner.`, t.teamId)}>Put this team in the cloud</button></div>}{note(t.teamId)}</li>)}

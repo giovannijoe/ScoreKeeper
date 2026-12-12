@@ -110,7 +110,9 @@ export function seasonView(all: readonly LibraryGame[], key: string, filter: Sea
     if (s.result !== 'live') { kpis.finished++; kpis.runsFor += s.us; kpis.runsAgainst += s.them; }
     if (pending.length) pendingGames++;
     if (g.state.config.league.gameplay.coed.enabled) hasCoed = true;
-    const cr = courtesyAllowed(g.state.config), uses = cr ? g.state.view.courtesy ?? [] : [];
+    // v0.9.4 (B-103): like runs, a reverted game counts only the courtesy runs up to its official cut-off inning.
+    const ended = g.state.view.control.ended, cr = courtesyAllowed(g.state.config);
+    const uses = cr ? (g.state.view.courtesy ?? []).filter(u => ended?.treatment !== 'revert' || u.inning <= ended.officialCutoff) : [];
     if (cr) hasCourtesy = true;
     for (const p of g.state.config.roster) {
       const st = stats[p.id]; if (!st) continue;
@@ -121,7 +123,7 @@ export function seasonView(all: readonly LibraryGame[], key: string, filter: Sea
       const k = personKey(p.name, p.number), line = lines.get(k) ?? { key: k, name: '', number: '', games: 0, stats: zeroStats(), pending: false, AVG: 0, OBP: 0, SLG: 0, HR: 0, CR: 0 };
       line.CR += ran;
       line.name = p.name; line.number = p.number; if (p.category) line.category = p.category; else delete line.category;
-      line.games++;
+      if (st.PA > 0 || st.R > 0 || pending.some(x => x.playerId === p.id)) line.games++;   // v0.9.4: a courtesy run alone is not a game played
       for (const f of STAT_FIELDS) line.stats[f] += st[f];
       if (pending.some(x => x.playerId === p.id)) line.pending = true;
       lines.set(k, line);

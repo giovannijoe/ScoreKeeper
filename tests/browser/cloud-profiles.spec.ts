@@ -21,7 +21,7 @@ test.describe('Team league profiles', () => {
     const a = await device(browser), b = await device(browser);
     await allow(a.page, owner);
     await signIn(a.page, owner); await makeTeam(a.page, team);
-    await openAccount(a.page); await expect(a.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · In the cloud · Owner`);
+    await openAccount(a.page); await expect(a.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · In the cloud · Captain`);
     // Profiles the team already holds in the cloud (saved by an earlier version): two versions of one league and a second league.
     const teamId = await teamIdOf(a.page);
     const profiles = [{ ...SEED_PROFILES[0], profileId: 'thursday-league', version: 1, name: 'Thursday league' }, { ...SEED_PROFILES[0], profileId: 'thursday-league', version: 2, name: 'Thursday league (2027 tweaks)' }, { ...SEED_PROFILES[0], profileId: 'friday-night', version: 1, name: 'Friday night' }];

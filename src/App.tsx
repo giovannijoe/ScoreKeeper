@@ -344,7 +344,7 @@ export default function App() {
     const token = busyRef.current.acquire(); if (!token) return;
     setBusy(true);
     let openInstead: string | null = null;
-    try {
+    await (async () => { try {
       const teamId = from?.savedTeamId;
       if (!isCurrentAccount() || (teamId && !teams.some(t => t.teamId === teamId))) { setError('The selected team is no longer available. Go back and select a team.'); return; }
       const copy = teamId && teamCopy(teamId);
@@ -367,9 +367,11 @@ export default function App() {
       setError(''); accept(result.state); setBasics(null); setSetupMounted(false); setPending(null); setDialog(null); setSavedPlay(null); setTab('score');
       if (await persist(result.state) && from) remember(config, from);
     }
-    finally { if (busyRef.current.release(token)) setBusy(false); }
+    finally { if (busyRef.current.release(token)) setBusy(false); } })();   // v0.9.4: a return inside ends only this block, so "open that game" below still runs
     if (openInstead) {
-      const id = openInstead;
+      const id: string = openInstead;
+      // The game this device is already scoring is simply shown; a teammate's game opens from the cloud (read-only until claimed).
+      if (gameRef.current?.config.id === id) { setError(''); setTab('score'); return; }
       try { const got = await cloud?.engine?.latest(id); if (got) await openGame(got.state, got.source); else setError('That game could not be opened here. Find it under More → Account & sync.'); }
       catch (e) { setError(e instanceof Error ? e.message : 'That game could not be opened.'); }
     }
@@ -521,6 +523,7 @@ export default function App() {
     };
     if (hasUnsynced()) return false;
     const token = busyRef.current.acquire(); if (!token) return false;
+    let cloudDone = false;
     try {
       // v0.9.4 (B-101, D-25): a Captain, Co-Captain or the game's scorer may also discard it for the whole team (soft; the Captain can restore it).
       const synced = (cloud?.engine?.snapshot() ?? cloud?.snap)?.games.find(g => g.gameId === gameId);
@@ -528,7 +531,7 @@ export default function App() {
       const online = cloud?.engine?.snapshot().phase !== 'offline' && navigator.onLine !== false;
       let teamWide = false;
       if (forTeam && online) {
-        teamWide = window.confirm(`Discard ${label} for the whole team?\n\nOK: it is hidden from everyone on the team and not counted in anyone’s stats. The Captain can restore it.\nCancel: choose next whether to remove it from this device only.`);
+        teamWide = window.confirm(`Discard ${label} for the whole team?\n\nOK: it is marked discarded in the cloud. No one downloads it again and it no longer shows as in progress; teammates who already have a copy remove theirs themselves. The Captain can restore it.\nCancel: choose next whether to remove it from this device only.`);
       }
       const deviceOnly = synced?.row
         ? `Remove ${label} from this device only? It is deleted from this device and is not counted in your stats here. It stays in the cloud for the team.${forTeam && !online ? ' (Discarding it for the whole team needs a connection.)' : ''}`
@@ -540,7 +543,11 @@ export default function App() {
       const sameBinding = !active || (binding?.userId === currentGameBinding?.userId && binding?.teamId === currentGameBinding?.teamId);
       if (!sameBinding || !canReadGame(scope, gameId, binding)) { setError('Sign in to the account that started this game to change it.'); return false; }
       if (hasUnsynced()) return false;
-      if (teamWide) { const why = await cloud!.engine!.discardForTeam(gameId); if (why) { setError(why); return false; } if (!stillCurrent()) return false; }
+      if (teamWide) {
+        const why = await cloud!.engine!.discardForTeam(gameId); if (why) { setError(why); return false; }
+        cloudDone = true;
+        if (!stillCurrent()) { setError(`Discarded ${label} for the team. It is still on this device: remove it here again.`); return false; }
+      }
       const cleared = await discardGame(gameId, revision.current);
       if (cleared !== null) {
         revision.current = cleared; gameRef.current = null; setGame(null); setSlotId(null); setPending(null); setDialog(null); setSavedPlay(null); setBasics(null); go('setup');
@@ -550,7 +557,8 @@ export default function App() {
       return true;
     } catch (e) {
       if (e instanceof StaleStorageError) blockStale();
-      setError(e instanceof Error ? e.message : 'Game not discarded.'); return false;
+      const why = e instanceof Error ? e.message : 'Game not discarded.';
+      setError(cloudDone ? `Discarded ${label} for the team, but not removed from this device: ${why}` : why); return false;
     } finally { if (busyRef.current.release(token)) setBusy(false); }
   };
   const removeGame = (gameId: string, label: string) => discard(gameId, label);
