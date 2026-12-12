@@ -185,7 +185,7 @@ function DiscardedGames({ gateway, teamId, onRestore }: { gateway: CloudGateway;
   useEffect(() => { void load(); }, [teamId]);
   const restore = async (r: CloudGameRow) => {
     setNote('');
-    try { const why = await onRestore(r.id); setNote(why ?? 'Restored. It comes back on every device, this one included, with the next sync.'); await load(); }
+    try { const why = await onRestore(r.id); setNote(why ?? 'Restored. It comes back with the next sync on this device and on teammates’ devices that did not remove it themselves.'); await load(); }
     catch (e) { setNote(commandFailure(e)); }
   };
   if (!rows?.length && !note) return null;

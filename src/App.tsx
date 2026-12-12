@@ -372,7 +372,7 @@ export default function App() {
       const id: string = openInstead;
       // The game this device is already scoring is simply shown; a teammate's game opens from the cloud (read-only until claimed).
       if (gameRef.current?.config.id === id) { setError(''); setTab('score'); return; }
-      try { const got = await cloud?.engine?.latest(id); if (got) await openGame(got.state, got.source); else setError('That game could not be opened here. Find it under More → Account & sync.'); }
+      try { const got = await cloud?.engine?.latest(id); if (!got || !await openGame(got.state, got.source)) setError('That game was not opened. You can find it under More → Account & sync.'); }
       catch (e) { setError(e instanceof Error ? e.message : 'That game could not be opened.'); }
     }
   };
@@ -534,7 +534,7 @@ export default function App() {
         teamWide = window.confirm(`Discard ${label} for the whole team?\n\nOK: it is marked discarded in the cloud. No one downloads it again and it no longer shows as in progress; teammates who already have a copy remove theirs themselves. The Captain can restore it.\nCancel: choose next whether to remove it from this device only.`);
       }
       const deviceOnly = synced?.row
-        ? `Remove ${label} from this device only? It is deleted from this device and is not counted in your stats here. It stays in the cloud for the team.${forTeam && !online ? ' (Discarding it for the whole team needs a connection.)' : ''}`
+        ? `Remove ${label} from this device only? It is deleted from this device and is not counted in your stats here.${synced.row.discarded_at ? ' It is already discarded for the team.' : ` It stays in the cloud for the team.${forTeam && !online ? ' (Discarding it for the whole team needs a connection.)' : ''}`}`
         : `Discard ${label}? It is deleted from this device and is not counted in your stats. This cannot be undone.`;
       if (!teamWide && !window.confirm(deviceOnly)) return false;
       setBusy(true);
@@ -739,7 +739,7 @@ export default function App() {
             <div><dt>Courtesy runners</dt><dd>{courtesyText(game.config.league.gameplay.courtesy)}</dd></div>
             {/* v0.9.4 (B-106, D-27): a Final game is locked in the cloud; a reopening is shown with its date. */}
             {cloudGame?.row && <div><dt>In the cloud</dt><dd>{cloudGame.row.status === 'complete' ? 'Final (locked)' : 'In progress'}{cloudGame.row.reopened_at ? ` · reopened ${cloudGame.row.reopened_at.slice(0, 10)}` : ''}</dd></div>}</dl>
-          {cloudGame?.row && mayReopen(roleForGame, cloudGame.row) && <button type="button" className="secondary small" disabled={disabled} onClick={() => { if (window.confirm('Reopen this Final game for the team? A scorer can then claim it and record corrections. The reopening is recorded with your name.')) void cloud!.engine!.reopen(cloudGame.gameId).then(why => why ? setError(why) : setInfo('Reopened. A scorer can now claim it.')); }}>Reopen this game</button>}
+          {cloudGame?.row && mayReopen(roleForGame, cloudGame.row) && <button type="button" className="secondary small" disabled={disabled} onClick={() => { if (window.confirm('Reopen this Final game for the team? A scorer can then claim it and record corrections. The reopening is recorded with your name.')) void cloud!.engine!.reopen(cloudGame.gameId).then(why => why ? setError(why) : setInfo('Reopened. A scorer can now claim it.')).catch(e => setError(e instanceof Error ? e.message : 'Not reopened.')); }}>Reopen this game</button>}
           <p className="muted">Every rule in force is under Game ⋯ → Rules.</p></details>}
         {tab === 'teams' && <Teams canCreate={!session || cloud?.snap?.canCreateTeams !== false} games={library ?? []} onOpenStats={() => go('stats')} draftContext={accountId} teams={teams} canEdit={canEditTeam} canDelete={canDeleteTeam} cloudStatus={CLOUD ? teamCloudText : undefined} busy={disabled} message={currentSetup ? teamsMessage : ''} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { back('game/score'); setTeamsMessage(''); }} backLabel="← Back to score" inGame />}
         {tab === 'more' && <>
