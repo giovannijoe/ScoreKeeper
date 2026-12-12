@@ -68,17 +68,19 @@ select is(public.accept_invitation('anything') ->> 'code', 'RATE_LIMITED', 'rede
 select is((select count(*)::int from public.teams), 0, 'failed attempts grant no access');
 
 -- ===== Roster, team, presets and profiles: version-checked, idempotent writes =====
+-- v0.9.4 (D-07): roster, team and preset writes need Co-Captain or Captain, so the Captain makes them here. A Scorer's refusal for each
+-- of them is in 08_v094_roles_integrity.
 reset role;
-select set_config('request.jwt.claims', '{"sub":"aaaaaaaa-0000-4000-8000-000000000002","role":"authenticated"}', true);
+select set_config('request.jwt.claims', '{"sub":"aaaaaaaa-0000-4000-8000-000000000001","role":"authenticated"}', true);
 set local role authenticated;
-select is(public.save_players('team-a', '[{"player_id":"p1","name":"Ann","number":"7","category":"F","active":true,"expected_row_version":0},{"player_id":"p2","name":"Bob","number":"12","category":"M","active":true,"expected_row_version":0}]'::jsonb, '00000000-0000-4000-8000-0000000000a1'::uuid) ->> 'ok', 'true', 'a scorer saves roster players');
+select is(public.save_players('team-a', '[{"player_id":"p1","name":"Ann","number":"7","category":"F","active":true,"expected_row_version":0},{"player_id":"p2","name":"Bob","number":"12","category":"M","active":true,"expected_row_version":0}]'::jsonb, '00000000-0000-4000-8000-0000000000a1'::uuid) ->> 'ok', 'true', 'the Captain saves roster players');
 select is(public.save_players('team-a', '[{"player_id":"p1","name":"Ann","number":"7","category":"F","active":true,"expected_row_version":0},{"player_id":"p2","name":"Bob","number":"12","category":"M","active":true,"expected_row_version":0}]'::jsonb, '00000000-0000-4000-8000-0000000000a1'::uuid) -> 'row_versions' ->> 'p1', '1', 'a retried mutation returns the stored result and writes nothing twice');
 select is(public.save_players('team-a', '[{"player_id":"p1","name":"Ann B","number":"7","category":"F","active":true,"expected_row_version":0}]'::jsonb) ->> 'code', 'ROW_VERSION_CONFLICT', 'a stale roster edit is a conflict, never a silent overwrite');
 select throws_ok($$ select public.save_players('team-a', '[{"player_id":"p9","name":"X","active":"yes","expected_row_version":0}]'::jsonb) $$, '22023', null, 'malformed player rows are refused before anything is written');
 select is((select name from public.team_players where team_id = 'team-a' and player_id = 'p1'), 'Ann', 'the conflicting edit changed nothing');
-select is(public.update_team('team-a', 1, 'Alpha', '["p1","p2"]'::jsonb, null) ->> 'row_version', '2', 'a scorer updates the team with the expected version');
+select is(public.update_team('team-a', 1, 'Alpha', '["p1","p2"]'::jsonb, null) ->> 'row_version', '2', 'the Captain updates the team with the expected version');
 select is(public.update_team('team-a', 1, 'Alpha 2', '["p2","p1"]'::jsonb, null) ->> 'code', 'ROW_VERSION_CONFLICT', 'a stale team update is a conflict');
-select is(public.save_preset('team-a', 'pre1', 0, 'Default', '["p1","p2"]'::jsonb, '[]'::jsonb) ->> 'ok', 'true', 'a scorer saves a lineup preset');
+select is(public.save_preset('team-a', 'pre1', 0, 'Default', '["p1","p2"]'::jsonb, '[]'::jsonb) ->> 'ok', 'true', 'the Captain saves a lineup preset');
 reset role;
 select set_config('request.jwt.claims', '{"sub":"aaaaaaaa-0000-4000-8000-000000000001","role":"authenticated"}', true);
 set local role authenticated;

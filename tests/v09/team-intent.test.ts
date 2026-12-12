@@ -102,7 +102,7 @@ test('offline create is account-bound and durable; lost create answer reuses the
 test('same-device role downgrade, unknown membership and wrong team reject writes without deleting drafts or legacy copies', async () => {
   const w = setup(), a = w.device(w.owner.id), b = w.device(w.other.id), t = team('team-a');
   assert.ok(await disk.writeScopedTeam(t, { kind: 'create', userId: w.owner.id, allow })); await a.engine.syncNow();
-  const invitation = await a.gateway.createInvitation(t.teamId, w.other.email, 'scorer'); assert.ok(invitation.ok);
+  const invitation = await a.gateway.createInvitation(t.teamId, w.other.email, 'co_captain'); assert.ok(invitation.ok); // v0.9.4: an editor is a Co-Captain
   assert.ok((await b.gateway.acceptInvitation(invitation.code)).ok); await b.engine.syncNow();
   const base = (await disk.accountTeamCopies(w.other.id))[0].team;
   assert.equal(b.engine.canEditShared(t.teamId), true);
@@ -268,7 +268,7 @@ test('confirmed removal hides scoped rosters, games and exports without dropping
   const w = setup(), a = w.device(w.owner.id), b = w.device(w.other.id), t = team('removed-team'), local = team('local-team');
   await disk.saveTeam(local);
   assert.ok(await disk.writeScopedTeam(t, { kind: 'create', userId: w.owner.id, allow })); await a.engine.syncNow();
-  const invite = await a.gateway.createInvitation(t.teamId, w.other.email, 'scorer'); assert.ok(invite.ok);
+  const invite = await a.gateway.createInvitation(t.teamId, w.other.email, 'co_captain'); assert.ok(invite.ok); // v0.9.4: a pending roster edit needs Co-Captain
   assert.ok((await b.gateway.acceptInvitation(invite.code)).ok); await b.engine.syncNow();
   const game = makeGame('scoped-game');
   await disk.saveGame(game, 0, { userId: w.other.id, teamId: t.teamId });

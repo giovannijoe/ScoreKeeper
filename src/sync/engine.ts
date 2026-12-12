@@ -9,7 +9,7 @@ import type { LeagueProfile } from '../domain/profiles.ts';
 import { teamsExportJson } from '../domain/teams.ts';
 import type { Team } from '../domain/teams.ts';
 import type { GameState } from '../domain/types.ts';
-import { canEditRoster, GatewayError, isGatewayError } from './gateway.ts';
+import { canEditRoster, canScore, GatewayError, isGatewayError } from './gateway.ts';
 import type { CloudGameRow, CloudTeam, Role } from './gateway.ts';
 import { backupJson, importBackup } from '../domain/export.ts';
 import { chainHashes } from './canonical.ts';
@@ -90,7 +90,7 @@ const PROBLEM: Partial<Record<string, string>> = {
   QUOTA: 'The team has reached its limit of games in the cloud.',
   ID_TAKEN: 'Another team already uses this game id.',
   DISCARDED: 'This game was discarded for the team.',
-  NOT_TEAM_ADMIN: 'Only a team admin can put a new team in the cloud. Ask the admin of your team to invite you: you will join a team that is already set up.',
+  NOT_TEAM_ADMIN: 'Only a Captain account can put a new team in the cloud. Ask your team’s Captain to invite you: you will join a team that is already set up.',
 };
 
 export class SyncEngine {
@@ -213,13 +213,17 @@ export class SyncEngine {
 
   /** Try live membership first; on transport failure the stored role may only stage changes for this account. */
   async verifyRosterEdit(teamId: string): Promise<boolean> {
+    return await this.checkRoles() && this.canEditShared(teamId);
+  }
+  /** True when membership was read live, or the cloud is unreachable and the stored roles were reloaded; false on any other failure. */
+  private async checkRoles(): Promise<boolean> {
     try { await this.readRoles(); }
     catch (e) {
       if (!isGatewayError(e, 'unreachable')) return false;
       // Another tab may have confirmed a downgrade since this engine last ran.
       this.adoptLocalRoles(await this.ctx.store.rosterRoles(this.ctx.userId));
     } finally { void this.refresh({}).catch(() => {}); }
-    return this.canEditShared(teamId);
+    return true;
   }
   canEditShared(teamId: string): boolean {
     return this.ctx.gateway.userId === this.ctx.userId && canEditRoster(this.localRosterRoles.roles.get(teamId));
@@ -227,7 +231,9 @@ export class SyncEngine {
 
   /** Keep the existing scoring check; the durable roster role does not grant game authority. */
   async verifyTeamScoring(teamId: string): Promise<boolean> {
-    return await this.verifyRosterEdit(teamId) && this.now() - this.roleCheckedAt <= POLL_MS && canEditRoster(this.role(teamId));
+    // v0.9.4: scoring needs Scorer or above; roster editing (Co-Captain or Captain) is no longer required for it.
+    return await this.checkRoles() && this.ctx.gateway.userId === this.ctx.userId && canScore(this.localRosterRoles.roles.get(teamId))
+      && this.now() - this.roleCheckedAt <= POLL_MS && canScore(this.role(teamId));
   }
 
   private async pushTeams(): Promise<string[]> {
@@ -298,7 +304,7 @@ export class SyncEngine {
     for (const g of await this.candidates()) {
       const id = g.state.config.id;
       if (creating.has(g.teamId)) continue;
-      if (!canEditRoster(this.role(g.teamId))) {
+      if (!canScore(this.role(g.teamId))) {   // v0.9.4: game uploads need Scorer or above (was the roster rule)
         this.problems.set(id, PROBLEM.forbidden!);
         continue;
       }
@@ -574,9 +580,9 @@ export class SyncEngine {
   }
   /** v0.9.2 (SK-12): share a profile saved on this device with a team this account OWNS. A version is insert-only: once shared it never changes. */
   async shareProfile(teamId: string, profile: LeagueProfile): Promise<string | null> {
-    if (this.role(teamId) !== 'owner') return 'Only a team owner can share a rule profile with the team.';
+    if (this.role(teamId) !== 'owner') return 'Only the team’s Captain can share a rule profile with the team.';
     let r: Awaited<ReturnType<typeof pushProfile>>;
-    try { r = await pushProfile(this.ctx, teamId, profile); } catch (e) { return isGatewayError(e, 'forbidden') ? 'Only a team owner can share a rule profile with the team.' : commandFailure(e); }
+    try { r = await pushProfile(this.ctx, teamId, profile); } catch (e) { return isGatewayError(e, 'forbidden') ? 'Only the team’s Captain can share a rule profile with the team.' : commandFailure(e); }
     if (r.kind === 'cloud-saved') { await this.syncNow(); return null; }
     if (r.kind === 'offline') return r.reason === 'signed-out' ? 'Sign in again first.' : 'The cloud cannot be reached. Try again when you are online.';
     if (r.kind === 'conflict') return 'The team already has a different profile with this name and version. Save these rules as a new version first, then share that one.';

@@ -95,7 +95,7 @@ export function accountPill(cloud: CloudApi | null): { text: string; className: 
 }
 
 export const TEAM_STATUS_LABEL: Record<TeamStatus, string> = { 'cloud-saved': 'In the cloud', pending: 'Saved on this device · Upload pending', offline: 'Saved on this device · Offline, waiting to upload', unverified: 'Saved on this device · Cloud access not verified', conflict: 'Conflict · Changes kept on this device', blocked: 'Not uploading · Saved on this device' };
-export const ROLE_LABEL: Record<Role, string> = { owner: 'Owner', scorer: 'Scorer', viewer: 'Viewer' };
+export const ROLE_LABEL: Record<Role, string> = { owner: 'Owner', co_captain: 'Co-Captain', scorer: 'Scorer', viewer: 'Viewer' };
 const CASE_TEXT: Record<string, string> = {
   C2: 'A play on this device has the same id as a different play in the cloud.',
   C3: 'The cloud has plays this device does not have, scored after this device\'s last upload.',

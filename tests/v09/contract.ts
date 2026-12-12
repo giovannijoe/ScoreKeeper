@@ -94,7 +94,9 @@ export function runContract(env: ContractEnv): void {
     assert.deepEqual(await gw.acceptInvitation(second.code), { ok: false, code: 'INVALID_INVITATION' }, 'a revoked code is dead');
     assert.deepEqual(await go.createInvitation(team, viewer.email, 'scorer'), { ok: false, code: 'ALREADY_MEMBER' });
     assert.deepEqual(await go.changeRole(team, viewer.userId, 'scorer'), { ok: true });
-    assert.ok((await gv.savePlayers(team, players(['p1']))).ok, 'promoted to scorer, the teammate can edit the roster');
+    await forbidden(gv.savePlayers(team, players(['p1'])), 'a Scorer roster write (v0.9.4: Co-Captain or Captain only)');
+    assert.deepEqual(await go.changeRole(team, viewer.userId, 'co_captain'), { ok: true });
+    assert.ok((await gv.savePlayers(team, players(['p1']))).ok, 'promoted to Co-Captain, the teammate can edit the roster');
     await invalid(go.leaveTeam(team), 'the last owner leaving', /LAST_OWNER/);
     assert.deepEqual(await gv.leaveTeam(team), { ok: true });
     assert.equal((await gv.listTeams()).some(x => x.id === team), false);
@@ -253,6 +255,61 @@ export function runContract(env: ContractEnv): void {
     const claimed = await m.claimScoring(id, 2); assert.ok(claimed.ok && claimed.claimed); assert.equal(claimed.authority_epoch, 3);
     assert.ok((await m.appendEvents(id, 3, h[3], 3, s.events.slice(3, 4), null)).ok, 'the teammate who claimed it scores next');
     const ownerAgain = await ob.appendEvents(id, 4, h[4], 2, s.events.slice(0, 1), null); assert.equal(ownerAgain.ok, false); assert.equal(ownerAgain.code, 'AUTHORITY');
+  });
+
+  t('v0.9.4 roles: a Co-Captain edits the roster, lineups and team; a Scorer only scores; a Co-Captain cannot invite, change roles or share profiles', async () => {
+    const o = await env.newUser('captain'), k = await env.newUser('cocaptain'), sc = await env.newUser('scorer'); const team = uniq('team');
+    const go = o.device('o1'), gk = k.device('k1'), gs = sc.device('s1');
+    assert.ok((await go.createTeam(team, 'Roles')).ok);
+    for (const [who, role] of [[k, 'co_captain'], [sc, 'scorer']] as const) {
+      const inv = await go.createInvitation(team, who.email, role); assert.ok(inv.ok);
+      const joined = await who.device('join').acceptInvitation(inv.code); assert.ok(joined.ok); assert.equal(joined.role, role);
+    }
+    assert.equal((await gk.listTeams()).find(x => x.id === team)?.role, 'co_captain');
+    assert.ok((await gk.savePlayers(team, players(['p1', 'p2']))).ok, 'a Co-Captain saves the roster');
+    assert.ok((await gk.savePreset(team, 'pre-1', 0, 'Lefties', ['p1'], ['p2'])).ok, 'a Co-Captain saves a lineup');
+    const upd = await gk.updateTeam(team, 1, 'Roles', ['p1', 'p2'], { lineup: ['p2', 'p1'], bench: [] }); assert.ok(upd.ok && upd.row_version === 2, 'a Co-Captain updates the team');
+    await forbidden(gs.savePlayers(team, players(['p3'])), 'a Scorer roster write');
+    await forbidden(gs.savePreset(team, 'pre-2', 0, 'Mine', ['p1'], []), 'a Scorer lineup write');
+    await forbidden(gs.updateTeam(team, 2, 'Renamed', ['p1'], null), 'a Scorer team write');
+    assert.ok((await gs.createGame(team, realGame(uniq('game'), 0).config)).ok, 'a Scorer still creates games');
+    await forbidden(gk.createInvitation(team, uniq('x') + '@example.com', 'viewer'), 'a Co-Captain invitation');
+    await forbidden(gk.changeRole(team, sc.userId, 'viewer'), 'a Co-Captain role change');
+    await forbidden(gk.deleteTeam(team), 'a Co-Captain deleting the team');
+    assert.ok((await gk.listMembers(team)).every(m => m.email === null), 'a Co-Captain does not see emails');
+    assert.ok((await go.changeRole(team, sc.userId, 'co_captain')).ok, 'the Captain promotes the Scorer');
+    assert.ok((await gs.savePlayers(team, players(['p3']))).ok, 'now a Co-Captain, they edit the roster');
+    await invalid(go.changeRole(team, sc.userId, 'captain' as never), 'an unknown role');
+  });
+
+  t('v0.9.4 discard and final games: a Co-Captain discards for the team; a Final game is never claimed, taken over or silently reopened; reopening is logged', async () => {
+    const o = await env.newUser('captain'), k = await env.newUser('cocaptain'), sc = await env.newUser('scorer'), sc2 = await env.newUser('scorer2'); const team = uniq('team');
+    const go = o.device('o1'), gk = k.device('k1'), gs = sc.device('s1'), gs2 = sc2.device('s2');
+    assert.ok((await go.createTeam(team, 'Final')).ok);
+    for (const [who, role] of [[k, 'co_captain'], [sc, 'scorer'], [sc2, 'scorer']] as const) {
+      const inv = await go.createInvitation(team, who.email, role); assert.ok(inv.ok); assert.ok((await who.device('join').acceptInvitation(inv.code)).ok);
+    }
+    const a = realGame(uniq('game'), 2), b = realGame(uniq('game'), 3); const hb = chainHashes(b.config, b.events);
+    assert.ok((await gs.createGame(team, a.config)).ok); assert.ok((await gs.createGame(team, b.config)).ok);
+    await forbidden(gs2.discardGame(a.config.id, 0), 'a Scorer who does not hold the game discarding it');
+    const gone = await gk.discardGame(a.config.id, 0); assert.ok(gone.ok && gone.discarded, 'a Co-Captain discards it for the team');
+    await forbidden(gk.undiscardGame(a.config.id), 'a Co-Captain restoring a game');
+    assert.ok((await go.undiscardGame(a.config.id)).ok, 'the Captain restores it');
+    // b: finished, then corrected, then an attempt to reopen it through an append.
+    assert.ok((await gs.appendEvents(b.config.id, 0, hb[0], 1, b.events.slice(0, 2), { status: 'complete', us: 1, them: 0, result: 'W' })).ok);
+    const kept = await gs.appendEvents(b.config.id, 2, hb[2], 1, b.events.slice(2, 3), { status: 'complete', us: 2, them: 0, result: 'W' });
+    assert.ok(kept.ok && kept.status === 'complete', 'the holder may append a correction that keeps it Final');
+    const reopenByAppend = await gs.appendEvents(b.config.id, 3, hb[3], 1, a.events.slice(0, 1), { status: 'active', us: 2, them: 0, result: null });
+    assert.equal(reopenByAppend.ok, false); assert.equal(!reopenByAppend.ok && reopenByAppend.code, 'GAME_COMPLETE', 'an append cannot turn a Final game back to active');
+    assert.ok((await gs.releaseScoring(b.config.id, 1, 3)).ok);
+    const claim = await gs2.claimScoring(b.config.id, 1); assert.equal(!claim.ok && claim.code, 'GAME_COMPLETE', 'nobody claims a Final game');
+    const take = await go.takeOverScoring(b.config.id, 1); assert.equal(!take.ok && take.code, 'GAME_COMPLETE', 'not even the Captain takes it over');
+    await forbidden(gs.reopenGame(b.config.id, 3), 'a Scorer reopening a Final game');
+    const stale = await gk.reopenGame(b.config.id, 2); assert.equal(!stale.ok && stale.code, 'VERSION_CONFLICT');
+    const reopened = await gk.reopenGame(b.config.id, 3); assert.ok(reopened.ok && reopened.reopened && reopened.status === 'active', 'a Co-Captain reopens it');
+    assert.ok(reopened.ok && typeof reopened.reopened_at === 'string', 'and the game records when');
+    const row = (await go.listGames(team)).find(x => x.id === b.config.id); assert.equal(row?.status, 'active'); assert.equal(typeof row?.reopened_at, 'string');
+    const again = await gs2.claimScoring(b.config.id, 1); assert.ok(again.ok && again.claimed, 'once reopened, a Scorer claims it as usual');
   });
 
   t('discard is soft and version-checked; only an owner restores; appends to a discarded game are refused', async () => {

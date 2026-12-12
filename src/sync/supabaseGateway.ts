@@ -10,7 +10,7 @@ import { GatewayError, isGatewayError } from './gateway.ts';
 import type { CloudEvent, CloudGameRow, CloudGateway, CloudPlayer, CloudPreset, CloudProfile, CloudTeam, GameHead, GameSummary, InvitationPreview, Member, PlayerWrite, Refusal, Result, Role, TeamRecords } from './gateway.ts';
 
 const PAGE = 1000; // supabase/config.toml max_rows
-const GAME_COLUMNS = 'id,team_id,config_hash,version,head_hash,status,us,them,result,game_date,opponent,side,scorer_user_id,scorer_device_id,authority_epoch,discarded_at,updated_at';
+const GAME_COLUMNS = 'id,team_id,config_hash,version,head_hash,status,us,them,result,game_date,opponent,side,scorer_user_id,scorer_device_id,authority_epoch,discarded_at,reopened_at,updated_at';
 
 export class SupabaseGateway implements CloudGateway {
   readonly deviceId: string; private auth: AuthClient; private fetchFn: Fetch;
@@ -134,5 +134,6 @@ export class SupabaseGateway implements CloudGateway {
   takeOverScoring(gameId: string, expectedEpoch: number) { return this.rpc<Result<GameHead> | (Refusal & Partial<GameHead>)>('take_over_scoring', { p_game_id: gameId, p_device_id: this.deviceId, p_expected_epoch: expectedEpoch }); }
   discardGame(gameId: string, expectedVersion: number) { return this.rpc<Result<GameHead> | (Refusal & Partial<GameHead>)>('discard_game', { p_game_id: gameId, p_expected_version: expectedVersion }); }
   undiscardGame(gameId: string) { return this.rpc<Result<GameHead>>('undiscard_game', { p_game_id: gameId }); }
+  reopenGame(gameId: string, expectedVersion: number) { return this.rpc<Result<{ reopened: boolean } & GameHead> | (Refusal & Partial<GameHead>)>('reopen_game', { p_game_id: gameId, p_expected_version: expectedVersion }); }
   reportError(appVersion: string, kind: string, message: string) { return this.rpc<Result<object>>('report_client_error', { p_app_version: appVersion, p_kind: kind, p_message: message }); }
 }

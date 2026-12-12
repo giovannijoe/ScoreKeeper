@@ -9,7 +9,7 @@ import { canonicalJson, jsonbTextBytes, nextChainHash, sha256Hex } from './canon
 import { GatewayError } from './gateway.ts';
 import type { CloudEvent, CloudGameRow, CloudGateway, CloudPlayer, CloudPreset, CloudProfile, CloudTeam, GameHead, GameSummary, Member, PlayerWrite, Role, TeamRecords } from './gateway.ts';
 
-const RANK: Record<Role, number> = { viewer: 1, scorer: 2, owner: 3 };
+const RANK: Record<Role, number> = { viewer: 1, scorer: 2, co_captain: 3, owner: 4 }; // v0.9.4: as private.role_rank
 const ACTION_TYPES = new Set(['play', 'runnerOut', 'opponentMode', 'opponentRun', 'opponentOut', 'opponentFence', 'quickScore', 'fenceReconcile', 'endHalf', 'substitute', 'courtesyRunner', 'availability', 'slotSkip', 'absentOut', 'coedChoice', 'declareFinal', 'timer', 'statResolve', 'endGame', 'group', 'undo']);
 const forbidden = () => new GatewayError('forbidden', 'FORBIDDEN', 403);
 const invalid = (detail: string) => new GatewayError('invalid', `INVALID: ${detail}`, 400);
@@ -19,7 +19,7 @@ const clone = <T>(x: T): T => structuredClone(x);
 interface User { id: string; email: string }
 interface TeamRow { id: string; name: string; player_order: string[]; default_lineup: { lineup: string[]; bench: string[] } | null; team_type: TeamType | null; row_version: number; created_by: string; created_at: string; updated_at: string; deleted_at: string | null }
 interface Invitation { id: string; team_id: string; email: string; role: Role; code_hash: string; expires_at: number; accepted_at: string | null; revoked_at: string | null; created_by: string }
-interface GameRow { id: string; team_id: string; config: GameConfig; config_hash: string; version: number; head_hash: string; active_stack: string[]; status: 'active' | 'complete'; us: number | null; them: number | null; result: 'W' | 'L' | 'T' | null; scorer_user_id: string | null; scorer_device_id: string | null; authority_epoch: number; discarded_at: string | null; created_at: string; updated_at: string; events: CloudEvent[]; ids: Set<string> }
+interface GameRow { id: string; team_id: string; config: GameConfig; config_hash: string; version: number; head_hash: string; active_stack: string[]; status: 'active' | 'complete'; us: number | null; them: number | null; result: 'W' | 'L' | 'T' | null; scorer_user_id: string | null; scorer_device_id: string | null; authority_epoch: number; discarded_at: string | null; reopened_at?: string | null; reopened_by?: string | null; created_at: string; updated_at: string; events: CloudEvent[]; ids: Set<string> }
 
 export class FakeCloud {
   users = new Map<string, User>();
@@ -71,7 +71,7 @@ export class FakeCloud {
   }
   remembered(userId: string, mutationId: string | undefined, fn: string): unknown { return mutationId ? this.mutations.get(`${userId}|${mutationId}|${fn}`) : undefined; }
   remember<T extends { ok: boolean }>(userId: string, mutationId: string | undefined, fn: string, result: T): T { if (mutationId && result.ok && !this.mutations.has(`${userId}|${mutationId}`)) { this.mutations.set(`${userId}|${mutationId}|${fn}`, clone(result)); this.mutations.set(`${userId}|${mutationId}`, true); } return result; }
-  head(g: GameRow): GameHead { return { version: g.version, head_hash: g.head_hash, authority_epoch: g.authority_epoch, scorer_user_id: g.scorer_user_id, scorer_device_id: g.scorer_device_id, discarded: g.discarded_at !== null }; }
+  head(g: GameRow): GameHead { return { version: g.version, head_hash: g.head_hash, authority_epoch: g.authority_epoch, scorer_user_id: g.scorer_user_id, scorer_device_id: g.scorer_device_id, discarded: g.discarded_at !== null, status: g.status, reopened_at: g.reopened_at ?? null }; }
   newCode(): { code: string; hash: string } { const code = Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join(''); return { code, hash: sha256Hex(code) }; }
   nextId(p: string) { return this.id(p); }
   nowIso() { return this.iso(); }
@@ -95,7 +95,7 @@ export class FakeGateway implements CloudGateway {
     return this.s.call(() => {
       const uid = this.s.uid(this.userId);
       if (!this.s.roleOf(teamId, uid)) return [];
-      return [...this.s.games.values()].filter(g => g.team_id === teamId).map(g => ({ id: g.id, team_id: g.team_id, config_hash: g.config_hash, version: g.version, head_hash: g.head_hash, status: g.status, us: g.us, them: g.them, result: g.result, game_date: g.config.date, opponent: g.config.opponent, side: g.config.side, scorer_user_id: g.scorer_user_id, scorer_device_id: g.scorer_device_id, authority_epoch: g.authority_epoch, discarded_at: g.discarded_at, updated_at: g.updated_at }));
+      return [...this.s.games.values()].filter(g => g.team_id === teamId).map(g => ({ id: g.id, team_id: g.team_id, config_hash: g.config_hash, version: g.version, head_hash: g.head_hash, status: g.status, us: g.us, them: g.them, result: g.result, game_date: g.config.date, opponent: g.config.opponent, side: g.config.side, scorer_user_id: g.scorer_user_id, scorer_device_id: g.scorer_device_id, authority_epoch: g.authority_epoch, discarded_at: g.discarded_at, reopened_at: g.reopened_at ?? null, updated_at: g.updated_at }));
     });
   }
   gameConfig(gameId: string): Promise<GameConfig | null> {
@@ -125,7 +125,7 @@ export class FakeGateway implements CloudGateway {
   }
   updateTeam(teamId: string, expectedRowVersion: number, name: string, playerOrder: string[], defaultLineup: { lineup: string[]; bench: string[] } | null, mutationId?: string, teamType?: TeamType) {
     return this.s.call(() => {
-      this.s.requireRole(teamId, this.userId, 'scorer'); const uid = this.userId!;
+      this.s.requireRole(teamId, this.userId, 'co_captain'); /* v0.9.4: was scorer */ const uid = this.userId!;
       const prior = this.s.remembered(uid, mutationId, 'update_team'); if (prior) return prior as { ok: true; row_version: number };
       if (typeof name !== 'string' || !name.trim() || [...name].length > 100) throw invalid('team name');
       if (teamType !== undefined && !['mens', 'womens', 'coed'].includes(teamType)) throw invalid('team type');
@@ -138,7 +138,7 @@ export class FakeGateway implements CloudGateway {
   }
   savePlayers(teamId: string, rows: PlayerWrite[], mutationId?: string) {
     return this.s.call(() => {
-      this.s.requireRole(teamId, this.userId, 'scorer'); const uid = this.userId!;
+      this.s.requireRole(teamId, this.userId, 'co_captain'); /* v0.9.4: was scorer */ const uid = this.userId!;
       const prior = this.s.remembered(uid, mutationId, 'save_players'); if (prior) return prior as { ok: true; row_versions: Record<string, number> };
       if (!Array.isArray(rows) || rows.length < 1 || rows.length > 60) throw invalid('players must be a list of 1 to 60 rows');
       const table = this.s.players.get(teamId) ?? new Map<string, CloudPlayer>(); const seen = new Set<string>(); const conflicts: { player_id: string; row_version: number }[] = [];
@@ -171,7 +171,7 @@ export class FakeGateway implements CloudGateway {
   }
   savePreset(teamId: string, presetId: string, expectedRowVersion: number, name: string, lineup: string[], bench: string[], deleted = false, mutationId?: string) {
     return this.s.call(() => {
-      this.s.requireRole(teamId, this.userId, 'scorer'); const uid = this.userId!;
+      this.s.requireRole(teamId, this.userId, 'co_captain'); /* v0.9.4: was scorer */ const uid = this.userId!;
       const prior = this.s.remembered(uid, mutationId, 'save_preset'); if (prior) return prior as { ok: true; row_version: number };
       if (!isId(presetId)) throw invalid('preset id');
       if (typeof name !== 'string' || !name.trim() || [...name].length > 100) throw invalid('preset name');
@@ -210,7 +210,7 @@ export class FakeGateway implements CloudGateway {
       this.s.requireRole(teamId, this.userId, 'owner'); const uid = this.userId!;
       const e = (email ?? '').trim().toLowerCase();
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) || e.length > 254) throw invalid('email');
-      if (!['owner', 'scorer', 'viewer'].includes(role)) throw invalid('role');
+      if (!['owner', 'co_captain', 'scorer', 'viewer'].includes(role)) throw invalid('role');
       if ([...(this.s.members.get(teamId)?.keys() ?? [])].some(u => this.s.users.get(u)?.email === e)) return { ok: false as const, code: 'ALREADY_MEMBER' as const };
       const open = (i: Invitation) => i.team_id === teamId && !i.accepted_at && !i.revoked_at;
       if (this.s.invitations.filter(i => open(i) && i.email !== e && i.expires_at > this.s.now()).length >= 30) return { ok: false as const, code: 'QUOTA' as const, detail: 'At most 30 open invitations per team' };
@@ -273,7 +273,7 @@ export class FakeGateway implements CloudGateway {
   }
   changeRole(teamId: string, userId: string, role: Role) {
     return this.s.call(() => {
-      this.s.requireRole(teamId, this.userId, 'owner'); if (!['owner', 'scorer', 'viewer'].includes(role)) throw invalid('role');
+      this.s.requireRole(teamId, this.userId, 'owner'); if (!['owner', 'co_captain', 'scorer', 'viewer'].includes(role)) throw invalid('role');
       const m = this.s.members.get(teamId)!.get(userId); if (!m) return { ok: false as const, code: 'NOT_A_MEMBER' as const };
       if (m.role === 'owner' && role !== 'owner' && this.lastOwner(teamId, userId)) throw new GatewayError('invalid', 'LAST_OWNER: a team needs at least one owner', 400);
       m.role = role; return { ok: true as const };
@@ -363,6 +363,7 @@ export class FakeGateway implements CloudGateway {
       if (summary !== null && summary !== undefined) {
         const okNum = (x: unknown) => x === null || x === undefined || (Number.isSafeInteger(x) && (x as number) >= 0 && (x as number) <= 999);
         if (typeof summary !== 'object' || !['active', 'complete'].includes(summary.status ?? 'active') || !okNum(summary.us) || !okNum(summary.them) || !(summary.result === null || summary.result === undefined || ['W', 'L', 'T'].includes(summary.result))) throw invalid('summary');
+        if (g.status === 'complete' && (summary.status ?? 'complete') !== 'complete') return { ok: false as const, code: 'GAME_COMPLETE' as const, ...this.s.head(g) }; // v0.9.4 (B-106)
       }
       g.events.push(...fresh); freshIds.forEach(i => g.ids.add(i));
       g.version = reached; g.head_hash = chain; g.active_stack = stack; g.updated_at = this.s.nowIso();
@@ -376,6 +377,7 @@ export class FakeGateway implements CloudGateway {
       if (!isId(this.deviceId)) throw invalid('device id');
       if (g.discarded_at) return { ok: false as const, code: 'DISCARDED' as const, ...this.s.head(g) };
       if (g.scorer_user_id === this.userId && g.scorer_device_id === this.deviceId) return { ok: true as const, claimed: false, ...this.s.head(g) };
+      if (g.status === 'complete') return { ok: false as const, code: 'GAME_COMPLETE' as const, ...this.s.head(g) }; // v0.9.4 (B-106)
       if (g.scorer_device_id !== null) return { ok: false as const, code: 'AUTHORITY_HELD' as const, ...this.s.head(g) };
       if (g.authority_epoch !== expectedEpoch) return { ok: false as const, code: 'AUTHORITY_CHANGED' as const, ...this.s.head(g) };
       Object.assign(g, { scorer_user_id: this.userId, scorer_device_id: this.deviceId, authority_epoch: g.authority_epoch + 1, updated_at: this.s.nowIso() });
@@ -397,6 +399,7 @@ export class FakeGateway implements CloudGateway {
       if (!isId(this.deviceId)) throw invalid('device id');
       if (role !== 'owner' && g.scorer_user_id !== this.userId) throw forbidden();
       if (g.discarded_at) return { ok: false as const, code: 'DISCARDED' as const, ...this.s.head(g) };
+      if (g.status === 'complete') return { ok: false as const, code: 'GAME_COMPLETE' as const, ...this.s.head(g) }; // v0.9.4 (B-106)
       if (g.authority_epoch !== expectedEpoch) return { ok: false as const, code: 'AUTHORITY_CHANGED' as const, ...this.s.head(g) };
       Object.assign(g, { scorer_user_id: this.userId, scorer_device_id: this.deviceId, authority_epoch: g.authority_epoch + 1, updated_at: this.s.nowIso() });
       return { ok: true as const, ...this.s.head(g) };
@@ -405,7 +408,7 @@ export class FakeGateway implements CloudGateway {
   discardGame(gameId: string, expectedVersion: number) {
     return this.s.call(() => {
       const g = this.s.games.get(gameId); if (!g) throw forbidden(); const role = this.s.requireRole(g.team_id, this.userId, 'scorer');
-      if (role !== 'owner' && g.scorer_user_id !== this.userId) throw forbidden();
+      if (RANK[role] < RANK.co_captain && g.scorer_user_id !== this.userId) throw forbidden(); // v0.9.4 (D-25): was owner only
       if (g.version !== expectedVersion) return { ok: false as const, code: 'VERSION_CONFLICT' as const, ...this.s.head(g) };
       g.discarded_at = g.discarded_at ?? this.s.nowIso(); g.updated_at = this.s.nowIso();
       return { ok: true as const, ...this.s.head(g) };
@@ -415,6 +418,17 @@ export class FakeGateway implements CloudGateway {
     return this.s.call(() => {
       const g = this.s.games.get(gameId); if (!g) throw forbidden(); this.s.requireRole(g.team_id, this.userId, 'owner');
       g.discarded_at = null; g.updated_at = this.s.nowIso(); return { ok: true as const, ...this.s.head(g) };
+    });
+  }
+  /** v0.9.4 (B-106, D-27): a Captain or Co-Captain sets a Final game active again; recorded on the game. */
+  reopenGame(gameId: string, expectedVersion: number) {
+    return this.s.call(() => {
+      const g = this.s.games.get(gameId); if (!g) throw forbidden(); this.s.requireRole(g.team_id, this.userId, 'co_captain');
+      if (g.discarded_at) return { ok: false as const, code: 'DISCARDED' as const, ...this.s.head(g) };
+      if (g.status !== 'complete') return { ok: true as const, reopened: false, ...this.s.head(g) };
+      if (g.version !== expectedVersion) return { ok: false as const, code: 'VERSION_CONFLICT' as const, ...this.s.head(g) };
+      const now = this.s.nowIso(); Object.assign(g, { status: 'active', reopened_at: now, reopened_by: this.userId, updated_at: now });
+      return { ok: true as const, reopened: true, ...this.s.head(g) };
     });
   }
   reportError(_appVersion: string, _kind: string, _message: string) { return this.s.call(() => { this.s.uid(this.userId); return { ok: true as const }; }); }
