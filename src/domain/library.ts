@@ -2,6 +2,7 @@
 // Each saved game is the same schema-4 backup JSON the app already writes; the library adds a small summary beside it so the list
 // can be shown without replaying every game. Season figures are always recomputed from the replayed games, never stored.
 import { csvCell, officialProjection } from './export.ts';
+import { courtesyAllowed } from './courtesy.ts';
 import { rates, zeroStats } from './engine.ts';
 import type { RateValue } from './engine.ts';
 import { STAT_FIELDS } from './export.ts';
@@ -71,11 +72,15 @@ export const NO_FILTER: SeasonFilter = { search: '', minPA: 0, women: false, las
 export interface SeasonLine {
   key: string; name: string; number: string; category?: RuleCategory; games: number; stats: PlayerStats; pending: boolean;
   AVG: RateValue; OBP: RateValue; SLG: RateValue; HR: number;
+  /** v0.9.4 (B-103): times this person ran as a courtesy runner (CR), across the season. */
+  CR: number;
 }
 export interface SeasonKpis { games: number; finished: number; wins: number; losses: number; ties: number; live: number; runsFor: number; runsAgainst: number; runsPerGame: number | null; teamAVG: RateValue; teamOBP: RateValue }
 export interface SeasonView {
   season: Season; games: LibraryGame[]; kpis: SeasonKpis; label: 'strict' | 'custom' | 'mixed'; pendingGames: number;
   players: SeasonLine[]; allPlayers: number; hasCoed: boolean;
+  /** v0.9.4 (B-103): any game in the view allows courtesy runners. The CR column and leader measure show only then. */
+  hasCourtesy: boolean;
 }
 
 /** Pending credit that counts toward the official figures (a reverted game ignores pending entries after its cut-off inning). */
@@ -96,7 +101,7 @@ export function seasonView(all: readonly LibraryGame[], key: string, filter: Sea
   if (filter.lastN !== null) games = games.slice(0, filter.lastN);
   const lines = new Map<string, SeasonLine>();
   const kpis: SeasonKpis = { games: games.length, finished: 0, wins: 0, losses: 0, ties: 0, live: 0, runsFor: 0, runsAgainst: 0, runsPerGame: null, teamAVG: 0, teamOBP: 0 };
-  const team = zeroStats(); let pendingGames = 0, hasCoed = false;
+  const team = zeroStats(); let pendingGames = 0, hasCoed = false, hasCourtesy = false;
   // Oldest first, so each player's name, number and M/F come from their most recent game.
   for (const g of [...games].reverse()) {
     const s = g.summary, { stats } = officialProjection(g.state), pending = pendingFor(g.state);
@@ -105,12 +110,16 @@ export function seasonView(all: readonly LibraryGame[], key: string, filter: Sea
     if (s.result !== 'live') { kpis.finished++; kpis.runsFor += s.us; kpis.runsAgainst += s.them; }
     if (pending.length) pendingGames++;
     if (g.state.config.league.gameplay.coed.enabled) hasCoed = true;
+    const cr = courtesyAllowed(g.state.config), uses = cr ? g.state.view.courtesy ?? [] : [];
+    if (cr) hasCourtesy = true;
     for (const p of g.state.config.roster) {
       const st = stats[p.id]; if (!st) continue;
       for (const f of STAT_FIELDS) team[f] += st[f];
-      // v0.9.3 (SK-11): a run alone (no plate appearance) still puts a player in the season line.
-      if (st.PA === 0 && st.R === 0 && !pending.some(x => x.playerId === p.id)) continue;
-      const k = personKey(p.name, p.number), line = lines.get(k) ?? { key: k, name: '', number: '', games: 0, stats: zeroStats(), pending: false, AVG: 0, OBP: 0, SLG: 0, HR: 0 };
+      const ran = uses.filter(u => u.byPlayerId === p.id).length;
+      // v0.9.3 (SK-11): a run alone (no plate appearance) still puts a player in the season line. v0.9.4 (B-103): so does a courtesy run.
+      if (st.PA === 0 && st.R === 0 && !ran && !pending.some(x => x.playerId === p.id)) continue;
+      const k = personKey(p.name, p.number), line = lines.get(k) ?? { key: k, name: '', number: '', games: 0, stats: zeroStats(), pending: false, AVG: 0, OBP: 0, SLG: 0, HR: 0, CR: 0 };
+      line.CR += ran;
       line.name = p.name; line.number = p.number; if (p.category) line.category = p.category; else delete line.category;
       line.games++;
       for (const f of STAT_FIELDS) line.stats[f] += st[f];
@@ -129,12 +138,14 @@ export function seasonView(all: readonly LibraryGame[], key: string, filter: Sea
     .filter(l => l.stats.PA >= filter.minPA)
     .filter(l => !filter.women || l.category === 'F')
     .sort((a, b) => a.name.localeCompare(b.name) || a.number.localeCompare(b.number));
-  return { season, games, kpis, label: labels.size > 1 ? 'mixed' : labels.has('custom') ? 'custom' : 'strict', pendingGames, players, allPlayers: lines.size, hasCoed };
+  return { season, games, kpis, label: labels.size > 1 ? 'mixed' : labels.has('custom') ? 'custom' : 'strict', pendingGames, players, allPlayers: lines.size, hasCoed, hasCourtesy };
 }
 
-export type LeaderMetric = 'AVG' | 'OBP' | 'H' | 'R' | 'RBI' | 'HR';
-export const LEADER_METRICS: readonly LeaderMetric[] = ['AVG', 'OBP', 'H', 'R', 'RBI', 'HR'];
-export const leaderValue = (l: SeasonLine, m: LeaderMetric): number => m === 'AVG' || m === 'OBP' ? (l[m] ?? 0) : m === 'HR' ? l.HR : l.stats[m];
+export type LeaderMetric = 'AVG' | 'OBP' | 'H' | 'R' | 'RBI' | 'HR' | 'CR';
+export const LEADER_METRICS: readonly LeaderMetric[] = ['AVG', 'OBP', 'H', 'R', 'RBI', 'HR', 'CR'];
+/** v0.9.4 (B-103): CR is offered only for a season in which courtesy runners are allowed. */
+export const leaderMetrics = (view: Pick<SeasonView, 'hasCourtesy'>): readonly LeaderMetric[] => view.hasCourtesy ? LEADER_METRICS : LEADER_METRICS.filter(m => m !== 'CR');
+export const leaderValue = (l: SeasonLine, m: LeaderMetric): number => m === 'AVG' || m === 'OBP' ? (l[m] ?? 0) : m === 'HR' ? l.HR : m === 'CR' ? l.CR : l.stats[m];
 /** Top players for one measure. Rates need at least one at-bat (AVG) or one plate appearance (OBP); counts need at least one. Ties keep name order. */
 export function leaders(lines: readonly SeasonLine[], metric: LeaderMetric, n = 5): { line: SeasonLine; value: number }[] {
   const eligible = lines.filter(l => metric === 'AVG' ? l.stats.AB > 0 : metric === 'OBP' ? l.stats.AB + l.stats.BB + l.stats.SF > 0 : leaderValue(l, metric) > 0);
@@ -231,8 +242,8 @@ export function seasonCsv(view: SeasonView): string {
     ['Games', k.games, 'Record', `${k.wins}-${k.losses}${k.ties ? `-${k.ties}` : ''}`, 'Statistics', view.label === 'mixed' ? 'Mixed strict and custom' : view.label === 'custom' ? 'Custom' : 'Strict'],
     ...(view.pendingGames ? [['Incomplete', `${view.pendingGames} game${view.pendingGames === 1 ? '' : 's'} with pending credit (marked …)`]] : []),
     [],
-    ['Player', '#', 'G', 'PA', 'AB', 'H', '2B', '3B', 'HR', 'R', 'RBI', 'BB', 'SF', 'AVG', 'OBP', 'SLG'],
-    ...view.players.map(l => [`${l.name}${l.pending ? ' …' : ''}`, l.number, l.games, l.stats.PA, l.stats.AB, l.stats.H, l.stats['2B'], l.stats['3B'], l.HR, l.stats.R, l.stats.RBI, l.stats.BB, l.stats.SF, rate(l.AVG), rate(l.OBP), rate(l.SLG)]),
+    ['Player', '#', 'G', 'PA', 'AB', 'H', '2B', '3B', 'HR', 'R', 'RBI', 'BB', 'SF', 'AVG', 'OBP', 'SLG', ...(view.hasCourtesy ? ['CR'] : [])],
+    ...view.players.map(l => [`${l.name}${l.pending ? ' …' : ''}`, l.number, l.games, l.stats.PA, l.stats.AB, l.stats.H, l.stats['2B'], l.stats['3B'], l.HR, l.stats.R, l.stats.RBI, l.stats.BB, l.stats.SF, rate(l.AVG), rate(l.OBP), rate(l.SLG), ...(view.hasCourtesy ? [l.CR] : [])]),
   ];
   return '\uFEFF' + rows.map(r => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }

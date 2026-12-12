@@ -146,6 +146,25 @@ test('season stats (found in the independent review): the run is in the line of 
   assert.ok(view, 'season found');
   const p0 = view.players.find(l => l.name === 'P0');
   assert.equal(p0?.stats.R, 1); assert.equal(p0?.stats.PA, 1);
-  assert.equal(view.players.find(l => l.name === 'P10'), undefined, 'a courtesy runner with no plate appearance and no run has no season line');
+  // v0.9.4 (B-103): the courtesy runner now has a season line for the CR count, with no run and no plate appearance (was: no line).
+  const p10 = view.players.find(l => l.name === 'P10');
+  assert.deepEqual([p10?.CR, p10?.stats.R, p10?.stats.PA], [1, 0, 0], 'a courtesy runner\'s line holds only the CR count: no run, no plate appearance');
   assert.equal(view.players.reduce((n, l) => n + l.stats.R, 0), 2);
+});
+
+// v0.9.4 (B-103): CR across the season and as a leader measure, only for seasons whose games allow courtesy runners.
+test('season CR: a courtesy runner counts once per run in the season line and as a leader measure; a season without the rule is unchanged', async () => {
+  const { leaderMetrics, leaders: top } = await import('../../src/domain/library.ts');
+  const lib = (s: GameState): LibraryGame => ({ summary: summarize(s), state: s, current: false, savedAt: '2026-06-01T20:00:00.000Z' });
+  let a = allow('unlimited'); a = play(a, '1B'); a = cr(a, 1, 'p10'); a = play(a, '1B'); a = cr(a, 1, 'p9');
+  let b = allow('unlimited', false, { id: 'g-cr-2' } as Build); b = play(b, '1B'); b = cr(b, 1, 'p10');
+  const v = seasonView([lib(a), lib(b)], seasonKey(a.config.teamName, a.config.date))!;
+  assert.equal(v.hasCourtesy, true);
+  const p10 = v.players.find(l => l.name === 'P10');
+  assert.ok(p10, 'a player who only ran as a courtesy runner is in the season line'); assert.equal(p10.CR, 2); assert.equal(p10.stats.PA, 0);
+  assert.equal(v.players.find(l => l.name === 'P9')?.CR, 1);
+  assert.deepEqual(leaderMetrics(v), ['AVG', 'OBP', 'H', 'R', 'RBI', 'HR', 'CR']);
+  assert.deepEqual(top(v.players, 'CR').map(x => [x.line.name, x.value]), [['P10', 2], ['P9', 1]]);
+  const plain = play(game(), '1B'), pv = seasonView([lib(plain)], seasonKey(plain.config.teamName, plain.config.date))!;
+  assert.equal(pv.hasCourtesy, false); assert.deepEqual(leaderMetrics(pv), ['AVG', 'OBP', 'H', 'R', 'RBI', 'HR']);
 });
