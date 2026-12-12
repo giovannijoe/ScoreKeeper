@@ -103,6 +103,13 @@ export function keepInactive(team: Pick<Team, 'players'>, before: LineupSpec | u
   return { lineup: restore(before.lineup, edited.lineup), bench: restore(before.bench, edited.bench) };
 }
 export const withDefaultLineup = (team: Team, spec: LineupSpec, now: string): Team => ({ ...team, defaultLineup: pruneSpec(spec, team), updatedAt: now });
+/** v0.9.4 (B-105): the saved lineup a Setup "Save as default lineup" / "Save as preset" replaces (the default, or the preset with the same name
+ *  ignoring case), so the save can keep Inactive players' places the same way the Teams editor does (keepInactive). */
+export function lineupBeingReplaced(team: Pick<Team, 'defaultLineup' | 'presets'>, kind: 'default' | 'preset', presetName = ''): LineupSpec | undefined {
+  if (kind === 'default') return team.defaultLineup;
+  const key = presetName.trim().toLowerCase();
+  return team.presets?.find(x => x.name.trim().toLowerCase() === key);
+}
 /** A preset with the same name (ignoring case) is replaced in place and keeps its id; otherwise a new preset is added. */
 export function withPreset(team: Team, name: string, spec: LineupSpec, newPresetId: string, now: string): Team {
   const trimmed = name.trim(), key = trimmed.toLowerCase(), presets = [...(team.presets ?? [])];
