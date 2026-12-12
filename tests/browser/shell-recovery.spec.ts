@@ -36,7 +36,8 @@ test('a device whose shell copy is missing still opens the app from the network,
   await expect(page.getByText('have not been changed')).toBeVisible();
 });
 
-test('a browser stuck on the v0.9.0 worker is recovered by publishing this build, with its saved games untouched', async ({ page }) => {
+test('a browser stuck on the v0.9.0 worker is recovered by publishing this build, with its saved games untouched', async ({ page: first, context }) => {
+  let page = first;
   test.setTimeout(120_000);
   const current = readFileSync('dist/sw.js', 'utf8');
   host.publishWorker(oldWorkerFor(current, readFileSync('tests/fixtures/sw-v0.9.0.template.js', 'utf8')));
@@ -61,8 +62,8 @@ test('a browser stuck on the v0.9.0 worker is recovered by publishing this build
     return locking;
   }), { timeout: 15_000 }).toBe(0);
   await session.send('Network.setBypassServiceWorker', { bypass: false });
-  // The deployed worker installs its own plain copy of the page at once. (It takes over as soon as the browser retires the old worker, which a
-  // browser does when the old worker is idle or every window is closed; that moment is the browser's, so it is not asserted here.)
+  // The deployed worker installs its own plain copy of the page at once. It takes over when the browser retires the old worker: when the old
+  // worker is idle, or when every window is closed.
   await expect.poll(() => page.evaluate(async () => {
     for (const name of await caches.keys()) {
       if (name.includes('v090')) continue;
@@ -71,6 +72,20 @@ test('a browser stuck on the v0.9.0 worker is recovered by publishing this build
     }
     return false;
   }), { timeout: 20_000 }).toBe(true);
+  // v0.9.4 (B-117): "idle" is not guaranteed. The old worker can still be busy with the page load it answered with the refused copy, and a reload
+  // sent then is held until the browser retires it (main CI run 48901082567 hung here for 118 s). So do what the app's update notice tells a
+  // person to do: close the window and open the app again. Then wait for a definite state (the new worker is active, its activate handler has
+  // removed the v0.9.0 shell cache, nothing is installing or waiting) and fail with the states reached if the swap never finishes.
+  await page.close(); page = await context.newPage();
+  await page.goto(`${host.origin}/`); await appVisible(page);
+  await expect.poll(() => page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.getRegistration();
+    return {
+      oldShellCache: (await caches.keys()).some(name => name.includes('v090')),
+      installing: registration?.installing?.state ?? null, waiting: registration?.waiting?.state ?? null, active: registration?.active?.state ?? null,
+    };
+  }), { timeout: 20_000, message: 'the deployed worker should have replaced the v0.9.0 worker once its window was closed' })
+    .toEqual({ oldShellCache: false, installing: null, waiting: null, active: 'activated' });
   await page.reload(); await appVisible(page);
   await page.reload(); await appVisible(page);
   const marker = await page.evaluate(() => new Promise(resolve => {
