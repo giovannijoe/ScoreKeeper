@@ -7,7 +7,7 @@ import type { CloudConfig, Session } from '../sync/auth.ts';
 import { exclusive } from '../sync/cloud.ts';
 import { commandFailure, SyncEngine } from '../sync/engine.ts';
 import type { GameSync, LocalData, SyncSnapshot, TeamStatus } from '../sync/engine.ts';
-import { canEditRoster } from '../sync/gateway.ts';
+import { canEditRoster, hasRole, ROLES } from '../sync/gateway.ts';
 import type { CloudGateway, Member, Role } from '../sync/gateway.ts';
 import { STATUS_LABEL } from '../sync/model.ts';
 import type { SyncStatus } from '../sync/model.ts';
@@ -95,7 +95,20 @@ export function accountPill(cloud: CloudApi | null): { text: string; className: 
 }
 
 export const TEAM_STATUS_LABEL: Record<TeamStatus, string> = { 'cloud-saved': 'In the cloud', pending: 'Saved on this device · Upload pending', offline: 'Saved on this device · Offline, waiting to upload', unverified: 'Saved on this device · Cloud access not verified', conflict: 'Conflict · Changes kept on this device', blocked: 'Not uploading · Saved on this device' };
-export const ROLE_LABEL: Record<Role, string> = { owner: 'Owner', co_captain: 'Co-Captain', scorer: 'Scorer', viewer: 'Viewer' };
+// v0.9.4 (B-102, D-07): the team's roles as people say them. The database keeps 'owner' for the Captain.
+export const ROLE_LABEL: Record<Role, string> = { owner: 'Captain', co_captain: 'Co-Captain', scorer: 'Scorer', viewer: 'Viewer' };
+/** One line per role, for the invite and role choices. */
+export const ROLE_HELP: Record<Role, string> = {
+  owner: 'Captain: manages members, plus everything a Co-Captain does',
+  co_captain: 'Co-Captain: builds the roster and lineups, and scores games',
+  scorer: 'Scorer: scores games from the saved lineups',
+  viewer: 'Viewer: sees games and statistics',
+};
+/** Who holds a game, said without an email (D-32): "you", or the holder's role when this device knows it. */
+export function scorerName(isMe: boolean, scorerRole: Role | null | undefined): string {
+  if (isMe) return 'you';
+  return scorerRole ? `the ${ROLE_LABEL[scorerRole] ?? 'teammate'}` : 'a teammate';
+}
 const CASE_TEXT: Record<string, string> = {
   C2: 'A play on this device has the same id as a different play in the cloud.',
   C3: 'The cloud has plays this device does not have, scored after this device\'s last upload.',
@@ -108,12 +121,32 @@ const CASE_TEXT: Record<string, string> = {
 const KEEP_CONFIRM = 'Keep this device\u2019s team and replace the cloud\u2019s?\n\nThe cloud\u2019s version is saved as a file first. Anything a teammate changed that is not on this device is replaced in the cloud, and players they added are removed from the team. If a teammate changes the team again before this finishes, you get a new Conflict and nothing is replaced.';
 const KEEP_HELP = 'Use the cloud team replaces this device\u2019s roster and lineups with the cloud\u2019s. Keep my team does the opposite: it saves the cloud\u2019s version as a file, then sends this device\u2019s roster and lineups to the cloud.';
 
+/** v0.9.4 (B-104): the role of the member who holds a game, read from the team's member list (roles only for non-Captains: no emails).
+ *  Best effort: offline, or before the answer, it is null and the notice says "a teammate". */
+export function useScorerRole(gateway: CloudGateway | null | undefined, teamId: string | null | undefined, scorerUserId: string | null | undefined): Role | null {
+  const [found, setFound] = useState<{ key: string; role: Role | null } | null>(null);
+  const key = gateway && teamId && scorerUserId ? `${gateway.userId}|${teamId}|${scorerUserId}` : '';
+  useEffect(() => {
+    if (!key || !gateway || !teamId) return;
+    let live = true;
+    gateway.listMembers(teamId).then(members => { if (live) setFound({ key, role: members.find(m => m.user_id === scorerUserId)?.role ?? null }); }).catch(() => {});
+    return () => { live = false; };
+  }, [key]);
+  return found?.key === key ? found.role : null;
+}
+
 /** Who is scoring the open game, and what this user may do about it. Play buttons stay disabled unless this device holds it. */
-export function ScoringElsewhere({ game, role, isMe, busy, onBecome, onLoadNewer }: { game: GameSync; role: Role | null; isMe: boolean; busy: boolean; onBecome: (mode: 'claim' | 'take-over') => void; onLoadNewer: (() => void) | null }) {
-  const canClaim = game.scorer === 'nobody' && (role === 'owner' || role === 'scorer');
-  const canTake = game.scorer === 'other-device' && (role === 'owner' || (role === 'scorer' && isMe));
+export function ScoringElsewhere({ game, role, isMe, scorerRole, busy, onBecome, onLoadNewer }: { game: GameSync; role: Role | null; isMe: boolean; scorerRole?: Role | null; busy: boolean; onBecome: (mode: 'claim' | 'take-over') => void; onLoadNewer: (() => void) | null }) {
+  const canClaim = game.scorer === 'nobody' && hasRole(role, 'scorer');
+  // The server allows a take-over by the Captain, or by the same person from another device (take_over_scoring).
+  const canTake = game.scorer === 'other-device' && hasRole(role, 'scorer') && (role === 'owner' || isMe);
+  const follower = !hasRole(role, 'scorer');
+  // v0.9.4 (B-104): say who is scoring, and why there is no take-over button when there is none.
+  const why = follower ? 'You can follow it here; plays cannot be recorded on this device.'
+    : game.scorer === 'other-device' && !canTake ? 'Ask them to hand off scoring on their device, or ask the Captain to take over.'
+    : 'Plays cannot be recorded here unless this device becomes the scorer.';
   return <div className="notice" role="status" aria-label="Scoring authority">
-    <strong>{game.scorer === 'nobody' ? 'Nobody is scoring this game.' : 'Scoring is on another device.'}</strong> {role === 'viewer' || role === null ? 'You can follow it here; plays cannot be recorded on this device.' : 'Plays cannot be recorded here unless this device becomes the scorer.'}
+    <strong>{game.scorer === 'nobody' ? 'Nobody is scoring this game.' : `Scoring: ${scorerName(isMe, scorerRole)}, on another device.`}</strong> {why}
     <div className="button-row">
       {canClaim && <button className="secondary small" disabled={busy} onClick={() => onBecome('claim')}>Score this game</button>}
       {canTake && <button className="secondary small" disabled={busy} onClick={() => { if (window.confirm('Take over scoring on this device? Plays the other device has not uploaded yet will not be added automatically; they stay on that device as a conflict copy.')) onBecome('take-over'); }}>Take over scoring</button>}
@@ -149,8 +182,8 @@ function TeamAccess({ gateway, teamId, myId }: { gateway: CloudGateway; teamId: 
   useEffect(() => { void load(); }, [teamId]);
   const act = async (fn: () => Promise<{ ok: boolean; code?: string }>, done: string) => {
     setMessage('');
-    try { const r = await fn(); setMessage(r.ok ? done : r.code === 'LAST_OWNER' ? 'A team needs at least one owner.' : `Not changed (${r.code}).`); await load(); }
-    catch (e) { setMessage(/LAST_OWNER/.test(String((e as Error).message)) ? 'A team needs at least one owner.' : commandFailure(e)); }
+    try { const r = await fn(); setMessage(r.ok ? done : r.code === 'LAST_OWNER' ? 'A team needs at least one Captain.' : `Not changed (${r.code}).`); await load(); }
+    catch (e) { setMessage(/LAST_OWNER/.test(String((e as Error).message)) ? 'A team needs at least one Captain.' : commandFailure(e)); }
   };
   const create = async () => {
     setMessage('');
@@ -161,13 +194,13 @@ function TeamAccess({ gateway, teamId, myId }: { gateway: CloudGateway; teamId: 
     <h4>Members</h4>
     {members === null ? <p className="muted">Loading…</p> : members.length === 0 ? null : <ul className="summary-list">{members.map(m => <li key={m.user_id}>
       <span>{m.email ?? 'Member'}{m.user_id === myId ? ' (you)' : ''}</span>{' '}
-      <label className="inline">Role<select aria-label={`Role of ${m.email ?? 'member'}`} value={m.role} onChange={e => void act(() => gateway.changeRole(teamId, m.user_id, e.target.value as Role), 'Role changed.')}>{(['owner', 'scorer', 'viewer'] as const).map(r => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select></label>
+      <label className="inline">Role<select aria-label={`Role of ${m.email ?? 'member'}`} value={m.role} onChange={e => void act(() => gateway.changeRole(teamId, m.user_id, e.target.value as Role), 'Role changed.')}>{ROLES.map(r => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select></label>
       {m.user_id !== myId && <button className="quiet small" onClick={() => { if (window.confirm(`Remove ${m.email ?? 'this member'} from the team? Games they scored stay.`)) void act(() => gateway.removeMember(teamId, m.user_id), 'Member removed.'); }}>Remove</button>}
     </li>)}</ul>}
     <h4>Invite someone</h4>
     <form onSubmit={e => { e.preventDefault(); void create(); }}>
       <label>Their email<input type="email" value={email} maxLength={254} onChange={e => setEmail(e.target.value)} /></label>
-      <label>Invite as<select value={role} onChange={e => setRole(e.target.value as Role)}><option value="scorer">Scorer: scores games and edits the roster</option><option value="viewer">Viewer: sees games and statistics</option><option value="owner">Owner: also manages members</option></select></label>
+      <label>Invite as<select value={role} onChange={e => setRole(e.target.value as Role)}>{(['scorer', 'co_captain', 'viewer', 'owner'] as const).map(r => <option key={r} value={r}>{ROLE_HELP[r]}</option>)}</select></label>
       <button className="secondary" disabled={!email.trim()}>Create invitation</button></form>
     {invite && <div className="info" role="status"><p>Invitation for <strong>{invite.email}</strong>, valid until {invite.expires}. Send them this code. They open ScoreKeeper, sign in with that email, then enter the code under Join a team.</p>
       <label>Code to send<input readOnly value={invite.code} onFocus={e => e.target.select()} /></label></div>}
@@ -276,8 +309,8 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
           <div className="button-row">
             {g.unsynced > 0 && <button className="secondary small" onClick={() => void run(async () => { const s = await engineGame(cloud, g.gameId); if (s && visibleTeam(g.teamId) && auth.session()?.userId === session.userId) onDownload(fileName(g, 'unsynced'), s.json); return s ? 'Saved as a file. Nothing else changed: the plays are still waiting to upload.' : 'Not found on this device.'; }, g.gameId)}>Download unsynced changes</button>}
             {g.scorer === 'this-device' && g.row && g.unsynced === 0 && g.status === 'cloud-saved' && <button className="secondary small" disabled={working} onClick={() => void run(() => engine!.release(g.gameId).then(r => r ?? 'Scoring handed off. Another scorer can now score this game.'), g.gameId)}>Hand off scoring</button>}
-            {g.scorer === 'nobody' && (engine?.role(g.teamId) === 'owner' || engine?.role(g.teamId) === 'scorer') && <button className="secondary small" disabled={working || busy} onClick={() => void become(g, 'claim')}>Score this game here</button>}
-            {g.scorer === 'other-device' && (engine?.role(g.teamId) === 'owner' || (engine?.role(g.teamId) === 'scorer' && g.row?.scorer_user_id === session.userId)) && <button className="secondary small" disabled={working || busy} onClick={() => { if (window.confirm('Take over scoring on this device? Plays the other device has not uploaded yet will not be added automatically.')) void become(g, 'take-over'); }}>Take over scoring</button>}
+            {g.scorer === 'nobody' && hasRole(engine?.role(g.teamId), 'scorer') && <button className="secondary small" disabled={working || busy} onClick={() => void become(g, 'claim')}>Score this game here</button>}
+            {g.scorer === 'other-device' && (engine?.role(g.teamId) === 'owner' || (hasRole(engine?.role(g.teamId), 'scorer') && g.row?.scorer_user_id === session.userId)) && <button className="secondary small" disabled={working || busy} onClick={() => { if (window.confirm('Take over scoring on this device? Plays the other device has not uploaded yet will not be added automatically.')) void become(g, 'take-over'); }}>Take over scoring</button>}
           </div>{note(g.gameId)}</li>)}</ul>}
       <p className="muted">Plays are saved on this device first. Teammates see a game once its plays are Cloud Saved.</p>
     </section>
@@ -297,7 +330,7 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
             {t.problem && canEditRoster(t.role) && <button className="secondary small" disabled={working || !engine} onClick={() => { if (window.confirm(KEEP_CONFIRM)) void keepMine(t.teamId, t.name, t.teamId); }}>Keep my team</button>}</div>{note(t.teamId)}
           {access === t.teamId && t.role === 'owner' && gateway && <TeamAccess gateway={gateway} teamId={t.teamId} myId={session.userId} />}</li>)}
         {localOnly.map(t => <li key={t.teamId}><strong>{t.name}</strong> · On this device only
-          {snap?.canCreateTeams === false ? <p className="muted">Only a team admin can put a new team in the cloud. Ask the admin of your team to invite you: you will join a team that is already set up.</p>
+          {snap?.canCreateTeams === false ? <p className="muted">Only a Captain account can put a new team in the cloud. Ask your team’s Captain to invite you: you will join a team that is already set up.</p>
             : <div className="button-row"><button className="secondary small" disabled={working || !engine} onClick={() => void run(async () => (await engine!.shareTeam(t)) ?? `${t.name} is in the cloud. You are its owner.`, t.teamId)}>Put this team in the cloud</button></div>}{note(t.teamId)}</li>)}
       </ul>
       {!cloudTeams.length && !localOnly.length && <p className="muted">No teams yet. Create one in Teams, or join one with an invitation code.</p>}

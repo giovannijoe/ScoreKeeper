@@ -147,7 +147,7 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
     <label>Team type<select value={newType} onChange={e => setNewType(e.target.value as TeamType | '')}><option value="">Not set</option>{TEAM_TYPES.map(t => <option key={t} value={t}>{TEAM_TYPE_LABEL[t]}</option>)}</select></label>
     {!edit && errors.length > 0 && <div className="error" role="alert"><ul className="summary-list">{errors.map(e => <li key={e}>{e}</li>)}</ul></div>}
     <button type="button" className="primary full" disabled={busy} onClick={() => void create()}>Create team</button></>
-      : <p className="notice" role="status"><strong>New teams are created by team admins.</strong> You are signed in as a member, not a team admin. Ask the admin of your team to invite you: you will join a team that is already set up, with its roster and games.</p>}
+      : <p className="notice" role="status"><strong>New teams are created by Captain accounts.</strong> You are signed in as a member, not a Captain account. Ask your team’s Captain to invite you: you will join a team that is already set up, with its roster and games.</p>}
     <div className="button-row">
       <button type="button" className="secondary" disabled={teams.length === 0} onClick={onExport}>Export teams (JSON)</button>
       <label className="secondary file-picker">Import teams (JSON)<input type="file" accept="application/json,.json" disabled={busy} onChange={e => { onImport(e.target.files?.[0]); e.target.value = ''; }} /></label>

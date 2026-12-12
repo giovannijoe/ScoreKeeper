@@ -33,7 +33,7 @@ test.describe('Cloud off and signed out', () => {
     const { context, page } = await device(browser);
     await page.goto('./'); await openAccount(page);
     await page.getByLabel('Email').fill(email('stranger')); await tap(page, 'Email me a code');
-    await expect(page.getByRole('alert')).toHaveText('This email cannot sign in. Ask your team owner for an invitation.');
+    await expect(page.getByRole('alert')).toHaveText('This email cannot sign in. Ask your team’s Captain for an invitation.');
     await context.close();
   });
 });
@@ -156,7 +156,7 @@ test.describe('Two devices', () => {
     // The first device comes back: its offline play is not forced into the cloud, and it can no longer score this game.
     await a.context.setOffline(false);
     await expect(pill(a.page)).toHaveText('▲ Conflict', { timeout: 20_000 });
-    await expect(a.page.getByRole('status', { name: 'Scoring authority' })).toContainText('Scoring is on another device.');
+    await expect(a.page.getByRole('status', { name: 'Scoring authority' })).toContainText('Scoring: you, on another device.'); // v0.9.4 (B-104)
     await expect(a.page.getByRole('button', { name: /^K\b/ })).toBeDisabled();
     await openAccount(a.page);
     const conflicts = a.page.getByRole('region', { name: 'Conflicts' });
