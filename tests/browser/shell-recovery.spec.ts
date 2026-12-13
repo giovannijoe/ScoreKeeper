@@ -72,11 +72,14 @@ test('a browser stuck on the v0.9.0 worker is recovered by publishing this build
     }
     return false;
   }), { timeout: 20_000 }).toBe(true);
-  // v0.9.4 (B-117): "idle" is not guaranteed. The old worker can still be busy with the page load it answered with the refused copy, and a reload
-  // sent then is held until the browser retires it (main CI run 48901082567 hung here for 118 s). So do what the app's update notice tells a
-  // person to do: close the window and open the app again. Then wait for a definite state (the new worker is active, its activate handler has
-  // removed the v0.9.0 shell cache, nothing is installing or waiting) and fail with the states reached if the swap never finishes.
+  // v0.9.4 (B-117): "idle" is not guaranteed. The old worker can stay busy with the page load it answered with the refused copy, and the browser
+  // then holds the swap, and any reload or page load behind it, until it retires that worker: up to minutes. Main CI run 48901082567 hung on
+  // the reload for 118 s; closing the window first still hung on the next page load in K3 on macOS. So, in this test only, do at once what the
+  // browser eventually does: DevTools "skipWaiting" (Application > Service workers). The swap's effects stay the product's: the deployed
+  // worker's own activate step must remove the v0.9.0 shell cache, and the poll below fails with the states reached if it does not.
   await page.close(); page = await context.newPage();
+  const retire = await context.newCDPSession(page);
+  await retire.send('ServiceWorker.enable'); await retire.send('ServiceWorker.skipWaiting', { scopeURL: `${host.origin}/` }); await retire.detach();
   await page.goto(`${host.origin}/`); await appVisible(page);
   await expect.poll(() => page.evaluate(async () => {
     const registration = await navigator.serviceWorker.getRegistration();
