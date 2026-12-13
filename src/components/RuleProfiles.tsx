@@ -34,7 +34,7 @@ export function RuleProfiles({ deviceProfiles, teamProfiles, ownerTeams, signedI
     catch (e) { setShown({ id: profileId(p), text: e instanceof Error ? e.message : 'Not shared.' }); }
     finally { setWorking(false); }
   };
-  const shareNote = signedIn ? 'Only a team owner can share a profile with a team.' : 'Sign in as a team owner to share a profile with your team.';
+  const shareNote = signedIn ? 'Only the team’s Captain can share a profile with a team.' : 'Sign in as the team’s Captain to share a profile with your team.';
   const teamList = currentProfiles(teamProfiles), canShare = signedIn && ownerTeams.length > 0;
   return <section className="panel" aria-label="Rule profiles">
     <div className="section-heading"><h2>Rule profiles</h2><button type="button" className="quiet small" onClick={onBack}>← Back</button></div>
@@ -51,6 +51,6 @@ export function RuleProfiles({ deviceProfiles, teamProfiles, ownerTeams, signedI
         {shown?.id === id && <p className="info" role="status">{shown.text}</p>}</li>; })}</ul></>}
     <h3>Shared by your teams</h3>
     {teamList.length === 0 ? <p className="muted">{signedIn ? 'No team has shared a profile with you yet.' : 'Sign in to see the profiles your teams share.'}</p>
-      : <><p className="muted">Read-only here: only a team owner can change a team’s profiles.</p><ul className="summary-list" aria-label="Team profiles">{teamList.map(p => <li key={profileId(p)}><strong>{p.name}</strong> · v{p.version} · {STATUS(p)}<p className="muted">{summary(p)}</p></li>)}</ul></>}
+      : <><p className="muted">Read-only here: only the team’s Captain can change a team’s profiles.</p><ul className="summary-list" aria-label="Team profiles">{teamList.map(p => <li key={profileId(p)}><strong>{p.name}</strong> · v{p.version} · {STATUS(p)}<p className="muted">{summary(p)}</p></li>)}</ul></>}
   </section>;
 }

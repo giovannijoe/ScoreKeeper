@@ -3,7 +3,7 @@ import type { FormEvent, ReactNode } from 'react';
 import { applyAssociation, ASSOCIATION_KEYS, ASSOCIATIONS, associationStatus, assumedRules, COED_CHOICES, COED_PRESETS, coedPreset, currentProfiles, FIELD_LABELS, fencePreview, resolveSnapshots, roePreload, ruleRows, statusOf, unresolvedRules } from '../domain/profiles.ts';
 import type { Association } from '../domain/profiles.ts';
 import type { GlobalDefaults, LeagueProfile } from '../domain/profiles.ts';
-import { activePlayers, defaultCategory, MAX_PLAYERS, resolveLineup, specFromPlayers, withDefaultLineup, withoutPreset, withPreset } from '../domain/teams.ts';
+import { activePlayers, defaultCategory, keepInactive, lineupBeingReplaced, MAX_PLAYERS, resolveLineup, specFromPlayers, withDefaultLineup, withoutPreset, withPreset } from '../domain/teams.ts';
 import type { Team } from '../domain/teams.ts';
 import { configFrom, initialGameplay, lineupLabel, pickProfile, profileKey, quickPlan, quickStartLineup } from '../domain/quickSetup.ts';
 import type { GameBasics, QuickPrefs } from '../domain/quickSetup.ts';
@@ -77,7 +77,9 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
   const chooseLineup = (choice: string) => { setLineupChoice(choice); if (team) applyLineup(team, choice); };
   const saveLineup = async (kind: 'default' | 'preset') => {
     if (!team || !onSaveTeam || (canEditTeam && !canEditTeam(team))) return;
-    const { spec, skipped } = specFromPlayers(team, lineup, bench), now = new Date().toISOString();
+    const { spec: edited, skipped } = specFromPlayers(team, lineup, bench), now = new Date().toISOString();
+    // v0.9.4 (B-105): Inactive players are not in today's lineup, but they keep their place in the saved lineup this replaces (as in Teams).
+    const spec = keepInactive(team, lineupBeingReplaced(team, kind, presetName), edited);
     if (!spec.lineup.length) { setLineupNote('Put at least one saved player in the batting order first.'); return; }
     if (kind === 'preset' && !presetName.trim()) { setLineupNote('Name the preset first.'); return; }
     const next = kind === 'default' ? withDefaultLineup(team, spec, now) : withPreset(team, presetName, spec, uid(), now);
@@ -172,12 +174,12 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
       const have = byName.get(key(p.name));
       if (have) { same.push(`${have.name}${have.number ? ` (#${have.number})` : ''}`); continue; }
       const category = p.category ?? defaultCategory(team.teamType);
-      add.push({ id: p.id, name: p.name.trim(), number: p.number.trim(), ...(category ? { category } : {}), active: true }); byName.set(key(p.name), add[add.length - 1]);
+      add.push({ id: p.id, name: p.name.trim(), number: p.number.trim(), ...(category ? { category } : {}), active: true, rosterStatus: 'call_up' }); // v0.9.4 (D-07): a promoted today-only player joins as a Call-up, same id byName.set(key(p.name), add[add.length - 1]);
     }
     if (team.players.length + add.length > MAX_PLAYERS) { setRosterNote(`A roster holds at most ${MAX_PLAYERS} players.`); return; }
     if (!add.length) { setRosterNote(`${same.join(', ')} ${same.length === 1 ? 'is' : 'are'} already on the roster under the same name, so nobody was added twice. Remove the duplicate from today’s lineup and pick the roster player instead.`); return; }
     if (!await onSaveTeam({ ...team, players: [...team.players, ...add], updatedAt: new Date().toISOString() }, false, team)) { setRosterNote('The roster was not changed.'); return; }
-    setRosterNote(`Added ${add.map(p => p.name).join(', ')} to ${team.name}’s roster.${same.length ? ` ${same.join(', ')} ${same.length === 1 ? 'was' : 'were'} already on the roster under the same name and ${same.length === 1 ? 'was' : 'were'} not added again.` : ''} Today’s lineup did not change.`);
+    setRosterNote(`Added ${add.map(p => p.name).join(', ')} to ${team.name}’s roster as ${add.length === 1 ? 'a Call-up' : 'Call-ups'}.${same.length ? ` ${same.join(', ')} ${same.length === 1 ? 'was' : 'were'} already on the roster under the same name and ${same.length === 1 ? 'was' : 'were'} not added again.` : ''} Today’s lineup did not change.`);
   };
   // v0.9.3 (F4): one drag binding for both lists, so a grip can be dropped in the other list too (the ⋮ menu does the same without dragging).
   const dragLists = useDragLists({ lineup: lineup.length, bench: bench.length }, (from, to) => {

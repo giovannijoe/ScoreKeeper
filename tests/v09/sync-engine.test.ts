@@ -11,6 +11,7 @@ const { SyncStore } = await import('../../src/sync/syncStore.ts');
 const { SyncEngine, retryDelay, RETRY_MAX_MS, RETRY_MIN_MS } = await import('../../src/sync/engine.ts');
 import type { LocalData } from '../../src/sync/engine.ts';
 import { GatewayError } from '../../src/sync/gateway.ts';
+import type { Role } from '../../src/sync/gateway.ts';
 import { createGame, replay } from '../../src/domain/engine.ts';
 import { statsCsv, importBackup, backupJson } from '../../src/domain/export.ts';
 import { importDecision } from '../../src/domain/library.ts';
@@ -64,7 +65,7 @@ function world() {
 }
 const team = (id: string): Team => ({ teamId: id, name: 'Mavericks', createdAt: NOW, updatedAt: NOW, players: [
   { id: 'p1', name: 'Ana', number: '7', active: true }, { id: 'p2', name: 'Ben', number: '12', active: true }, { id: 'p3', name: 'Cy', number: '3', active: true }] });
-async function invite(w: ReturnType<typeof world>, from: { ctx: { gateway: { createInvitation: (t: string, e: string, r: 'owner' | 'scorer' | 'viewer') => Promise<unknown> } } }, teamId: string, user: { id: string; email: string }, role: 'owner' | 'scorer' | 'viewer') {
+async function invite(w: ReturnType<typeof world>, from: { ctx: { gateway: { createInvitation: (t: string, e: string, r: Role) => Promise<unknown> } } }, teamId: string, user: { id: string; email: string }, role: Role) {
   const inv = await from.ctx.gateway.createInvitation(teamId, user.email, role) as { ok: boolean; code: string };
   assert.ok(inv.ok); const r = await w.cloud.gateway(user.id, 'x').acceptInvitation(inv.code); assert.ok(r.ok);
 }
@@ -245,7 +246,7 @@ test('hand off scoring, then a teammate scores the same game: never two scorers 
 test('team edits: a teammate\'s change arrives; edits made on two devices become a Conflict, never last-write-wins; a viewer\'s local edits are not sent', async () => {
   const w = world(); const a = w.device(w.owner, 'a'), b = w.device(w.mate, 'b'), v = w.device(w.viewer, 'v');
   await a.local.saveTeam(team('t-e')); await a.engine.shareTeam(team('t-e'));
-  await invite(w, a, 't-e', w.mate, 'scorer'); await invite(w, a, 't-e', w.viewer, 'viewer');
+  await invite(w, a, 't-e', w.mate, 'co_captain'); /* v0.9.4: roster edits need Co-Captain */ await invite(w, a, 't-e', w.viewer, 'viewer');
   await b.engine.syncNow(); await v.engine.syncNow();
   const bt = (await b.local.teams())[0]; await b.local.saveTeam({ ...bt, players: bt.players.map(p => p.id === 'p1' ? { ...p, number: '99' } : p) }); await b.engine.syncNow();
   await a.engine.syncNow(); assert.equal((await a.local.teams())[0].players[0].number, '99');
@@ -382,7 +383,7 @@ test('a new play shows Local Saved as soon as it is saved, never the previous Cl
 test('v0.9.2: a roster Conflict can be resolved with "Keep my team": the cloud version is available first, then this device\'s team is sent on top, version-checked', async () => {
   const w = world(); const a = w.device(w.owner, 'a'), b = w.device(w.mate, 'b');
   await a.local.saveTeam(team('t-keep')); assert.equal(await a.engine.shareTeam(team('t-keep')), null);
-  await invite(w, a, 't-keep', w.mate, 'scorer'); await b.engine.syncNow();
+  await invite(w, a, 't-keep', w.mate, 'co_captain'); await b.engine.syncNow();
   // Both devices edit Ana's number before either has seen the other's change; the owner reaches the cloud first.
   const aEdit: Team = { ...team('t-keep'), players: team('t-keep').players.map(p => p.id === 'p1' ? { ...p, number: '17' } : p) };
   await a.local.saveTeam(aEdit); await a.engine.syncNow();
@@ -413,7 +414,7 @@ test('v0.9.2: "Keep my team" is refused for a viewer', async () => {
 test('v0.9.2: a teammate\'s change made AFTER the cloud version was saved is never replaced by "Keep my team": it becomes a new Conflict', async () => {
   const w = world(); const a = w.device(w.owner, 'a'), b = w.device(w.mate, 'b');
   await a.local.saveTeam(team('t-keep3')); assert.equal(await a.engine.shareTeam(team('t-keep3')), null);
-  await invite(w, a, 't-keep3', w.mate, 'scorer'); await b.engine.syncNow();
+  await invite(w, a, 't-keep3', w.mate, 'co_captain'); await b.engine.syncNow();
   const edit = (t: Team, number: string): Team => ({ ...t, players: t.players.map(p => p.id === 'p1' ? { ...p, number } : p) });
   await a.local.saveTeam(edit(team('t-keep3'), '17')); await a.engine.syncNow();
   await b.local.saveTeam(edit(team('t-keep3'), '71')); await b.engine.syncNow();
@@ -431,7 +432,7 @@ test('v0.9.2: a teammate\'s change made AFTER the cloud version was saved is nev
 test('v0.9.2: a team type set on one device reaches the other through the sync engine, and the cloud stops changing once both agree', async () => {
   const w = world(); const a = w.device(w.owner, 'a'), b = w.device(w.mate, 'b');
   await a.local.saveTeam(team('t-type')); assert.equal(await a.engine.shareTeam(team('t-type')), null);
-  await invite(w, a, 't-type', w.mate, 'scorer'); await b.engine.syncNow();
+  await invite(w, a, 't-type', w.mate, 'co_captain'); await b.engine.syncNow();
   assert.equal((await b.local.teams()).find(t => t.teamId === 't-type')!.teamType, undefined);
   await a.local.saveTeam({ ...team('t-type'), teamType: 'coed' }); await a.engine.syncNow();
   await b.engine.syncNow(); await b.engine.syncNow();
@@ -453,7 +454,7 @@ test('v0.9.2: the engine knows whether this account may create teams; a non-admi
   await a.engine.syncNow(); await p.engine.syncNow();
   assert.equal(a.engine.snapshot().canCreateTeams, true); assert.equal(p.engine.snapshot().canCreateTeams, false);
   await p.local.saveTeam(team('t-plain'));
-  assert.match(String(await p.engine.shareTeam(team('t-plain'))), /team admin/i);
+  assert.match(String(await p.engine.shareTeam(team('t-plain'))), /Captain account/i); // v0.9.4: "team admin" is now "Captain account" (D-08)
   assert.equal(w.cloud.teams.has('t-plain'), false);
   w.cloud.offline = true; await a.engine.syncNow(); assert.equal(a.engine.snapshot().canCreateTeams, true, 'an outage keeps the last answer');
 });
@@ -464,7 +465,7 @@ test('v0.9.2: a team owner shares a device profile with the team; a scorer canno
   await a.local.saveTeam(team('t-prof')); assert.equal(await a.engine.shareTeam(team('t-prof')), null); await a.engine.syncNow();
   await invite(w, a, 't-prof', w.mate, 'scorer'); await b.engine.syncNow();
   const mine: LeagueProfile = { ...structuredClone(SEED_PROFILES[0]), profileId: 'custom-thursday', version: 1, name: 'Thursday league', savedAt: NOW } as LeagueProfile;
-  assert.match(String(await b.engine.shareProfile('t-prof', mine)), /team owner/i, 'a scorer cannot share a profile');
+  assert.match(String(await b.engine.shareProfile('t-prof', mine)), /Captain/i, 'a scorer cannot share a profile');
   assert.equal(w.cloud.profiles.get('t-prof')?.size ?? 0, 0);
   assert.equal(await a.engine.shareProfile('t-prof', mine), null);
   assert.equal(w.cloud.profiles.get('t-prof')!.size, 1);

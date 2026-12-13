@@ -85,6 +85,7 @@ function rpc(fn: string, a: A, userId: string): Promise<unknown> {
     case 'take_over_scoring': return g.takeOverScoring(a.p_game_id, a.p_expected_epoch);
     case 'discard_game': return g.discardGame(a.p_game_id, a.p_expected_version);
     case 'undiscard_game': return g.undiscardGame(a.p_game_id);
+    case 'reopen_game': return g.reopenGame(a.p_game_id, a.p_expected_version);
     case 'report_client_error': return Promise.resolve({ ok: true });
     default: return Promise.reject(new GatewayError('forbidden', 'FORBIDDEN', 403));
   }

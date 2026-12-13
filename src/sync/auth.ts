@@ -66,7 +66,7 @@ export class AuthClient {
     catch { return { ok: false, code: 'UNREACHABLE', message: 'No connection to the cloud. Try again when you are online.' }; }
     if (r.status >= 200 && r.status < 300) return { ok: true };
     if (r.status === 429) return { ok: false, code: 'RATE_LIMITED', message: 'Too many codes were requested. Wait a minute and try again.' };
-    if (r.status === 403 || r.status === 422 || r.status === 400) return { ok: false, code: 'NOT_ALLOWED', message: 'This email cannot sign in. Ask your team owner for an invitation.' };
+    if (r.status === 403 || r.status === 422 || r.status === 400) return { ok: false, code: 'NOT_ALLOWED', message: 'This email cannot sign in. Ask your team’s Captain for an invitation.' };
     if (r.status >= 500) return { ok: false, code: 'UNREACHABLE', message: 'The cloud is not available right now. Try again later.' };
     return { ok: false, code: 'ERROR', message: 'The code could not be sent.' };
   }

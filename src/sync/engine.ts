@@ -9,7 +9,8 @@ import type { LeagueProfile } from '../domain/profiles.ts';
 import { teamsExportJson } from '../domain/teams.ts';
 import type { Team } from '../domain/teams.ts';
 import type { GameState } from '../domain/types.ts';
-import { canEditRoster, GatewayError, isGatewayError } from './gateway.ts';
+import { canEditRoster, canScore, GatewayError, isGatewayError } from './gateway.ts';
+import { duplicateGames, inProgressElsewhere } from './gameIntegrity.ts';
 import type { CloudGameRow, CloudTeam, Role } from './gateway.ts';
 import { backupJson, importBackup } from '../domain/export.ts';
 import { chainHashes } from './canonical.ts';
@@ -90,7 +91,8 @@ const PROBLEM: Partial<Record<string, string>> = {
   QUOTA: 'The team has reached its limit of games in the cloud.',
   ID_TAKEN: 'Another team already uses this game id.',
   DISCARDED: 'This game was discarded for the team.',
-  NOT_TEAM_ADMIN: 'Only a team admin can put a new team in the cloud. Ask the admin of your team to invite you: you will join a team that is already set up.',
+  GAME_COMPLETE: 'This game is Final in the cloud. A Captain or Co-Captain can reopen it (Game info); until then, changes stay on this device.',
+  NOT_TEAM_ADMIN: 'Only a Captain account can put a new team in the cloud. Ask your team’s Captain to invite you: you will join a team that is already set up.',
 };
 
 export class SyncEngine {
@@ -213,13 +215,17 @@ export class SyncEngine {
 
   /** Try live membership first; on transport failure the stored role may only stage changes for this account. */
   async verifyRosterEdit(teamId: string): Promise<boolean> {
+    return await this.checkRoles() && this.canEditShared(teamId);
+  }
+  /** True when membership was read live, or the cloud is unreachable and the stored roles were reloaded; false on any other failure. */
+  private async checkRoles(): Promise<boolean> {
     try { await this.readRoles(); }
     catch (e) {
       if (!isGatewayError(e, 'unreachable')) return false;
       // Another tab may have confirmed a downgrade since this engine last ran.
       this.adoptLocalRoles(await this.ctx.store.rosterRoles(this.ctx.userId));
     } finally { void this.refresh({}).catch(() => {}); }
-    return this.canEditShared(teamId);
+    return true;
   }
   canEditShared(teamId: string): boolean {
     return this.ctx.gateway.userId === this.ctx.userId && canEditRoster(this.localRosterRoles.roles.get(teamId));
@@ -227,7 +233,9 @@ export class SyncEngine {
 
   /** Keep the existing scoring check; the durable roster role does not grant game authority. */
   async verifyTeamScoring(teamId: string): Promise<boolean> {
-    return await this.verifyRosterEdit(teamId) && this.now() - this.roleCheckedAt <= POLL_MS && canEditRoster(this.role(teamId));
+    // v0.9.4: scoring needs Scorer or above; roster editing (Co-Captain or Captain) is no longer required for it.
+    return await this.checkRoles() && this.ctx.gateway.userId === this.ctx.userId && canScore(this.localRosterRoles.roles.get(teamId))
+      && this.now() - this.roleCheckedAt <= POLL_MS && canScore(this.role(teamId));
   }
 
   private async pushTeams(): Promise<string[]> {
@@ -298,11 +306,13 @@ export class SyncEngine {
     for (const g of await this.candidates()) {
       const id = g.state.config.id;
       if (creating.has(g.teamId)) continue;
-      if (!canEditRoster(this.role(g.teamId))) {
+      if (!canScore(this.role(g.teamId))) {   // v0.9.4: game uploads need Scorer or above (was the roster rule)
         this.problems.set(id, PROBLEM.forbidden!);
         continue;
       }
       if (conflicted.has(id)) continue; // a Conflict waits for the user's choice; retrying would only repeat it
+      // v0.9.4 (B-106): a Final game the cloud refused waits for a reopening (its row turns active) instead of being re-sent every round.
+      if (this.problems.get(id) === PROBLEM.GAME_COMPLETE && this.rows.get(id)?.status === 'complete') continue;
       const ack = await this.ctx.store.getAck(this.ctx.userId, id);
       const u = deriveUnsynced(g.state.config, g.state.events, ack);
       if (u.kind === 'events' && u.events.length === 0 && !ack?.review) continue; // Cloud Saved: no call needed
@@ -398,7 +408,7 @@ export class SyncEngine {
     // Games in progress elsewhere in the user's teams (for Score this game / Take over scoring), shown from the cloud's game list.
     const listed = new Set(games.map(g => g.gameId)), hidden = await this.ctx.store.hiddenGames(this.ctx.userId);
     for (const row of this.rows.values()) {
-      if (!canRead(row.team_id) || listed.has(row.id) || hidden.has(row.id) || row.discarded_at || row.status !== 'active') continue;
+      if (!canRead(row.team_id) || listed.has(row.id) || hidden.has(row.id) || !inProgressElsewhere(row)) continue;   // v0.9.4: and not empty
       const teamName = this.roles.get(row.team_id)?.name ?? 'Team';
       games.push({ gameId: row.id, teamId: row.team_id, label: `${teamName} ${row.side === 'home' ? 'vs' : '@'} ${row.opponent ?? ''} · ${row.game_date ?? ''}`, unsynced: 0, localEvents: null, row, conflict: null, problem: this.problems.get(row.id) ?? null, scorer: this.scorerOf(row.id), status: 'cloud-saved' });
     }
@@ -505,7 +515,7 @@ export class SyncEngine {
     let r: Awaited<ReturnType<typeof becomeScorer>>;
     try { r = await becomeScorer(this.ctx, row.team_id, gameId, mode, row.authority_epoch); }
     catch (e) { return { reason: commandFailure(e) }; }
-    if (!r.ok) return { reason: r.code === 'AUTHORITY_CHANGED' || r.code === 'AUTHORITY_HELD' ? 'Someone else changed who scores this game. Sync and try again.' : `Not allowed (${r.code}).` };
+    if (!r.ok) return { reason: r.code === 'AUTHORITY_CHANGED' || r.code === 'AUTHORITY_HELD' ? 'Someone else changed who scores this game. Sync and try again.' : r.code === 'GAME_COMPLETE' ? 'This game is Final. A Captain or Co-Captain can reopen it in Game info first.' : `Not allowed (${r.code}).` };
     await this.ctx.store.assignGame(this.ctx.userId, gameId, row.team_id);
     const { state: cloud, cached } = await downloadGame(this.ctx, row.team_id, gameId, r.head);
     // This device's own copy may hold plays the cloud does not have (scored here offline). They are never dropped: if the cloud is
@@ -574,9 +584,9 @@ export class SyncEngine {
   }
   /** v0.9.2 (SK-12): share a profile saved on this device with a team this account OWNS. A version is insert-only: once shared it never changes. */
   async shareProfile(teamId: string, profile: LeagueProfile): Promise<string | null> {
-    if (this.role(teamId) !== 'owner') return 'Only a team owner can share a rule profile with the team.';
+    if (this.role(teamId) !== 'owner') return 'Only the team’s Captain can share a rule profile with the team.';
     let r: Awaited<ReturnType<typeof pushProfile>>;
-    try { r = await pushProfile(this.ctx, teamId, profile); } catch (e) { return isGatewayError(e, 'forbidden') ? 'Only a team owner can share a rule profile with the team.' : commandFailure(e); }
+    try { r = await pushProfile(this.ctx, teamId, profile); } catch (e) { return isGatewayError(e, 'forbidden') ? 'Only the team’s Captain can share a rule profile with the team.' : commandFailure(e); }
     if (r.kind === 'cloud-saved') { await this.syncNow(); return null; }
     if (r.kind === 'offline') return r.reason === 'signed-out' ? 'Sign in again first.' : 'The cloud cannot be reached. Try again when you are online.';
     if (r.kind === 'conflict') return 'The team already has a different profile with this name and version. Save these rules as a new version first, then share that one.';
@@ -612,6 +622,39 @@ export class SyncEngine {
   async latest(gameId: string): Promise<{ state: GameState; source: GameTeamBinding } | null> {
     const row = this.rows.get(gameId);
     return row && this.roles.has(row.team_id) ? { state: (await downloadGame(this.ctx, row.team_id, gameId, row)).state, source: { userId: this.ctx.userId, teamId: row.team_id, upload: false } } : null;
+  }
+  /** v0.9.4 (D-26): active cloud games of the team with the same date and opponent, from the last list this device read. */
+  duplicates(teamId: string, date: string, opponent: string, newGameId?: string): CloudGameRow[] {
+    return this.roles.has(teamId) ? duplicateGames([...this.rows.values()], teamId, date, opponent, newGameId) : [];
+  }
+  /** When this device last read the team's games (null: never). */
+  get lastChecked(): string | null { return this.snap.lastSyncAt; }
+  /** v0.9.4 (B-101): discard a game for the whole team (soft; the Captain can restore it). Null when done, else the reason in plain words. */
+  async discardForTeam(gameId: string): Promise<string | null> {
+    this.assertAccount();
+    const row = this.rows.get(gameId); if (!row) return 'This game is not in the cloud list yet. Sync first.';
+    try {
+      const r = await this.ctx.gateway.discardGame(gameId, row.version);
+      if (!r.ok) { if (r.code === 'VERSION_CONFLICT') this.nudge(0); return r.code === 'VERSION_CONFLICT' ? 'The cloud has newer plays for this game. Sync, then try again.' : `Not discarded (${r.code}).`; }
+    } catch (e) { return commandFailure(e); }
+    this.rows.set(gameId, { ...row, discarded_at: new Date(this.now()).toISOString() }); await this.refresh({}); this.nudge(0); return null;
+  }
+  async restoreGame(gameId: string): Promise<string | null> {
+    this.assertAccount();
+    try { const r = await this.ctx.gateway.undiscardGame(gameId); if (!r.ok) return `Not restored (${r.code}).`; } catch (e) { return commandFailure(e); }
+    await this.ctx.store.unhideGame(this.ctx.userId, gameId);   // it comes back on this device too, even if it was discarded here
+    await this.refresh({}); this.nudge(0); return null;
+  }
+  /** v0.9.4 (B-106, D-27): a Captain or Co-Captain reopens a Final game in the cloud. */
+  async reopen(gameId: string): Promise<string | null> {
+    this.assertAccount();
+    const row = this.rows.get(gameId); if (!row) return 'This game is not in the cloud list yet. Sync first.';
+    try {
+      const r = await this.ctx.gateway.reopenGame(gameId, row.version);
+      if (!r.ok) { if (r.code === 'VERSION_CONFLICT') this.nudge(0); return r.code === 'VERSION_CONFLICT' ? 'The cloud has newer plays for this game. Sync, then try again.' : `Not reopened (${r.code}).`; }
+      this.rows.set(gameId, { ...row, status: 'active', reopened_at: r.reopened_at ?? null });
+    } catch (e) { return commandFailure(e); }
+    await this.refresh({}); this.nudge(0); return null;
   }
   /** A game removed from this device stays in the cloud for the team; it is not downloaded here again. */
   async forget(gameId: string): Promise<void> { await this.ctx.store.hideGame(this.ctx.userId, gameId); await this.refresh({}); }

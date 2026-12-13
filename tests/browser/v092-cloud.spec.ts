@@ -20,7 +20,7 @@ test.describe('Cloud: identity, team admins and invitations', () => {
     await expect(pill(a.page)).toHaveText('✓ Cloud Saved', { timeout: 20_000 }); // no game open: the status of the account's teams
     await startFor(a.page, team); await strikeout(a.page);
     await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
-    await expect(a.page.locator('.identity-text')).toHaveText(`Signed in: ${owner} · ${team} · Owner`);
+    await expect(a.page.locator('.identity-text')).toHaveText(`Signed in: ${owner} · ${team} · Captain`);
     await expect(a.page.getByText('Offline shell cached')).toHaveCount(0);
     await a.context.close();
   });
@@ -36,7 +36,7 @@ test.describe('Cloud: identity, team admins and invitations', () => {
     // The invited person is not a team admin: the app hides "New team" and explains, instead of letting a team be made and refused later.
     await signIn(b.page, invitee);
     await back(b.page); await tap(b.page, 'Manage teams & rosters');
-    await expect(b.page.getByText('New teams are created by team admins.')).toBeVisible({ timeout: 20_000 });
+    await expect(b.page.getByText('New teams are created by Captain accounts.')).toBeVisible({ timeout: 20_000 });
     await expect(b.page.getByLabel('New team name')).toHaveCount(0);
     await expect(b.page.getByRole('button', { name: 'Create team' })).toHaveCount(0);
     await tap(b.page, '← Back to setup');
@@ -53,7 +53,7 @@ test.describe('Cloud: identity, team admins and invitations', () => {
     await expect(b.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · In the cloud · Scorer`);
     // Joining a team does not make anyone a team admin.
     await back(b.page); await tap(b.page, 'Manage teams & rosters');
-    await expect(b.page.getByText('New teams are created by team admins.')).toBeVisible();
+    await expect(b.page.getByText('New teams are created by Captain accounts.')).toBeVisible();
     await a.context.close(); await b.context.close();
   });
 });

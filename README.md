@@ -81,15 +81,15 @@ The design rests on seven ideas:
 
 GitHub Actions runs every gate on every push and pull request. A test that is skipped or flaky counts as a failure.
 
-| Gate | Command | v0.9.0 count | Where it runs |
+| Gate | Command | v0.9.4 count | Where it runs |
 | --- | --- | --- | --- |
 | Typecheck and build | `npm run build` | – | Anywhere |
-| Unit tests | `npm test` | 355 | Anywhere |
+| Unit tests | `npm test` | 451 | Anywhere |
 | Browser walkthrough | `node scripts/browser-smoke.mjs` | 51 | Anywhere ([how](tests/browser/README.md)) |
-| Functional tests | `npm run test:e2e` | 322 (incl. two-device sync on a simulated cloud) | Anywhere |
-| Visual tests | `npm run test:visual` | 98 screenshots | **CI container only** |
-| Database permissions | `supabase test db` | 203 pgTAP assertions, incl. cross-team attacks | CI (`database` job), or locally with Docker |
-| Cloud contract | `node --experimental-strip-types --test tests/cloud/*.test.ts` | 12, against a real local Supabase | CI (`database` job) |
+| Functional tests | `npm run test:e2e` | 377 (incl. two-device sync on a simulated cloud) | Anywhere |
+| Visual tests | `npm run test:visual` | 18 tests, 26 screenshots (13 screens × 2 phone sizes) | **CI container only** |
+| Database permissions | `supabase test db` | 8 files, 320 pgTAP assertions, incl. every role and cross-team attacks | CI (`database` job), or locally with Docker |
+| Cloud contract | `node --experimental-strip-types --test tests/cloud/*.test.ts` | 18, against a real local Supabase | CI (`database` job) |
 | Backup and recovery | `scripts/backup/backup.sh local ci <dir>` | dump, restore, compare, sign in, encrypt, recover | CI (`backup` job) |
 
 **Why visual tests run only in CI:** text renders slightly differently on each operating system, so the screenshots are compared only inside one pinned container (`mcr.microsoft.com/playwright:v1.65.1-noble`). They cover two phone sizes (390×844 and 360×800) and 200% text size. To update them, run the **Update visual baselines (manual)** workflow, or push a branch named `baseline/<anything>`. Either way it produces the images but never commits them: review each image, then commit only the ones you meant to change.

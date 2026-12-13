@@ -1,6 +1,6 @@
 import { backupJson } from '../domain/export.ts';
 import type { GameState } from '../domain/types.ts';
-import { canEditRoster } from '../sync/gateway.ts';
+import { canScore } from '../sync/gateway.ts';
 import { readableGameTeam, readableTeam } from '../sync/syncStore.ts';
 import type { ConflictCopy, RosterRoleSnapshot, SyncStore } from '../sync/syncStore.ts';
 import { accountTeamCopies, canReadGame, gameTeamBinding, importLibrary, replaceLibraryGame, saveGame, visibleTeams } from './persistence.ts';
@@ -31,7 +31,7 @@ export async function localGameWriteGuard(userId: string | null, store: SyncStor
     const observed = live();
     const latest = observed && observed.version > membership.version ? observed : membership;
     const role = latest.roles.get(teamId);
-    return role ? canEditRoster(role) : pending && !latest.seen.has(teamId);
+    return role ? canScore(role) : pending && !latest.seen.has(teamId);   // v0.9.4: scoring authority (Scorer and above)
   };
 }
 

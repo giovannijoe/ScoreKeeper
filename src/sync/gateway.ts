@@ -5,15 +5,24 @@ import type { GameConfig, GameEvent } from '../domain/types.ts';
 import type { LeagueProfile } from '../domain/profiles.ts';
 import type { RosterStatus, TeamType } from '../domain/teams.ts';
 
-export type Role = 'owner' | 'scorer' | 'viewer';
-export const canEditRoster = (role: Role | null | undefined): boolean => role === 'owner' || role === 'scorer';
+/** v0.9.4 (D-07): 'owner' is the team's Captain; 'co_captain' builds rosters and lineups; 'scorer' scores games; 'viewer' reads. */
+export type Role = 'owner' | 'co_captain' | 'scorer' | 'viewer';
+export const ROLES: readonly Role[] = ['owner', 'co_captain', 'scorer', 'viewer'];
+const RANK: Record<Role, number> = { viewer: 1, scorer: 2, co_captain: 3, owner: 4 };
+/** At least `min`. An unknown role (a newer server) ranks 0: read-only, like a viewer. */
+export const hasRole = (role: Role | null | undefined, min: Role): boolean => !!role && (RANK[role] ?? 0) >= RANK[min];
+/** v0.9.4: roster, lineups and team settings are Captain and Co-Captain work (the server enforces it). */
+export const canEditRoster = (role: Role | null | undefined): boolean => hasRole(role, 'co_captain');
+/** Scoring a team's games (create, append, claim): Scorer and above. Before v0.9.4 this was the same set as canEditRoster. */
+export const canScore = (role: Role | null | undefined): boolean => hasRole(role, 'scorer');
 /** Expected conflicts and refusals the server RETURNS (nothing was written). */
 export type ConflictCode =
   | 'VERSION_CONFLICT' | 'DIVERGED' | 'AUTHORITY' | 'AUTHORITY_HELD' | 'AUTHORITY_CHANGED' | 'EVENT_ID_REUSED' | 'DUPLICATE'
   | 'ROW_VERSION_CONFLICT' | 'ID_TAKEN' | 'QUOTA' | 'DISCARDED' | 'RATE_LIMITED' | 'INVALID_INVITATION' | 'ALREADY_MEMBER'
   | 'PROFILE_VERSION_EXISTS' | 'NOT_A_MEMBER' | 'NOT_OPEN'
   | 'NOT_TEAM_ADMIN'      // v0.9.2: only a team admin creates teams (invited people join a team that already exists)
-  | 'BUILT_IN_PROFILE';   // v0.9.2: built-in league profiles ship with the app and are never written to the cloud
+  | 'BUILT_IN_PROFILE'    // v0.9.2: built-in league profiles ship with the app and are never written to the cloud
+  | 'GAME_COMPLETE';      // v0.9.4: the game is Final in the cloud; only a Captain or Co-Captain can reopen it
 export type Refusal = { ok: false; code: ConflictCode; detail?: string };
 
 /** Failures the server RAISES, plus transport failures. Never a reason to discard local data or sign the user out. */
@@ -30,7 +39,7 @@ export class GatewayError extends Error {
 export const isGatewayError = (e: unknown, kind?: GatewayErrorKind): e is GatewayError => e instanceof GatewayError && (kind === undefined || e.kind === kind);
 
 /** The game's head and scoring authority as the server reports them after every game call. */
-export interface GameHead { version: number; head_hash: string; authority_epoch: number; scorer_user_id: string | null; scorer_device_id: string | null; discarded: boolean }
+export interface GameHead { version: number; head_hash: string; authority_epoch: number; scorer_user_id: string | null; scorer_device_id: string | null; discarded: boolean; /** v0.9.4 */ status?: 'active' | 'complete'; /** v0.9.4 */ reopened_at?: string | null }
 
 export interface CloudTeam { id: string; name: string; player_order: string[]; default_lineup: { lineup: string[]; bench: string[] } | null; team_type?: TeamType | null; row_version: number; created_at: string; updated_at: string; role: Role }
 export interface CloudPlayer { player_id: string; name: string; number: string; category: 'M' | 'F' | null; active: boolean; roster_status?: RosterStatus | null; removed_at: string | null; row_version: number }
@@ -41,6 +50,7 @@ export interface CloudGameRow {
   id: string; team_id: string; config_hash: string; version: number; head_hash: string; status: 'active' | 'complete';
   us: number | null; them: number | null; result: 'W' | 'L' | 'T' | null; game_date: string | null; opponent: string | null; side: string | null;
   scorer_user_id: string | null; scorer_device_id: string | null; authority_epoch: number; discarded_at: string | null; updated_at: string;
+  /** v0.9.4: when a Captain or Co-Captain last reopened this Final game. */ reopened_at?: string | null;
 }
 export interface CloudEvent { seq: number; event_id: string; at: string; action: GameEvent['action']; payload_hash: string; chain_hash: string }
 export interface Member { user_id: string; role: Role; joined_at: string; email: string | null }
@@ -96,6 +106,8 @@ export interface CloudGateway {
   takeOverScoring(gameId: string, expectedEpoch: number): Promise<Result<GameHead> | (Refusal & Partial<GameHead>)>;
   discardGame(gameId: string, expectedVersion: number): Promise<Result<GameHead> | (Refusal & Partial<GameHead>)>;
   undiscardGame(gameId: string): Promise<Result<GameHead>>;
+  /** v0.9.4: Captain or Co-Captain; a Final game becomes active again (logged). */
+  reopenGame(gameId: string, expectedVersion: number): Promise<Result<{ reopened: boolean } & GameHead> | (Refusal & Partial<GameHead>)>;
 
   reportError(appVersion: string, kind: string, message: string): Promise<Result<object>>;
 }

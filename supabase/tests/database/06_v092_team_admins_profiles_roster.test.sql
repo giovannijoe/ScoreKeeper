@@ -41,12 +41,12 @@ select is((select count(*)::int from public.team_members where team_id = 't-plai
 -- ===== Preview an invitation before accepting it =====
 select set_config('request.jwt.claims', '{"sub":"ee111111-0000-4000-8000-000000000001","role":"authenticated"}', true);
 set local role authenticated;
-select set_config('sk.code', public.create_invitation('t-meta', 'invitee@test.local', 'scorer') ->> 'code', true);
+select set_config('sk.code', public.create_invitation('t-meta', 'invitee@test.local', 'co_captain') ->> 'code', true);
 reset role;
 select set_config('request.jwt.claims', '{"sub":"ee111111-0000-4000-8000-000000000004","role":"authenticated"}', true);
 set local role authenticated;
 select is(public.invitation_preview(current_setting('sk.code')) ->> 'team_name', 'Meta FC', 'the invited person sees the team name before accepting');
-select is(public.invitation_preview(current_setting('sk.code')) ->> 'role', 'scorer', 'and the role');
+select is(public.invitation_preview(current_setting('sk.code')) ->> 'role', 'co_captain', 'and the role (v0.9.4: a Co-Captain, who edits the roster)');
 select is(public.invitation_preview('not-a-real-code') ->> 'code', 'INVALID_INVITATION', 'an unknown code shows nothing');
 reset role;
 select is((select count(*)::int from public.team_members where team_id = 't-meta' and user_id = 'ee111111-0000-4000-8000-000000000004'), 0, 'a preview never adds the person to the team');
@@ -56,11 +56,11 @@ select is(public.invitation_preview(current_setting('sk.code')) ->> 'code', 'INV
 reset role;
 select set_config('request.jwt.claims', '{"sub":"ee111111-0000-4000-8000-000000000004","role":"authenticated"}', true);
 set local role authenticated;
-select is(public.accept_invitation(current_setting('sk.code')) ->> 'role', 'scorer', 'accepting still works exactly as before');
+select is(public.accept_invitation(current_setting('sk.code')) ->> 'role', 'co_captain', 'accepting still works exactly as before');
 select is(public.invitation_preview(current_setting('sk.code')) ->> 'code', 'INVALID_INVITATION', 'a used invitation previews as invalid');
 
 -- ===== League profiles: owner only, never built-in =====
-select throws_ok($$ select public.add_profile_version('t-meta', '{"profileId":"custom-1","version":1,"name":"Mine"}'::jsonb) $$, '42501', 'FORBIDDEN', 'a scorer can no longer add a league profile');
+select throws_ok($$ select public.add_profile_version('t-meta', '{"profileId":"custom-1","version":1,"name":"Mine"}'::jsonb) $$, '42501', 'FORBIDDEN', 'a Co-Captain cannot add a league profile (Captain only)');
 reset role;
 select set_config('request.jwt.claims', '{"sub":"ee111111-0000-4000-8000-000000000001","role":"authenticated"}', true);
 set local role authenticated;
@@ -72,7 +72,7 @@ select is((select count(*)::int from public.league_profiles where team_id = 't-m
 -- ===== Roster status =====
 select set_config('request.jwt.claims', '{"sub":"ee111111-0000-4000-8000-000000000004","role":"authenticated"}', true);
 set local role authenticated;
-select is(public.save_players('t-meta', '[{"player_id":"r1","name":"Ann","number":"1","category":"F","roster_status":"call_up","active":false,"expected_row_version":0},{"player_id":"r2","name":"Bo","active":true,"expected_row_version":0}]'::jsonb) ->> 'ok', 'true', 'a scorer saves players with and without a roster status');
+select is(public.save_players('t-meta', '[{"player_id":"r1","name":"Ann","number":"1","category":"F","roster_status":"call_up","active":false,"expected_row_version":0},{"player_id":"r2","name":"Bo","active":true,"expected_row_version":0}]'::jsonb) ->> 'ok', 'true', 'a Co-Captain saves players with and without a roster status');
 reset role;
 select is((select roster_status || '/' || active::text from public.team_players where team_id = 't-meta' and player_id = 'r1'), 'call_up/true', 'a call-up is active: the status wins over a contradicting active flag');
 select is((select coalesce(roster_status, 'none') || '/' || active::text from public.team_players where team_id = 't-meta' and player_id = 'r2'), 'none/true', 'a player saved without a status keeps none (derived from active)');
@@ -96,7 +96,7 @@ select is((select active::text from public.team_players where team_id = 't-meta'
 -- ===== Team type, and a lineup that disappears =====
 select set_config('request.jwt.claims', '{"sub":"ee111111-0000-4000-8000-000000000004","role":"authenticated"}', true);
 set local role authenticated;
-select is(public.update_team('t-meta', 1, 'Meta FC', '["r1","r2"]'::jsonb, null, null, 'coed') ->> 'row_version', '2', 'a scorer sets the team type with the usual version check');
+select is(public.update_team('t-meta', 1, 'Meta FC', '["r1","r2"]'::jsonb, null, null, 'coed') ->> 'row_version', '2', 'a Co-Captain sets the team type with the usual version check');
 select is(public.update_team('t-meta', 2, 'Meta FC', '["r1","r2"]'::jsonb, null) ->> 'row_version', '3', 'the six-argument call a v0.9.1 device makes still works');
 select throws_ok($$ select public.update_team('t-meta', 3, 'Meta FC', '["r1","r2"]'::jsonb, null, null, 'mixed') $$, '22023', null, 'an unknown team type is refused');
 reset role;
