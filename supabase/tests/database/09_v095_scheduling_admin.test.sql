@@ -45,22 +45,22 @@ select is((select concat_ws('|', opponent, game_date, game_time, side, profile_i
           '3 every scheduled field is stored as given');
 set local role authenticated;
 select throws_ok($$ insert into public.scheduled_games (team_id, plan_id, opponent, game_date, side, profile_id, profile_version, created_by)
-                   values ('t95', 'direct', 'Direct', '2026-06-01', 'away', 'seed-generic', 1, '95000000-0000-4000-8000-000000000001') $$),
+                   values ('t95', 'direct', 'Direct', '2026-06-01', 'away', 'seed-generic', 1, '95000000-0000-4000-8000-000000000001') $$,
                 '42501', null, '4 a client cannot insert a scheduled row directly');
 reset role;
 select set_config('request.jwt.claims', '{"sub":"95000000-0000-4000-8000-000000000003","role":"authenticated"}', true);
 set local role authenticated;
-select throws_ok($$ select public.save_scheduled_game('t95', 'plan-c', 0, 'Nope', '2026-06-02', '', 'away', 'seed-generic', 1, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb) $$),
+select throws_ok($$ select public.save_scheduled_game('t95', 'plan-c', 0, 'Nope', '2026-06-02', '', 'away', 'seed-generic', 1, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb) $$,
                 '42501', 'FORBIDDEN', '5 a Scorer cannot create a scheduled game');
 reset role;
 select set_config('request.jwt.claims', '{"sub":"95000000-0000-4000-8000-000000000004","role":"authenticated"}', true);
 set local role authenticated;
-select throws_ok($$ select public.save_scheduled_game('t95', 'plan-c', 0, 'Nope', '2026-06-02', '', 'away', 'seed-generic', 1, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb) $$),
+select throws_ok($$ select public.save_scheduled_game('t95', 'plan-c', 0, 'Nope', '2026-06-02', '', 'away', 'seed-generic', 1, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb) $$,
                 '42501', 'FORBIDDEN', '6 a Viewer cannot create a scheduled game');
 reset role;
 select set_config('request.jwt.claims', '{"sub":"95000000-0000-4000-8000-000000000005","role":"authenticated"}', true);
 set local role authenticated;
-select throws_ok($$ select public.save_scheduled_game('t95', 'plan-c', 0, 'Nope', '2026-06-02', '', 'away', 'seed-generic', 1, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb) $$),
+select throws_ok($$ select public.save_scheduled_game('t95', 'plan-c', 0, 'Nope', '2026-06-02', '', 'away', 'seed-generic', 1, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb) $$,
                 '42501', 'FORBIDDEN', '7 another team''s Captain cannot write this team''s schedule');
 reset role;
 select set_config('request.jwt.claims', '{"sub":"95000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
@@ -87,7 +87,7 @@ select is((select count(*)::int from public.games where team_id = 't95'), 1, '16
 select is((select config ->> 'opponent' from public.games where id = 'g95a'), 'Owls', '17 the game carries the prepared opponent');
 select set_config('request.jwt.claims', '{"sub":"95000000-0000-4000-8000-000000000003","role":"authenticated"}', true);
 set local role authenticated;
-select throws_ok($$ select public.start_scheduled_game('t95', 'plan-b', 'dev-s', '{"schema":4,"engine":"diamond-v4","id":"g95b","teamName":"Nine Five","opponent":"Wrong","date":"2026-06-01","side":"home","roster":[],"lineup":[],"rules":{"innings":7},"policy":{"rbi":"explicit"},"league":{"name":"League","hash":"abc"},"stat":{"basis":"v4"}}'::jsonb) $$),
+select throws_ok($$ select public.start_scheduled_game('t95', 'plan-b', 'dev-s', '{"schema":4,"engine":"diamond-v4","id":"g95b","teamName":"Nine Five","opponent":"Wrong","date":"2026-06-01","side":"home","roster":[],"lineup":[],"rules":{"innings":7},"policy":{"rbi":"explicit"},"league":{"name":"League","hash":"abc"},"stat":{"basis":"v4"}}'::jsonb) $$,
                 '22023', null, '18 a game cannot start with a different opponent than its plan');
 reset role;
 select set_config('request.jwt.claims', '{"sub":"95000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
@@ -101,7 +101,7 @@ select is(public.start_scheduled_game('t95', 'plan-b', 'dev-s', '{"schema":4,"en
 reset role;
 select set_config('request.jwt.claims', '{"sub":"95000000-0000-4000-8000-000000000004","role":"authenticated"}', true);
 set local role authenticated;
-select throws_ok($$ select public.start_scheduled_game('t95', 'plan-b', 'dev-v', '{"schema":4,"engine":"diamond-v4","id":"g95v","teamName":"Nine Five","opponent":"Hawks","date":"2026-06-01","side":"home","roster":[],"lineup":[]}'::jsonb) $$),
+select throws_ok($$ select public.start_scheduled_game('t95', 'plan-b', 'dev-v', '{"schema":4,"engine":"diamond-v4","id":"g95v","teamName":"Nine Five","opponent":"Hawks","date":"2026-06-01","side":"home","roster":[],"lineup":[]}'::jsonb) $$,
                 '42501', 'FORBIDDEN', '22 a Viewer cannot start a scheduled game');
 reset role;
 select set_config('request.jwt.claims', '{"sub":"95000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
