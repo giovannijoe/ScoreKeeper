@@ -106,6 +106,7 @@ const server = createServer(async (req, res) => {
     // ---- test controls ----
     if (path === '/__sim/health') return send(res, 200, { ok: true });
     if (path === '/__sim/otp') return send(res, codes.has(url.searchParams.get('email') ?? '') ? 200 : 404, { code: codes.get(url.searchParams.get('email') ?? '') ?? null });
+    if (path === '/__sim/game') { const g = cloud.games.get(url.searchParams.get('id') ?? ''); return send(res, g ? 200 : 404, g ? { version: g.version, head_hash: g.head_hash, discarded_at: g.discarded_at } : {}); }
     if (path === '/__sim/allow' && req.method === 'POST') { const b = await body(req); allow.set(String(b.email).toLowerCase(), b.teamAdmin !== false); return send(res, 200, { ok: true }); }
     if (path === '/__sim/app-admin' && req.method === 'POST') { const email = String((await body(req)).email).toLowerCase(); const u = userByEmail(email); if (u) cloud.appAdmins.add(u.id); return send(res, u ? 200 : 404, { ok: !!u }); }
     // ---- Auth (GoTrue) ----

@@ -44,7 +44,7 @@ import { mergeProfiles, teamProfilesFrom } from './sync/teamProfiles.ts';
 import { Monogram } from './components/RosterParts.tsx';
 import { RuleProfiles } from './components/RuleProfiles.tsx';
 import { AccountSync, accountPill, cloudPill, ROLE_LABEL, ScoringElsewhere, TEAM_STATUS_LABEL, useCloud, useScorerRole } from './components/Cloud.tsx';
-import { captureArchive, CorruptStorageError, discardGame, importLibrary, importTeams, listLibrary, listProfiles, loadQuickPrefs, readGameCopy, releaseGameCopy, saveQuickPrefs, loadGame, loadGlobals, saveGame, saveGlobals, saveProfileVersion, saveTeam, StaleStorageError } from './storage/persistence.ts';
+import { captureArchive, CorruptStorageError, discardGame, importLibrary, importTeams, listLibrary, listProfiles, loadQuickPrefs, readGameCopy, releaseGameCopy, removeFromLibrary, saveQuickPrefs, loadGame, loadGlobals, saveGame, saveGlobals, saveProfileVersion, saveTeam, StaleStorageError } from './storage/persistence.ts';
 import { LEGACY_DB, readLegacySlot, V04_DB } from './storage/legacySource.ts';
 import { mayDiscardForTeam, mayReopen } from './sync/gameIntegrity.ts';
 import { canEditRoster, canScore } from './sync/gateway.ts';
@@ -127,6 +127,7 @@ export default function App() {
       return isCurrent() && allowed && (await store.rosterRoles(userId)).roles.has(teamId);
     },
     gameCopy: gameId => readGameCopy(gameId),
+    removeLibraryGame: gameId => removeFromLibrary(gameId),
     replaceGameCopy: async (gameId, expectedJson) => {
       try {
         if (expectedJson) await captureArchive(expectedJson, 4, `Copy of game ${gameId} replaced when scoring was taken over here (kept untouched)`);

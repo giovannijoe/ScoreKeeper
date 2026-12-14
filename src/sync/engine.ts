@@ -13,6 +13,8 @@ import { canEditRoster, canScore, GatewayError, isGatewayError } from './gateway
 import { duplicateGames, inProgressElsewhere } from './gameIntegrity.ts';
 import type { CloudGameRow, CloudGateway, CloudTeam, Role } from './gateway.ts';
 import { backupJson, importBackup } from '../domain/export.ts';
+import { replay } from '../domain/engine.ts';
+import { newId } from '../newId.ts';
 import { chainHashes } from './canonical.ts';
 import { compareLogs, deriveUnsynced, syncStatus } from './model.ts';
 import type { RecordKey, RecordSync, SyncStatus } from './model.ts';
@@ -43,6 +45,8 @@ export interface LocalData {
    *  it archives the copy inside the device database, then removes it. Null when done, else the reason in plain words. */
   gameCopy?(gameId: string): Promise<{ json: string; events: number; open: boolean; teamId?: string } | null>;
   replaceGameCopy?(gameId: string, expectedJson: string): Promise<string | null>;
+  /** v0.9.5 (JF-1): remove the old library identity after a confirmed game re-key. Never the active slot. */
+  removeLibraryGame?(gameId: string): Promise<void>;
   adoptLegacyGames?(bindings: ReadonlyMap<string, { userId: string; teamId: string }>): Promise<boolean>;
 }
 
@@ -631,6 +635,51 @@ export class SyncEngine {
     await adoptCloudGame(this.ctx, row.team_id, gameId, row);
     await this.refresh({});
     return state;
+  }
+  /** v0.9.5 (JF-1): the cloud's version as a backup file, before "Keep my game" changes anything. */
+  async cloudGameFile(gameId: string): Promise<string | null> {
+    const row = this.rows.get(gameId);
+    if (!row) return null;
+    try { const { state } = await downloadGame(this.ctx, row.team_id, gameId, row); return backupJson(state); }
+    catch { return null; }
+  }
+  /** v0.9.5 (JF-1 option A): keep this device's log as a NEW cloud game, then remove the old local identity. The old cloud log is
+   *  never edited; a Captain/Co-Captain soft-discards it, while a Scorer leaves it for them. Both versions were downloaded by the screen. */
+  async keepMyGame(gameId: string, isActive: boolean, writeActive?: (state: GameState, source: GameTeamBinding) => Promise<boolean>): Promise<{ state: GameState; message: string } | string> {
+    const row = this.rows.get(gameId);
+    if (!row || !this.roles.has(row.team_id)) return 'Sync first: the cloud game is not available to this account.';
+    const mine = await this.localGame(gameId);
+    if (!mine) return 'This game is no longer on this device.';
+    const newGameId = newId();
+    const replayed = replay({ ...mine.config, id: newGameId }, mine.events);
+    if (!replayed.ok) return `This game cannot be kept as a new game: ${replayed.error.message}`;
+    const state = replayed.state;
+    const source = { userId: this.ctx.userId, teamId: row.team_id, upload: true };
+    const uploaded = await uploadGame(this.ctx, row.team_id, state);
+    if (uploaded.kind !== 'cloud-saved') {
+      return uploaded.kind === 'offline' ? 'The cloud cannot be reached, so nothing was changed. Try again when it is back.'
+        : uploaded.kind === 'conflict' ? 'The new game could not be uploaded without a conflict. Nothing was changed.'
+        : `The new game was not uploaded (${'reason' in uploaded ? uploaded.reason : 'code' in uploaded ? uploaded.code : 'the cloud is ahead'}). Nothing was changed.`;
+    }
+    this.assertAccount();
+    if (isActive) {
+      if (!writeActive || !await writeActive(state, source)) return { state, message: 'The new cloud game was uploaded, but the open game was not replaced. Nothing was deleted.' };
+    } else await this.o.local.replaceGame(state, source);
+    await this.o.local.removeLibraryGame?.(gameId);
+    await this.ctx.store.removeAck(this.ctx.userId, gameId);
+    for (const c of await this.ctx.store.listConflicts(this.ctx.userId)) if (c.gameId === gameId) await this.ctx.store.removeConflict(c.id);
+    let message = 'Your game is now a new cloud game. The earlier cloud game is unchanged.';
+    const role = this.role(row.team_id);
+    if (row.discarded_at !== null) message += ' The earlier cloud game was already discarded.';
+    else if (role === 'owner' || role === 'co_captain') {
+      try {
+        const d = await this.ctx.gateway.discardGame(gameId, row.version);
+        message += d.ok ? ' The earlier cloud game was discarded for the team; a Captain can restore it.' : ' The earlier cloud game could not be discarded; it is still listed.';
+      } catch { message += ' The earlier cloud game could not be discarded; it is still listed.'; }
+    } else message += ' The earlier cloud game stays until a Captain or Co-Captain discards it, so season totals can count both until then.';
+    this.o.onLocalChange?.('games');
+    await this.refresh({});
+    return { state, message };
   }
   /** Team conflict (or edits this user's role may not send): take the cloud's team, players and presets. The screen downloads
    *  the device's version first. */

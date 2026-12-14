@@ -1,0 +1,105 @@
+// v0.9.5 (JF-1): a real game-log disagreement can be kept as a new cloud game; the old log is never edited.
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { activeId, allow, back, cloudEvents, device, email, makeTeam, openAccount, pill, signIn, startFor, strikeout } from './cloud-support.ts';
+
+const gameRow = (page: Page, id: string) => page.evaluate(async (id) => {
+  const r = await fetch(`http://127.0.0.1:54399/__sim/game?id=${encodeURIComponent(id)}`);
+  if (!r.ok) return null;
+  return await r.json();
+}, id) as Promise<{ version: number; head_hash: string; discarded_at: string | null } | null>;
+
+test.describe('Keep my game', () => {
+  test.describe.configure({ timeout: 240_000 });
+  test('the local log becomes a new cloud game and the old log is soft-discarded unchanged', async ({ browser }) => {
+    const owner = email('owner'), team = 'Keep Mine Team';
+    const a = await device(browser), b = await device(browser);
+    await allow(a.page, owner); await signIn(a.page, owner); await makeTeam(a.page, team);
+    await startFor(a.page, team); await strikeout(a.page); await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
+    const oldId = await activeId(a.page);
+    await a.context.setOffline(true); await strikeout(a.page); await strikeout(a.page);
+    await signIn(b.page, owner);
+    b.page.once('dialog', d => void d.accept());
+    await b.page.getByRole('region', { name: 'Games and sync' }).getByRole('button', { name: 'Take over scoring' }).click();
+    await expect(b.page.getByRole('region', { name: 'Score', exact: true })).toBeVisible({ timeout: 20_000 });
+    await strikeout(b.page); await strikeout(b.page);
+    await expect(pill(b.page)).toHaveText('✓ Cloud Saved', { timeout: 20_000 });
+
+    await a.context.setOffline(false);
+    await expect(pill(a.page)).toHaveText('▲ Conflict', { timeout: 30_000 });
+    await openAccount(a.page);
+    const conflicts = a.page.getByRole('region', { name: 'Conflicts' });
+    await expect(conflicts).toBeVisible();
+    const before = await gameRow(a.page, oldId);
+    expect(before).not.toBeNull();
+    const downloads: string[] = [];
+    a.page.on('download', d => downloads.push(d.suggestedFilename()));
+    a.page.on('dialog', d => void d.accept());
+    await conflicts.getByRole('button', { name: 'Keep my game' }).click();
+    await expect.poll(() => downloads.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
+    await expect.poll(() => activeId(a.page), { timeout: 30_000 }).not.toBe(oldId);
+
+    const newId = await activeId(a.page);
+    expect(newId).not.toBe(oldId);
+    await expect.poll(() => cloudEvents(a.page, newId), { timeout: 30_000 }).toBe(3);
+    await expect(pill(a.page)).toHaveText('✓ Cloud Saved', { timeout: 30_000 });
+    const after = await gameRow(a.page, oldId);
+    expect(after?.version).toBe(before!.version);
+    expect(after?.head_hash).toBe(before!.head_hash);
+    expect(after?.discarded_at).not.toBeNull();
+    await openAccount(a.page);
+    await expect(a.page.getByRole('region', { name: 'Conflicts' })).toHaveCount(0);
+    await a.context.close(); await b.context.close();
+  });
+
+  test('a Scorer can keep their game, leaving the old cloud game for a Captain', async ({ browser }) => {
+    const ownerEmail = email('owner'), scorerEmail = email('scorer'), team = 'Scorer Keep Team';
+    const owner = await device(browser), scorer = await device(browser);
+    await allow(owner.page, ownerEmail);
+    await signIn(owner.page, ownerEmail);
+    await makeTeam(owner.page, team);
+    await openAccount(owner.page);
+    await owner.page.getByRole('button', { name: 'Team access' }).click();
+    await owner.page.getByLabel('Their email').fill(scorerEmail);
+    await owner.page.getByRole('button', { name: 'Create invitation' }).click();
+    const code = await owner.page.getByLabel('Code to send').inputValue();
+
+    await signIn(scorer.page, scorerEmail);
+    await scorer.page.getByLabel('Invitation code').fill(code);
+    await scorer.page.getByRole('button', { name: 'Join', exact: true }).click();
+    await scorer.page.getByRole('button', { name: 'Join this team' }).click();
+    await expect(scorer.page.getByText(`You joined ${team} as Scorer`)).toBeVisible({ timeout: 20_000 });
+    await back(scorer.page);
+    await startFor(scorer.page, team);
+    await strikeout(scorer.page);
+    await expect(pill(scorer.page)).toHaveText('✓ Cloud Saved');
+    const oldId = await activeId(scorer.page);
+    await scorer.context.setOffline(true);
+    await strikeout(scorer.page); await strikeout(scorer.page);
+
+    await back(owner.page);
+    await openAccount(owner.page);
+    const games = owner.page.getByRole('region', { name: 'Games and sync' });
+    await expect(games.getByRole('button', { name: 'Take over scoring' })).toBeVisible({ timeout: 30_000 });
+    owner.page.once('dialog', d => void d.accept());
+    await games.getByRole('button', { name: 'Take over scoring' }).click();
+    await expect(owner.page.getByRole('region', { name: 'Score', exact: true })).toBeVisible({ timeout: 20_000 });
+    await strikeout(owner.page); await strikeout(owner.page);
+
+    await scorer.context.setOffline(false);
+    await expect(pill(scorer.page)).toHaveText('▲ Conflict', { timeout: 30_000 });
+    await openAccount(scorer.page);
+    const conflicts = scorer.page.getByRole('region', { name: 'Conflicts' });
+    await expect(conflicts).toBeVisible();
+    const downloads: string[] = [];
+    scorer.page.on('download', d => downloads.push(d.suggestedFilename()));
+    scorer.page.on('dialog', d => void d.accept());
+    await conflicts.getByRole('button', { name: 'Keep my game' }).click();
+    await expect.poll(() => downloads.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
+    await expect.poll(() => activeId(scorer.page), { timeout: 30_000 }).not.toBe(oldId);
+    const after = await gameRow(owner.page, oldId);
+    expect(after?.discarded_at).toBeNull();
+    await expect(pill(scorer.page)).toHaveText('✓ Cloud Saved', { timeout: 30_000 });
+    await owner.context.close(); await scorer.context.close();
+  });
+});

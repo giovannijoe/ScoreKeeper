@@ -134,8 +134,8 @@ select set_config('request.jwt.claims', '{"sub":"95000000-0000-4000-8000-0000000
 set local role authenticated;
 select is((select count(*)::int from jsonb_array_elements(public.admin_list_captain_account_requests()) r
            where r ->> 'email' = 'v95.applicant@test.local' and r ->> 'note' = 'Please'), 1, '35 the App Admin sees the request and its note');
-select is(public.admin_decide_captain_account_request((select id from public.captain_account_requests where email = 'v95.applicant@test.local'), true) ->> 'status', 'approved', '36 the App Admin approves the request');
-select is(public.admin_decide_captain_account_request((select id from public.captain_account_requests where email = 'v95.applicant@test.local'), true) ->> 'code', 'ALREADY_DECIDED', '37 a decided request is not decided twice');
+select is(public.admin_decide_captain_account_request((select (r ->> 'request_id')::bigint from jsonb_array_elements(public.admin_list_captain_account_requests()) r where r ->> 'email' = 'v95.applicant@test.local'), true) ->> 'status', 'approved', '36 the App Admin approves the request');
+select is(public.admin_decide_captain_account_request((select (r ->> 'request_id')::bigint from jsonb_array_elements(public.admin_list_captain_account_requests()) r where r ->> 'email' = 'v95.applicant@test.local'), true) ->> 'code', 'ALREADY_DECIDED', '37 a decided request is not decided twice');
 reset role;
 select set_config('request.jwt.claims', '{"sub":"95000000-0000-4000-8000-000000000007","role":"authenticated"}', true);
 set local role authenticated;

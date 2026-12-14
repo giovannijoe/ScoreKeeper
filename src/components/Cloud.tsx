@@ -332,6 +332,18 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
     catch (e) { return `Your version was downloaded, but the cloud game could not be fetched, so nothing was replaced and the Conflict stays. ${commandFailure(e)}`; }
     return typeof r === 'string' ? `Your version was downloaded. ${r}` : 'The cloud game is on this device now. Your version was downloaded.';
   }, c.id);
+  /** v0.9.5 (JF-1 option A): both versions are downloaded first, then this device's log becomes a new cloud game. */
+  const keepMyGame = (c: ConflictCopy) => run(async () => {
+    if (!engine || !c.gameId) return noAccess;
+    const label = c.gameId;
+    if (!await downloadConflict(c, label)) return noAccess;
+    const cloudJson = await engine.cloudGameFile(c.gameId);
+    if (cloudJson === null) return 'Your version was downloaded, but the cloud game could not be fetched, so nothing was changed.';
+    onDownload(fileName({ label }, 'cloud-version'), cloudJson);
+    if (!window.confirm('Keep this device\u2019s game as a new cloud game?\n\nThe cloud game is not changed. It is discarded for the team when you are a Captain or Co-Captain; otherwise it stays until one of them discards it. Your device moves to the new game id, so the two files just downloaded are the record of both versions.')) return 'Both versions were downloaded. Nothing else changed.';
+    const r = await engine.keepMyGame(c.gameId, c.gameId === activeId, onOpenGame);
+    return typeof r === 'string' ? r : r.message;
+  }, null);
   const note = (id: string) => shown.text && shown.where === id ? <p className="info" role="status">{shown.text}</p> : null;
   const become = (g: GameSync, mode: 'claim' | 'take-over') => run(async () => {
     if (!engine) return null;
@@ -365,6 +377,7 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
         <div className="button-row">
           <button className="secondary small" onClick={() => void run(async () => await downloadConflict(c, g?.label ?? t?.name ?? 'conflict') ? 'Your version was saved as a file. Nothing else changed: the Conflict is still open.' : noAccess, c.id)}>Download my version</button>
           {c.gameId && <button className="secondary small" disabled={working || busy} onClick={() => { if (window.confirm('Use the cloud game on this device? Your version is downloaded first.')) void resolveGame(c); }}>Use the cloud game</button>}
+          {c.gameId && <button className="secondary small" disabled={working || busy} onClick={() => void keepMyGame(c)}>Keep my game</button>}
           {c.case === 'C10' && c.gameId && g && (t?.role === 'owner' || g.scorer === 'this-device') && <button className="secondary small" disabled={working} onClick={() => { if (window.confirm('Re-send this device\'s plays to the cloud? Only plays after the point the cloud still has are sent.')) void run(async () => { const s = await engineGame(cloud, c.gameId!); return s ? (await engine!.resend(c.gameId!, s.state)) ?? 'Re-sent. The game is Cloud Saved.' : 'This game is no longer on this device.'; }, c.id); }}>Re-send from this device</button>}
           {!c.gameId && c.teamId && <button className="secondary small" disabled={working || !engine} onClick={() => void run(async () => await downloadConflict(c, t?.name ?? 'team') ? engine!.useCloudTeam(c.teamId!) : noAccess, c.id)}>Use the cloud team</button>}
           {!c.gameId && c.teamId && canEditRoster(t?.role) && <button className="secondary small" disabled={working || !engine} onClick={() => { if (window.confirm(KEEP_CONFIRM)) void keepMine(c.teamId!, t?.name ?? 'team', c.id); }}>Keep my team</button>}

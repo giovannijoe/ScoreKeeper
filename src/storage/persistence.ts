@@ -209,6 +209,7 @@ export async function removeFromLibrary(gameId: string): Promise<void> {
       try { activeId = active?.json ? JSON.parse(active.json)?.config?.id : undefined; } catch { activeId = undefined; }
       if (activeId === gameId) { failure = new LibraryRemoveError('This is the game open on this device. Discard it from the Game menu instead.'); tx.abort(); return; }
       store.delete(libraryKey(gameId));
+      store.delete(gameTeamKey(gameId));
     };
     tx.oncomplete = () => resolve(); tx.onabort = tx.onerror = () => reject(failure ?? tx.error ?? new Error('Game not removed.'));
   });
