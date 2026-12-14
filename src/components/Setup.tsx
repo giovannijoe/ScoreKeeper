@@ -18,7 +18,7 @@ import type { DragBinding } from './RosterParts.tsx';
 const uid = () => newId();
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 /** Setup values handed to Confirm Game. savedTeamId / lineupChoice / profileKey (v0.6) are selections, remembered after Start; they never enter the game record. */
-interface Basics extends GameBasics { savedTeamId?: string; lineupChoice?: string; profileKey?: string }
+interface Basics extends GameBasics { savedTeamId?: string; lineupChoice?: string; profileKey?: string; /** v0.9.5 (SK-10): set when this Setup was opened from a scheduled game; the start links the plan to the new game. */ scheduledPlanId?: string }
 const SAMPLE: Player[] = [['Mike', '12'], ['Giovanni', '24'], ['Chris', '7'], ['Alex', '18'], ['Taylor', '31'], ['Jordan', '9'], ['Sam', '42'], ['Riley', '5'], ['Morgan', '16'], ['Casey', '33']].map(([name, number]) => ({ id: `${name.toLowerCase()}-${number}`, name, number }));
 function Roster({ title, players, onChange, note, coed, across, badge, dnd }: { title: string; players: Player[]; onChange: (p: Player[]) => void; note: string; coed: boolean; across?: { label: string; aria: string; onMove: (p: Player) => void }; /** v0.9.2: a small label for a player (a call-up is marked so nobody is mistaken for a regular). v0.9.3 (F1): on the row's second line, so the ⋮ menu keeps its place. */ badge?: (p: Player) => ReactNode;
   /** v0.9.3 (F4): the shared drag binding, so a row can be dragged to the other list as well as within this one. */ dnd: DragBinding }) {
@@ -101,7 +101,7 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
   const currentBasics = (data: FormData): Basics => ({ teamName: String(data.get('teamName') ?? '').trim(), opponent: String(data.get('opponent') ?? '').trim(), date: String(data.get('date') ?? ''), side,
     innings: Number(innings), runCap: Number(cap), openLastInning: openLast, coed,
     lineup: lineup.map(p => ({ ...p, name: p.name.trim(), number: p.number.trim() })), bench: bench.map(p => ({ ...p, name: p.name.trim(), number: p.number.trim() })),
-    savedTeamId: team ? team.teamId : '', lineupChoice: team ? lineupChoice : 'default', ...(profile ? { profileKey: profileKey(profile) } : {}) });
+    savedTeamId: team ? team.teamId : '', lineupChoice: team ? lineupChoice : 'default', ...(profile ? { profileKey: profileKey(profile) } : {}), ...(initial?.scheduledPlanId ? { scheduledPlanId: initial.scheduledPlanId } : {}) });
   /** Problems on the Game page, checked when the game is started (its fields are hidden while the Lineup page shows; the page reopens on a problem). */
   const gameProblem = (data: FormData): string => !String(data.get('teamName') ?? '').trim() ? 'Enter your team’s name.' : !String(data.get('opponent') ?? '').trim() ? 'Enter the opponent.'
     : !/^\d{4}-\d{2}-\d{2}$/.test(String(data.get('date') ?? '')) ? 'Choose the game date.' : !(Number(innings) >= 1 && Number(innings) <= 12) ? 'Scheduled innings must be 1–12.' : !(Number(cap) >= 1 && Number(cap) <= 99) ? 'Run cap must be 1–99.' : '';

@@ -8,10 +8,10 @@ import type { GameTeamBinding } from '../storage/persistence.ts';
 import type { LeagueProfile } from '../domain/profiles.ts';
 import { teamsExportJson } from '../domain/teams.ts';
 import type { Team } from '../domain/teams.ts';
-import type { GameState } from '../domain/types.ts';
+import type { GameConfig, GameState } from '../domain/types.ts';
 import { canEditRoster, canScore, GatewayError, isGatewayError } from './gateway.ts';
 import { duplicateGames, inProgressElsewhere } from './gameIntegrity.ts';
-import type { CloudGameRow, CloudTeam, Role } from './gateway.ts';
+import type { CloudGameRow, CloudGateway, CloudTeam, Role } from './gateway.ts';
 import { backupJson, importBackup } from '../domain/export.ts';
 import { chainHashes } from './canonical.ts';
 import { compareLogs, deriveUnsynced, syncStatus } from './model.ts';
@@ -164,6 +164,7 @@ export class SyncEngine {
         await this.readRoles();
         for (const teamId of created) if (this.canEditShared(teamId)) await this.o.local.completeTeamCreate?.(teamId);
       }
+      await this.pushScheduledStarts();
       await this.pushGames();
       await this.pull();
       this.failures = 0;
@@ -298,6 +299,46 @@ export class SyncEngine {
       } catch (e) { if (isGatewayError(e, 'signed-out')) throw e; /* anything else: the Conflict stays and the user can still choose */ }
     }
   }
+  /** v0.9.5 (SK-10): a game started from a prepared plan while offline still starts locally. When the cloud returns, link the plan
+ *  to that same game id. If another device already started it, keep this device's game and record a Conflict; never discard it. */
+  private async pushScheduledStarts(): Promise<void> {
+    const library = await this.o.local.libraryGames();
+    for (const team of await this.o.local.teams()) {
+      let changed = false;
+      const plans = (team.scheduledGames ?? []).map(p => ({ ...p }));
+      for (const plan of plans) {
+        if (!plan.pendingStartGameId) continue;
+        const gameId = plan.pendingStartGameId;
+        const game = library.find(g => g.config.id === gameId);
+        if (!game) continue; // the active save has not reached the library yet: next round
+        let result: Awaited<ReturnType<CloudGateway['startScheduledGame']>>;
+        try { result = await this.ctx.gateway.startScheduledGame(team.teamId, plan.id, this.ctx.gateway.deviceId, game.config); }
+        catch (e) { if (isGatewayError(e, 'signed-out') || isGatewayError(e, 'unreachable')) throw e; continue; }
+        this.assertAccount();
+        if (result.ok) {
+          plan.status = 'started'; plan.startedGameId = gameId; delete plan.pendingStartGameId; changed = true;
+        } else if (result.code === 'PLAN_ALREADY_STARTED' || result.code === 'ALREADY_STARTED') {
+          const other = 'started_game_id' in result ? result.started_game_id : undefined;
+          plan.status = 'started';
+          if (other) plan.startedGameId = other;
+          delete plan.pendingStartGameId; changed = true;
+          const detail = `Another game was started from the scheduled game: ${other ?? 'unknown'}`;
+          const existing = (await this.ctx.store.listConflicts(this.ctx.userId)).find(c => c.gameId === gameId && c.detail === detail);
+          if (!existing) await this.ctx.store.addConflict({ userId: this.ctx.userId, gameId, teamId: team.teamId, case: 'C6', createdAt: new Date(this.now()).toISOString(), detail, json: backupJson(game) });
+        } else if (result.code === 'PLAN_CANCELLED') {
+          delete plan.pendingStartGameId; changed = true;
+        } else {
+          // A permanent refusal (role, invalid config) must not retry forever. Keep the local game; the plan stays scheduled.
+          delete plan.pendingStartGameId; changed = true;
+        }
+      }
+      if (changed) {
+        await this.o.local.saveTeam({ ...team, scheduledGames: plans });
+        this.o.onLocalChange?.('teams');
+      }
+    }
+  }
+
   private async pushGames() {
     await this.endStaleScoringConflicts();
     const conflicted = new Set((await this.ctx.store.listConflicts(this.ctx.userId)).map(c => c.gameId));
@@ -534,6 +575,32 @@ export class SyncEngine {
     this.rows.set(gameId, { ...row, scorer_device_id: r.head.scorer_device_id, scorer_user_id: r.head.scorer_user_id, authority_epoch: r.head.authority_epoch, version: r.head.version, head_hash: r.head.head_hash });
     await this.refresh({});
     return { state, source: { userId: this.ctx.userId, teamId: row.team_id, upload: true }, c10: r.conflict === 'C10' };
+  }
+  /** v0.9.5 (SK-10): create the cloud game for a prepared plan. The local game is already saved before this is called, so an
+ *  offline or refused answer never blocks scoring; the caller marks the plan's pendingStartGameId for the next round. */
+  async startScheduledGame(teamId: string, planId: string, config: GameConfig): Promise<{ kind: 'cloud-saved' } | { kind: 'offline' } | { kind: 'conflict'; startedGameId?: string } | { kind: 'refused'; code: string }> {
+    let r: Awaited<ReturnType<CloudGateway['startScheduledGame']>>;
+    try { r = await this.ctx.gateway.startScheduledGame(teamId, planId, this.ctx.gateway.deviceId, config); }
+    catch (e) {
+      if (isGatewayError(e, 'unreachable') || isGatewayError(e, 'signed-out')) return { kind: 'offline' };
+      if (isGatewayError(e, 'forbidden')) return { kind: 'refused', code: 'FORBIDDEN' };
+      throw e;
+    }
+    this.assertAccount();
+    if (!r.ok) {
+      if (r.code === 'PLAN_ALREADY_STARTED' || r.code === 'ALREADY_STARTED') {
+        const other = 'started_game_id' in r ? r.started_game_id : undefined;
+        return { kind: 'conflict', ...(other ? { startedGameId: other } : {}) };
+      }
+      return { kind: 'refused', code: r.code };
+    }
+    const team = (await this.o.local.teams()).find(t => t.teamId === teamId);
+    if (team) {
+      const scheduledGames = (team.scheduledGames ?? []).map(p => p.id === planId ? { ...p, status: 'started' as const, startedGameId: config.id, pendingStartGameId: undefined } : p);
+      await this.o.local.saveTeam({ ...team, scheduledGames });
+      this.o.onLocalChange?.('teams');
+    }
+    return { kind: 'cloud-saved' };
   }
   /** C10: re-send this device's plays after the cloud was restored to an earlier point (owner or holder; explicit). */
   async resend(gameId: string, state: GameState): Promise<string | null> {
