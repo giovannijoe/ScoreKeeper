@@ -38,9 +38,10 @@ set local role authenticated;
 select is(public.save_scheduled_game('t95', 'plan-a', 0, 'Owls', '2026-06-01', '18:30', 'away', 'seed-generic', 1, '["p1","p2"]'::jsonb, '["p3"]'::jsonb, '[]'::jsonb) ->> 'ok', 'true', '1 a Co-Captain creates a scheduled game');
 select is(public.save_scheduled_game('t95', 'plan-b', 0, 'Hawks', '2026-06-01', '20:30', 'home', 'seed-generic', 1, '["p2"]'::jsonb, '["p1"]'::jsonb, '["p3"]'::jsonb) ->> 'row_version', '1', '2 a second scheduled game starts at row version 1');
 reset role;
-select is((select array[opponent, game_date, game_time, side, profile_id, profile_version, lineup, bench, not_attending, status, row_version]
+select is((select concat_ws('|', opponent, game_date, game_time, side, profile_id, profile_version,
+                  array_to_string(lineup, ','), array_to_string(bench, ','), array_to_string(not_attending, ','), status, row_version)
            from public.scheduled_games where team_id = 't95' and plan_id = 'plan-a'),
-          array['Owls', '2026-06-01', '18:30', 'away', 'seed-generic', 1, array['p1','p2'], array['p3'], array[]::text[], 'scheduled', 1::bigint],
+          'Owls|2026-06-01|18:30|away|seed-generic|1|p1,p2|p3||scheduled|1',
           '3 every scheduled field is stored as given');
 set local role authenticated;
 select throws_ok($$ insert into public.scheduled_games (team_id, plan_id, opponent, game_date, side, profile_id, profile_version, created_by)

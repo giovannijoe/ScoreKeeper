@@ -8,7 +8,7 @@ select plan(20);
 -- Inventory: exactly the planned tables, every one with Row Level Security on.
 select is((select array_agg(n.nspname || '.' || c.relname order by n.nspname || '.' || c.relname collate "C")
    from pg_class c join pg_namespace n on n.oid = c.relnamespace
-   where n.nspname in ('public', 'private') and c.relkind in ('r', 'p')), array['private.rate_events', 'private.signup_allowlist', 'public.audit_log', 'public.client_error_reports', 'public.client_mutations', 'public.game_event_ids', 'public.game_events', 'public.games', 'public.league_profiles', 'public.lineup_presets', 'public.team_invitations', 'public.team_members', 'public.team_players', 'public.teams']::text[], 'public and private hold exactly the planned tables');
+   where n.nspname in ('public', 'private') and c.relkind in ('r', 'p')), array['private.rate_events', 'private.signup_allowlist', 'public.audit_log', 'public.captain_account_requests', 'public.client_error_reports', 'public.client_mutations', 'public.game_event_ids', 'public.game_events', 'public.games', 'public.league_profiles', 'public.lineup_presets', 'public.scheduled_games', 'public.team_invitations', 'public.team_members', 'public.team_players', 'public.teams']::text[], 'public and private hold exactly the planned tables');
 select is((select array_agg(n.nspname || '.' || c.relname order by n.nspname || '.' || c.relname collate "C")
    from pg_class c join pg_namespace n on n.oid = c.relnamespace
    where n.nspname in ('public', 'private') and c.relkind in ('r', 'p') and not c.relrowsecurity), null::text[], 'every table has Row Level Security enabled');
@@ -20,7 +20,7 @@ select is((select count(*)::int from pg_policies where schemaname in ('public', 
 -- Table privileges.
 select is((select array_agg(n.nspname || '.' || c.relname order by n.nspname || '.' || c.relname collate "C")
    from pg_class c join pg_namespace n on n.oid = c.relnamespace
-   where n.nspname in ('public', 'private') and c.relkind in ('r', 'p') and has_table_privilege('authenticated', c.oid, 'SELECT')), array['public.audit_log', 'public.game_events', 'public.games', 'public.league_profiles', 'public.lineup_presets', 'public.team_members', 'public.team_players', 'public.teams']::text[],
+   where n.nspname in ('public', 'private') and c.relkind in ('r', 'p') and has_table_privilege('authenticated', c.oid, 'SELECT')), array['public.audit_log', 'public.captain_account_requests', 'public.game_events', 'public.games', 'public.league_profiles', 'public.lineup_presets', 'public.scheduled_games', 'public.team_members', 'public.team_players', 'public.teams']::text[],
   'signed-in users may SELECT exactly the team tables (filtered by RLS)');
 select is((select array_agg(n.nspname || '.' || c.relname order by n.nspname || '.' || c.relname collate "C")
    from pg_class c join pg_namespace n on n.oid = c.relnamespace
