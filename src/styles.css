@@ -1956,6 +1956,17 @@ button,
   border-color: var(--out-line);
   color: var(--out);
 }
+/* v0.9.5 (B-113): the calm sync indicator keeps one footprint while text changes; the full text stays in the DOM and title. */
+.status-pill.calm-status {
+  inline-size: 14rem;
+  max-inline-size: 100%;
+  block-size: 2rem;
+  justify-content: center;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* During a game every pixel above the play buttons counts: the same two states as coloured text on one compact line, no chip chrome. */
 .app.has-nav .status-strip {
   row-gap: 0;

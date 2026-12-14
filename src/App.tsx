@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCalmValue } from './useCalmValue.ts';
 import { createGame, isOurHalf, latestActiveEvent, mercyOffer, proposePlay, suggestedEndReason, transition } from './domain/engine.ts';
 import { confirmationAction } from './domain/controller.ts';
 import { fenceTap, overLimitOut } from './domain/overLimit.ts';
@@ -750,9 +751,17 @@ export default function App() {
     if (busyRef.current.locked || staleRef.current || saves.current.pending || saveStatus === 'failed') return;
     if (window.confirm('Set up a new game? This game stays in Stats → Games.')) go('setup');
   };
+  // v0.9.5 (B-113): one fixed-size status pill; transient sync states replace it only after they persist.
+  const rawStatusPill = pill && !stale && saveStatus === 'saved'
+    ? { text: pill.text, className: pill.className }
+    : { text: stale ? '◼ Read-only · storage conflict' : saveStatus === 'saving' ? '◌ Saving locally…' : saveStatus === 'failed' ? '● NOT SAVED' : gameVisible ? '● Saved on this device' : '● Local-only scorebook',
+        className: saveStatus === 'failed' || stale ? 'status-bad' : gameVisible && saveStatus === 'saved' ? 'is-ok' : '' };
+  const stableStatusPill = useMemo(() => rawStatusPill, [rawStatusPill.text, rawStatusPill.className]);
+  const statusUrgent = stale || saveStatus === 'failed' || rawStatusPill.className.includes('status-bad');
+  const shownStatusPill = useCalmValue(stableStatusPill, statusUrgent);
   return <div className={`app${showNav ? ' has-nav' : ''}`}><header className="app-header"><a className="brand" href={routeHref('home')} onClick={e => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); setLegacyView(null); go('home'); } }}><span className="brand-mark" aria-hidden="true">◆</span> DIAMOND <strong>LEDGER</strong></a>
       {gameVisible && gameRoute && !accountOpen ? <div className="header-actions">{accountButton}<button className="secondary small" onClick={() => { setEndPreset(undefined); setDialog('controls'); }}>Game ⋯</button></div> : accountButton ? <div className="header-actions">{accountButton}</div> : null}</header>
-    <div className="status-strip" role="status">{pill && !stale && saveStatus === 'saved' ? <span className={`status-pill ${pill.className}`}>{pill.text}</span> : <span className={`status-pill ${saveStatus === 'failed' || stale ? 'status-bad' : gameVisible && saveStatus === 'saved' ? 'is-ok' : ''}`}>{stale ? '◼ Read-only · storage conflict' : saveStatus === 'saving' ? '◌ Saving locally…' : saveStatus === 'failed' ? '● NOT SAVED' : gameVisible ? '● Saved on this device' : '● Local-only scorebook'}</span>}{gameVisible && (cloudGame?.status === 'local-saved' || (!cloudGame && currentGameBinding && currentGameBinding.upload !== false)) && <span className="status-pill is-warn">{cloud?.snap?.phase === 'offline' ? 'Cloud unavailable · Upload pending' : 'Upload pending'}</span>}{identityText && <span className="identity-text">{identityText}</span>}</div>
+    <div className="status-strip" role="status"><span className={`status-pill calm-status ${shownStatusPill.className}`} title={shownStatusPill.text}>{shownStatusPill.text}</span>{gameVisible && (cloudGame?.status === 'local-saved' || (!cloudGame && currentGameBinding && currentGameBinding.upload !== false)) && <span className="status-pill is-warn">{cloud?.snap?.phase === 'offline' ? 'Cloud unavailable · Upload pending' : 'Upload pending'}</span>}{identityText && <span className="identity-text">{identityText}</span>}</div>
     {offline.updateWaiting && <p className="notice" role="status"><strong>Update ready.</strong> A newer version of Diamond Ledger is downloaded but not in use yet, and your games are safe. When you are between games, back up (More → Export), then close every Diamond Ledger tab or window and open it again. Never clear site data.</p>}
     {error && <div className="error banner" role="alert">{error}</div>}
     {info && <div className="info" role="status">{info} <button className="quiet small" onClick={() => setInfo('')}>Dismiss</button></div>}
