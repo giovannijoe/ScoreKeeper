@@ -49,7 +49,7 @@ import { captureArchive, CorruptStorageError, discardGame, importLibrary, import
 import { LEGACY_DB, readLegacySlot, V04_DB } from './storage/legacySource.ts';
 import { mayDiscardForTeam, mayReopen } from './sync/gameIntegrity.ts';
 import { canEditRoster, canScore } from './sync/gateway.ts';
-import { watchOfflineStatus } from './offline.ts';
+import { watchOfflineStatus, activateWaitingUpdate } from './offline.ts';
 import type { OfflineStatus } from './offline.ts';
 import { resolveAppRoute, routeHref } from './appRoute.ts';
 import { useAppRoute } from './useAppRoute.ts';
@@ -87,6 +87,7 @@ export default function App() {
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'failed'>('saved'); const [stale, setStale] = useState(false); const staleRef = useRef(false);
   const [error, setError] = useState(''); const [info, setInfo] = useState('');
   const [offline, setOffline] = useState<OfflineStatus>({ ready: false, updateWaiting: false, message: 'Checking offline shell…' });
+  const [updateAction, setUpdateAction] = useState<'idle' | 'working' | 'timeout'>('idle');
   const { hash, go, back } = useAppRoute();
   const [pending, setPending] = useState<PendingPlay | null>(null);
   const saves = useRef(new SaveController()); const [savedPlay, setSavedPlay] = useState<string | null>(null);
@@ -751,6 +752,15 @@ export default function App() {
     if (busyRef.current.locked || staleRef.current || saves.current.pending || saveStatus === 'failed') return;
     if (window.confirm('Set up a new game? This game stays in Stats → Games.')) go('setup');
   };
+  const canApplyUpdate = offline.updateWaiting && saveStatus === 'saved' && !saves.current.pending && !stale && !busy;
+  const applyUpdate = () => {
+    if (!canApplyUpdate || updateAction === 'working') return;
+    setUpdateAction('working');
+    void activateWaitingUpdate().then(result => {
+      if (result === 'timeout') { setUpdateAction('timeout'); return; }
+      window.location.reload();
+    });
+  };
   // v0.9.5 (B-113): one fixed-size status pill; transient sync states replace it only after they persist.
   const rawStatusPill = pill && !stale && saveStatus === 'saved'
     ? { text: pill.text, className: pill.className }
@@ -762,7 +772,7 @@ export default function App() {
   return <div className={`app${showNav ? ' has-nav' : ''}`}><header className="app-header"><a className="brand" href={routeHref('home')} onClick={e => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); setLegacyView(null); go('home'); } }}><span className="brand-mark" aria-hidden="true">◆</span> DIAMOND <strong>LEDGER</strong></a>
       {gameVisible && gameRoute && !accountOpen ? <div className="header-actions">{accountButton}<button className="secondary small" onClick={() => { setEndPreset(undefined); setDialog('controls'); }}>Game ⋯</button></div> : accountButton ? <div className="header-actions">{accountButton}</div> : null}</header>
     <div className="status-strip" role="status"><span className={`status-pill calm-status ${shownStatusPill.className}`} title={shownStatusPill.text}>{shownStatusPill.text}</span>{gameVisible && (cloudGame?.status === 'local-saved' || (!cloudGame && currentGameBinding && currentGameBinding.upload !== false)) && <span className="status-pill is-warn">{cloud?.snap?.phase === 'offline' ? 'Cloud unavailable · Upload pending' : 'Upload pending'}</span>}{identityText && <span className="identity-text">{identityText}</span>}</div>
-    {offline.updateWaiting && <p className="notice" role="status"><strong>Update ready.</strong> A newer version of Diamond Ledger is downloaded but not in use yet, and your games are safe. When you are between games, back up (More → Export), then close every Diamond Ledger tab or window and open it again. Never clear site data.</p>}
+    {offline.updateWaiting && <p className="notice" role="status"><strong>Update ready.</strong> A newer version of Diamond Ledger is downloaded but not in use yet, and your games are safe. {canApplyUpdate && <button type="button" className="secondary small" disabled={updateAction === 'working'} onClick={applyUpdate}>{updateAction === 'working' ? 'Updating…' : 'Use the new version now'}</button>} {updateAction === 'timeout' ? 'The update did not take over. Close every Diamond Ledger tab or window and open it again.' : 'When you are between games, back up (More → Export), then close every Diamond Ledger tab or window and open it again. Never clear site data.'}</p>}
     {error && <div className="error banner" role="alert">{error}</div>}
     {info && <div className="info" role="status">{info} <button className="quiet small" onClick={() => setInfo('')}>Dismiss</button></div>}
     {gameVisible && (saveStatus === 'failed' || stale) && <div className="notice"><strong>{stale ? 'Scoring blocked to protect local data.' : saves.current.pending ? 'Accepted once but not saved. Scoring is locked; retry this exact state.' : 'Latest state may be unsaved.'}</strong> Export a JSON backup before closing. {game && <button className="small secondary" onClick={() => void withGameRead(game, () => download(BACKUP_NAME, backupJson(game), 'application/json'))}>Backup now</button>}{!stale && game && <button className="small secondary" disabled={busy} onClick={() => void retry()}>Retry save</button>}{stale && <button className="small secondary" onClick={() => window.location.reload()}>Reload latest</button>}</div>}

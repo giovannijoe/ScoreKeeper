@@ -14,6 +14,29 @@ export async function removeLockingShellCopies(): Promise<number> {
   } catch { return 0; }
 }
 export type OfflineStatus = { ready: boolean; updateWaiting: boolean; message: string };
+export type UpdateActivation = 'activated' | 'no-waiting' | 'timeout';
+/** v0.9.5 (JF-3): ask the waiting worker to skip waiting. Resolves when it controls the page, or on timeout so the
+ *  existing close-tabs advice remains available. Nothing is cleared and no game data is touched. */
+export async function activateWaitingUpdate(timeoutMs = 10000): Promise<UpdateActivation> {
+  if (!('serviceWorker' in navigator)) return 'no-waiting';
+  const registration = await navigator.serviceWorker.getRegistration();
+  const waiting = registration?.waiting;
+  if (!waiting) return 'no-waiting';
+  return new Promise(resolve => {
+    let done = false;
+    const finish = (result: UpdateActivation) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      navigator.serviceWorker.removeEventListener('controllerchange', onController);
+      resolve(result);
+    };
+    const onController = () => finish('activated');
+    const timer = setTimeout(() => finish('timeout'), timeoutMs);
+    navigator.serviceWorker.addEventListener('controllerchange', onController);
+    waiting.postMessage({ type: 'SKIP_WAITING' });
+  });
+}
 export function watchOfflineStatus(notify: (status: OfflineStatus) => void): () => void {
   let cancelled = false;
   if (!import.meta.env.PROD || !('serviceWorker' in navigator)) {

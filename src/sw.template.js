@@ -65,6 +65,8 @@ self.addEventListener('fetch', event => {
   else if (urls.includes(url.href)) event.respondWith(answer(event.request, url.href));
 });
 self.addEventListener('message', event => {
+  // v0.9.5 (JF-3): the page asks a waiting worker to activate only after the person confirms and nothing is waiting to save.
+  if (event.data?.type === 'SKIP_WAITING') { event.waitUntil(self.skipWaiting()); return; }
   if (event.data?.type !== 'CHECK_OFFLINE_READY') return;
   event.waitUntil(caches.open(CACHE).then(async cache => {
     const entries = await Promise.all(urls.map(url => cache.match(url, { ignoreVary: true })));
