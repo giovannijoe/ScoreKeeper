@@ -58,7 +58,7 @@ import { newId } from './newId.ts';
 import { cloudLibrary, localGameWriteGuard, mayReadGame, readGameScope, readRosterShelf, saveCloudGame } from './storage/scopedAccess.ts';
 
 const id = (): string => newId();
-export const BUILD = 'v0.9.4';
+export const BUILD = 'v0.9.5';
 /** v0.9.0: null unless the build was given the public cloud settings; then the app is v0.8.1 exactly (src/sync/cloud.ts). */
 const CLOUD = cloudConfig();
 const privacyStore = new SyncStore();
@@ -767,7 +767,9 @@ export default function App() {
     : { text: stale ? '◼ Read-only · storage conflict' : saveStatus === 'saving' ? '◌ Saving locally…' : saveStatus === 'failed' ? '● NOT SAVED' : gameVisible ? '● Saved on this device' : '● Local-only scorebook',
         className: saveStatus === 'failed' || stale ? 'status-bad' : gameVisible && saveStatus === 'saved' ? 'is-ok' : '' };
   const stableStatusPill = useMemo(() => rawStatusPill, [rawStatusPill.text, rawStatusPill.className]);
-  const statusUrgent = stale || saveStatus === 'failed' || rawStatusPill.className.includes('status-bad');
+  // B-113 calms cloud-sync transitions only. Local save progress and failures stay immediate so the status always tells the truth about this device.
+  const syncStatusNeedsCalm = !!pill && !stale && saveStatus === 'saved';
+  const statusUrgent = !syncStatusNeedsCalm || rawStatusPill.className.includes('status-bad');
   const shownStatusPill = useCalmValue(stableStatusPill, statusUrgent);
   return <div className={`app${showNav ? ' has-nav' : ''}`}><header className="app-header"><a className="brand" href={routeHref('home')} onClick={e => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); setLegacyView(null); go('home'); } }}><span className="brand-mark" aria-hidden="true">◆</span> DIAMOND <strong>LEDGER</strong></a>
       {gameVisible && gameRoute && !accountOpen ? <div className="header-actions">{accountButton}<button className="secondary small" onClick={() => { setEndPreset(undefined); setDialog('controls'); }}>Game ⋯</button></div> : accountButton ? <div className="header-actions">{accountButton}</div> : null}</header>

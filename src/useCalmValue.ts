@@ -20,5 +20,6 @@ export function useCalmValue<T>(next: T, immediate: boolean, delay: number = CAL
     }, wait);
     return () => clearTimeout(timer);
   }, [next, immediate, delay]);
-  return state.shown;
+  // Urgent states (local save progress, failures, conflicts) must be visible in the same render as the state that caused them.
+  return immediate ? next : state.shown;
 }

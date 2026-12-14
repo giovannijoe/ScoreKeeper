@@ -1317,11 +1317,11 @@ button,
   min-height: 40px;
   padding: 6px 12px;
 }
-/* v0.5.1 touch target: keeps the compact 40px look; the invisible 3px extension above and below gives a 46px tappable area without changing layout. */
+/* v0.5.1 touch target: keeps the compact 40px look; the invisible 4px extension above and below gives a 48px tappable area without changing layout. */
 .last-inning::after {
   content: "";
   position: absolute;
-  inset: -3px 0;
+  inset: -4px 0;
 }
 .last-buttons {
   display: grid;
@@ -1960,7 +1960,7 @@ button,
 .status-pill.calm-status {
   inline-size: 14rem;
   max-inline-size: 100%;
-  block-size: 2rem;
+  block-size: 1.75rem;
   justify-content: center;
   overflow: hidden;
   text-align: center;
@@ -1970,6 +1970,7 @@ button,
 /* During a game every pixel above the play buttons counts: the same two states as coloured text on one compact line, no chip chrome. */
 .app.has-nav .status-strip {
   row-gap: 0;
+  padding-bottom: 0;
 }
 .app.has-nav .status-pill {
   padding: 0;

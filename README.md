@@ -2,7 +2,7 @@
 
 A phone-first web app for scoring slowpitch softball games. It is built for one scorekeeper on one device and works offline. Built with React, TypeScript and Vite, it installs as a Progressive Web App (PWA).
 
-**Current release: v0.9.0.** Still offline-first and complete on one device. New in v0.9.0: optional cloud sign-in for invited teammates, so teams, rosters and games are shared across devices, with one official scorer per game. A build without cloud settings works exactly as v0.8.1. No licence has been chosen yet ([see Licence](#licence)).
+**Current release: v0.9.5.** Still offline-first and complete on one device. New in v0.9.0: optional cloud sign-in for invited teammates, so teams, rosters and games are shared across devices, with one official scorer per game. A build without cloud settings works exactly as v0.8.1. No licence has been chosen yet ([see Licence](#licence)).
 
 ## What it does
 
@@ -79,16 +79,16 @@ The design rests on seven ideas:
 
 ## Quality gates
 
-GitHub Actions runs every gate on every push and pull request. A test that is skipped or flaky counts as a failure.
+GitHub Actions runs every gate on pull requests to `main`, pushes to `main`, and manual runs. Feature-branch commits are validated together in the release pull request. A test that is skipped or flaky counts as a failure.
 
-| Gate | Command | v0.9.4 count | Where it runs |
+| Gate | Command | v0.9.5 count | Where it runs |
 | --- | --- | --- | --- |
 | Typecheck and build | `npm run build` | – | Anywhere |
-| Unit tests | `npm test` | 451 | Anywhere |
+| Unit tests | `npm test` | 464 | Anywhere |
 | Browser walkthrough | `node scripts/browser-smoke.mjs` | 51 | Anywhere ([how](tests/browser/README.md)) |
-| Functional tests | `npm run test:e2e` | 377 (incl. two-device sync on a simulated cloud) | Anywhere |
+| Functional tests | `npm run test:e2e` | 389 (incl. two-device sync on a simulated cloud) | Anywhere |
 | Visual tests | `npm run test:visual` | 18 tests, 26 screenshots (13 screens × 2 phone sizes) | **CI container only** |
-| Database permissions | `supabase test db` | 8 files, 320 pgTAP assertions, incl. every role and cross-team attacks | CI (`database` job), or locally with Docker |
+| Database permissions | `supabase test db` | 9 files, 371 pgTAP assertions, incl. every role and cross-team attacks | CI (`database` job), or locally with Docker |
 | Cloud contract | `node --experimental-strip-types --test tests/cloud/*.test.ts` | 18, against a real local Supabase | CI (`database` job) |
 | Backup and recovery | `scripts/backup/backup.sh local ci <dir>` | dump, restore, compare, sign in, encrypt, recover | CI (`backup` job) |
 
@@ -112,7 +112,8 @@ GitHub Actions runs every gate on every push and pull request. A test that is sk
 | Prior | v0.7.0–v0.7.2 | A modern look, presentation only: design system and fonts (0.7.0); dark scoreboard and bottom bar (0.7.1); three-stage setup, compact roster rows, Teams and More (0.7.2) |
 | Prior | v0.8.0 | Stats and a game library: This game, Season and Games. Every game is kept on the device, not just the active one. |
 | Prior | v0.8.1 | Field feedback: leagues based on NSA / SPN / USSSA (your leagues built in); HR never locked; a smaller play grid with the scoreboard on Score only; Discard; one-file backup of every game; Game and Lineup pages with drag to reorder; an Export view; plain-language text |
-| **Current** | **v0.9.0** | **First release on real internet infrastructure, at US$0 a month:** Cloudflare Pages hosting; Supabase database and invitation-only email-code sign-in; teams, rosters and games shared between teammates' devices; offline-first sync with Local Saved / Syncing / Cloud Saved / Conflict and one official scorer per game; encrypted, restore-tested backups ([docs/cloud](docs/cloud/runbook.md)) |
+| Prior | v0.9.0–v0.9.4 | **First release on real internet infrastructure, at US$0 a month:** Cloudflare Pages hosting; Supabase database and invitation-only email-code sign-in; teams, rosters and games shared between teammates' devices; offline-first sync with Local Saved / Syncing / Cloud Saved / Conflict and one official scorer per game; encrypted, restore-tested backups, followed by field fixes through v0.9.4 ([docs/cloud](docs/cloud/runbook.md)) |
+| **Current** | **v0.9.5** | **Scheduling, account administration and scoring feedback:** prepared games with their own lineups and offline-start linking; App Admin approval for Captain accounts; Captain-reviewed team rule copies; Team scoring choices; OBP/OPS leaders; a calm fixed-size save status; Keep my game as a new cloud game; and an approved update-now control |
 | Next | v0.9.x | Pilot feedback |
 
 ## Forking this repository
