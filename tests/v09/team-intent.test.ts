@@ -459,7 +459,7 @@ test('v0.9.0 cache-only cloud roster remains hidden after upgrade sign-out, whil
   await disk.saveTeam(cached); await disk.saveTeam(device);
   await w.store.putTeamCache(w.owner.id, cached.teamId, {
     team: { id: cached.teamId, name: cached.name, role: 'owner', created_at: at, updated_at: at, row_version: 1, player_order: [], default_lineup: null },
-    records: { players: [], presets: [], profiles: [] }, games: [], fetchedAt: at,
+    records: { players: [], presets: [], profiles: [], plans: [] }, games: [], fetchedAt: at,
   });
   assert.equal((await w.store.getRecords(w.owner.id, cached.teamId)).size, 0, 'there are no other durable cloud clues');
   assert.deepEqual((await readRosterShelf(w.owner.id, w.store)).teams, [device]);

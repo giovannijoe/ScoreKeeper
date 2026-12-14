@@ -22,7 +22,8 @@ export type ConflictCode =
   | 'PROFILE_VERSION_EXISTS' | 'NOT_A_MEMBER' | 'NOT_OPEN'
   | 'NOT_TEAM_ADMIN'      // v0.9.2: only a team admin creates teams (invited people join a team that already exists)
   | 'BUILT_IN_PROFILE'    // v0.9.2: built-in league profiles ship with the app and are never written to the cloud
-  | 'GAME_COMPLETE';      // v0.9.4: the game is Final in the cloud; only a Captain or Co-Captain can reopen it
+  | 'GAME_COMPLETE'       // v0.9.4: the game is Final in the cloud; only a Captain or Co-Captain can reopen it
+  | 'ALREADY_STARTED' | 'PLAN_ALREADY_STARTED' | 'PLAN_CANCELLED' | 'NOT_FOUND'; // v0.9.5: scheduled-game start/admin outcomes
 export type Refusal = { ok: false; code: ConflictCode; detail?: string };
 
 /** Failures the server RAISES, plus transport failures. Never a reason to discard local data or sign the user out. */
@@ -45,7 +46,15 @@ export interface CloudTeam { id: string; name: string; player_order: string[]; d
 export interface CloudPlayer { player_id: string; name: string; number: string; category: 'M' | 'F' | null; active: boolean; roster_status?: RosterStatus | null; removed_at: string | null; row_version: number }
 export interface CloudPreset { preset_id: string; name: string; lineup: string[]; bench: string[]; row_version: number; deleted_at: string | null }
 export interface CloudProfile { profile_id: string; version: number; body: LeagueProfile; content_hash: string }
-export interface TeamRecords { players: CloudPlayer[]; presets: CloudPreset[]; profiles: CloudProfile[] }
+/** v0.9.5: one prepared game, as stored in public.scheduled_games. */
+export interface CloudScheduledPlan {
+  plan_id: string; opponent: string; game_date: string; game_time: string; side: 'away' | 'home';
+  profile_id: string; profile_version: number; lineup: string[]; bench: string[]; not_attending: string[];
+  status: 'scheduled' | 'started'; started_game_id: string | null; row_version: number; deleted_at: string | null;
+}
+/** Editable scheduled-game content (the server also validates it). */
+export interface ScheduledPlanWrite { opponent: string; date: string; time: string; side: 'away' | 'home'; profileId: string; profileVersion: number; lineup: string[]; bench: string[]; notAttending: string[] }
+export interface TeamRecords { players: CloudPlayer[]; presets: CloudPreset[]; profiles: CloudProfile[]; plans: CloudScheduledPlan[] }
 export interface CloudGameRow {
   id: string; team_id: string; config_hash: string; version: number; head_hash: string; status: 'active' | 'complete';
   us: number | null; them: number | null; result: 'W' | 'L' | 'T' | null; game_date: string | null; opponent: string | null; side: string | null;
@@ -83,6 +92,10 @@ export interface CloudGateway {
   savePreset(teamId: string, presetId: string, expectedRowVersion: number, name: string, lineup: string[], bench: string[], deleted?: boolean, mutationId?: string): Promise<Result<{ row_version: number }> | (Refusal & { row_version?: number })>;
   addProfileVersion(teamId: string, profile: LeagueProfile): Promise<Result<{ created: boolean; content_hash: string }>>;
   deleteTeam(teamId: string): Promise<Result<object>>;
+
+  /** v0.9.5 (SK-10): prepared games. Saving/cancelling needs Co-Captain; starting needs Scorer. */
+  saveScheduledGame(teamId: string, planId: string, expectedRowVersion: number, plan: ScheduledPlanWrite, deleted?: boolean, mutationId?: string): Promise<Result<{ row_version: number }> | (Refusal & { row_version?: number; started_game_id?: string })>;
+  startScheduledGame(teamId: string, planId: string, deviceId: string, config: GameConfig): Promise<Result<{ created: boolean; config_hash: string; already_started?: boolean; plan_id?: string; plan_row_version?: number } & GameHead> | (Refusal & { plan_id?: string; started_game_id?: string })>;
 
   /** v0.9.2: may this account create teams? (A team admin may; everyone else joins teams that already exist.) */
   canCreateTeams(): Promise<Result<{ can_create_teams: boolean }>>;

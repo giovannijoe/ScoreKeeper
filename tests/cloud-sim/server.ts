@@ -45,6 +45,7 @@ async function read(table: string, q: URLSearchParams, userId: string): Promise<
     case 'team_members': return page((await g.listTeams()).map(t => ({ team_id: t.id, role: t.role })), q);
     case 'team_players': return page(await rows(async () => (await g.teamRecords(eq(q, 'team_id')!)).players.map(p => pick(p as never, select))), q);
     case 'lineup_presets': return page(await rows(async () => (await g.teamRecords(eq(q, 'team_id')!)).presets.map(p => pick(p as never, select))), q);
+    case 'scheduled_games': return page(await rows(async () => (await g.teamRecords(eq(q, 'team_id')!)).plans.map(p => pick(p as never, select))), q);
     case 'league_profiles': return page(await rows(async () => (await g.teamRecords(eq(q, 'team_id')!)).profiles.map(p => pick(p as never, select))), q);
     case 'games': {
       const id = eq(q, 'id');
@@ -69,6 +70,8 @@ function rpc(fn: string, a: A, userId: string): Promise<unknown> {
     case 'invitation_preview': return g.invitationPreview(a.p_code);
     case 'save_players': return g.savePlayers(a.p_team_id, a.p_players, a.p_mutation_id ?? undefined);
     case 'save_preset': return g.savePreset(a.p_team_id, a.p_preset_id, a.p_expected_row_version, a.p_name, a.p_lineup, a.p_bench, a.p_deleted, a.p_mutation_id ?? undefined);
+    case 'save_scheduled_game': return g.saveScheduledGame(a.p_team_id, a.p_plan_id, a.p_expected_row_version, { opponent: a.p_opponent, date: a.p_game_date, time: a.p_game_time, side: a.p_side, profileId: a.p_profile_id, profileVersion: a.p_profile_version, lineup: a.p_lineup, bench: a.p_bench, notAttending: a.p_not_attending }, a.p_deleted, a.p_mutation_id ?? undefined);
+    case 'start_scheduled_game': return g.startScheduledGame(a.p_team_id, a.p_plan_id, a.p_device_id, a.p_config);
     case 'add_profile_version': return g.addProfileVersion(a.p_team_id, a.p_profile);
     case 'delete_team': return g.deleteTeam(a.p_team_id);
     case 'create_invitation': return g.createInvitation(a.p_team_id, a.p_email, a.p_role);

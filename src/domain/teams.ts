@@ -1,10 +1,10 @@
 // v0.6 saved teams and rosters. Pure data rules (no storage, no UI). Stored in the 'teams' object store of the existing database.
 // A roster player's `id` is the game Player id: it never changes, so one person keeps one identity across games and substitutions.
-import type { Player, RuleCategory } from './types.ts';
+import type { Player, RuleCategory, Side } from './types.ts';
 
 export const TEAMS_FORMAT = 'diamond-ledger-teams';
 export const TEAMS_SCHEMA = 1;
-export const MAX_NAME = 100, MAX_NUMBER = 12, MAX_PLAYERS = 60, MAX_TEAMS = 200, MAX_PRESETS = 20;
+export const MAX_NAME = 100, MAX_NUMBER = 12, MAX_PLAYERS = 60, MAX_TEAMS = 200, MAX_PRESETS = 20, MAX_SCHEDULED = 200;
 
 /** v0.9.2 (SK-08): a team's type. It only sets what a NEW player starts as; it never rewrites a player already on the roster. */
 export type TeamType = 'mens' | 'womens' | 'coed';
@@ -24,7 +24,15 @@ export const withRosterStatus = (p: RosterPlayer, status: RosterStatus): RosterP
 
 export interface RosterPlayer { id: string; name: string; number: string; category?: RuleCategory; active: boolean; rosterStatus?: RosterStatus }
 /** `players` order is the default batting order when the team is loaded into Setup. */
-export interface Team { teamId: string; name: string; players: RosterPlayer[]; createdAt: string; updatedAt: string; teamType?: TeamType; defaultLineup?: LineupSpec; presets?: LineupPreset[] }
+export interface Team { teamId: string; name: string; players: RosterPlayer[]; createdAt: string; updatedAt: string; teamType?: TeamType; defaultLineup?: LineupSpec; presets?: LineupPreset[]; scheduledGames?: ScheduledPlan[] }
+/** v0.9.5 (SK-10): a prepared game. Metadata and a per-game lineup only; the active play log is a separate game once started.
+ *  `pendingStartGameId` is local only: the game was started offline and its plan link still needs the cloud. */
+export interface ScheduledPlan {
+  id: string; opponent: string; date: string; time: string; side: Side; profileId: string; profileVersion: number;
+  lineup: string[]; bench: string[]; notAttending: string[];
+  status: 'scheduled' | 'started'; startedGameId?: string;
+  deletedAt?: string; pendingStartGameId?: string;
+}
 /** v0.6 Task 2: a saved batting order and bench as roster player ids only (names, numbers and M/F always come from the roster).
  *  Optional on Team, so Task 1 records and exports stay valid. */
 export interface LineupSpec { lineup: string[]; bench: string[] }
@@ -60,6 +68,18 @@ export function teamProblems(team: Team): string[] {
     if (!preset.id || presetIds.has(preset.id)) problems.push('A lineup preset has a missing or repeated id.');
     presetIds.add(preset.id);
   }
+  const planIds = new Set<string>();
+  if ((team.scheduledGames?.length ?? 0) > MAX_SCHEDULED) problems.push(`A team holds at most ${MAX_SCHEDULED} scheduled games.`);
+  for (const plan of team.scheduledGames ?? []) {
+    if (!plan.id || planIds.has(plan.id)) problems.push('A scheduled game has a missing or repeated id.');
+    planIds.add(plan.id);
+    if (!plan.opponent.trim() || plan.opponent.length > MAX_NAME) problems.push('A scheduled game needs an opponent.');
+    if (plan.profileId.length > MAX_NAME) problems.push('A scheduled game has an invalid league profile.');
+    if (!Number.isSafeInteger(plan.profileVersion) || plan.profileVersion < 1 || plan.profileVersion > 100000) problems.push('A scheduled game has an invalid profile version.');
+    const ids = [...plan.lineup, ...plan.bench, ...plan.notAttending];
+    if (new Set(ids).size !== ids.length) problems.push('A scheduled game lists a player more than once.');
+    if (ids.length > MAX_PLAYERS * 2) problems.push('A scheduled game lineup is too large.');
+  }
   return problems;
 }
 /** Keep only ids that are on the roster, first occurrence only, and never the same player in both lists. */
@@ -70,11 +90,16 @@ export function pruneSpec(spec: LineupSpec, team: Pick<Team, 'players'>): Lineup
 }
 /** Trim text fields; drop an unset category instead of storing `undefined`. */
 export function cleanTeam(team: Team, now: string): Team {
-  const { defaultLineup, presets, ...rest } = team;
+  const { defaultLineup, presets, scheduledGames, ...rest } = team;
   const cleaned: Team = { ...rest, name: team.name.trim(), updatedAt: now, players: team.players.map(p => ({ id: p.id, name: p.name.trim(), number: p.number.trim(), ...(p.category ? { category: p.category } : {}), active: p.rosterStatus ? p.rosterStatus !== 'inactive' : p.active, ...(p.rosterStatus ? { rosterStatus: p.rosterStatus } : {}) })) };
   // Removing a player from the roster also removes them from saved lineups; an inactive player keeps their saved place for when they return.
   if (defaultLineup) cleaned.defaultLineup = pruneSpec(defaultLineup, cleaned);
   if (presets?.length) cleaned.presets = presets.map(x => ({ id: x.id, name: x.name.trim(), ...pruneSpec(x, cleaned) }));
+  if (scheduledGames?.length) {
+    const known = new Set(cleaned.players.map(p => p.id));
+    const keep = (ids: string[]) => ids.filter(id => known.has(id));
+    cleaned.scheduledGames = scheduledGames.map(p => ({ ...p, lineup: keep(p.lineup), bench: keep(p.bench), notAttending: keep(p.notAttending) }));
+  }
   return cleaned;
 }
 /** The game's starting lineup and bench for a team. No saved spec: every active player bats in roster order (Task 1 behaviour).
@@ -118,6 +143,22 @@ export function withPreset(team: Team, name: string, spec: LineupSpec, newPreset
   if (at >= 0) presets[at] = preset; else presets.push(preset);
   return { ...team, presets, updatedAt: now };
 }
+/** v0.9.5 (SK-10): insert or replace one prepared game, keeping its id. */
+export function withScheduledPlan(team: Team, plan: ScheduledPlan, now: string): Team {
+  const plans = [...(team.scheduledGames ?? [])];
+  const at = plans.findIndex(p => p.id === plan.id);
+  if (at >= 0) plans[at] = plan; else plans.push(plan);
+  return { ...team, scheduledGames: plans, updatedAt: now };
+}
+/** Cancelling is a syncable tombstone, not a local deletion: the cloud row is soft-deleted and other devices follow. */
+export function withScheduledPlanCancelled(team: Team, planId: string, now: string): Team {
+  const plans = (team.scheduledGames ?? []).map(p => p.id === planId ? { ...p, deletedAt: p.deletedAt ?? now } : p);
+  return { ...team, scheduledGames: plans, updatedAt: now };
+}
+/** Prepared games to show: cancelled and started-pending records stay out of the Upcoming list. */
+export const upcomingPlans = (team: Pick<Team, 'scheduledGames'>): ScheduledPlan[] =>
+  (team.scheduledGames ?? []).filter(p => !p.deletedAt && p.status === 'scheduled')
+    .sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time) || a.opponent.localeCompare(b.opponent) || a.id.localeCompare(b.id));
 export function withoutPreset(team: Team, presetId: string, now: string): Team {
   const { presets, ...rest } = team, left = (presets ?? []).filter(x => x.id !== presetId);
   return { ...rest, ...(left.length ? { presets: left } : {}), updatedAt: now };
@@ -160,12 +201,44 @@ export function readTeam(raw: unknown): Team | null {
     }
     if (presets.length) team.presets = presets;
   }
+  if (raw.scheduledGames !== undefined) {
+    if (!Array.isArray(raw.scheduledGames) || raw.scheduledGames.length > MAX_SCHEDULED) return null;
+    const plans: ScheduledPlan[] = [];
+    for (const item of raw.scheduledGames) {
+      const plan = readScheduledPlan(item);
+      if (!plan) return null;
+      plans.push(plan);
+    }
+    if (plans.length) team.scheduledGames = plans;
+  }
   return teamProblems(team).length ? null : team;
 }
 function readSpec(raw: unknown): LineupSpec | null {
   if (!isObject(raw)) return null;
   const strings = (v: unknown): v is string[] => Array.isArray(v) && v.length <= MAX_PLAYERS && v.every(x => typeof x === 'string');
   return strings(raw.lineup) && strings(raw.bench) ? { lineup: raw.lineup, bench: raw.bench } : null;
+}
+const isPlanId = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '' && v.length <= 100;
+const isPlanIds = (v: unknown): v is string[] => Array.isArray(v) && v.length <= MAX_PLAYERS && v.every(isPlanId);
+function readScheduledPlan(raw: unknown): ScheduledPlan | null {
+  if (!isObject(raw)) return null;
+  const { id, opponent, date, time, side, profileId, profileVersion, lineup, bench, notAttending, status, startedGameId, deletedAt, pendingStartGameId } = raw;
+  if (!isPlanId(id) || typeof opponent !== 'string' || !opponent.trim() || opponent.length > MAX_NAME) return null;
+  if (typeof date !== 'string' || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(date)) return null;
+  if (typeof time !== 'string' || (time !== '' && !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(time))) return null;
+  if (side !== 'away' && side !== 'home') return null;
+  if (!isPlanId(profileId) || typeof profileVersion !== 'number' || !Number.isSafeInteger(profileVersion) || profileVersion < 1 || profileVersion > 100000) return null;
+  if (!isPlanIds(lineup) || !isPlanIds(bench) || !isPlanIds(notAttending)) return null;
+  if (status !== 'scheduled' && status !== 'started') return null;
+  if (status === 'started' && !isPlanId(startedGameId)) return null;
+  if (status === 'scheduled' && startedGameId !== undefined) return null;
+  if (deletedAt !== undefined && !isoTime(deletedAt)) return null;
+  if (pendingStartGameId !== undefined && !isPlanId(pendingStartGameId)) return null;
+  return { id, opponent: opponent.trim(), date, time, side, profileId, profileVersion: profileVersion as number,
+    lineup: [...lineup], bench: [...bench], notAttending: [...notAttending], status,
+    ...(status === 'started' ? { startedGameId: startedGameId as string } : {}),
+    ...(deletedAt !== undefined ? { deletedAt } : {}),
+    ...(pendingStartGameId !== undefined ? { pendingStartGameId } : {}) };
 }
 
 export function teamsExportJson(teams: readonly Team[], now: string): string {

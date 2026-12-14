@@ -54,7 +54,7 @@ export function runContract(env: ContractEnv): void {
     assert.ok((await ga.savePlayers(team, players(['p1', 'p2']))).ok);
     const g = realGame(uniq('game'), 2);
     assert.ok((await ga.createGame(team, g.config)).ok);
-    assert.deepEqual(await gx.teamRecords(team), { players: [], presets: [], profiles: [] });
+    assert.deepEqual(await gx.teamRecords(team), { players: [], presets: [], profiles: [], plans: [] });
     assert.deepEqual(await gx.listGames(team), []);
     assert.equal(await gx.gameConfig(g.config.id), null);
     assert.deepEqual(await gx.gameEvents(g.config.id, 0), []);
@@ -353,6 +353,32 @@ export function runContract(env: ContractEnv): void {
     const ctxX = { gateway: outsider.device('phone-x'), store: installed('x'), userId: outsider.userId };
     assert.equal((await pullTeams(ctxX)).some(x => x.team.teamId === teamId), false);
     await assert.rejects(downloadGame(ctxX, teamId, s.config.id), (e: unknown) => isGatewayError(e, 'forbidden'));
+  });
+
+  t('v0.9.5 scheduled games: Co-Captain prepares, Scorer starts once, and the plan records the game', async () => {
+    const owner = await env.newUser('owner'), scorer = await env.newUser('scorer');
+    const go = owner.device('o1'), gs = scorer.device('s1'); const team = uniq('team');
+    assert.ok((await go.createTeam(team, 'Scheduled')).ok);
+    const inv = await go.createInvitation(team, scorer.email, 'scorer'); assert.ok(inv.ok); assert.ok((await gs.acceptInvitation(inv.code)).ok);
+    const plan = { opponent: 'Owls', date: '2026-06-01', time: '18:30', side: 'away' as const, profileId: 'seed-generic', profileVersion: 1, lineup: ['p1'], bench: ['p2'], notAttending: ['p3'] };
+    const saved = await go.saveScheduledGame(team, 'plan-1', 0, plan);
+    assert.ok(saved.ok); assert.equal(saved.row_version, 1);
+    let row = (await go.teamRecords(team)).plans[0];
+    assert.equal(row.opponent, 'Owls'); assert.equal(row.game_time, '18:30'); assert.deepEqual(row.lineup, ['p1']); assert.deepEqual(row.not_attending, ['p3']);
+    await forbidden(gs.saveScheduledGame(team, 'plan-2', 0, plan), 'a Scorer creating a scheduled game');
+    const base = realGame(uniq('game'), 1).config;
+    const config = { ...base, id: uniq('game'), opponent: 'Owls', date: '2026-06-01', side: 'away' as const };
+    const started = await gs.startScheduledGame(team, 'plan-1', 'dev-s', config);
+    assert.ok(started.ok); assert.equal(started.plan_row_version, 2);
+    const retry = await gs.startScheduledGame(team, 'plan-1', 'dev-s', config);
+    assert.ok(retry.ok && retry.already_started);
+    const other = await gs.startScheduledGame(team, 'plan-1', 'dev-s', { ...config, id: uniq('game') });
+    assert.equal(other.ok, false); assert.equal(other.code, 'PLAN_ALREADY_STARTED');
+    assert.equal(other.ok === false && 'started_game_id' in other && other.started_game_id, config.id);
+    row = (await go.teamRecords(team)).plans[0];
+    assert.equal(row.status, 'started'); assert.equal(row.started_game_id, config.id);
+    const edit = await go.saveScheduledGame(team, 'plan-1', 2, plan);
+    assert.equal(edit.ok, false); assert.equal(edit.code, 'ALREADY_STARTED');
   });
 }
 

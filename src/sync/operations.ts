@@ -272,6 +272,15 @@ export async function pushTeam(ctx: SyncContext, team: Team, createName: string 
       else if (r.code === 'ROW_VERSION_CONFLICT') conflicts.push(`preset:${x.presetId}`);
       else return { kind: 'refused', code: r.code, detail: r.detail };
     }
+    for (const x of push.plans ?? []) {
+      if (!x.deleted && conflicts.length) continue;
+      const hash = x.deleted ? REMOVED : contentHash(x.shape);
+      const r = await ctx.gateway.saveScheduledGame(team.teamId, x.planId, x.expectedRowVersion, x.shape, x.deleted, mutationId(ctx.userId, 'save_scheduled_game', team.teamId, x.planId, x.expectedRowVersion, hash));
+      if (r.ok) { synced.set(`plan:${x.planId}`, { rowVersion: r.row_version, hash }); sent++; await ctx.store.setRecords(ctx.userId, team.teamId, synced); }
+      else if (r.code === 'ROW_VERSION_CONFLICT') conflicts.push(`plan:${x.planId}`);
+      else if (r.code === 'ALREADY_STARTED') conflicts.push(`plan:${x.planId}`);
+      else return { kind: 'refused', code: r.code, detail: r.detail };
+    }
     if (push.team && !conflicts.length) {
       const s = push.team.shape, hash = contentHash(s), base = synced.get(`team:${team.teamId}`)!.rowVersion;
       const r = await ctx.gateway.updateTeam(team.teamId, base, s.name, s.playerOrder, s.defaultLineup, mutationId(ctx.userId, 'update_team', team.teamId, base, hash), s.teamType);
@@ -297,7 +306,7 @@ export async function pullTeams(ctx: SyncContext): Promise<{ team: Team; role: C
   const out: { team: Team; role: CloudTeam['role']; profiles: LeagueProfile[]; records: Map<RecordKey, RecordSync> }[] = [];
   for (const row of await ctx.gateway.listTeams()) {
     const records = await ctx.gateway.teamRecords(row.id);
-    const { team, synced } = teamFromCloud(row, records.players, records.presets);
+    const { team, synced } = teamFromCloud(row, records.players, records.presets, records.plans);
     await ctx.store.putTeamCache(ctx.userId, row.id, { team: row, records, games: await ctx.gateway.listGames(row.id), fetchedAt: nowIso(ctx) });
     out.push({ team, role: row.role, profiles: records.profiles.map(p => p.body), records: synced });
   }
@@ -310,7 +319,8 @@ export function adoptCloudTeam(ctx: SyncContext, teamId: string, records: Readon
 /** True when the local team has edits the cloud has not confirmed (so the cloud copy must not simply replace it). */
 export async function hasUnsentTeamEdits(ctx: SyncContext, team: Team): Promise<boolean> {
   const p = planTeamPush(team, await ctx.store.getRecords(ctx.userId, team.teamId));
-  return p.team !== null || p.players.length > 0 || p.presets.length > 0;
+  return p.team !== null || p.players.length > 0 || p.presets.length > 0 || (p.plans?.length ?? 0) > 0
+    || (team.scheduledGames ?? []).some(x => !!x.pendingStartGameId);
 }
 
 /** League profile versions are insert-only: the same version with the same content is a no-op; different content is a conflict. */
