@@ -1,6 +1,7 @@
 import { pendingFieldsFor, rates, replay, undoneIds, zeroStats } from './engine.ts';
 import type { CreditField, GameState, PlayerStats, ReplayResult } from './types.ts';
 import { courtesyAllowed, courtesyText } from './courtesy.ts';
+import { statPolicyLabel } from './statLabels.ts';
 
 export const EXPORT_VERSION = 'diamond-ledger-v0.5-export-1';
 export function csvCell(value: string | number): string {
@@ -16,7 +17,7 @@ export const STAT_LABELS: Record<(typeof STAT_FIELDS)[number], string> = { PA: '
 const CREDIT: readonly CreditField[] = ['PA', 'AB', 'H', 'TB', 'RBI'];
 export function policyLine(state: GameState): string {
   const l = state.config.league, s = state.config.stat;
-  return `${l.profileName} v${l.profileVersion} · rules ${l.hash} · stat policy ${s.label.toUpperCase()}${s.extraErrorRbi ? ' (extra throw/error RBI eligible)' : ''} ${s.hash}`;
+  return `${l.profileName} v${l.profileVersion} · rules ${l.hash} · stat policy ${statPolicyLabel(s.label).toUpperCase()}${s.extraErrorRbi ? ' (extra throw/error RBI eligible)' : ''} ${s.hash}`;
 }
 export function officialProjection(state: GameState): { stats: Readonly<Record<string, PlayerStats>>; label: string } {
   const ended = state.view.control.ended;
@@ -30,7 +31,7 @@ export function statsCsv(state: GameState, mode: 'strict' | 'provisional' = 'str
   const reverted = state.view.control.ended?.treatment === 'revert';
   const pending = reverted ? state.view.pending.filter(p => p.inning <= state.view.control.ended!.officialCutoff) : state.view.pending;
   if (mode === 'strict' && pending.length) return { ok: false, reason: `Strict statistics are blocked: ${pending.length} pending credit entr${pending.length === 1 ? 'y' : 'ies'} (${pending.map(p => `${state.config.roster.find(r => r.id === p.playerId)?.name ?? p.playerId}: ${p.fields.join('/')} — ${p.reason}`).join('; ')}). Resolve them in the Scorebook or export the provisional CSV.` };
-  const header = ['Player', 'Number', ...STAT_FIELDS.map(f => STAT_LABELS[f]), 'HR_total', 'AVG', 'OBP', 'SLG', 'OPS', 'Status', 'Pending entries', 'Pending detail'];
+  const header = ['Player', 'Number', ...STAT_FIELDS.map(f => STAT_LABELS[f]), 'HR_total', 'OBP', 'OPS', 'SLG', 'AVG', 'Status', 'Pending entries', 'Pending detail'];
   if (mode === 'provisional') header.push(...CREDIT.map(f => `${f}_known_subtotal`));
   const total: PlayerStats = zeroStats(); const totalPending = new Set<CreditField>(); let totalPendingCount = 0;
   const rows: (string | number)[][] = [];
@@ -40,12 +41,12 @@ export function statsCsv(state: GameState, mode: 'strict' | 'provisional' = 'str
     for (const key of STAT_FIELDS) total[key] += s[key];
     fields.forEach(f => totalPending.add(f)); totalPendingCount += mine.length;
     const cell = (f: (typeof STAT_FIELDS)[number]) => fields.has(f as CreditField) ? '' : s[f];
-    rows.push([player.name, player.number, ...STAT_FIELDS.map(cell), fields.size ? '' : s.HR_F + s.HR_I, fmt(r.AVG), fmt(r.OBP), fmt(r.SLG), fmt(r.OPS),
+    rows.push([player.name, player.number, ...STAT_FIELDS.map(cell), fields.size ? '' : s.HR_F + s.HR_I, fmt(r.OBP), fmt(r.OPS), fmt(r.SLG), fmt(r.AVG),
       fields.size ? `PENDING ${[...fields].join('/')}` : 'complete', mine.length, mine.map(p => `${p.fields.join('/')} from unit ${p.unitId}: ${p.reason}`).join(' | '),
       ...(mode === 'provisional' ? CREDIT.map(f => s[f]) : [])]);
   }
   const tr = rates(total, totalPending);
-  rows.push(['TEAM TOTAL', '', ...STAT_FIELDS.map(f => totalPending.has(f as CreditField) ? '' : total[f]), totalPending.size ? '' : total.HR_F + total.HR_I, fmt(tr.AVG), fmt(tr.OBP), fmt(tr.SLG), fmt(tr.OPS),
+  rows.push(['TEAM TOTAL', '', ...STAT_FIELDS.map(f => totalPending.has(f as CreditField) ? '' : total[f]), totalPending.size ? '' : total.HR_F + total.HR_I, fmt(tr.OBP), fmt(tr.OPS), fmt(tr.SLG), fmt(tr.AVG),
     totalPending.size ? `KNOWN SUBTOTAL + ${totalPendingCount} PENDING` : 'complete', totalPendingCount, '', ...(mode === 'provisional' ? CREDIT.map(f => total[f]) : [])]);
   const title = [mode === 'provisional' ? 'PROVISIONAL — INCOMPLETE STATISTICS' : 'STRICT STATISTICS', `${state.config.teamName} vs ${state.config.opponent} ${state.config.date}`, policyLine(state), label, EXPORT_VERSION];
   return { ok: true, csv: csv([title, header, ...rows]) };

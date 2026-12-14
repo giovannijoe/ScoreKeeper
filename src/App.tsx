@@ -23,6 +23,7 @@ import { ConfirmGame, Setup } from './components/Setup.tsx';
 import type { Basics } from './components/Setup.tsx';
 import { CourtesyDialog } from './components/Courtesy.tsx';
 import { courtesyText } from './domain/courtesy.ts';
+import { statPolicyLabel } from './domain/statLabels.ts';
 import { CoedPrompt, CompletionPanel, DueTurnCard, DueUp, FieldAndLineup, InertGrid, OpponentHalf, PlayGrid, ScoreHeader, timeOffer, useClock } from './components/Scoring.tsx';
 import { GameControls, LegacyView, LineupManager, Scorebook } from './components/Panels.tsx';
 import { StatsScreen } from './components/StatsViews.tsx';
@@ -805,7 +806,7 @@ export default function App() {
             <div><dt>Date</dt><dd>{game.config.date}</dd></div>
             <div><dt>Home or away</dt><dd>We are {game.config.side}</dd></div>
             <div><dt>Rules</dt><dd>{game.config.league.profileName} v{game.config.league.profileVersion}{game.config.league.gameplay.coed.enabled ? ' · co-ed' : ''}</dd></div>
-            <div><dt>Statistics</dt><dd>{game.config.stat.label === 'strict' ? 'Strict' : 'Custom'}</dd></div>
+            <div><dt>Statistics</dt><dd>{statPolicyLabel(game.config.stat.label, true)}</dd></div>
             <div><dt>Reached on error (ROE)</dt><dd>{game.config.league.gameplay.roeEnabled ? 'On' : 'Off'}</dd></div>
             <div><dt>Courtesy runners</dt><dd>{courtesyText(game.config.league.gameplay.courtesy)}</dd></div>
             {/* v0.9.4 (B-106, D-27): a Final game is locked in the cloud; a reopening is shown with its date. */}

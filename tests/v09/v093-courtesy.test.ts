@@ -163,8 +163,8 @@ test('season CR: a courtesy runner counts once per run in the season line and as
   const p10 = v.players.find(l => l.name === 'P10');
   assert.ok(p10, 'a player who only ran as a courtesy runner is in the season line'); assert.equal(p10.CR, 2); assert.equal(p10.stats.PA, 0);
   assert.equal(v.players.find(l => l.name === 'P9')?.CR, 1);
-  assert.deepEqual(leaderMetrics(v), ['AVG', 'OBP', 'H', 'R', 'RBI', 'HR', 'CR']);
+  assert.deepEqual(leaderMetrics(v), ['OBP', 'OPS', 'AVG', 'H', 'R', 'RBI', 'HR', 'CR']);
   assert.deepEqual(top(v.players, 'CR').map(x => [x.line.name, x.value]), [['P10', 2], ['P9', 1]]);
   const plain = play(game(), '1B'), pv = seasonView([lib(plain)], seasonKey(plain.config.teamName, plain.config.date))!;
-  assert.equal(pv.hasCourtesy, false); assert.deepEqual(leaderMetrics(pv), ['AVG', 'OBP', 'H', 'R', 'RBI', 'HR']);
+  assert.equal(pv.hasCourtesy, false); assert.deepEqual(leaderMetrics(pv), ['OBP', 'OPS', 'AVG', 'H', 'R', 'RBI', 'HR']);
 });

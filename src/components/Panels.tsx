@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { isOurHalf, latestActiveEvent, mercyOffer, pendingFieldsFor, rates, undoneIds } from '../domain/engine.ts';
 import { isThirdToFirstDP } from '../domain/rules.ts';
 import { fencePreview, FIELD_LABELS, RULE_FIELDS, statusOf } from '../domain/profiles.ts';
+import { statPolicyLabel } from '../domain/statLabels.ts';
 import { unknownFenceHalves } from '../domain/fence.ts';
 import { playerById, playerName, upcoming } from '../domain/lineup.ts';
 import { courtesyAllowed } from '../domain/courtesy.ts';
@@ -98,7 +99,7 @@ export function Scorebook({ state, disabled, run }: { state: GameState; disabled
   const isControl = (kind: string) => !['play', 'group', 'opponentRun', 'opponentOut', 'opponentFence', 'quickScore', 'absentOut', 'runnerOut'].includes(kind);
   return <section className="panel"><div className="section-heading"><h2>Scorebook</h2><span className="badge">{state.config.stat.label.toUpperCase()} stats</span></div>
     <p className="muted">Chronological, in plain terms. Only the latest active unit can be undone (reverse order); older units say “Undo later events first”. Undone entries stay in the history, struck through. No redo.</p>
-    {state.view.customLabels.length > 0 && <p className="info">Custom scoring used in this game: {state.view.customLabels.join(', ')}.</p>}
+    {state.view.customLabels.length > 0 && <p className="info">Team scoring choices used in this game: {state.view.customLabels.join(', ')}.</p>}
     <PendingResolver state={state} disabled={disabled} run={run} />
     {[...groups].reverse().map(g => { const last = [...g.items].reverse().find(u => !undone.has(u.id));
       return <div key={g.key} className="book-half"><h3><span>{g.half === 'top' ? 'Top' : 'Bottom'} {g.inning} · {g.side === 'us' ? state.config.teamName : state.config.opponent}</span><span>{last ? `${last.halfRunsAfter} R${last.outsAfter !== null ? ` · ${last.outsAfter} out` : ''}` : ''}</span></h3>
@@ -111,11 +112,11 @@ const fmt = (n: number | null) => n === null ? 'pend.' : n.toFixed(3);
 export function StatsView({ state }: { state: GameState }) {
   const { stats, label } = officialProjection(state);
   const cols: (keyof PlayerStats)[] = [...STAT_FIELDS];
-  return <section className="panel"><div className="section-heading"><h2>Batting statistics</h2><span className={`badge${state.config.stat.label === 'custom' ? ' amber' : ''}`}>{state.config.stat.label.toUpperCase()}</span></div>
+  return <section className="panel"><div className="section-heading"><h2>Batting statistics</h2><span className={`badge${state.config.stat.label === 'custom' ? ' amber' : ''}`}>{statPolicyLabel(state.config.stat.label)}</span></div>
     <p className="muted">{label[0].toUpperCase() + label.slice(1)}. HR = HR(F) + HR(I). BB2 is the coed two-base walk (counted once in BB). SF = sacrifice fly (no at-bat). OBP = (H+BB)/(AB+BB+SF). “…” = credit still pending.</p>
     {state.view.pending.length > 0 && <p className="notice">{state.view.pending.length} pending credit entr{state.view.pending.length === 1 ? 'y' : 'ies'}: box score is INCOMPLETE. Resolve in the Scorebook; strict CSV export is blocked until then.</p>}
-    <div className="table-scroll"><table><thead><tr><th>Player</th>{cols.map(c => <th key={c}>{STAT_LABELS[c as (typeof STAT_FIELDS)[number]]}</th>)}<th>AVG</th><th>OBP</th><th>SLG</th></tr></thead><tbody>{state.config.roster.map(p => { const s = stats[p.id], pend = pendingFieldsFor(state.view, p.id), r = rates(s, pend);
-      return <tr key={p.id}><th>{p.name} <span className="muted">#{p.number}</span></th>{cols.map(c => <td key={c}>{pend.has(c as CreditField) ? `${s[c]}…` : s[c]}</td>)}<td>{fmt(r.AVG)}</td><td>{fmt(r.OBP)}</td><td>{fmt(r.SLG)}</td></tr>; })}</tbody></table></div></section>;
+    <div className="table-scroll"><table><thead><tr><th>Player</th>{cols.map(c => <th key={c}>{STAT_LABELS[c as (typeof STAT_FIELDS)[number]]}</th>)}<th>OBP</th><th>OPS</th><th>SLG</th><th>AVG</th></tr></thead><tbody>{state.config.roster.map(p => { const s = stats[p.id], pend = pendingFieldsFor(state.view, p.id), r = rates(s, pend);
+      return <tr key={p.id}><th>{p.name} <span className="muted">#{p.number}</span></th>{cols.map(c => <td key={c}>{pend.has(c as CreditField) ? `${s[c]}…` : s[c]}</td>)}<td>{fmt(r.OBP)}</td><td>{fmt(r.OPS)}</td><td>{fmt(r.SLG)}</td><td>{fmt(r.AVG)}</td></tr>; })}</tbody></table></div></section>;
 }
 /** Read-only view of an earlier version's game (schema 1/2 via frozen v0.3; schema 3 via frozen v0.4). Never rescored. */
 export function LegacyView({ schema, state, onClose, onDownload }: { schema: number; state: FrozenState | V3State; onClose: () => void; onDownload: (kind: 'json' | 'stats' | 'innings') => void }) {

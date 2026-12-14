@@ -9,6 +9,7 @@ import { configFrom, initialGameplay, lineupLabel, pickProfile, profileKey, quic
 import type { GameBasics, QuickPrefs } from '../domain/quickSetup.ts';
 import type { CourtesyPolicy, FenceMode, FieldStatus, GameConfig, GameplayRules, Player, RuleCategory, RuleField } from '../domain/types.ts';
 import { COURTESY_POLICIES, COURTESY_POLICY_LABEL, courtesyText } from '../domain/courtesy.ts';
+import { statPolicyLabel } from '../domain/statLabels.ts';
 
 import { newId } from '../newId.ts';
 import { SidePicker, StepBar, Stepper } from './SetupParts.tsx';
@@ -346,7 +347,7 @@ export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, 
     {field('roe', roeControl)}
     {field('extraErrorRbi', <><div className="seg" role="group" aria-label="Extra throw/error RBI">{(['inherit', 'on', 'off'] as const).map(v => <button type="button" key={v} className="secondary" aria-pressed={extra === v} onClick={() => setExtra(v)}>{v === 'inherit' ? `Inherit global (${globals.extraErrorRbi ? 'ON' : 'OFF'})` : v.toUpperCase()}</button>)}</div>
       <label className="check"><input type="checkbox" checked={globals.extraErrorRbi} onChange={e => onSaveGlobals({ ...globals, extraErrorRbi: e.target.checked })} />Global default: allow errors for RBI (proposed ON)</label>
-      <p className="muted">Resolves to <strong>{resolved.stat.label.toUpperCase()}</strong> statistics. Custom ON makes extra throw/error-mediated runs RBI-eligible (default YES, labeled custom); strict asks the scorer per run. Never creates hits.</p></>)}
+      <p className="muted">Resolves to <strong>{statPolicyLabel(resolved.stat.label)}</strong> statistics. Custom ON makes extra throw/error-mediated runs RBI-eligible (default YES, labeled custom); strict asks the scorer per run. Never creates hits.</p></>)}
     {field('absence', <div className="inline-fields"><label>Absent batter<select value={g.absence.policy} onChange={e => set({ absence: { ...g.absence, policy: e.target.value as GameplayRules['absence']['policy'] } })}><option value="unresolved">Unresolved — umpire rules each time</option><option value="skip">Skip (no PA, AB or out)</option><option value="auto-out">Auto-out</option></select></label>
       {g.absence.policy === 'auto-out' && <label>Auto-out repeats<select value={g.absence.repeat} onChange={e => set({ absence: { ...g.absence, repeat: e.target.value as 'each-turn' | 'once' } })}><option value="each-turn">Each due turn</option><option value="once">Once per slot</option></select></label>}
       {g.absence.policy !== 'skip' && <label>Auto-out statistics<select value={g.absence.stat} onChange={e => set({ absence: { ...g.absence, stat: e.target.value as 'pending' | 'team-only' } })}><option value="pending">Player AB/PA pending until confirmed</option><option value="team-only">Team-only (player PA 0 / AB 0)</option></select></label>}</div>)}
