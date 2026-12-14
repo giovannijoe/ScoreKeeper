@@ -23,7 +23,8 @@ export type ConflictCode =
   | 'NOT_TEAM_ADMIN'      // v0.9.2: only a team admin creates teams (invited people join a team that already exists)
   | 'BUILT_IN_PROFILE'    // v0.9.2: built-in league profiles ship with the app and are never written to the cloud
   | 'GAME_COMPLETE'       // v0.9.4: the game is Final in the cloud; only a Captain or Co-Captain can reopen it
-  | 'ALREADY_STARTED' | 'PLAN_ALREADY_STARTED' | 'PLAN_CANCELLED' | 'NOT_FOUND'; // v0.9.5: scheduled-game start/admin outcomes
+  | 'ALREADY_STARTED' | 'PLAN_ALREADY_STARTED' | 'PLAN_CANCELLED' | 'NOT_FOUND' // v0.9.5: scheduled-game start/admin outcomes
+  | 'ALREADY_DECIDED';
 export type Refusal = { ok: false; code: ConflictCode; detail?: string };
 
 /** Failures the server RAISES, plus transport failures. Never a reason to discard local data or sign the user out. */
@@ -54,6 +55,18 @@ export interface CloudScheduledPlan {
 }
 /** Editable scheduled-game content (the server also validates it). */
 export interface ScheduledPlanWrite { opponent: string; date: string; time: string; side: 'away' | 'home'; profileId: string; profileVersion: number; lineup: string[]; bench: string[]; notAttending: string[] }
+/** v0.9.5 (B-109): a signed-in account's request for the Captain-account capability. */
+export type CaptainRequestStatus = 'none' | 'pending' | 'approved' | 'declined';
+export interface CaptainAccountStatus {
+  ok: true; status: CaptainRequestStatus; request_id?: number; note?: string;
+  created_at?: string; decided_at?: string | null;
+  is_captain_account: boolean; is_app_admin: boolean;
+}
+export interface CaptainAccountRequest {
+  request_id: number; user_id: string; email: string; note: string;
+  status: Exclude<CaptainRequestStatus, 'none'>; created_at: string; decided_at: string | null;
+  is_captain_account: boolean;
+}
 export interface TeamRecords { players: CloudPlayer[]; presets: CloudPreset[]; profiles: CloudProfile[]; plans: CloudScheduledPlan[] }
 export interface CloudGameRow {
   id: string; team_id: string; config_hash: string; version: number; head_hash: string; status: 'active' | 'complete';
@@ -99,6 +112,13 @@ export interface CloudGateway {
 
   /** v0.9.2: may this account create teams? (A team admin may; everyone else joins teams that already exist.) */
   canCreateTeams(): Promise<Result<{ can_create_teams: boolean }>>;
+
+  /** v0.9.5 (B-109): Captain-account request flow and App Admin decisions. */
+  requestCaptainAccount(note?: string): Promise<Result<{ request_id?: number; status: CaptainRequestStatus; created_at?: string; already_captain_account?: boolean }>>;
+  captainAccountRequestStatus(): Promise<CaptainAccountStatus>;
+  adminListCaptainAccountRequests(): Promise<CaptainAccountRequest[]>;
+  adminDecideCaptainAccountRequest(requestId: number, approve: boolean): Promise<Result<{ request_id: number; status: 'approved' | 'declined'; is_captain_account: boolean }>>;
+  adminSetCaptainAccount(email: string, grant: boolean): Promise<Result<{ user_id: string; email: string; is_captain_account: boolean }>>;
 
   // Membership and invitations (owners invite; the invited person redeems the code after signing in).
   createInvitation(teamId: string, email: string, role: Role): Promise<Result<{ invitation_id: string; code: string; expires_at: string }>>;

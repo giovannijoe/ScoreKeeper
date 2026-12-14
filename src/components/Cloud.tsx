@@ -8,7 +8,7 @@ import { exclusive } from '../sync/cloud.ts';
 import { commandFailure, SyncEngine } from '../sync/engine.ts';
 import type { GameSync, LocalData, SyncSnapshot, TeamStatus } from '../sync/engine.ts';
 import { canEditRoster, hasRole, ROLES } from '../sync/gateway.ts';
-import type { CloudGameRow, CloudGateway, Member, Role } from '../sync/gateway.ts';
+import type { CloudGameRow, CloudGateway, CaptainAccountRequest, CaptainAccountStatus, Member, Role } from '../sync/gateway.ts';
 import { STATUS_LABEL } from '../sync/model.ts';
 import type { SyncStatus } from '../sync/model.ts';
 import { SupabaseGateway } from '../sync/supabaseGateway.ts';
@@ -233,6 +233,50 @@ function TeamAccess({ gateway, teamId, myId, onRestore }: { gateway: CloudGatewa
 
 const SCORER_TEXT: Record<GameSync['scorer'], string> = { 'this-device': 'Scoring on this device', 'other-device': 'Scoring on another device', nobody: 'Nobody is scoring', unknown: '' };
 
+/** v0.9.5 (B-109): a signed-in account asks for the Captain-account capability; an App Admin decides and grants/revokes.
+ *  Approval only allows creating teams. It never changes a team membership or role. */
+function CaptainAccountSection({ gateway, busy }: { gateway: CloudGateway; busy: boolean }) {
+  const [status, setStatus] = useState<CaptainAccountStatus | null>(null);
+  const [requests, setRequests] = useState<CaptainAccountRequest[]>([]);
+  const [note, setNote] = useState('');
+  const [grantEmail, setGrantEmail] = useState('');
+  const [message, setMessage] = useState('');
+  const [working, setWorking] = useState(false);
+  const refresh = async () => {
+    const s = await gateway.captainAccountRequestStatus();
+    setStatus(s);
+    if (s.is_app_admin) setRequests(await gateway.adminListCaptainAccountRequests());
+  };
+  useEffect(() => { let live = true; void gateway.captainAccountRequestStatus().then(s => { if (!live) return; setStatus(s); if (s.is_app_admin) void gateway.adminListCaptainAccountRequests().then(r => { if (live) setRequests(r); }); }).catch(e => { if (live) setMessage(commandFailure(e)); }); return () => { live = false; }; }, [gateway]);
+  const act = async (fn: () => Promise<string | null>) => { setWorking(true); setMessage(''); try { const m = await fn(); await refresh(); if (m) setMessage(m); } catch (e) { setMessage(commandFailure(e)); } finally { setWorking(false); } };
+  const disabled = busy || working;
+  return <section className="panel" aria-label="Captain account">
+    <h3>Captain account</h3>
+    <p className="muted">A Captain account can create new teams. It does not change your role in any team.</p>
+    {status === null ? <p className="muted">Checking…</p> : <>
+      {status.is_captain_account ? <p>This account is a <strong>Captain account</strong>.</p>
+        : status.status === 'pending' ? <p>Your request is <strong>waiting for an App Admin</strong>.</p>
+        : status.status === 'declined' ? <p>Your last request was declined. You can ask again.</p>
+        : <p>This account is not a Captain account yet.</p>}
+      {!status.is_captain_account && status.status !== 'pending' && <div className="button-row"><label>Note for the App Admin<input value={note} maxLength={500} onChange={e => setNote(e.target.value)} /></label>
+        <button type="button" className="secondary" disabled={disabled} onClick={() => void act(async () => { const r = await gateway.requestCaptainAccount(note); if (!r.ok) return 'The request could not be sent. Try again.'; setNote(''); return r.status === 'approved' ? 'This account is already a Captain account.' : 'Request sent.'; })}>Request a Captain account</button></div>}
+    </>
+    }
+    {status?.is_app_admin && <><h4>App Admin</h4>
+      <p className="muted">Approve requests, or grant/revoke an existing signed-in account by email. Revoking removes both sources of the capability.</p>
+      {requests.length === 0 ? <p className="muted">No Captain-account requests.</p> : <ul className="summary-list" aria-label="Captain account requests">{requests.map(r => <li key={r.request_id}><strong>{r.email}</strong> · {r.status}{r.note ? ` · ${r.note}` : ''}<div className="button-row">
+        {r.status === 'pending' && <><button type="button" className="secondary small" disabled={disabled} onClick={() => void act(async () => { const x = await gateway.adminDecideCaptainAccountRequest(r.request_id, true); return x.ok ? `Approved ${r.email}.` : 'The request could not be decided.'; })}>Approve {r.email}</button>
+          <button type="button" className="quiet small" disabled={disabled} onClick={() => void act(async () => { const x = await gateway.adminDecideCaptainAccountRequest(r.request_id, false); return x.ok ? `Declined ${r.email}.` : 'The request could not be decided.'; })}>Decline {r.email}</button></>}
+        {r.is_captain_account && <button type="button" className="quiet small" disabled={disabled} onClick={() => void act(async () => { const x = await gateway.adminSetCaptainAccount(r.email, false); return x.ok ? `Revoked ${r.email}.` : 'The account could not be changed.'; })}>Revoke {r.email}</button>}
+      </div></li>)}</ul>}
+      <div className="button-row"><label>Account email<input type="email" value={grantEmail} onChange={e => setGrantEmail(e.target.value)} /></label>
+        <button type="button" className="secondary" disabled={disabled || !grantEmail.trim()} onClick={() => void act(async () => { const x = await gateway.adminSetCaptainAccount(grantEmail.trim(), true); if (!x.ok) return x.code === 'NOT_FOUND' ? 'No signed-in account has that email.' : 'The account could not be changed.'; setGrantEmail(''); return `Granted ${x.email}.`; })}>Grant Captain account</button>
+        <button type="button" className="quiet" disabled={disabled || !grantEmail.trim()} onClick={() => void act(async () => { const x = await gateway.adminSetCaptainAccount(grantEmail.trim(), false); if (!x.ok) return x.code === 'NOT_FOUND' ? 'No signed-in account has that email.' : 'The account could not be changed.'; return `Revoked ${x.email}.`; })}>Revoke</button></div>
+    </>}
+    {message && <p className="info" role="status">{message}</p>}
+  </section>;
+}
+
 export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, onOpenGame, canReadTeam, canShareTeam }: {
   cloud: CloudApi; teams: Team[]; activeId: string | null; busy: boolean; onBack: () => void;
   onDownload: (name: string, json: string) => void;
@@ -313,6 +357,7 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
       <div className="button-row"><button className="secondary" disabled={!engine || working} onClick={() => void run(async () => { await engine!.syncNow(); })}>Sync now</button><button className="quiet" onClick={signOut}>Sign out</button></div>
       {shown.text && (shown.where === null || !(shown.where === 'join' || visibleConflicts.some(c => c.id === shown.where) || visibleGames.some(g => g.gameId === shown.where) || cloudTeams.some(t => t.teamId === shown.where) || localOnly.some(t => t.teamId === shown.where))) && <p className="info" role="status">{shown.text}</p>}
     </section>
+    {gateway && <CaptainAccountSection gateway={gateway} busy={working || busy} />}
     {snap && visibleConflicts.length > 0 && <section className="panel" aria-label="Conflicts"><h3>Conflicts</h3>
       <p className="muted">Nothing was overwritten. Choose what to keep; you can download your version while you have team access.{visibleConflicts.some(c => !c.gameId && c.teamId) ? ` ${KEEP_HELP}` : ''}</p>
       <ul className="summary-list">{visibleConflicts.map(c => { const g = visibleGames.find(x => x.gameId === c.gameId); const t = snap.teams.find(x => x.teamId === c.teamId); return <li key={c.id}>

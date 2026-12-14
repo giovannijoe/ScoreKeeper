@@ -7,7 +7,7 @@ import type { GameConfig, GameEvent } from '../domain/types.ts';
 import type { AuthClient, Fetch } from './auth.ts';
 import { canonicalJson, eventPayload } from './canonical.ts';
 import { GatewayError, isGatewayError } from './gateway.ts';
-import type { CloudEvent, CloudGameRow, CloudGateway, CloudPlayer, CloudPreset, CloudProfile, CloudScheduledPlan, CloudTeam, GameHead, GameSummary, InvitationPreview, Member, PlayerWrite, Refusal, Result, Role, ScheduledPlanWrite, TeamRecords } from './gateway.ts';
+import type { CloudEvent, CloudGameRow, CloudGateway, CloudPlayer, CloudPreset, CloudProfile, CloudScheduledPlan, CloudTeam, CaptainAccountRequest, CaptainAccountStatus, GameHead, GameSummary, InvitationPreview, Member, PlayerWrite, Refusal, Result, Role, ScheduledPlanWrite, TeamRecords } from './gateway.ts';
 
 const PAGE = 1000; // supabase/config.toml max_rows
 const GAME_COLUMNS = 'id,team_id,config_hash,version,head_hash,status,us,them,result,game_date,opponent,side,scorer_user_id,scorer_device_id,authority_epoch,discarded_at,reopened_at,updated_at';
@@ -131,6 +131,11 @@ export class SupabaseGateway implements CloudGateway {
   acceptInvitation(code: string) { return this.rpc<Result<{ team_id: string; role: Role }> | (Refusal & { team_id?: string; role?: Role })>('accept_invitation', { p_code: code }); }
   invitationPreview(code: string) { return this.rpc<Result<InvitationPreview> | (Refusal & { team_name?: string; role?: Role })>('invitation_preview', { p_code: code }); }
   canCreateTeams() { return this.rpc<Result<{ can_create_teams: boolean }>>('can_create_teams', {}); }
+  requestCaptainAccount(note = '') { return this.rpc<Result<{ request_id?: number; status: CaptainAccountStatus['status']; created_at?: string; already_captain_account?: boolean }>>('request_captain_account', { p_note: note }); }
+  captainAccountRequestStatus() { return this.rpc<CaptainAccountStatus>('captain_account_request_status', {}); }
+  adminListCaptainAccountRequests() { return this.rpc<CaptainAccountRequest[]>('admin_list_captain_account_requests', {}); }
+  adminDecideCaptainAccountRequest(requestId: number, approve: boolean) { return this.rpc<Result<{ request_id: number; status: 'approved' | 'declined'; is_captain_account: boolean }>>('admin_decide_captain_account_request', { p_request_id: requestId, p_approve: approve }); }
+  adminSetCaptainAccount(email: string, grant: boolean) { return this.rpc<Result<{ user_id: string; email: string; is_captain_account: boolean }>>('admin_set_captain_account', { p_email: email, p_grant: grant }); }
   listMembers(teamId: string) { return this.rpc<Member[]>('list_team_members', { p_team_id: teamId }); }
   changeRole(teamId: string, userId: string, role: Role) { return this.rpc<Result<object>>('change_role', { p_team_id: teamId, p_user_id: userId, p_role: role }); }
   removeMember(teamId: string, userId: string) { return this.rpc<Result<object>>('remove_member', { p_team_id: teamId, p_user_id: userId }); }

@@ -12,7 +12,7 @@ import { GatewayError } from '../../src/sync/gateway.ts';
 const PORT = Number(process.env.SK_SIM_PORT ?? 54399);
 const ACCESS_SECONDS = Number(process.env.SK_SIM_ACCESS_SECONDS ?? 3600);
 const cloud = new FakeCloud();
-const allow = new Set<string>(); const codes = new Map<string, string>();
+const allow = new Map<string, boolean>(); const codes = new Map<string, string>();
 const access = new Map<string, { userId: string; expires: number }>(); const refresh = new Map<string, string>();
 
 const token = () => randomBytes(24).toString('hex');
@@ -67,6 +67,11 @@ function rpc(fn: string, a: A, userId: string): Promise<unknown> {
     case 'create_team': return g.createTeam(a.p_team_id, a.p_name);
     case 'update_team': return g.updateTeam(a.p_team_id, a.p_expected_row_version, a.p_name, a.p_player_order, a.p_default_lineup, a.p_mutation_id ?? undefined, (a.p_team_type || undefined) as never);
     case 'can_create_teams': return g.canCreateTeams();
+    case 'request_captain_account': return g.requestCaptainAccount(a.p_note ?? '');
+    case 'captain_account_request_status': return g.captainAccountRequestStatus();
+    case 'admin_list_captain_account_requests': return g.adminListCaptainAccountRequests();
+    case 'admin_decide_captain_account_request': return g.adminDecideCaptainAccountRequest(a.p_request_id, a.p_approve);
+    case 'admin_set_captain_account': return g.adminSetCaptainAccount(a.p_email, a.p_grant);
     case 'invitation_preview': return g.invitationPreview(a.p_code);
     case 'save_players': return g.savePlayers(a.p_team_id, a.p_players, a.p_mutation_id ?? undefined);
     case 'save_preset': return g.savePreset(a.p_team_id, a.p_preset_id, a.p_expected_row_version, a.p_name, a.p_lineup, a.p_bench, a.p_deleted, a.p_mutation_id ?? undefined);
@@ -101,7 +106,8 @@ const server = createServer(async (req, res) => {
     // ---- test controls ----
     if (path === '/__sim/health') return send(res, 200, { ok: true });
     if (path === '/__sim/otp') return send(res, codes.has(url.searchParams.get('email') ?? '') ? 200 : 404, { code: codes.get(url.searchParams.get('email') ?? '') ?? null });
-    if (path === '/__sim/allow' && req.method === 'POST') { allow.add(String((await body(req)).email).toLowerCase()); return send(res, 200, { ok: true }); }
+    if (path === '/__sim/allow' && req.method === 'POST') { const b = await body(req); allow.set(String(b.email).toLowerCase(), b.teamAdmin !== false); return send(res, 200, { ok: true }); }
+    if (path === '/__sim/app-admin' && req.method === 'POST') { const email = String((await body(req)).email).toLowerCase(); const u = userByEmail(email); if (u) cloud.appAdmins.add(u.id); return send(res, u ? 200 : 404, { ok: !!u }); }
     // ---- Auth (GoTrue) ----
     if (path === '/auth/v1/otp' && req.method === 'POST') {
       const b = await body(req), email = String(b.email ?? '').trim().toLowerCase();
@@ -112,7 +118,7 @@ const server = createServer(async (req, res) => {
       const b = await body(req), email = String(b.email ?? '').trim().toLowerCase();
       if (b.type !== 'email' || !codes.has(email) || codes.get(email) !== b.token) return send(res, 403, { code: 403, error_code: 'otp_expired', msg: 'Token has expired or is invalid' });
       codes.delete(email);
-      return send(res, 200, session((userByEmail(email) ?? cloud.addUser(email, { teamAdmin: allow.has(email) })).id)); // on the sign-up list = team admin, as on the real server
+      return send(res, 200, session((userByEmail(email) ?? cloud.addUser(email, { teamAdmin: allow.get(email) ?? false })).id)); // on the sign-up list = team admin, as on the real server
     }
     if (path === '/auth/v1/token' && req.method === 'POST') {
       const r = String((await body(req)).refresh_token ?? ''), userId = refresh.get(r);

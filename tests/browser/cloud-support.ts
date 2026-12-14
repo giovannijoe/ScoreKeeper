@@ -10,7 +10,8 @@ let seq = 0;
 export const nextSeq = () => ++seq;
 export { fixedEmail } from './fixed-email.ts';
 export const email = (label: string) => `${label}-${Date.now().toString(36)}-${nextSeq()}-${Math.random().toString(36).slice(2, 6)}@example.com`;
-export async function allow(page: Page, address: string) { const r = await page.request.post(`${SIM_URL}/__sim/allow`, { data: { email: address } }); expect(r.ok()).toBe(true); }
+export async function allow(page: Page, address: string, teamAdmin = true) { const r = await page.request.post(`${SIM_URL}/__sim/allow`, { data: { email: address, teamAdmin } }); expect(r.ok()).toBe(true); }
+export async function makeAppAdmin(page: Page, address: string) { const r = await page.request.post(`${SIM_URL}/__sim/app-admin`, { data: { email: address } }); expect(r.ok()).toBe(true); }
 export async function device(browser: Browser, viewport = phone.viewport): Promise<{ context: BrowserContext; page: Page }> { const context = await browser.newContext({ ...phone, viewport, baseURL: CLOUD_URL }); return { context, page: await context.newPage() }; }
 
 export const pill = (page: Page) => page.locator('.status-strip .status-pill').first();
