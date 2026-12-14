@@ -12,7 +12,7 @@ import type { ReadOnlyLoaded } from './domain/dispatch.ts';
 import type { GameState as V3State } from './frozen/v04/domain/types.ts';
 import type { GameState as FrozenState } from './frozen/v03/domain/types.ts';
 import { dueSlot, isAvailable } from './domain/lineup.ts';
-import type { Action, CaughtKind, GameConfig, GameEndReason, GameState, Outcome } from './domain/types.ts';
+import type { Action, CaughtKind, GameConfig, GameEndReason, GameState, Outcome, RuleField } from './domain/types.ts';
 import { Dialog } from './components/Dialog.tsx';
 import { ReviewPlay } from './components/ReviewPlay.tsx';
 import type { PendingPlay } from './components/ReviewPlay.tsx';
@@ -33,6 +33,7 @@ import { OperationLock } from './storage/operationLock.ts';
 import { restoreFile } from './storage/restore.ts';
 import { parseTeamsImport, teamsExportJson } from './domain/teams.ts';
 import type { ScheduledPlan, Team } from './domain/teams.ts';
+import { withConfirmation } from './domain/profiles.ts';
 import type { QuickPrefs } from './domain/quickSetup.ts';
 import { accountTeamCopies, adoptLegacyGameBindings, canInstallCloudGame, canReadGame, completeTeamCreate, deleteDeviceTeam, gameTeamAssignments, gameTeamBinding, importDeviceTeams, writeScopedTeam } from './storage/persistence.ts';
 import type { AccountTeamCopy, GameTeamBinding } from './storage/persistence.ts';
@@ -91,7 +92,7 @@ export default function App() {
   const [earlyNote, setEarlyNote] = useState('');
   const [basics, setBasics] = useState<Basics | null>(null); const [setupMounted, setSetupMounted] = useState(false);
   const [deviceProfiles, setDeviceProfiles] = useState<LeagueProfile[]>(sortProfiles([...SEED_PROFILES]));
-  const [teamProfiles, setTeamProfiles] = useState<{ userId: string; list: LeagueProfile[] } | null>(null);
+  const [teamProfiles, setTeamProfiles] = useState<{ userId: string; list: LeagueProfile[]; entries: { teamId: string; profile: LeagueProfile }[] } | null>(null);
   const [quickPrefs, setQuickPrefs] = useState<QuickPrefs | null>(null);
   const [teamShelf, setTeamShelf] = useState<{ userId: string | null; teams: Team[]; copies: AccountTeamCopy[]; known: ReadonlySet<string> } | null>(null); const [teamsMessage, setTeamsMessage] = useState('');
   const [globals, setGlobals] = useState<GlobalDefaults>(GLOBAL_DEFAULTS);
@@ -178,7 +179,10 @@ export default function App() {
     let cancelled = false;
     const ids = teamShelf.copies.map(c => c.team.teamId).filter(canReadScopedTeam);
     void Promise.all(ids.map(id => store.getTeamCache(accountId, id))).then(cached => {
-      if (!cancelled && isCurrentAccount(accountId)) setTeamProfiles({ userId: accountId, list: teamProfilesFrom(cached) });
+      if (!cancelled && isCurrentAccount(accountId)) {
+        const entries = ids.flatMap((teamId, i) => teamProfilesFrom([cached[i]]).map(profile => ({ teamId, profile })));
+        setTeamProfiles({ userId: accountId, list: teamProfilesFrom(cached), entries });
+      }
     }).catch(() => { if (!cancelled) setTeamProfiles(null); });
     return () => { cancelled = true; };
   }, [accountId, membershipStamp, cloud?.snap?.lastSyncAt, teamShelf]);
@@ -497,6 +501,13 @@ export default function App() {
     if (!canSaveProfile || !isCurrentAccount()) { setError('Rule profiles are device-only. Choose rules for this game without changing a saved profile.'); return null; }
     try { const saved = await saveProfileVersion(profile); setDeviceProfiles(old => sortProfiles([...old, saved])); return saved; } catch (e) { setError(e instanceof Error ? e.message : 'Profile not saved.'); return null; }
   };
+  /** v0.9.5 (B-110): confirm the team's copy as a NEW version; old versions and finished games stay untouched. */
+  const confirmTeamProfile = async (teamId: string, profile: LeagueProfile, fields: 'all' | readonly RuleField[]) => {
+    if (!cloud?.engine) return 'Sign in as the team’s Captain to confirm its rules.';
+    const next = { ...withConfirmation(profile, fields), version: profile.version + 1 };
+    const why = await cloud.engine.shareProfile(teamId, next);
+    return why ?? `Confirmed ${next.name} v${next.version}. The team sees it after the next sync.`;
+  };
   const storageFailure = (e: unknown, fallback: string) => { setTeamsMessage(''); setError(e instanceof Error ? e.message : fallback); return false; };
   const saveTeamRecord = async (team: Team, isNew: boolean, expected: Team | null) => {
     try {
@@ -749,7 +760,10 @@ export default function App() {
       : legacyView ? <LegacyView schema={legacyView.schema} state={legacyView.state} onClose={() => setLegacyView(null)} onDownload={legacyDownload(legacyView)} />
       : route === 'rules' ? <RuleProfiles deviceProfiles={deviceProfiles} teamProfiles={teamProfiles?.userId === accountId ? teamProfiles.list : []} signedIn={!!session}
           ownerTeams={(cloud?.snap?.teams ?? []).filter(t => t.role === 'owner' && !t.accessRemoved).map(t => ({ teamId: t.teamId, name: t.name }))}
-          onShare={(teamId, profile) => cloud?.engine ? cloud.engine.shareProfile(teamId, profile) : Promise.resolve('Sign in first.')} onBack={() => back('home', 'setup', 'lineup', 'confirm')} />
+          onShare={(teamId, profile) => cloud?.engine ? cloud.engine.shareProfile(teamId, profile) : Promise.resolve('Sign in first.')}
+          teamProfileEntries={teamProfiles?.userId === accountId ? teamProfiles.entries : []}
+          onConfirmTeamProfile={confirmTeamProfile}
+          onBack={() => back('home', 'setup', 'lineup', 'confirm')} />
       : route === 'stats' ? <StatsScreen libraryNote={libraryNote} game={null} slotId={slotId} records={library} busy={disabled} onRemove={removeGame} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onDownloadCsv={downloadStatsCsv} onBack={() => back('home', 'setup', 'lineup', 'confirm', 'teams')} />
       : game && !gameVisible && (gameRoute || route === 'home') ? <section className="panel" aria-label="Account scorebook">
         <h2>{wrongGameAccount ? 'Scorebook belongs to another account' : restrictedGame ? 'Scorebook access is not available' : 'Opening scorebook…'}</h2>

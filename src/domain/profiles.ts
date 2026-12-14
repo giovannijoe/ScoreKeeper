@@ -52,7 +52,42 @@ export const ASSOCIATIONS: Record<Association, { name: string; coed: 'choose' | 
   USSSA: { name: 'USSSA', coed: 'choose', sacFly: 'any-fielder', sacFlyKnown: true, summary: 'Coed: she chooses to walk or bat. Over-limit fence HR: batter out. Sacrifice fly: any fielder’s catch.' },
 };
 export const ASSOCIATION_KEYS = Object.keys(ASSOCIATIONS) as Association[];
-/** The rules a league inherits from its association: the coed walk option, the over-limit fence penalty and the sacrifice-fly rule. Other values stay. */
+/** v0.9.5 (B-110): one Captain confirmation of a team's copy. Every rule starts proposed, including association-supplied
+ *  values, because the team is confirming its own copy rather than inheriting the template's confidence markers. ROE is off. */
+export function teamCopyFromTemplate(template: LeagueProfile, ids: { profileId: string; name: string; version?: number }): LeagueProfile {
+  const copy = structuredClone(template);
+  copy.profileId = ids.profileId;
+  copy.name = ids.name;
+  copy.version = ids.version ?? 1;
+  copy.status = 'draft';
+  copy.provenance = `Team copy of ${template.name} v${template.version}. Every rule starts proposed; the team's Captain confirms.`;
+  copy.fieldStatus = allStatus('proposed');
+  copy.gameplay = { ...copy.gameplay, roeEnabled: false };
+  copy.roeConfigured = false;
+  delete copy.savedAt;
+  return copy;
+}
+/** Mark every field, or only the selected fields, confirmed. Existing versions are never edited: callers save a new version. */
+export function withConfirmation(profile: LeagueProfile, fields: 'all' | readonly RuleField[]): LeagueProfile {
+  const copy = structuredClone(profile);
+  const chosen = fields === 'all' ? RULE_FIELDS : fields;
+  for (const field of chosen) copy.fieldStatus[field] = 'confirmed';
+  copy.status = 'partly-confirmed';
+  delete copy.savedAt;
+  return copy;
+}
+/** The label the review screen shows. `status` keeps its stored compatibility values; this derives the useful one. */
+export function confirmationLabel(profile: LeagueProfile): 'proposed' | 'confirmed' | 'draft' | 'partly confirmed' {
+  const statuses = RULE_FIELDS.map(f => statusOf(profile.fieldStatus, f));
+  if (statuses.every(s => s === 'confirmed')) return 'confirmed';
+  if (statuses.every(s => s === 'proposed')) return 'proposed';
+  return profile.status === 'draft' ? 'draft' : 'partly confirmed';
+}
+/** Rules decided on the field by the umpire versus rules about how the book is kept (B-110 groups). */
+export const RULE_GROUPS: readonly { label: string; fields: readonly RuleField[] }[] = [
+  { label: 'Field and game rules', fields: ['innings', 'runCap', 'openLastInning', 'fence', 'fenceCount', 'fencePenalty', 'absence', 'reentry', 'coed', 'time', 'mercy', 'calledScore'] },
+  { label: 'Scorekeeping choices', fields: ['roe', 'extraErrorRbi', 'sacFly'] },
+];
 export function applyAssociation<G extends Pick<GameplayRules, 'coed' | 'fence' | 'sacFly'>>(g: G, association: Association): G {
   const a = ASSOCIATIONS[association];
   return { ...g, coed: { ...g.coed, trigger: 'male-before-female', femaleOptionOuts: [...COED_PRESETS[a.coed].outs] }, fence: { ...g.fence, penalty: 'dead-ball-out' }, sacFly: a.sacFly };
