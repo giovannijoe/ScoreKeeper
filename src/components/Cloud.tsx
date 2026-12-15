@@ -14,6 +14,7 @@ import type { SyncStatus } from '../sync/model.ts';
 import { SupabaseGateway } from '../sync/supabaseGateway.ts';
 import { SyncStore } from '../sync/syncStore.ts';
 import type { ConflictCopy, RosterRoleSnapshot } from '../sync/syncStore.ts';
+import { conflictLocalGameId } from '../sync/syncStore.ts';
 import { teamsExportJson } from '../domain/teams.ts';
 import type { Team } from '../domain/teams.ts';
 import type { GameState } from '../domain/types.ts';
@@ -279,7 +280,7 @@ function CaptainAccountSection({ gateway, busy }: { gateway: CloudGateway; busy:
 
 export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, onOpenGame, canReadTeam, canShareTeam }: {
   cloud: CloudApi; teams: Team[]; activeId: string | null; busy: boolean; onBack: () => void;
-  onDownload: (name: string, json: string) => void;
+  onDownload: (name: string, json: string) => boolean | void;
   canReadTeam: (teamId: string) => boolean;
   canShareTeam: (team: Team) => boolean;
   /** Opens a game in the active slot (asks first when another game is open). */
@@ -303,12 +304,13 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
   const fileName = (g: { label: string }, suffix: string) => `${g.label.replace(/[^\w-]+/g, '-').replace(/-+/g, '-').toLowerCase()}-${suffix}.json`;
   const isCurrent = () => auth.session()?.userId === session.userId;
   const downloadConflict = async (c: ConflictCopy, label: string) => {
-    // Prefer newer local plays, but the saved fallback is still team data.
-    const mine = c.gameId ? await engineGame(cloud, c.gameId) : null;
+    // Prefer newer local plays, but the saved fallback is still team data. A scheduled-start race points gameId at the
+    // other cloud game, so read the local identity out of this device's saved conflict copy instead.
+    const localId = conflictLocalGameId(c) ?? c.gameId;
+    const mine = localId ? await engineGame(cloud, localId) : null;
     const json = await conflictExportJson(session.userId, cloud.store, c, mine?.json, isCurrent);
     if (json === null || !isCurrent()) return false;
-    onDownload(fileName({ label }, 'my-version'), json);
-    return true;
+    return onDownload(fileName({ label }, 'my-version'), json) !== false;
   };
   const noAccess = 'This account no longer has access to this copy.';
   const joinFailure = (code: string, team?: string) => code === 'ALREADY_MEMBER' ? `You are already a member of ${team ?? 'that team'}.` : code === 'RATE_LIMITED' ? 'Too many attempts. Try again in an hour.' : 'That code is not valid for this email. Ask the owner for a new invitation.';
@@ -327,21 +329,23 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
   }, where);
   const resolveGame = (c: ConflictCopy) => run(async () => {
     if (!engine || !c.gameId || !await downloadConflict(c, c.gameId)) return noAccess;
+    const localId = conflictLocalGameId(c) ?? c.gameId;
     let r: Awaited<ReturnType<typeof engine.useCloudCopy>>;
-    try { r = await engine.useCloudCopy(c.gameId, c.gameId === activeId, onOpenGame); }
+    try { r = await engine.useCloudCopy(c.gameId, c.gameId === activeId || localId === activeId, onOpenGame, localId); }
     catch (e) { return `Your version was downloaded, but the cloud game could not be fetched, so nothing was replaced and the Conflict stays. ${commandFailure(e)}`; }
     return typeof r === 'string' ? `Your version was downloaded. ${r}` : 'The cloud game is on this device now. Your version was downloaded.';
   }, c.id);
   /** v0.9.5 (JF-1 option A): both versions are downloaded first, then this device's log becomes a new cloud game. */
   const keepMyGame = (c: ConflictCopy) => run(async () => {
     if (!engine || !c.gameId) return noAccess;
-    const label = c.gameId;
+    const localId = conflictLocalGameId(c) ?? c.gameId;
+    const label = localId;
     if (!await downloadConflict(c, label)) return noAccess;
     const cloudJson = await engine.cloudGameFile(c.gameId);
     if (cloudJson === null) return 'Your version was downloaded, but the cloud game could not be fetched, so nothing was changed.';
-    onDownload(fileName({ label }, 'cloud-version'), cloudJson);
+    if (onDownload(fileName({ label }, 'cloud-version'), cloudJson) === false) return 'The second download could not start, so nothing was changed.';
     if (!window.confirm('Keep this device\u2019s game as a new cloud game?\n\nThe cloud game is not changed. It is discarded for the team when you are a Captain or Co-Captain; otherwise it stays until one of them discards it. Your device moves to the new game id, so the two files just downloaded are the record of both versions.')) return 'Both versions were downloaded. Nothing else changed.';
-    const r = await engine.keepMyGame(c.gameId, c.gameId === activeId, onOpenGame);
+    const r = await engine.keepMyGame(c.gameId, c.gameId === activeId || localId === activeId, onOpenGame, localId);
     return typeof r === 'string' ? r : r.message;
   }, null);
   const note = (id: string) => shown.text && shown.where === id ? <p className="info" role="status">{shown.text}</p> : null;
@@ -372,7 +376,7 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
     {gateway && <CaptainAccountSection gateway={gateway} busy={working || busy} />}
     {snap && visibleConflicts.length > 0 && <section className="panel" aria-label="Conflicts"><h3>Conflicts</h3>
       <p className="muted">Nothing was overwritten. Choose what to keep; you can download your version while you have team access.{visibleConflicts.some(c => !c.gameId && c.teamId) ? ` ${KEEP_HELP}` : ''}</p>
-      <ul className="summary-list">{visibleConflicts.map(c => { const g = visibleGames.find(x => x.gameId === c.gameId); const t = snap.teams.find(x => x.teamId === c.teamId); return <li key={c.id}>
+      <ul className="summary-list">{visibleConflicts.map(c => { const localId = conflictLocalGameId(c) ?? c.gameId; const g = visibleGames.find(x => x.gameId === localId) ?? visibleGames.find(x => x.gameId === c.gameId); const t = snap.teams.find(x => x.teamId === c.teamId); return <li key={c.id}>
         <strong>{c.gameId ? (g?.label ?? 'A game') : `Team ${t?.name ?? ''}`}</strong> · {CASE_TEXT[c.case] ?? c.case}
         <div className="button-row">
           <button className="secondary small" onClick={() => void run(async () => await downloadConflict(c, g?.label ?? t?.name ?? 'conflict') ? 'Your version was saved as a file. Nothing else changed: the Conflict is still open.' : noAccess, c.id)}>Download my version</button>

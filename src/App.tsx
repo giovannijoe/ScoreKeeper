@@ -62,9 +62,12 @@ export const BUILD = 'v0.9.5';
 /** v0.9.0: null unless the build was given the public cloud settings; then the app is v0.8.1 exactly (src/sync/cloud.ts). */
 const CLOUD = cloudConfig();
 const privacyStore = new SyncStore();
-function download(name: string, text: string, type: string) {
-  const url = URL.createObjectURL(new Blob([text], { type })); const anchor = document.createElement('a');
-  anchor.href = url; anchor.download = name; anchor.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+function download(name: string, text: string, type: string): boolean {
+  try {
+    const url = URL.createObjectURL(new Blob([text], { type })); const anchor = document.createElement('a');
+    anchor.href = url; anchor.download = name; anchor.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return true;
+  } catch { return false; }
 }
 type LegacyLoaded = ReadOnlyLoaded & { json: string; source: string };
 const BACKUP_NAME = 'diamond-ledger-v0.5-backup.json';
@@ -85,9 +88,17 @@ export default function App() {
   const [loading, setLoading] = useState(true); const [busy, setBusy] = useState(false); const busyRef = useRef(new OperationLock());
   const revision = useRef(0); const channel = useRef<BroadcastChannel | null>(null);
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'failed'>('saved'); const [stale, setStale] = useState(false); const staleRef = useRef(false);
+  const saveStatusRef = useRef(saveStatus); saveStatusRef.current = saveStatus;
+  const [pendingWrites, setPendingWrites] = useState(0); const pendingWritesRef = useRef(0);
+  const trackWrite = async <T,>(fn: () => Promise<T>): Promise<T> => {
+    pendingWritesRef.current += 1; setPendingWrites(n => n + 1);
+    try { return await fn(); }
+    finally { pendingWritesRef.current -= 1; setPendingWrites(n => n - 1); }
+  };
   const [error, setError] = useState(''); const [info, setInfo] = useState('');
   const [offline, setOffline] = useState<OfflineStatus>({ ready: false, updateWaiting: false, message: 'Checking offline shell…' });
   const [updateAction, setUpdateAction] = useState<'idle' | 'working' | 'timeout'>('idle');
+  const updateLockRef = useRef(false);
   const { hash, go, back } = useAppRoute();
   const [pending, setPending] = useState<PendingPlay | null>(null);
   const saves = useRef(new SaveController()); const [savedPlay, setSavedPlay] = useState<string | null>(null);
@@ -365,9 +376,8 @@ export default function App() {
     if (cloud?.engine && teamCopy(teamId) && isCurrentAccount()) {
       const result = await cloud.engine.startScheduledGame(teamId, planId, state.config);
       if (result.kind === 'cloud-saved') { setInfo('Scheduled game started. Its plays upload like any other game.'); await cloud.engine.syncNow(); return; }
-      if (result.kind === 'conflict') { setInfo(`Another game was started from this scheduled game${result.startedGameId ? ` (${result.startedGameId})` : ''}. This game stays on this device as a separate game.`); return; }
+      if (result.kind === 'conflict') { setInfo(`Another game was started from this scheduled game${result.startedGameId ? ` (${result.startedGameId})` : ''}. This game is preserved in Conflicts so you can keep it or use the cloud game.`); return; }
       if (result.kind === 'refused') { setError(`The scheduled game could not be linked (${result.code}). This game is saved on this device.`); return; }
-      await changePlan(teamId, planId, p => ({ ...p, pendingStartGameId: state.config.id }));
       setInfo('The cloud cannot be reached. Scoring starts on this device; the scheduled game will link when you are back online.');
       return;
     }
@@ -501,10 +511,11 @@ export default function App() {
     });
   };
   const canSaveProfile = !basics?.savedTeamId || !!teams.find(t => t.teamId === basics.savedTeamId) && !teamCopy(basics.savedTeamId);
-  const saveProfile = async (profile: LeagueProfile) => {
+  const saveProfile = async (profile: LeagueProfile) => trackWrite(async () => {
+    if (updateLockRef.current) return null;
     if (!canSaveProfile || !isCurrentAccount()) { setError('Rule profiles are device-only. Choose rules for this game without changing a saved profile.'); return null; }
     try { const saved = await saveProfileVersion(profile); setDeviceProfiles(old => sortProfiles([...old, saved])); return saved; } catch (e) { setError(e instanceof Error ? e.message : 'Profile not saved.'); return null; }
-  };
+  });
   /** v0.9.5 (B-110): confirm the team's copy as a NEW version; old versions and finished games stay untouched. */
   const confirmTeamProfile = async (teamId: string, profile: LeagueProfile, fields: 'all' | readonly RuleField[]) => {
     if (!cloud?.engine) return 'Sign in as the team’s Captain to confirm its rules.';
@@ -513,7 +524,8 @@ export default function App() {
     return why ?? `Confirmed ${next.name} v${next.version}. The team sees it after the next sync.`;
   };
   const storageFailure = (e: unknown, fallback: string) => { setTeamsMessage(''); setError(e instanceof Error ? e.message : fallback); return false; };
-  const saveTeamRecord = async (team: Team, isNew: boolean, expected: Team | null) => {
+  const saveTeamRecord = async (team: Team, isNew: boolean, expected: Team | null) => trackWrite(async () => {
+    if (updateLockRef.current) return false;
     try {
       const copy = teamCopy(team.teamId);
       if (!isCurrentAccount() || (!isNew && (!expected || !canEditTeam(team)))) throw new Error('This roster is read-only or the account changed. Nothing was saved.');
@@ -533,7 +545,7 @@ export default function App() {
       if (isCurrentAccount()) await refreshTeams().catch(() => {});
       return isCurrentAccount() ? storageFailure(e, 'Team not saved.') : false;
     }
-  };
+  });
   const deleteTeamRecord = async (team: Team) => {
     try {
       if (!canDeleteTeam(team) || !await deleteDeviceTeam(team, await historicalTeamIds(), isCurrentAccount)) throw new Error('Only an unchanged device-only team can be deleted here.');
@@ -659,7 +671,11 @@ export default function App() {
   };
   /** v0.8.1: one batting-stats export. Strict when every credit is known; otherwise the provisional file, which says it is incomplete. */
   const exportBatting = () => { if (!game) return; const strict = statsCsv(game, 'strict'); if (strict.ok) download('batting-stats.csv', strict.csv, 'text/csv;charset=utf-8'); else exportStats('provisional'); };
-  const updateGlobals = (g: GlobalDefaults) => { setGlobals(g); void saveGlobals(g).catch(() => setError('Global default not saved.')); };
+  const updateGlobals = (g: GlobalDefaults) => {
+    setGlobals(g);
+    if (updateLockRef.current) return;
+    void trackWrite(() => saveGlobals(g)).catch(() => setError('Global default not saved.'));
+  };
   const legacyDownload = (l: LegacyLoaded) => (kind: 'json' | 'stats' | 'innings') => {
     if (kind === 'json') { download(`diamond-ledger-schema${l.schema}-previous-version.json`, l.json, 'application/json'); return; }
     if (l.kind === 'v3') { const state = l.state as V3State; if (kind === 'stats') { const r = v3Exports.statsCsv(state, 'provisional'); if (r.ok) download('v0.4-game-stats.csv', r.csv, 'text/csv;charset=utf-8'); } else download('v0.4-game-innings.csv', v3Exports.inningsCsv(state), 'text/csv;charset=utf-8'); return; }
@@ -669,7 +685,7 @@ export default function App() {
   const exportStats = (mode: 'strict' | 'provisional') => { if (!game) return; const r = statsCsv(game, mode); if (r.ok) download(mode === 'strict' ? 'batting-stats.csv' : 'batting-stats-PROVISIONAL-INCOMPLETE.csv', r.csv, 'text/csv;charset=utf-8'); else setError(r.reason); };
   const ours = game ? isOurHalf(game.config, game.view) : false;
   const stopped = !!game?.view.stopReason, disabled = busy || stale;
-  const scoringDisabled = disabled || saveStatus === 'failed' || !!saves.current.pending || notScorer;
+  const scoringDisabled = disabled || saveStatus === 'failed' || !!saves.current.pending || notScorer || updateAction === 'working';
   const activeGame = game?.view.status === 'active';
   const latest = game ? latestActiveEvent(game) : undefined;
   const dueUnavailable = !!game && ours && activeGame && !stopped && !isAvailable(game.view, dueSlot(game.config, game.view).slotId);
@@ -752,13 +768,23 @@ export default function App() {
     if (busyRef.current.locked || staleRef.current || saves.current.pending || saveStatus === 'failed') return;
     if (window.confirm('Set up a new game? This game stays in Stats → Games.')) go('setup');
   };
-  const canApplyUpdate = offline.updateWaiting && saveStatus === 'saved' && !saves.current.pending && !stale && !busy;
+  const canApplyUpdate = offline.updateWaiting && saveStatus === 'saved' && !saves.current.pending && !stale && !busy && pendingWrites === 0;
   const applyUpdate = () => {
-    if (!canApplyUpdate || updateAction === 'working') return;
-    setUpdateAction('working');
+    if (!canApplyUpdate || updateAction === 'working' || updateLockRef.current || pendingWritesRef.current > 0) return;
+    const token = busyRef.current.acquire(); if (!token) return;
+    updateLockRef.current = true;
+    setBusy(true); setUpdateAction('working');
+    let reloading = false;
     void activateWaitingUpdate().then(result => {
-      if (result === 'timeout') { setUpdateAction('timeout'); return; }
+      // A rejected activation or a new save must leave the close-tabs fallback, never reload over work.
+      if (result !== 'activated' || saves.current.pending || saveStatusRef.current !== 'saved' || staleRef.current || pendingWritesRef.current > 0) {
+        setUpdateAction('timeout'); return;
+      }
+      reloading = true;
       window.location.reload();
+    }).catch(() => setUpdateAction('timeout')).finally(() => {
+      updateLockRef.current = false;
+      if (!reloading && busyRef.current.release(token)) setBusy(false);
     });
   };
   // v0.9.5 (B-113): one fixed-size status pill; transient sync states replace it only after they persist.
@@ -774,7 +800,7 @@ export default function App() {
   return <div className={`app${showNav ? ' has-nav' : ''}`}><header className="app-header"><a className="brand" href={routeHref('home')} onClick={e => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); setLegacyView(null); go('home'); } }}><span className="brand-mark" aria-hidden="true">◆</span> DIAMOND <strong>LEDGER</strong></a>
       {gameVisible && gameRoute && !accountOpen ? <div className="header-actions">{accountButton}<button className="secondary small" onClick={() => { setEndPreset(undefined); setDialog('controls'); }}>Game ⋯</button></div> : accountButton ? <div className="header-actions">{accountButton}</div> : null}</header>
     <div className="status-strip" role="status"><span className={`status-pill calm-status ${shownStatusPill.className}`} title={shownStatusPill.text}>{shownStatusPill.text}</span>{gameVisible && (cloudGame?.status === 'local-saved' || (!cloudGame && currentGameBinding && currentGameBinding.upload !== false)) && <span className="status-pill is-warn">{cloud?.snap?.phase === 'offline' ? 'Cloud unavailable · Upload pending' : 'Upload pending'}</span>}{identityText && <span className="identity-text">{identityText}</span>}</div>
-    {offline.updateWaiting && <p className="notice" role="status"><strong>Update ready.</strong> A newer version of Diamond Ledger is downloaded but not in use yet, and your games are safe. {canApplyUpdate && <button type="button" className="secondary small" disabled={updateAction === 'working'} onClick={applyUpdate}>{updateAction === 'working' ? 'Updating…' : 'Use the new version now'}</button>} {updateAction === 'timeout' ? 'The update did not take over. Close every Diamond Ledger tab or window and open it again.' : 'When you are between games, back up (More → Export), then close every Diamond Ledger tab or window and open it again. Never clear site data.'}</p>}
+    {offline.updateWaiting && <p className="notice" role="status"><strong>Update ready.</strong> A newer version of Diamond Ledger is downloaded but not in use yet, and your games are safe. {offline.updateWaiting && (canApplyUpdate || updateAction === 'working') && <button type="button" className="secondary small" disabled={updateAction === 'working'} onClick={applyUpdate}>{updateAction === 'working' ? 'Updating…' : 'Use the new version now'}</button>} {updateAction === 'timeout' ? 'The update did not take over. Close every Diamond Ledger tab or window and open it again.' : 'When you are between games, back up (More → Export), then close every Diamond Ledger tab or window and open it again. Never clear site data.'}</p>}
     {error && <div className="error banner" role="alert">{error}</div>}
     {info && <div className="info" role="status">{info} <button className="quiet small" onClick={() => setInfo('')}>Dismiss</button></div>}
     {gameVisible && (saveStatus === 'failed' || stale) && <div className="notice"><strong>{stale ? 'Scoring blocked to protect local data.' : saves.current.pending ? 'Accepted once but not saved. Scoring is locked; retry this exact state.' : 'Latest state may be unsaved.'}</strong> Export a JSON backup before closing. {game && <button className="small secondary" onClick={() => void withGameRead(game, () => download(BACKUP_NAME, backupJson(game), 'application/json'))}>Backup now</button>}{!stale && game && <button className="small secondary" disabled={busy} onClick={() => void retry()}>Retry save</button>}{stale && <button className="small secondary" onClick={() => window.location.reload()}>Reload latest</button>}</div>}

@@ -8,8 +8,8 @@ import { play } from '../v05/helpers.ts';
 import { storedActiveId } from './support.ts';
 
 const current = readFileSync('dist/sw.js', 'utf8');
-const skipHandler = "if (event.data?.type === 'SKIP_WAITING') { event.waitUntil(self.skipWaiting()); return; }";
-const withoutTakeover = current.replace(skipHandler, 'if (false) {}');
+const skipHandler = "if (approved) event.waitUntil(self.skipWaiting()); return;";
+const withoutTakeover = current.replace(skipHandler, '/* old worker: no skip-waiting message */');
 if (withoutTakeover === current) throw new Error('The SKIP_WAITING handler was not found in the built worker.');
 // An older worker with the same shell files but a different cache and no JF-3 message. It caches plain copies, so the
 // current worker does not consider the older shell broken and does not skip waiting on its own.
@@ -64,6 +64,22 @@ test.describe('Use the new version now', () => {
     const id = await loadWithWaitingWorker(page, ignored);
     const banner = page.getByRole('status').filter({ hasText: 'Update ready.' });
     await expect(banner).toBeVisible({ timeout: 20_000 });
+    await banner.getByRole('button', { name: 'Use the new version now' }).click();
+    // The activation lock blocks scoring immediately, not after a render, so a play cannot start during the update.
+    await expect(page.getByRole('button', { name: /^K\b/ })).toBeDisabled();
+    await expect(banner).toContainText('The update did not take over', { timeout: 20_000 });
+    await expect(banner).toContainText(/close every Diamond Ledger tab/i);
+    expect(await storedActiveId(page)).toBe(id);
+  });
+
+  test('a rejected activation shows the close-tabs fallback and keeps the saved game', async ({ page }) => {
+    test.setTimeout(90_000);
+    const id = await loadWithWaitingWorker(page, current);
+    const banner = page.getByRole('status').filter({ hasText: 'Update ready.' });
+    await expect(banner).toBeVisible({ timeout: 20_000 });
+    await page.evaluate(() => {
+      Object.defineProperty(navigator.serviceWorker, 'getRegistration', { configurable: true, value: () => Promise.reject(new Error('test rejection')) });
+    });
     await banner.getByRole('button', { name: 'Use the new version now' }).click();
     await expect(banner).toContainText('The update did not take over', { timeout: 20_000 });
     await expect(banner).toContainText(/close every Diamond Ledger tab/i);

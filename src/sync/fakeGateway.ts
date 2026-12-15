@@ -234,7 +234,12 @@ export class FakeGateway implements CloudGateway {
       if (plan.deleted_at) return { ok: false as const, code: 'PLAN_CANCELLED' as const };
       if (plan.status === 'started') {
         const g = plan.started_game_id ? this.s.games.get(plan.started_game_id) : undefined;
-        if (g && plan.started_game_id === config.id) return { ok: true as const, created: false, config_hash: g.config_hash, already_started: true, plan_id: planId, ...this.s.head(g) };
+        if (g && plan.started_game_id === config.id) {
+          if (config.opponent !== plan.opponent || config.date !== plan.game_date || config.side !== plan.side) throw invalid('scheduled opponent, date and side must match the plan');
+          const hash = sha256Hex(canonicalJson(config));
+          if (g.config_hash !== hash) return { ok: false as const, code: 'ID_TAKEN' as const };
+          return { ok: true as const, created: false, config_hash: hash, already_started: true, plan_id: planId, plan_row_version: plan.row_version, ...this.s.head(g) };
+        }
         return { ok: false as const, code: 'PLAN_ALREADY_STARTED' as const, plan_id: planId, started_game_id: plan.started_game_id ?? undefined };
       }
       if (config.opponent !== plan.opponent || config.date !== plan.game_date || config.side !== plan.side) throw invalid('scheduled opponent, date and side must match the plan');
@@ -346,7 +351,7 @@ export class FakeGateway implements CloudGateway {
       if (!row) return { ok: false as const, code: 'NOT_FOUND' as const };
       if (row.status !== 'pending') return { ok: false as const, code: 'ALREADY_DECIDED' as const, status: row.status };
       row.status = approve ? 'approved' : 'declined'; row.decided_at = this.s.nowIso(); row.decided_by = uid;
-      if (approve) this.s.admins.add(row.user_id); else this.s.admins.delete(row.user_id);
+      if (approve) this.s.admins.add(row.user_id);
       return { ok: true as const, request_id: row.id, status: row.status, is_captain_account: this.s.isTeamAdmin(row.user_id) };
     });
   }
@@ -358,6 +363,9 @@ export class FakeGateway implements CloudGateway {
       const user = [...this.s.users.values()].find(u => u.email === e);
       if (!user) return { ok: false as const, code: 'NOT_FOUND' as const };
       if (grant) this.s.admins.add(user.id); else this.s.admins.delete(user.id);
+      for (const row of this.s.captainRequests) if (row.user_id === user.id && row.status === 'pending') {
+        row.status = grant ? 'approved' : 'declined'; row.decided_at = this.s.nowIso(); row.decided_by = uid;
+      }
       return { ok: true as const, user_id: user.id, email: e, is_captain_account: this.s.isTeamAdmin(user.id) };
     });
   }

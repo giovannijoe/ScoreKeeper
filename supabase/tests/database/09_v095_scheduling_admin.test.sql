@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(51);
+select plan(71);
 
 insert into auth.users (id, email, email_confirmed_at, aud, role, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
 values
@@ -14,8 +14,11 @@ values
   ('95000000-0000-4000-8000-000000000005', 'v95.other@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{"can_create_teams": true}'::jsonb, '{}'::jsonb),
   ('95000000-0000-4000-8000-000000000006', 'v95.admin@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{"is_app_admin": true}'::jsonb, '{}'::jsonb),
   ('95000000-0000-4000-8000-000000000007', 'v95.applicant@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{}'::jsonb, '{}'::jsonb),
-  ('95000000-0000-4000-8000-000000000008', 'v95.allowlisted@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{}'::jsonb, '{}'::jsonb);
-insert into private.signup_allowlist (email, note) values ('v95.allowlisted@test.local', 'test both grant sources');
+  ('95000000-0000-4000-8000-000000000008', 'v95.allowlisted@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{}'::jsonb, '{}'::jsonb),
+  ('95000000-0000-4000-8000-000000000009', 'v95.declined@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{"can_create_teams": true}'::jsonb, '{}'::jsonb);
+insert into private.signup_allowlist (email, note) values
+  ('v95.allowlisted@test.local', 'test both grant sources'),
+  ('v95.declined@test.local', 'independent grant source');
 insert into public.teams (id, name, created_by) values
   ('t95', 'Nine Five', '95000000-0000-4000-8000-000000000001'),
   ('t95x', 'Other Nine Five', '95000000-0000-4000-8000-000000000005'),
@@ -85,6 +88,21 @@ reset role;
 select is((select concat_ws('|', status, started_game_id, row_version) from public.scheduled_games where team_id = 't95' and plan_id = 'plan-a'), 'started|g95a|3', '15 starting links the plan to the one game');
 select is((select count(*)::int from public.games where team_id = 't95'), 1, '16 all three start calls still leave exactly one game');
 select is((select config ->> 'opponent' from public.games where id = 'g95a'), 'Owls', '17 the game carries the prepared opponent');
+-- Same-id retry: same config returns the stored game; a different config is ID_TAKEN and changes nothing.
+create temporary table v95_before_retry as
+  select config, config_hash from public.games where id = 'g95a';
+select set_config('request.jwt.claims', '{"sub":"95000000-0000-4000-8000-000000000003","role":"authenticated"}', true);
+set local role authenticated;
+select is(public.start_scheduled_game('t95', 'plan-a', 'dev-s', '{"schema":4,"engine":"diamond-v4","id":"g95a","teamName":"Nine Five","opponent":"Owls","date":"2026-06-01","side":"away","roster":[{"id":"p1","name":"Ann","number":"7"}],"lineup":[{"slotId":"s1","playerId":"p1"}],"rules":{"innings":7},"policy":{"rbi":"explicit"},"league":{"name":"League","hash":"abc"},"stat":{"basis":"v4"}}'::jsonb) ->> 'created', 'false', '17b a same-id retry reports created=false');
+select is(public.start_scheduled_game('t95', 'plan-a', 'dev-s', '{"schema":4,"engine":"diamond-v4","id":"g95a","teamName":"Nine Five","opponent":"Owls","date":"2026-06-01","side":"away","roster":[{"id":"p1","name":"Ann","number":"7"}],"lineup":[{"slotId":"s1","playerId":"p1"}],"rules":{"innings":7},"policy":{"rbi":"explicit"},"league":{"name":"League","hash":"abc"},"stat":{"basis":"v4"}}'::jsonb) ->> 'config_hash', (select config_hash from public.games where id = 'g95a'), '17c a same-id retry returns the stored config hash');
+select is(public.start_scheduled_game('t95', 'plan-a', 'dev-s', (select config from public.games where id = 'g95a')) ->> 'plan_row_version', '3', '17c2 a same-id retry returns the current plan row version');
+select is(public.start_scheduled_game('t95', 'plan-a', 'dev-s', '{"schema":4,"engine":"diamond-v4","id":"g95a","teamName":"Nine Five","opponent":"Owls","date":"2026-06-01","side":"away","roster":[],"lineup":[],"rules":{"innings":7},"policy":{"rbi":"explicit"},"league":{"name":"League","hash":"abc"},"stat":{"basis":"v4"}}'::jsonb) ->> 'code', 'ID_TAKEN', '17d a same-id retry with a different config is ID_TAKEN');
+select throws_ok($$ select public.start_scheduled_game('t95', 'plan-a', 'dev-s', '{"schema":4,"engine":"diamond-v4","id":"g95a","teamName":"Nine Five","opponent":"Wrong","date":"2026-06-01","side":"away","roster":[],"lineup":[],"rules":{"innings":7},"policy":{"rbi":"explicit"},"league":{"name":"League","hash":"abc"},"stat":{"basis":"v4"}}'::jsonb) $$,
+                '22023', null, '17e a retry must still match the plan opponent, date and side');
+reset role;
+select is((select config from public.games where id = 'g95a'), (select config from v95_before_retry), '17f the refused retry did not change the game config');
+select is((select config_hash from public.games where id = 'g95a'), (select config_hash from v95_before_retry), '17g the refused retry did not change the config hash');
+select is((select concat_ws('|', status, started_game_id, row_version) from public.scheduled_games where team_id = 't95' and plan_id = 'plan-a'), 'started|g95a|3', '17h the refused retry did not change the plan');
 select set_config('request.jwt.claims', '{"sub":"95000000-0000-4000-8000-000000000003","role":"authenticated"}', true);
 set local role authenticated;
 select throws_ok($$ select public.start_scheduled_game('t95', 'plan-b', 'dev-s', '{"schema":4,"engine":"diamond-v4","id":"g95b","teamName":"Nine Five","opponent":"Wrong","date":"2026-06-01","side":"home","roster":[],"lineup":[],"rules":{"innings":7},"policy":{"rbi":"explicit"},"league":{"name":"League","hash":"abc"},"stat":{"basis":"v4"}}'::jsonb) $$,
@@ -142,6 +160,17 @@ set local role authenticated;
 select is(public.can_create_teams() ->> 'can_create_teams', 'true', '38 approval really grants team creation');
 select is(public.captain_account_request_status() ->> 'is_captain_account', 'true', '39 the requester sees the approved state');
 reset role;
+select is((select count(*)::int from public.audit_log where action = 'captain_account.approve' and target = (select id::text from public.captain_account_requests where email = 'v95.applicant@test.local') and details ->> 'email' = 'v95.applicant@test.local'), 1, '39b the approval is audited');
+insert into public.captain_account_requests (user_id, email, note)
+values ('95000000-0000-4000-8000-000000000009', 'v95.declined@test.local', 'independent grant');
+select set_config('request.jwt.claims', '{"sub":"95000000-0000-4000-8000-000000000006","role":"authenticated"}', true);
+set local role authenticated;
+select is(public.admin_decide_captain_account_request((select (r ->> 'request_id')::bigint from jsonb_array_elements(public.admin_list_captain_account_requests()) r where r ->> 'email' = 'v95.declined@test.local'), false) ->> 'status', 'declined', '39c an App Admin declines a request');
+reset role;
+select is(private.is_captain_account('95000000-0000-4000-8000-000000000009'), true, '39d declining does not undo an independent Captain-account grant');
+select is((select raw_app_meta_data ->> 'can_create_teams' from auth.users where id = '95000000-0000-4000-8000-000000000009'), 'true', '39e declining leaves app_metadata can_create_teams true');
+select is((select count(*)::int from private.signup_allowlist where email = 'v95.declined@test.local'), 1, '39f declining leaves the independent allowlist row');
+select is((select count(*)::int from public.audit_log where action = 'captain_account.decline' and details ->> 'email' = 'v95.declined@test.local'), 1, '39g the decline is audited');
 select set_config('request.jwt.claims', '{"sub":"95000000-0000-4000-8000-000000000006","role":"authenticated"}', true);
 set local role authenticated;
 select is(public.admin_set_captain_account('v95.allowlisted@test.local', true) ->> 'is_captain_account', 'true', '40 an App Admin grants by email');
@@ -149,6 +178,20 @@ select is(public.admin_set_captain_account('v95.allowlisted@test.local', false) 
 reset role;
 select is((select count(*)::int from private.signup_allowlist where email = 'v95.allowlisted@test.local'), 0, '42 revoke removes the allowlist source too');
 select is(private.is_captain_account('95000000-0000-4000-8000-000000000008'), false, '43 revocation really removes both ORed sources');
+select is((select count(*)::int from public.audit_log where action = 'captain_account.grant' and target = 'v95.allowlisted@test.local'), 1, '43b a direct grant is audited');
+select is((select count(*)::int from public.audit_log where action = 'captain_account.revoke' and target = 'v95.allowlisted@test.local'), 1, '43c a direct revoke is audited');
+-- Both sources present at once: one revoke must clear both.
+update auth.users
+   set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb) || '{"can_create_teams": true}'::jsonb
+ where id = '95000000-0000-4000-8000-000000000008';
+insert into private.signup_allowlist (email, note) values ('v95.allowlisted@test.local', 'both sources before revoke');
+select set_config('request.jwt.claims', '{"sub":"95000000-0000-4000-8000-000000000006","role":"authenticated"}', true);
+set local role authenticated;
+select is(public.admin_set_captain_account('v95.allowlisted@test.local', false) ->> 'is_captain_account', 'false', '43d revoking an account with both sources removes the capability');
+reset role;
+select is((select coalesce(raw_app_meta_data ->> 'can_create_teams', '') from auth.users where id = '95000000-0000-4000-8000-000000000008'), 'false', '43e revoke clears app_metadata can_create_teams');
+select is((select count(*)::int from private.signup_allowlist where email = 'v95.allowlisted@test.local'), 0, '43f revoke clears the allowlist row when both sources were present');
+select is((select count(*)::int from public.audit_log where action = 'captain_account.revoke' and target = 'v95.allowlisted@test.local'), 2, '43g the second revoke is audited too');
 select set_config('request.jwt.claims', '{"sub":"95000000-0000-4000-8000-000000000007","role":"authenticated"}', true);
 set local role authenticated;
 select is(public.request_captain_account() ->> 'status', 'approved', '44 an existing Captain account needs no second request');
@@ -161,7 +204,7 @@ reset role;
 select is((select count(*)::int from public.team_members where user_id = '95000000-0000-4000-8000-000000000007'), 0, '47 a Captain account grants no team membership or role');
 select is((select count(*)::int from public.captain_account_requests where status = 'pending'), 0, '48 the approved request is no longer pending');
 select is((select count(*)::int from public.captain_account_requests where status = 'approved'), 1, '49 one request is approved');
-select is((select count(*)::int from public.captain_account_requests where decided_by = '95000000-0000-4000-8000-000000000006'), 1, '50 the decision is attributed to the App Admin');
+select is((select count(*)::int from public.captain_account_requests where decided_by = '95000000-0000-4000-8000-000000000006'), 2, '50 both decisions are attributed to the App Admin');
 select is((select count(*)::int from public.scheduled_games), 202, '51 the scheduling tests left only their own two rows plus the quota fixture');
 
 select * from finish();

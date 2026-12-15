@@ -19,23 +19,25 @@ export type UpdateActivation = 'activated' | 'no-waiting' | 'timeout';
  *  existing close-tabs advice remains available. Nothing is cleared and no game data is touched. */
 export async function activateWaitingUpdate(timeoutMs = 10000): Promise<UpdateActivation> {
   if (!('serviceWorker' in navigator)) return 'no-waiting';
-  const registration = await navigator.serviceWorker.getRegistration();
-  const waiting = registration?.waiting;
-  if (!waiting) return 'no-waiting';
-  return new Promise(resolve => {
-    let done = false;
-    const finish = (result: UpdateActivation) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      navigator.serviceWorker.removeEventListener('controllerchange', onController);
-      resolve(result);
-    };
-    const onController = () => finish('activated');
-    const timer = setTimeout(() => finish('timeout'), timeoutMs);
-    navigator.serviceWorker.addEventListener('controllerchange', onController);
-    waiting.postMessage({ type: 'SKIP_WAITING' });
-  });
+  try {
+    const registration = await navigator.serviceWorker.getRegistration();
+    const waiting = registration?.waiting;
+    if (!waiting) return 'no-waiting';
+    return await new Promise<UpdateActivation>(resolve => {
+      let done = false;
+      const finish = (result: UpdateActivation) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        navigator.serviceWorker.removeEventListener('controllerchange', onController);
+        resolve(result);
+      };
+      const onController = () => finish('activated');
+      const timer = setTimeout(() => finish('timeout'), timeoutMs);
+      navigator.serviceWorker.addEventListener('controllerchange', onController);
+      waiting.postMessage({ type: 'SKIP_WAITING' });
+    });
+  } catch { return 'timeout'; }
 }
 export function watchOfflineStatus(notify: (status: OfflineStatus) => void): () => void {
   let cancelled = false;

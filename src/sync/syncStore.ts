@@ -19,6 +19,11 @@ export interface ConflictCopy {
   /** The local version that could not be uploaded, as a normal game backup (or record JSON) the existing Restore can open. */
   json: string;
 }
+/** The local game id inside a conflict backup. A scheduling-race Conflict points at the other cloud game, so this can differ from gameId. */
+export function conflictLocalGameId(c: Pick<ConflictCopy, 'json'>): string | null {
+  try { const id = JSON.parse(c.json)?.config?.id; return typeof id === 'string' && id ? id : null; }
+  catch { return null; }
+}
 export interface CachedTeam { team: CloudTeam; records: TeamRecords; games: CloudGameRow[]; fetchedAt: string }
 export interface CachedGame { gameId: string; teamId: string; config: GameConfig; events: GameEvent[]; hashes: string[]; fetchedAt: string }
 

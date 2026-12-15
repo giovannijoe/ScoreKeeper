@@ -76,7 +76,7 @@ export function cloudLibrary(userId: string, store: SyncStore, isCurrent: () => 
     async replaceGame(state: GameState, source: GameTeamBinding) {
       const { roles } = await store.rosterRoles(userId);
       if (source.userId !== userId || !isCurrent() || !roles.has(source.teamId)) throw new Error('This account no longer has access to the game.');
-      await replaceLibraryGame(state, { ...source, upload: false }, isCurrent);
+      await replaceLibraryGame(state, source, isCurrent);
     },
   };
 }

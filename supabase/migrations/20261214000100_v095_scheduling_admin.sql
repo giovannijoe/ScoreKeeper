@@ -14,9 +14,9 @@
 --
 -- Apply this migration BEFORE a site that offers scheduling or Captain-account requests.
 --
--- Rollback (by hand, only if needed): drop the new public functions and private.is_app_admin, then drop
--- public.captain_account_requests and public.scheduled_games. Existing games, teams, profiles and memberships
--- need no rollback.
+-- Rollback (by hand, only if needed): drop the new public functions, private.require_app_admin and
+-- private.is_app_admin, then drop public.captain_account_requests and public.scheduled_games. Existing games,
+-- teams, profiles and memberships need no rollback.
 
 -- ---------------------------------------------------------------------------------------------
 -- Scheduled games
@@ -125,7 +125,8 @@ end $$;
 
 -- Scorer or above starts a prepared game. The plan row is locked so two devices cannot create two games from it.
 -- p_config must carry the plan's opponent, date and side; its lineup may differ (last-minute changes stay game-only).
--- An offline retry with the same p_config id returns the existing game instead of creating another.
+-- An offline retry with the same p_config id returns the existing game only when the plan metadata and the canonical
+-- config hash match. The retry branch never calls create_game, so it cannot create or alter a game.
 create function public.start_scheduled_game(
   p_team_id text, p_plan_id text, p_device_id text, p_config jsonb
 ) returns jsonb
@@ -136,6 +137,7 @@ declare
   v_game public.games%rowtype;
   v_result jsonb;
   v_game_id text;
+  v_hash text;
 begin
   perform private.require_role(p_team_id, 'scorer');
   if p_device_id is null or btrim(p_device_id) = '' or char_length(p_device_id) > 100 then perform private.invalid('device id'); end if;
@@ -151,7 +153,20 @@ begin
   if v_plan.status = 'started' then
     select * into v_game from public.games where id = v_plan.started_game_id;
     if v_plan.started_game_id = v_game_id and v_game.id is not null then
-      return jsonb_build_object('ok', true, 'already_started', true, 'plan_id', p_plan_id) || private.game_state(v_game);
+      -- Same plan and game id: this is an offline retry, not a second start. The prepared metadata and the
+      -- immutable config must match; a different config under the same id is ID_TAKEN and writes nothing.
+      if p_config ->> 'opponent' is distinct from v_plan.opponent
+         or p_config ->> 'date' is distinct from v_plan.game_date
+         or p_config ->> 'side' is distinct from v_plan.side then
+        perform private.invalid('scheduled opponent, date and side must match the plan');
+      end if;
+      v_hash := private.sha256_hex(private.canonical_json(p_config));
+      if v_game.config_hash is distinct from v_hash then
+        return jsonb_build_object('ok', false, 'code', 'ID_TAKEN');
+      end if;
+      return jsonb_build_object('ok', true, 'created', false, 'config_hash', v_hash,
+                                'already_started', true, 'plan_id', p_plan_id,
+                                'plan_row_version', v_plan.row_version) || private.game_state(v_game);
     end if;
     return jsonb_build_object('ok', false, 'code', 'PLAN_ALREADY_STARTED', 'plan_id', p_plan_id,
                               'started_game_id', v_plan.started_game_id,
@@ -245,9 +260,18 @@ begin
   if v_row.id is not null then
     return jsonb_build_object('ok', true, 'request_id', v_row.id, 'status', v_row.status, 'created_at', v_row.created_at);
   end if;
-  insert into public.captain_account_requests (user_id, email, note)
-  values (v_uid, v_email, btrim(p_note))
-  returning * into v_row;
+  -- A concurrent request can win the partial unique index between the check above and this insert.
+  -- The loser reads the winner's pending row instead of raising a unique violation.
+  begin
+    insert into public.captain_account_requests (user_id, email, note)
+    values (v_uid, v_email, btrim(p_note))
+    returning * into v_row;
+  exception when unique_violation then
+    select * into v_row from public.captain_account_requests
+     where user_id = v_uid and status = 'pending'
+     order by created_at desc, id desc limit 1;
+    if v_row.id is null then raise; end if;
+  end;
   return jsonb_build_object('ok', true, 'request_id', v_row.id, 'status', v_row.status, 'created_at', v_row.created_at);
 end $$;
 
@@ -282,7 +306,8 @@ begin
     from public.captain_account_requests r), '[]'::jsonb);
 end $$;
 
--- One decision. Approval grants the Captain-account capability in the same transaction.
+-- One decision. Approval grants the Captain-account capability in the same transaction. A decline only decides
+-- the request: it never touches can_create_teams or the allowlist, so it cannot undo an independent grant.
 create function public.admin_decide_captain_account_request(p_request_id bigint, p_approve boolean) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -295,10 +320,10 @@ begin
   if v_row.status <> 'pending' then
     return jsonb_build_object('ok', false, 'code', 'ALREADY_DECIDED', 'status', v_row.status);
   end if;
-  update auth.users
-     set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb) || jsonb_build_object('can_create_teams', p_approve)
-   where id = v_row.user_id;
   if p_approve then
+    update auth.users
+       set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb) || jsonb_build_object('can_create_teams', true)
+     where id = v_row.user_id;
     delete from private.signup_allowlist where email = v_row.email;
   end if;
   update public.captain_account_requests
@@ -306,6 +331,9 @@ begin
          decided_at = now(), decided_by = v_uid
    where id = v_row.id
    returning * into v_row;
+  perform private.audit(null,
+    case when p_approve then 'captain_account.approve' else 'captain_account.decline' end,
+    v_row.id::text, jsonb_build_object('email', v_row.email, 'request_id', v_row.id));
   return jsonb_build_object('ok', true, 'request_id', v_row.id, 'status', v_row.status,
                             'is_captain_account', private.is_captain_account(v_row.user_id));
 end $$;
@@ -325,12 +353,15 @@ begin
   update auth.users
      set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb) || jsonb_build_object('can_create_teams', p_grant)
    where id = v_target;
-  if p_grant then
-    delete from private.signup_allowlist where email = v_email;
-  else
-    -- Both sources are ORed by private.is_team_admin: leaving an allowlist row would not revoke.
-    delete from private.signup_allowlist where email = v_email;
-  end if;
+  -- Both sources are ORed by private.is_team_admin: leaving an allowlist row would not revoke.
+  delete from private.signup_allowlist where email = v_email;
+  update public.captain_account_requests
+     set status = case when p_grant then 'approved' else 'declined' end,
+         decided_at = now(), decided_by = v_uid
+   where user_id = v_target and status = 'pending';
+  perform private.audit(null,
+    case when p_grant then 'captain_account.grant' else 'captain_account.revoke' end,
+    v_email, jsonb_build_object('email', v_email));
   return jsonb_build_object('ok', true, 'user_id', v_target, 'email', v_email,
                             'is_captain_account', private.is_captain_account(v_target));
 end $$;

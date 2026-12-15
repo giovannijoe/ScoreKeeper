@@ -84,9 +84,9 @@ GitHub Actions runs every gate on pull requests to `main`, pushes to `main`, and
 | Gate | Command | v0.9.5 count | Where it runs |
 | --- | --- | --- | --- |
 | Typecheck and build | `npm run build` | – | Anywhere |
-| Unit tests | `npm test` | 464 | Anywhere |
+| Unit tests | `npm test` | 470 | Anywhere |
 | Browser walkthrough | `node scripts/browser-smoke.mjs` | 51 | Anywhere ([how](tests/browser/README.md)) |
-| Functional tests | `npm run test:e2e` | 389 (incl. two-device sync on a simulated cloud) | Anywhere |
+| Functional tests | `npm run test:e2e` | 391 (incl. two-device sync on a simulated cloud) | Anywhere |
 | Visual tests | `npm run test:visual` | 18 tests, 26 screenshots (13 screens × 2 phone sizes) | **CI container only** |
 | Database permissions | `supabase test db` | 9 files, 371 pgTAP assertions, incl. every role and cross-team attacks | CI (`database` job), or locally with Docker |
 | Cloud contract | `node --experimental-strip-types --test tests/cloud/*.test.ts` | 18, against a real local Supabase | CI (`database` job) |

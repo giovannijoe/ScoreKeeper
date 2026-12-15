@@ -372,6 +372,11 @@ export function runContract(env: ContractEnv): void {
     assert.ok(started.ok); assert.equal(started.plan_row_version, 2);
     const retry = await gs.startScheduledGame(team, 'plan-1', 'dev-s', config);
     assert.ok(retry.ok && retry.already_started);
+    assert.equal(retry.ok && retry.created, false);
+    assert.ok(retry.ok && retry.config_hash);
+    const mismatched = await gs.startScheduledGame(team, 'plan-1', 'dev-s', { ...config, teamName: 'Different config, same id' });
+    assert.equal(mismatched.ok, false);
+    assert.equal(mismatched.ok === false && mismatched.code, 'ID_TAKEN', 'a same-id retry with a different config is refused, not a false success');
     const other = await gs.startScheduledGame(team, 'plan-1', 'dev-s', { ...config, id: uniq('game') });
     assert.equal(other.ok, false); assert.equal(other.code, 'PLAN_ALREADY_STARTED');
     assert.equal(other.ok === false && 'started_game_id' in other && other.started_game_id, config.id);

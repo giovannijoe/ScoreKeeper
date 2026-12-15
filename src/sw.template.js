@@ -65,8 +65,13 @@ self.addEventListener('fetch', event => {
   else if (urls.includes(url.href)) event.respondWith(answer(event.request, url.href));
 });
 self.addEventListener('message', event => {
-  // v0.9.5 (JF-3): the page asks a waiting worker to activate only after the person confirms and nothing is waiting to save.
-  if (event.data?.type === 'SKIP_WAITING') { event.waitUntil(self.skipWaiting()); return; }
+  // v0.9.5 (JF-3): only a same-origin app window's approved message may activate the waiting worker.
+  const source = event.source;
+  let approved = false;
+  if (source && source.type === 'window' && typeof source.url === 'string') {
+    try { approved = new URL(source.url).origin === self.location.origin; } catch { approved = false; }
+  }
+  if (event.data?.type === 'SKIP_WAITING') { if (approved) event.waitUntil(self.skipWaiting()); return; }
   if (event.data?.type !== 'CHECK_OFFLINE_READY') return;
   event.waitUntil(caches.open(CACHE).then(async cache => {
     const entries = await Promise.all(urls.map(url => cache.match(url, { ignoreVary: true })));
