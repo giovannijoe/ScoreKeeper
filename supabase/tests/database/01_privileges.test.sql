@@ -8,7 +8,7 @@ select plan(20);
 -- Inventory: exactly the planned tables, every one with Row Level Security on.
 select is((select array_agg(n.nspname || '.' || c.relname order by n.nspname || '.' || c.relname collate "C")
    from pg_class c join pg_namespace n on n.oid = c.relnamespace
-   where n.nspname in ('public', 'private') and c.relkind in ('r', 'p')), array['private.rate_events', 'private.signup_allowlist', 'public.audit_log', 'public.client_error_reports', 'public.client_mutations', 'public.game_event_ids', 'public.game_events', 'public.games', 'public.league_profiles', 'public.lineup_presets', 'public.team_invitations', 'public.team_members', 'public.team_players', 'public.teams']::text[], 'public and private hold exactly the planned tables');
+   where n.nspname in ('public', 'private') and c.relkind in ('r', 'p')), array['private.rate_events', 'private.signup_allowlist', 'public.audit_log', 'public.captain_account_requests', 'public.client_error_reports', 'public.client_mutations', 'public.game_event_ids', 'public.game_events', 'public.games', 'public.league_profiles', 'public.lineup_presets', 'public.scheduled_games', 'public.team_invitations', 'public.team_members', 'public.team_players', 'public.teams']::text[], 'public and private hold exactly the planned tables');
 select is((select array_agg(n.nspname || '.' || c.relname order by n.nspname || '.' || c.relname collate "C")
    from pg_class c join pg_namespace n on n.oid = c.relnamespace
    where n.nspname in ('public', 'private') and c.relkind in ('r', 'p') and not c.relrowsecurity), null::text[], 'every table has Row Level Security enabled');
@@ -20,7 +20,7 @@ select is((select count(*)::int from pg_policies where schemaname in ('public', 
 -- Table privileges.
 select is((select array_agg(n.nspname || '.' || c.relname order by n.nspname || '.' || c.relname collate "C")
    from pg_class c join pg_namespace n on n.oid = c.relnamespace
-   where n.nspname in ('public', 'private') and c.relkind in ('r', 'p') and has_table_privilege('authenticated', c.oid, 'SELECT')), array['public.audit_log', 'public.game_events', 'public.games', 'public.league_profiles', 'public.lineup_presets', 'public.team_members', 'public.team_players', 'public.teams']::text[],
+   where n.nspname in ('public', 'private') and c.relkind in ('r', 'p') and has_table_privilege('authenticated', c.oid, 'SELECT')), array['public.audit_log', 'public.captain_account_requests', 'public.game_events', 'public.games', 'public.league_profiles', 'public.lineup_presets', 'public.scheduled_games', 'public.team_members', 'public.team_players', 'public.teams']::text[],
   'signed-in users may SELECT exactly the team tables (filtered by RLS)');
 select is((select array_agg(n.nspname || '.' || c.relname order by n.nspname || '.' || c.relname collate "C")
    from pg_class c join pg_namespace n on n.oid = c.relnamespace
@@ -47,7 +47,7 @@ select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.
   'signed-out users (anon, and so PUBLIC) can execute no function in public or private');
 select is((select array_agg(n.nspname || '.' || p.proname order by n.nspname || '.' || p.proname collate "C")
            from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-           where n.nspname in ('public', 'private') and has_function_privilege('authenticated', p.oid, 'EXECUTE')), array['private.has_team_role', 'private.role_rank', 'public.accept_invitation', 'public.add_profile_version', 'public.append_game_events', 'public.can_create_teams', 'public.change_role', 'public.claim_scoring', 'public.create_game', 'public.create_invitation', 'public.create_team', 'public.delete_team', 'public.discard_game', 'public.invitation_preview', 'public.leave_team', 'public.list_team_members', 'public.release_scoring', 'public.remove_member', 'public.reopen_game', 'public.report_client_error', 'public.revoke_invitation', 'public.save_players', 'public.save_preset', 'public.take_over_scoring', 'public.undiscard_game', 'public.update_team']::text[],
+           where n.nspname in ('public', 'private') and has_function_privilege('authenticated', p.oid, 'EXECUTE')), array['private.has_team_role', 'private.role_rank', 'public.accept_invitation', 'public.add_profile_version', 'public.admin_decide_captain_account_request', 'public.admin_list_captain_account_requests', 'public.admin_set_captain_account', 'public.append_game_events', 'public.can_create_teams', 'public.captain_account_request_status', 'public.change_role', 'public.claim_scoring', 'public.create_game', 'public.create_invitation', 'public.create_team', 'public.delete_team', 'public.discard_game', 'public.invitation_preview', 'public.leave_team', 'public.list_team_members', 'public.release_scoring', 'public.remove_member', 'public.reopen_game', 'public.report_client_error', 'public.request_captain_account', 'public.revoke_invitation', 'public.save_players', 'public.save_preset', 'public.save_scheduled_game', 'public.start_scheduled_game', 'public.take_over_scoring', 'public.undiscard_game', 'public.update_team']::text[],
   'signed-in users can execute exactly the API functions and the RLS helper');
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            where n.nspname in ('public', 'private') and has_function_privilege('service_role', p.oid, 'EXECUTE')), 0,

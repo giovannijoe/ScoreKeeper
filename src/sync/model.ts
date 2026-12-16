@@ -2,10 +2,10 @@
 // this module only compares event logs, plans uploads, classifies server answers and maps local records to cloud rows.
 import { finalScore } from '../domain/library.ts';
 import type { LeagueProfile } from '../domain/profiles.ts';
-import type { LineupPreset, LineupSpec, RosterPlayer, RosterStatus, Team, TeamType } from '../domain/teams.ts';
+import type { LineupPreset, LineupSpec, RosterPlayer, RosterStatus, ScheduledPlan, Team, TeamType } from '../domain/teams.ts';
 import type { GameConfig, GameEvent, GameState } from '../domain/types.ts';
 import { CanonicalError, canonicalJson, chainHashes, contentHash, jsonbTextBytes, eventPayload } from './canonical.ts';
-import type { CloudPlayer, CloudPreset, CloudTeam, ConflictCode, GameHead, GameSummary, PlayerWrite } from './gateway.ts';
+import type { CloudPlayer, CloudPreset, CloudProfile, CloudScheduledPlan, CloudTeam, ConflictCode, GameHead, GameSummary, PlayerWrite } from './gateway.ts';
 
 /** Server limits (supabase/migrations/20261129000200_v090_functions.sql). */
 export const LIMITS = Object.freeze({ batch: 200, eventBytes: 16384, events: 10000, summaryScore: 999 });
@@ -130,14 +130,27 @@ export interface PresetShape { name: string; lineup: string[]; bench: string[] }
 export const teamShape = (t: Team): TeamShape => ({ name: t.name, playerOrder: t.players.map(p => p.id), defaultLineup: t.defaultLineup ? { lineup: [...t.defaultLineup.lineup], bench: [...t.defaultLineup.bench] } : null, ...(t.teamType ? { teamType: t.teamType } : {}) });
 export const playerShape = (p: RosterPlayer): PlayerShape => ({ name: p.name, number: p.number, category: p.category ?? null, active: p.active, ...(p.rosterStatus ? { rosterStatus: p.rosterStatus } : {}) });
 export const presetShape = (p: LineupPreset): PresetShape => ({ name: p.name, lineup: [...p.lineup], bench: [...p.bench] });
+/** v0.9.5 (SK-10): the part of a scheduled game that syncs. Start state and the local pending-start marker are not editable content. */
+export interface PlanShape { opponent: string; date: string; time: string; side: 'away' | 'home'; profileId: string; profileVersion: number; lineup: string[]; bench: string[]; notAttending: string[] }
+export const planShape = (p: ScheduledPlan): PlanShape => ({ opponent: p.opponent, date: p.date, time: p.time, side: p.side, profileId: p.profileId, profileVersion: p.profileVersion, lineup: [...p.lineup], bench: [...p.bench], notAttending: [...p.notAttending] });
+export const cloudPlanShape = (p: CloudScheduledPlan): PlanShape => ({ opponent: p.opponent, date: p.game_date, time: p.game_time, side: p.side, profileId: p.profile_id, profileVersion: p.profile_version, lineup: [...p.lineup], bench: [...p.bench], notAttending: [...p.not_attending] });
+export const planFromCloud = (p: CloudScheduledPlan): ScheduledPlan => ({ id: p.plan_id, opponent: p.opponent, date: p.game_date, time: p.game_time, side: p.side, profileId: p.profile_id, profileVersion: p.profile_version, lineup: [...p.lineup], bench: [...p.bench], notAttending: [...p.not_attending], status: p.status, ...(p.started_game_id ? { startedGameId: p.started_game_id } : {}), ...(p.deleted_at ? { deletedAt: p.deleted_at } : {}) });
+const REMOVED_PLAN: PlanShape = { opponent: 'Removed', date: '2000-01-01', time: '', side: 'away', profileId: 'removed', profileVersion: 1, lineup: [], bench: [], notAttending: [] };
 
 /** Last synced state of one record: its row version and the content hash that version had. */
 export interface RecordSync { rowVersion: number; hash: string }
-export type RecordKey = `team:${string}` | `player:${string}` | `preset:${string}`;
+export type RecordKey = `team:${string}` | `player:${string}` | `preset:${string}` | `plan:${string}`;
 
 /** What must be sent so the cloud matches the local team. Only changed records are sent, each with the row version it was based on
- *  (a mismatch is a per-record Conflict, never an overwrite). Removed players and presets are soft-deleted in the cloud. */
-export interface TeamPush { team: { expectedRowVersion: number; shape: TeamShape } | null; players: PlayerWrite[]; presets: { presetId: string; expectedRowVersion: number; shape: PresetShape; deleted: boolean }[] }
+ *  (a mismatch is a per-record Conflict, never an overwrite). Removed players, presets and scheduled games are soft-deleted. */
+export interface PlanPush { planId: string; expectedRowVersion: number; shape: PlanShape; deleted: boolean }
+export interface TeamPush {
+  team: { expectedRowVersion: number; shape: TeamShape } | null;
+  players: PlayerWrite[];
+  presets: { presetId: string; expectedRowVersion: number; shape: PresetShape; deleted: boolean }[];
+  /** v0.9.5: absent when there is nothing to send, so older callers and expectations stay valid. */
+  plans?: PlanPush[];
+}
 export function planTeamPush(team: Team, synced: ReadonlyMap<RecordKey, RecordSync>): TeamPush {
   const changed = (key: RecordKey, value: unknown) => { const s = synced.get(key); return !s || s.hash !== contentHash(value); };
   const ts = teamShape(team);
@@ -153,15 +166,27 @@ export function planTeamPush(team: Team, synced: ReadonlyMap<RecordKey, RecordSy
     presetIds.add(x.id); const shape = presetShape(x);
     if (changed(`preset:${x.id}`, shape)) push.presets.push({ presetId: x.id, expectedRowVersion: synced.get(`preset:${x.id}`)?.rowVersion ?? 0, shape, deleted: false });
   }
+  const planIds = new Set<string>(), plans: PlanPush[] = [];
+  for (const x of team.scheduledGames ?? []) {
+    planIds.add(x.id);
+    if (x.status === 'started') continue;   // the start transition is startScheduledGame's job, not an edit
+    const shape = planShape(x);
+    if (x.deletedAt) {
+      if (synced.get(`plan:${x.id}`)?.hash !== REMOVED) plans.push({ planId: x.id, expectedRowVersion: synced.get(`plan:${x.id}`)?.rowVersion ?? 0, shape, deleted: true });
+    } else if (changed(`plan:${x.id}`, shape)) plans.push({ planId: x.id, expectedRowVersion: synced.get(`plan:${x.id}`)?.rowVersion ?? 0, shape, deleted: false });
+  }
   // Removals go FIRST, so replacing a player or preset at the server's limits (60 active players, 20 presets) never fails.
-  const removedPlayers: PlayerWrite[] = [], removedPresets: TeamPush['presets'] = [];
+  const removedPlayers: PlayerWrite[] = [], removedPresets: TeamPush['presets'] = [], removedPlans: PlanPush[] = [];
   for (const [key, s] of synced) {
     const [kind, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
     if (kind === 'player' && !ids.has(id) && s.hash !== REMOVED) removedPlayers.push({ player_id: id, name: '', number: '', category: null, active: false, removed: true, expected_row_version: s.rowVersion });
     if (kind === 'preset' && !presetIds.has(id) && s.hash !== REMOVED) removedPresets.push({ presetId: id, expectedRowVersion: s.rowVersion, shape: { name: 'Removed', lineup: [], bench: [] }, deleted: true });
+    if (kind === 'plan' && !planIds.has(id) && s.hash !== REMOVED) removedPlans.push({ planId: id, expectedRowVersion: s.rowVersion, shape: REMOVED_PLAN, deleted: true });
   }
   push.players = [...removedPlayers, ...push.players];
   push.presets = [...removedPresets, ...push.presets];
+  const allPlans = [...removedPlans, ...plans];
+  if (allPlans.length) push.plans = allPlans;
   return push;
 }
 /** Hash recorded for a record that was removed (soft-deleted) in the cloud. */
@@ -169,7 +194,7 @@ export const REMOVED = 'removed';
 
 /** Rebuilds a local Team from cloud rows: roster in the team's saved order (players not in it follow, oldest first), removed players and
  *  deleted presets left out, and the per-record sync state that matches it. */
-export function teamFromCloud(row: CloudTeam, players: readonly CloudPlayer[], presets: readonly CloudPreset[]): { team: Team; synced: Map<RecordKey, RecordSync> } {
+export function teamFromCloud(row: CloudTeam, players: readonly CloudPlayer[], presets: readonly CloudPreset[], plans: readonly CloudScheduledPlan[] = []): { team: Team; synced: Map<RecordKey, RecordSync> } {
   const synced = new Map<RecordKey, RecordSync>();
   const live = players.filter(p => p.removed_at === null);
   const order = new Map(row.player_order.map((id, i) => [id, i]));
@@ -178,11 +203,14 @@ export function teamFromCloud(row: CloudTeam, players: readonly CloudPlayer[], p
   for (const p of players) synced.set(`player:${p.player_id}`, { rowVersion: p.row_version, hash: p.removed_at === null ? contentHash(playerShape(roster.find(r => r.id === p.player_id)!)) : REMOVED });
   const livePresets = presets.filter(x => x.deleted_at === null);
   for (const x of presets) synced.set(`preset:${x.preset_id}`, { rowVersion: x.row_version, hash: x.deleted_at === null ? contentHash({ name: x.name, lineup: x.lineup, bench: x.bench }) : REMOVED });
+  const livePlans = plans.filter(p => p.deleted_at === null);
+  for (const p of plans) synced.set(`plan:${p.plan_id}`, { rowVersion: p.row_version, hash: p.deleted_at === null ? contentHash(cloudPlanShape(p)) : REMOVED });
   const team: Team = {
     teamId: row.id, name: row.name, players: roster, createdAt: row.created_at, updatedAt: row.updated_at,
     ...(row.team_type ? { teamType: row.team_type } : {}),
     ...(row.default_lineup ? { defaultLineup: { lineup: [...row.default_lineup.lineup], bench: [...row.default_lineup.bench] } } : {}),
     ...(livePresets.length ? { presets: livePresets.map(x => ({ id: x.preset_id, name: x.name, lineup: [...x.lineup], bench: [...x.bench] })) } : {}),
+    ...(livePlans.length ? { scheduledGames: livePlans.map(planFromCloud) } : {}),
   };
   synced.set(`team:${row.id}`, { rowVersion: row.row_version, hash: contentHash(teamShape(team)) });
   return { team, synced };

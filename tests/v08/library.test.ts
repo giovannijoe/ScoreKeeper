@@ -77,6 +77,9 @@ test('season view: totals equal the sum of each game’s official stats; record,
   }
   const ann = v.players.find(l => l.name === 'Ann')!;
   assert.equal(ann.games, 3, 'Ann led off in all three games'); assert.equal(ann.stats.H, 3); assert.equal(formatRate(ann.AVG), '1.000');
+  assert.ok(ann.OPS !== null && ann.OBP !== null && ann.SLG !== null, 'OPS is available when its components are known');
+  assert.equal(ann.OPS, ann.OBP + ann.SLG, 'OPS = OBP + SLG');
+  assert.ok(v.kpis.teamOPS !== null, 'team OPS is computed from the same replayed stats');
   const h = v.players.reduce((n, l) => n + l.stats.H, 0), bb = v.players.reduce((n, l) => n + l.stats.BB, 0), ab = v.players.reduce((n, l) => n + l.stats.AB, 0), sf = v.players.reduce((n, l) => n + l.stats.SF, 0);
   assert.equal(v.kpis.teamOBP, (h + bb) / (ab + bb + sf));
   assert.equal(v.label, g1.config.stat.label);

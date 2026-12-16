@@ -8,12 +8,13 @@ import { exclusive } from '../sync/cloud.ts';
 import { commandFailure, SyncEngine } from '../sync/engine.ts';
 import type { GameSync, LocalData, SyncSnapshot, TeamStatus } from '../sync/engine.ts';
 import { canEditRoster, hasRole, ROLES } from '../sync/gateway.ts';
-import type { CloudGameRow, CloudGateway, Member, Role } from '../sync/gateway.ts';
+import type { CloudGameRow, CloudGateway, CaptainAccountRequest, CaptainAccountStatus, Member, Role } from '../sync/gateway.ts';
 import { STATUS_LABEL } from '../sync/model.ts';
 import type { SyncStatus } from '../sync/model.ts';
 import { SupabaseGateway } from '../sync/supabaseGateway.ts';
 import { SyncStore } from '../sync/syncStore.ts';
 import type { ConflictCopy, RosterRoleSnapshot } from '../sync/syncStore.ts';
+import { conflictLocalGameId } from '../sync/syncStore.ts';
 import { teamsExportJson } from '../domain/teams.ts';
 import type { Team } from '../domain/teams.ts';
 import type { GameState } from '../domain/types.ts';
@@ -233,9 +234,53 @@ function TeamAccess({ gateway, teamId, myId, onRestore }: { gateway: CloudGatewa
 
 const SCORER_TEXT: Record<GameSync['scorer'], string> = { 'this-device': 'Scoring on this device', 'other-device': 'Scoring on another device', nobody: 'Nobody is scoring', unknown: '' };
 
+/** v0.9.5 (B-109): a signed-in account asks for the Captain-account capability; an App Admin decides and grants/revokes.
+ *  Approval only allows creating teams. It never changes a team membership or role. */
+function CaptainAccountSection({ gateway, busy }: { gateway: CloudGateway; busy: boolean }) {
+  const [status, setStatus] = useState<CaptainAccountStatus | null>(null);
+  const [requests, setRequests] = useState<CaptainAccountRequest[]>([]);
+  const [note, setNote] = useState('');
+  const [grantEmail, setGrantEmail] = useState('');
+  const [message, setMessage] = useState('');
+  const [working, setWorking] = useState(false);
+  const refresh = async () => {
+    const s = await gateway.captainAccountRequestStatus();
+    setStatus(s);
+    if (s.is_app_admin) setRequests(await gateway.adminListCaptainAccountRequests());
+  };
+  useEffect(() => { let live = true; void gateway.captainAccountRequestStatus().then(s => { if (!live) return; setStatus(s); if (s.is_app_admin) void gateway.adminListCaptainAccountRequests().then(r => { if (live) setRequests(r); }); }).catch(e => { if (live) setMessage(commandFailure(e)); }); return () => { live = false; }; }, [gateway]);
+  const act = async (fn: () => Promise<string | null>) => { setWorking(true); setMessage(''); try { const m = await fn(); await refresh(); if (m) setMessage(m); } catch (e) { setMessage(commandFailure(e)); } finally { setWorking(false); } };
+  const disabled = busy || working;
+  return <section className="panel" aria-label="Captain account">
+    <h3>Captain account</h3>
+    <p className="muted">A Captain account can create new teams. It does not change your role in any team.</p>
+    {status === null ? <p className="muted">Checking…</p> : <>
+      {status.is_captain_account ? <p>This account is a <strong>Captain account</strong>.</p>
+        : status.status === 'pending' ? <p>Your request is <strong>waiting for an App Admin</strong>.</p>
+        : status.status === 'declined' ? <p>Your last request was declined. You can ask again.</p>
+        : <p>This account is not a Captain account yet.</p>}
+      {!status.is_captain_account && status.status !== 'pending' && <div className="button-row"><label>Note for the App Admin<input value={note} maxLength={500} onChange={e => setNote(e.target.value)} /></label>
+        <button type="button" className="secondary" disabled={disabled} onClick={() => void act(async () => { const r = await gateway.requestCaptainAccount(note); if (!r.ok) return 'The request could not be sent. Try again.'; setNote(''); return r.status === 'approved' ? 'This account is already a Captain account.' : 'Request sent.'; })}>Request a Captain account</button></div>}
+    </>
+    }
+    {status?.is_app_admin && <><h4>App Admin</h4>
+      <p className="muted">Approve requests, or grant/revoke an existing signed-in account by email. Revoking removes both sources of the capability.</p>
+      {requests.length === 0 ? <p className="muted">No Captain-account requests.</p> : <ul className="summary-list" aria-label="Captain account requests">{requests.map(r => <li key={r.request_id}><strong>{r.email}</strong> · {r.status}{r.note ? ` · ${r.note}` : ''}<div className="button-row">
+        {r.status === 'pending' && <><button type="button" className="secondary small" disabled={disabled} onClick={() => void act(async () => { const x = await gateway.adminDecideCaptainAccountRequest(r.request_id, true); return x.ok ? `Approved ${r.email}.` : 'The request could not be decided.'; })}>Approve {r.email}</button>
+          <button type="button" className="quiet small" disabled={disabled} onClick={() => void act(async () => { const x = await gateway.adminDecideCaptainAccountRequest(r.request_id, false); return x.ok ? `Declined ${r.email}.` : 'The request could not be decided.'; })}>Decline {r.email}</button></>}
+        {r.is_captain_account && <button type="button" className="quiet small" disabled={disabled} onClick={() => void act(async () => { const x = await gateway.adminSetCaptainAccount(r.email, false); return x.ok ? `Revoked ${r.email}.` : 'The account could not be changed.'; })}>Revoke {r.email}</button>}
+      </div></li>)}</ul>}
+      <div className="button-row"><label>Account email<input type="email" value={grantEmail} onChange={e => setGrantEmail(e.target.value)} /></label>
+        <button type="button" className="secondary" disabled={disabled || !grantEmail.trim()} onClick={() => void act(async () => { const x = await gateway.adminSetCaptainAccount(grantEmail.trim(), true); if (!x.ok) return x.code === 'NOT_FOUND' ? 'No signed-in account has that email.' : 'The account could not be changed.'; setGrantEmail(''); return `Granted ${x.email}.`; })}>Grant Captain account</button>
+        <button type="button" className="quiet" disabled={disabled || !grantEmail.trim()} onClick={() => void act(async () => { const x = await gateway.adminSetCaptainAccount(grantEmail.trim(), false); if (!x.ok) return x.code === 'NOT_FOUND' ? 'No signed-in account has that email.' : 'The account could not be changed.'; return `Revoked ${x.email}.`; })}>Revoke</button></div>
+    </>}
+    {message && <p className="info" role="status">{message}</p>}
+  </section>;
+}
+
 export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, onOpenGame, canReadTeam, canShareTeam }: {
   cloud: CloudApi; teams: Team[]; activeId: string | null; busy: boolean; onBack: () => void;
-  onDownload: (name: string, json: string) => void;
+  onDownload: (name: string, json: string) => boolean | void;
   canReadTeam: (teamId: string) => boolean;
   canShareTeam: (team: Team) => boolean;
   /** Opens a game in the active slot (asks first when another game is open). */
@@ -259,12 +304,13 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
   const fileName = (g: { label: string }, suffix: string) => `${g.label.replace(/[^\w-]+/g, '-').replace(/-+/g, '-').toLowerCase()}-${suffix}.json`;
   const isCurrent = () => auth.session()?.userId === session.userId;
   const downloadConflict = async (c: ConflictCopy, label: string) => {
-    // Prefer newer local plays, but the saved fallback is still team data.
-    const mine = c.gameId ? await engineGame(cloud, c.gameId) : null;
+    // Prefer newer local plays, but the saved fallback is still team data. A scheduled-start race points gameId at the
+    // other cloud game, so read the local identity out of this device's saved conflict copy instead.
+    const localId = conflictLocalGameId(c) ?? c.gameId;
+    const mine = localId ? await engineGame(cloud, localId) : null;
     const json = await conflictExportJson(session.userId, cloud.store, c, mine?.json, isCurrent);
     if (json === null || !isCurrent()) return false;
-    onDownload(fileName({ label }, 'my-version'), json);
-    return true;
+    return onDownload(fileName({ label }, 'my-version'), json) !== false;
   };
   const noAccess = 'This account no longer has access to this copy.';
   const joinFailure = (code: string, team?: string) => code === 'ALREADY_MEMBER' ? `You are already a member of ${team ?? 'that team'}.` : code === 'RATE_LIMITED' ? 'Too many attempts. Try again in an hour.' : 'That code is not valid for this email. Ask the owner for a new invitation.';
@@ -283,11 +329,25 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
   }, where);
   const resolveGame = (c: ConflictCopy) => run(async () => {
     if (!engine || !c.gameId || !await downloadConflict(c, c.gameId)) return noAccess;
+    const localId = conflictLocalGameId(c) ?? c.gameId;
     let r: Awaited<ReturnType<typeof engine.useCloudCopy>>;
-    try { r = await engine.useCloudCopy(c.gameId, c.gameId === activeId, onOpenGame); }
+    try { r = await engine.useCloudCopy(c.gameId, c.gameId === activeId || localId === activeId, onOpenGame, localId); }
     catch (e) { return `Your version was downloaded, but the cloud game could not be fetched, so nothing was replaced and the Conflict stays. ${commandFailure(e)}`; }
     return typeof r === 'string' ? `Your version was downloaded. ${r}` : 'The cloud game is on this device now. Your version was downloaded.';
   }, c.id);
+  /** v0.9.5 (JF-1 option A): both versions are downloaded first, then this device's log becomes a new cloud game. */
+  const keepMyGame = (c: ConflictCopy) => run(async () => {
+    if (!engine || !c.gameId) return noAccess;
+    const localId = conflictLocalGameId(c) ?? c.gameId;
+    const label = localId;
+    if (!await downloadConflict(c, label)) return noAccess;
+    const cloudJson = await engine.cloudGameFile(c.gameId);
+    if (cloudJson === null) return 'Your version was downloaded, but the cloud game could not be fetched, so nothing was changed.';
+    if (onDownload(fileName({ label }, 'cloud-version'), cloudJson) === false) return 'The second download could not start, so nothing was changed.';
+    if (!window.confirm('Keep this device\u2019s game as a new cloud game?\n\nThe cloud game is not changed. It is discarded for the team when you are a Captain or Co-Captain; otherwise it stays until one of them discards it. Your device moves to the new game id, so the two files just downloaded are the record of both versions.')) return 'Both versions were downloaded. Nothing else changed.';
+    const r = await engine.keepMyGame(c.gameId, c.gameId === activeId || localId === activeId, onOpenGame, localId);
+    return typeof r === 'string' ? r : r.message;
+  }, null);
   const note = (id: string) => shown.text && shown.where === id ? <p className="info" role="status">{shown.text}</p> : null;
   const become = (g: GameSync, mode: 'claim' | 'take-over') => run(async () => {
     if (!engine) return null;
@@ -313,13 +373,15 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
       <div className="button-row"><button className="secondary" disabled={!engine || working} onClick={() => void run(async () => { await engine!.syncNow(); })}>Sync now</button><button className="quiet" onClick={signOut}>Sign out</button></div>
       {shown.text && (shown.where === null || !(shown.where === 'join' || visibleConflicts.some(c => c.id === shown.where) || visibleGames.some(g => g.gameId === shown.where) || cloudTeams.some(t => t.teamId === shown.where) || localOnly.some(t => t.teamId === shown.where))) && <p className="info" role="status">{shown.text}</p>}
     </section>
+    {gateway && <CaptainAccountSection gateway={gateway} busy={working || busy} />}
     {snap && visibleConflicts.length > 0 && <section className="panel" aria-label="Conflicts"><h3>Conflicts</h3>
       <p className="muted">Nothing was overwritten. Choose what to keep; you can download your version while you have team access.{visibleConflicts.some(c => !c.gameId && c.teamId) ? ` ${KEEP_HELP}` : ''}</p>
-      <ul className="summary-list">{visibleConflicts.map(c => { const g = visibleGames.find(x => x.gameId === c.gameId); const t = snap.teams.find(x => x.teamId === c.teamId); return <li key={c.id}>
+      <ul className="summary-list">{visibleConflicts.map(c => { const localId = conflictLocalGameId(c) ?? c.gameId; const g = visibleGames.find(x => x.gameId === localId) ?? visibleGames.find(x => x.gameId === c.gameId); const t = snap.teams.find(x => x.teamId === c.teamId); return <li key={c.id}>
         <strong>{c.gameId ? (g?.label ?? 'A game') : `Team ${t?.name ?? ''}`}</strong> · {CASE_TEXT[c.case] ?? c.case}
         <div className="button-row">
           <button className="secondary small" onClick={() => void run(async () => await downloadConflict(c, g?.label ?? t?.name ?? 'conflict') ? 'Your version was saved as a file. Nothing else changed: the Conflict is still open.' : noAccess, c.id)}>Download my version</button>
           {c.gameId && <button className="secondary small" disabled={working || busy} onClick={() => { if (window.confirm('Use the cloud game on this device? Your version is downloaded first.')) void resolveGame(c); }}>Use the cloud game</button>}
+          {c.gameId && <button className="secondary small" disabled={working || busy} onClick={() => void keepMyGame(c)}>Keep my game</button>}
           {c.case === 'C10' && c.gameId && g && (t?.role === 'owner' || g.scorer === 'this-device') && <button className="secondary small" disabled={working} onClick={() => { if (window.confirm('Re-send this device\'s plays to the cloud? Only plays after the point the cloud still has are sent.')) void run(async () => { const s = await engineGame(cloud, c.gameId!); return s ? (await engine!.resend(c.gameId!, s.state)) ?? 'Re-sent. The game is Cloud Saved.' : 'This game is no longer on this device.'; }, c.id); }}>Re-send from this device</button>}
           {!c.gameId && c.teamId && <button className="secondary small" disabled={working || !engine} onClick={() => void run(async () => await downloadConflict(c, t?.name ?? 'team') ? engine!.useCloudTeam(c.teamId!) : noAccess, c.id)}>Use the cloud team</button>}
           {!c.gameId && c.teamId && canEditRoster(t?.role) && <button className="secondary small" disabled={working || !engine} onClick={() => { if (window.confirm(KEEP_CONFIRM)) void keepMine(c.teamId!, t?.name ?? 'team', c.id); }}>Keep my team</button>}

@@ -7,7 +7,7 @@ import type { GameConfig, GameEvent } from '../domain/types.ts';
 import type { AuthClient, Fetch } from './auth.ts';
 import { canonicalJson, eventPayload } from './canonical.ts';
 import { GatewayError, isGatewayError } from './gateway.ts';
-import type { CloudEvent, CloudGameRow, CloudGateway, CloudPlayer, CloudPreset, CloudProfile, CloudTeam, GameHead, GameSummary, InvitationPreview, Member, PlayerWrite, Refusal, Result, Role, TeamRecords } from './gateway.ts';
+import type { CloudEvent, CloudGameRow, CloudGateway, CloudPlayer, CloudPreset, CloudProfile, CloudScheduledPlan, CloudTeam, CaptainAccountRequest, CaptainAccountStatus, GameHead, GameSummary, InvitationPreview, Member, PlayerWrite, Refusal, Result, Role, ScheduledPlanWrite, TeamRecords } from './gateway.ts';
 
 const PAGE = 1000; // supabase/config.toml max_rows
 const GAME_COLUMNS = 'id,team_id,config_hash,version,head_hash,status,us,them,result,game_date,opponent,side,scorer_user_id,scorer_device_id,authority_epoch,discarded_at,reopened_at,updated_at';
@@ -74,12 +74,13 @@ export class SupabaseGateway implements CloudGateway {
   }
   async teamRecords(teamId: string): Promise<TeamRecords> {
     const t = this.eq(teamId);
-    const [players, presets, profiles] = await Promise.all([
+    const [players, presets, profiles, plans] = await Promise.all([
       this.selectNewColumns<CloudPlayer>('team_players', 'player_id,name,number,category,active,roster_status,removed_at,row_version', 'player_id,name,number,category,active,removed_at,row_version', `team_id=${t}&order=player_id.asc`, 'roster_status'),
       this.select<CloudPreset>('lineup_presets', `select=preset_id,name,lineup,bench,row_version,deleted_at&team_id=${t}&order=preset_id.asc`),
       this.select<{ profile_id: string; version: number; body: LeagueProfile; content_hash: string }>('league_profiles', `select=profile_id,version,body,content_hash&team_id=${t}&order=profile_id.asc,version.asc`),
+      this.select<CloudScheduledPlan>('scheduled_games', `select=plan_id,opponent,game_date,game_time,side,profile_id,profile_version,lineup,bench,not_attending,status,started_game_id,row_version,deleted_at&team_id=${t}&order=plan_id.asc`),
     ]);
-    return { players, presets, profiles: profiles as CloudProfile[] };
+    return { players, presets, profiles: profiles as CloudProfile[], plans };
   }
   listGames(teamId: string): Promise<CloudGameRow[]> { return this.select<CloudGameRow>('games', `select=${GAME_COLUMNS}&team_id=${this.eq(teamId)}&order=id.asc`); }
   async gameConfig(gameId: string): Promise<GameConfig | null> {
@@ -110,12 +111,31 @@ export class SupabaseGateway implements CloudGateway {
   addProfileVersion(teamId: string, profile: LeagueProfile) { return this.rpc<Result<{ created: boolean; content_hash: string }>>('add_profile_version', { p_team_id: teamId, p_profile: profile }); }
   deleteTeam(teamId: string) { return this.rpc<Result<object>>('delete_team', { p_team_id: teamId }); }
 
+  // ---- Scheduled games (v0.9.5) ----
+  saveScheduledGame(teamId: string, planId: string, expectedRowVersion: number, plan: ScheduledPlanWrite, deleted = false, mutationId?: string) {
+    return this.rpc<Result<{ row_version: number }> | (Refusal & { row_version?: number; started_game_id?: string })>('save_scheduled_game', {
+      p_team_id: teamId, p_plan_id: planId, p_expected_row_version: expectedRowVersion,
+      p_opponent: plan.opponent, p_game_date: plan.date, p_game_time: plan.time, p_side: plan.side,
+      p_profile_id: plan.profileId, p_profile_version: plan.profileVersion,
+      p_lineup: plan.lineup, p_bench: plan.bench, p_not_attending: plan.notAttending,
+      p_deleted: deleted, p_mutation_id: mutationId ?? null,
+    });
+  }
+  startScheduledGame(teamId: string, planId: string, deviceId: string, config: GameConfig) {
+    return this.rpc<Result<{ created: boolean; config_hash: string; already_started?: boolean; plan_id?: string } & GameHead> | (Refusal & { plan_id?: string; started_game_id?: string })>('start_scheduled_game', { p_team_id: teamId, p_plan_id: planId, p_device_id: deviceId, p_config: config });
+  }
+
   // ---- Membership and invitations ----
   createInvitation(teamId: string, email: string, role: Role) { return this.rpc<Result<{ invitation_id: string; code: string; expires_at: string }>>('create_invitation', { p_team_id: teamId, p_email: email, p_role: role }); }
   revokeInvitation(invitationId: string) { return this.rpc<Result<object>>('revoke_invitation', { p_invitation_id: invitationId }); }
   acceptInvitation(code: string) { return this.rpc<Result<{ team_id: string; role: Role }> | (Refusal & { team_id?: string; role?: Role })>('accept_invitation', { p_code: code }); }
   invitationPreview(code: string) { return this.rpc<Result<InvitationPreview> | (Refusal & { team_name?: string; role?: Role })>('invitation_preview', { p_code: code }); }
   canCreateTeams() { return this.rpc<Result<{ can_create_teams: boolean }>>('can_create_teams', {}); }
+  requestCaptainAccount(note = '') { return this.rpc<Result<{ request_id?: number; status: CaptainAccountStatus['status']; created_at?: string; already_captain_account?: boolean }>>('request_captain_account', { p_note: note }); }
+  captainAccountRequestStatus() { return this.rpc<CaptainAccountStatus>('captain_account_request_status', {}); }
+  adminListCaptainAccountRequests() { return this.rpc<CaptainAccountRequest[]>('admin_list_captain_account_requests', {}); }
+  adminDecideCaptainAccountRequest(requestId: number, approve: boolean) { return this.rpc<Result<{ request_id: number; status: 'approved' | 'declined'; is_captain_account: boolean }>>('admin_decide_captain_account_request', { p_request_id: requestId, p_approve: approve }); }
+  adminSetCaptainAccount(email: string, grant: boolean) { return this.rpc<Result<{ user_id: string; email: string; is_captain_account: boolean }>>('admin_set_captain_account', { p_email: email, p_grant: grant }); }
   listMembers(teamId: string) { return this.rpc<Member[]>('list_team_members', { p_team_id: teamId }); }
   changeRole(teamId: string, userId: string, role: Role) { return this.rpc<Result<object>>('change_role', { p_team_id: teamId, p_user_id: userId, p_role: role }); }
   removeMember(teamId: string, userId: string) { return this.rpc<Result<object>>('remove_member', { p_team_id: teamId, p_user_id: userId }); }

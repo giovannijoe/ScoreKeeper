@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { importBackup } from '../domain/export.ts';
 import { filterGames, opponentsOf, formatLeader, formatRate, leaderMetrics, leaders, libraryGames, matchup, seasonCsv, seasonKey, seasons, seasonView } from '../domain/library.ts';
+import { seasonStatsLabel } from '../domain/statLabels.ts';
 import type { GamesFilter, LeaderMetric, LibraryGame, LibraryRecord, SeasonFilter } from '../domain/library.ts';
 import type { GameState } from '../domain/types.ts';
 import { StatsView } from './Panels.tsx';
@@ -62,22 +63,23 @@ export function StatsScreen({ game, slotId = null, records, busy, onRemove, onDo
 
 function Season({ games, seasonKey: key, onOpen, onAll, onDownloadCsv }: { games: LibraryGame[]; seasonKey: string; onOpen: (id: string) => void; onAll: () => void; onDownloadCsv?: (name: string, csv: string) => void }) {
   const [filter, setFilter] = useState<SeasonFilter>({ search: '', minPA: 0, women: false, lastN: null });
-  const [metric, setMetric] = useState<LeaderMetric>('AVG');
+  const [metric, setMetric] = useState<LeaderMetric>('OBP');
   const view = useMemo(() => seasonView(games, key, filter), [games, key, filter]);
   if (!view) return <section className="panel"><h2>Season</h2><p className="muted">No saved games yet. Every game you score is kept here.</p></section>;
-  const shownMetric = leaderMetrics(view).includes(metric) ? metric : 'AVG';
+  const shownMetric = leaderMetrics(view).includes(metric) ? metric : 'OBP';
   const k = view.kpis, top = leaders(view.players, shownMetric);
   const max = Math.max(...top.map(t => t.value), 0);
   const chip = (label: string, pressed: boolean, change: Partial<SeasonFilter>) => <button className="chip" aria-pressed={pressed} onClick={() => setFilter(f => ({ ...f, ...change }))}>{label}</button>;
   const plain = !filter.minPA && !filter.women && filter.lastN === null && !filter.search;
   return <>
     <section className="season-card" aria-label="Season summary">
-      <div className="season-card-head"><span>{view.season.teamName} · {view.season.year} season{filter.lastN !== null ? ` · last ${view.games.length}` : ''}</span><span>{view.label === 'mixed' ? 'Mixed' : view.label === 'custom' ? 'Custom' : 'Strict'} stats</span></div>
+      <div className="season-card-head"><span>{view.season.teamName} · {view.season.year} season{filter.lastN !== null ? ` · last ${view.games.length}` : ''}</span><span>{seasonStatsLabel(view.label)} stats</span></div>
       <dl className="season-kpis">
         <div><dt>Games</dt><dd>{k.games}</dd></div>
         <div><dt>Record</dt><dd>{k.wins}–{k.losses}{k.ties ? `–${k.ties}` : ''}</dd></div>
         <div><dt>Runs / G</dt><dd>{k.runsPerGame === null ? '–' : k.runsPerGame.toFixed(1)}</dd></div>
         <div><dt>Team OBP</dt><dd>{formatRate(k.teamOBP)}</dd></div>
+        <div><dt>Team OPS</dt><dd>{formatRate(k.teamOPS)}</dd></div>
       </dl>
       <p className="season-card-foot">{k.finished ? `${k.runsFor} runs scored · ${k.runsAgainst} allowed in ${k.finished} finished game${k.finished === 1 ? '' : 's'}` : 'No finished game yet'}{k.live ? ` · ${k.live} in progress (not in the record or runs)` : ''}</p>
     </section>
@@ -97,8 +99,8 @@ function Season({ games, seasonKey: key, onOpen, onAll, onDownloadCsv }: { games
           <span className="leader-bar" aria-hidden="true"><span style={{ inlineSize: `${max ? Math.max(4, Math.round(value / max * 100)) : 0}%` }} /></span><strong className="leader-value">{formatLeader(value, shownMetric)}{line.pending ? '…' : ''}</strong></li>)}</ol>}
       <h2>Season batting</h2>
       <p className="muted">{view.players.length} of {view.allPlayers} player{view.allPlayers === 1 ? '' : 's'} · G = games with a plate appearance.</p>
-      {view.players.length > 0 && <div className="table-scroll"><table className="season-table"><thead><tr><th>Player</th><th>G</th><th>PA</th><th>AB</th><th>R</th><th>H</th><th>2B</th><th>3B</th><th>HR</th><th>RBI</th><th>BB</th><th>SF</th><th>AVG</th><th>OBP</th><th>SLG</th>{view.hasCourtesy && <th>CR</th>}</tr></thead>
-        <tbody>{view.players.map(l => <tr key={l.key}><th>{l.name} <span className="muted">#{l.number}</span>{l.pending ? ' …' : ''}</th><td>{l.games}</td><td>{l.stats.PA}</td><td>{l.stats.AB}</td><td>{l.stats.R}</td><td>{l.stats.H}</td><td>{l.stats['2B']}</td><td>{l.stats['3B']}</td><td>{l.HR}</td><td>{l.stats.RBI}</td><td>{l.stats.BB}</td><td>{l.stats.SF}</td><td>{formatRate(l.AVG)}</td><td>{formatRate(l.OBP)}</td><td>{formatRate(l.SLG)}</td>{view.hasCourtesy && <td>{l.CR}</td>}</tr>)}</tbody></table></div>}
+      {view.players.length > 0 && <div className="table-scroll"><table className="season-table"><thead><tr><th>Player</th><th>G</th><th>PA</th><th>AB</th><th>R</th><th>H</th><th>2B</th><th>3B</th><th>HR</th><th>RBI</th><th>BB</th><th>SF</th><th>OBP</th><th>OPS</th><th>SLG</th><th>AVG</th>{view.hasCourtesy && <th>CR</th>}</tr></thead>
+        <tbody>{view.players.map(l => <tr key={l.key}><th>{l.name} <span className="muted">#{l.number}</span>{l.pending ? ' …' : ''}</th><td>{l.games}</td><td>{l.stats.PA}</td><td>{l.stats.AB}</td><td>{l.stats.R}</td><td>{l.stats.H}</td><td>{l.stats['2B']}</td><td>{l.stats['3B']}</td><td>{l.HR}</td><td>{l.stats.RBI}</td><td>{l.stats.BB}</td><td>{l.stats.SF}</td><td>{formatRate(l.OBP)}</td><td>{formatRate(l.OPS)}</td><td>{formatRate(l.SLG)}</td><td>{formatRate(l.AVG)}</td>{view.hasCourtesy && <td>{l.CR}</td>}</tr>)}</tbody></table></div>}
       {onDownloadCsv && <div className="button-row"><button className="secondary" onClick={() => onDownloadCsv(`season-stats-${view.season.teamName.replace(/[^A-Za-z0-9]+/gu, '-').replace(/^-|-$/gu, '') || 'team'}-${view.season.year}.csv`, seasonCsv(seasonView(games, key)!))}>Season stats CSV</button></div>}
     </section>
     <section className="panel" aria-labelledby="recent-games-heading"><div className="section-heading"><h2 id="recent-games-heading">Recent games</h2><button className="quiet small" onClick={onAll}>All games →</button></div>

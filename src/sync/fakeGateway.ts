@@ -7,7 +7,7 @@ import type { TeamType } from '../domain/teams.ts';
 import type { GameConfig, GameEvent } from '../domain/types.ts';
 import { canonicalJson, jsonbTextBytes, nextChainHash, sha256Hex } from './canonical.ts';
 import { GatewayError } from './gateway.ts';
-import type { CloudEvent, CloudGameRow, CloudGateway, CloudPlayer, CloudPreset, CloudProfile, CloudTeam, GameHead, GameSummary, Member, PlayerWrite, Role, TeamRecords } from './gateway.ts';
+import type { CloudEvent, CloudGameRow, CloudGateway, CloudPlayer, CloudPreset, CloudProfile, CloudScheduledPlan, CloudTeam, CaptainAccountRequest, CaptainAccountStatus, GameHead, GameSummary, Member, PlayerWrite, Role, ScheduledPlanWrite, TeamRecords } from './gateway.ts';
 
 const RANK: Record<Role, number> = { viewer: 1, scorer: 2, co_captain: 3, owner: 4 }; // v0.9.4: as private.role_rank
 const ACTION_TYPES = new Set(['play', 'runnerOut', 'opponentMode', 'opponentRun', 'opponentOut', 'opponentFence', 'quickScore', 'fenceReconcile', 'endHalf', 'substitute', 'courtesyRunner', 'availability', 'slotSkip', 'absentOut', 'coedChoice', 'declareFinal', 'timer', 'statResolve', 'endGame', 'group', 'undo']);
@@ -19,6 +19,7 @@ const clone = <T>(x: T): T => structuredClone(x);
 interface User { id: string; email: string }
 interface TeamRow { id: string; name: string; player_order: string[]; default_lineup: { lineup: string[]; bench: string[] } | null; team_type: TeamType | null; row_version: number; created_by: string; created_at: string; updated_at: string; deleted_at: string | null }
 interface Invitation { id: string; team_id: string; email: string; role: Role; code_hash: string; expires_at: number; accepted_at: string | null; revoked_at: string | null; created_by: string }
+interface CaptainRequest { id: number; user_id: string; email: string; note: string; status: 'pending' | 'approved' | 'declined'; created_at: string; decided_at: string | null; decided_by: string | null }
 interface GameRow { id: string; team_id: string; config: GameConfig; config_hash: string; version: number; head_hash: string; active_stack: string[]; status: 'active' | 'complete'; us: number | null; them: number | null; result: 'W' | 'L' | 'T' | null; scorer_user_id: string | null; scorer_device_id: string | null; authority_epoch: number; discarded_at: string | null; reopened_at?: string | null; reopened_by?: string | null; created_at: string; updated_at: string; events: CloudEvent[]; ids: Set<string> }
 
 export class FakeCloud {
@@ -28,9 +29,14 @@ export class FakeCloud {
   players = new Map<string, Map<string, CloudPlayer>>();
   presets = new Map<string, Map<string, CloudPreset>>();
   profiles = new Map<string, Map<string, CloudProfile>>();
+  scheduled = new Map<string, Map<string, CloudScheduledPlan>>();
   invitations: Invitation[] = [];
   /** Accounts that may create teams (v0.9.2). The real server: the sign-up list or app_metadata can_create_teams. */
   admins = new Set<string>();
+  /** v0.9.5 (B-109): App Administrators and the Captain-account request list. */
+  appAdmins = new Set<string>();
+  captainRequests: CaptainRequest[] = [];
+  requestSeq = 0;
   failedPreviews = new Map<string, number[]>();
   games = new Map<string, GameRow>();
   mutations = new Map<string, unknown>();
@@ -45,8 +51,9 @@ export class FakeCloud {
   private iso = () => new Date(this.now()).toISOString();
 
   /** Test accounts are team admins unless said otherwise, so tests that only need a team to exist stay short. */
-  addUser(email: string, opts: { teamAdmin?: boolean } = {}): User { const u = { id: `00000000-0000-4000-8000-${String(++this.seq).padStart(12, '0')}`, email: email.toLowerCase() }; this.users.set(u.id, u); if (opts.teamAdmin ?? true) this.admins.add(u.id); return u; }
+  addUser(email: string, opts: { teamAdmin?: boolean; appAdmin?: boolean } = {}): User { const u = { id: `00000000-0000-4000-8000-${String(++this.seq).padStart(12, '0')}`, email: email.toLowerCase() }; this.users.set(u.id, u); if (opts.teamAdmin ?? true) this.admins.add(u.id); if (opts.appAdmin) this.appAdmins.add(u.id); return u; }
   isTeamAdmin(userId: string | null): boolean { return !!userId && this.admins.has(userId); }
+  isAppAdmin(userId: string | null): boolean { return !!userId && this.appAdmins.has(userId); }
   gateway(userId: string | null, deviceId: string): FakeGateway { return new FakeGateway(this, userId, deviceId); }
 
   /** Runs one server call: offline check, then the call, then optionally "lose" the response after the work was committed. */
@@ -87,8 +94,8 @@ export class FakeGateway implements CloudGateway {
   teamRecords(teamId: string): Promise<TeamRecords> {
     return this.s.call(() => {
       const uid = this.s.uid(this.userId);
-      if (!this.s.roleOf(teamId, uid)) return { players: [], presets: [], profiles: [] }; // RLS: rows of other teams are simply not visible
-      return { players: [...(this.s.players.get(teamId)?.values() ?? [])], presets: [...(this.s.presets.get(teamId)?.values() ?? [])], profiles: [...(this.s.profiles.get(teamId)?.values() ?? [])] };
+      if (!this.s.roleOf(teamId, uid)) return { players: [], presets: [], profiles: [], plans: [] }; // RLS: rows of other teams are simply not visible
+      return { players: [...(this.s.players.get(teamId)?.values() ?? [])], presets: [...(this.s.presets.get(teamId)?.values() ?? [])], profiles: [...(this.s.profiles.get(teamId)?.values() ?? [])], plans: [...(this.s.scheduled.get(teamId)?.values() ?? [])] };
     });
   }
   listGames(teamId: string): Promise<CloudGameRow[]> {
@@ -186,6 +193,63 @@ export class FakeGateway implements CloudGateway {
       return this.s.remember(uid, mutationId, 'save_preset', { ok: true as const, row_version: current + 1 });
     });
   }
+  saveScheduledGame(teamId: string, planId: string, expectedRowVersion: number, plan: ScheduledPlanWrite, deleted = false, mutationId?: string) {
+    return this.s.call(() => {
+      this.s.requireRole(teamId, this.userId, 'co_captain'); const uid = this.userId!;
+      const prior = this.s.remembered(uid, mutationId, 'save_scheduled_game'); if (prior) return prior as { ok: true; row_version: number };
+      if (!isId(planId)) throw invalid('plan id');
+      if (typeof plan.opponent !== 'string' || !plan.opponent.trim() || [...plan.opponent.trim()].length > 100) throw invalid('opponent');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(plan.date)) throw invalid('game date');
+      if (plan.time !== '' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(plan.time)) throw invalid('game time');
+      if (plan.side !== 'away' && plan.side !== 'home') throw invalid('side');
+      if (!isId(plan.profileId) || !Number.isSafeInteger(plan.profileVersion) || plan.profileVersion < 1 || plan.profileVersion > 100000) throw invalid('profile');
+      for (const [list, label] of [[plan.lineup, 'lineup'], [plan.bench, 'bench'], [plan.notAttending, 'not attending']] as const) if (!Array.isArray(list) || list.length > 60 || !list.every(isId)) throw invalid(label);
+      const ids = [...plan.lineup, ...plan.bench, ...plan.notAttending];
+      if (new Set(ids).size !== ids.length) throw invalid('a player appears twice in the scheduled lineup');
+      const table = new Map(this.s.scheduled.get(teamId) ?? new Map<string, CloudScheduledPlan>()); const old = table.get(planId);
+      const current = old?.row_version ?? 0;
+      if (current !== expectedRowVersion) return { ok: false as const, code: 'ROW_VERSION_CONFLICT' as const, row_version: current };
+      if (old?.status === 'started') return { ok: false as const, code: 'ALREADY_STARTED' as const, row_version: current, started_game_id: old.started_game_id ?? undefined };
+      if (current === 0 && deleted) throw invalid('a new scheduled game cannot start deleted');
+      if (current === 0 && table.size >= 200) return { ok: false as const, code: 'QUOTA' as const, detail: 'At most 200 scheduled games per team' };
+      const now = this.s.nowIso();
+      const row: CloudScheduledPlan = {
+        plan_id: planId, opponent: plan.opponent.trim(), game_date: plan.date, game_time: plan.time, side: plan.side,
+        profile_id: plan.profileId, profile_version: plan.profileVersion, lineup: [...plan.lineup], bench: [...plan.bench], not_attending: [...plan.notAttending],
+        status: old?.status ?? 'scheduled', started_game_id: old?.started_game_id ?? null,
+        row_version: current + 1, deleted_at: deleted ? (old?.deleted_at ?? now) : null,
+      };
+      table.set(planId, row); this.s.scheduled.set(teamId, table);
+      return this.s.remember(uid, mutationId, 'save_scheduled_game', { ok: true as const, row_version: row.row_version });
+    });
+  }
+  startScheduledGame(teamId: string, planId: string, deviceId: string, config: GameConfig) {
+    return this.s.call(() => {
+      this.s.requireRole(teamId, this.userId, 'scorer');
+      if (!isId(deviceId)) throw invalid('device id');
+      if (!config || typeof config !== 'object') throw invalid('config');
+      if (!isId(config.id)) throw invalid('game id');
+      const table = new Map(this.s.scheduled.get(teamId) ?? new Map<string, CloudScheduledPlan>()); const plan = table.get(planId);
+      if (!plan) throw forbidden();
+      if (plan.deleted_at) return { ok: false as const, code: 'PLAN_CANCELLED' as const };
+      if (plan.status === 'started') {
+        const g = plan.started_game_id ? this.s.games.get(plan.started_game_id) : undefined;
+        if (g && plan.started_game_id === config.id) {
+          if (config.opponent !== plan.opponent || config.date !== plan.game_date || config.side !== plan.side) throw invalid('scheduled opponent, date and side must match the plan');
+          const hash = sha256Hex(canonicalJson(config));
+          if (g.config_hash !== hash) return { ok: false as const, code: 'ID_TAKEN' as const };
+          return { ok: true as const, created: false, config_hash: hash, already_started: true, plan_id: planId, plan_row_version: plan.row_version, ...this.s.head(g) };
+        }
+        return { ok: false as const, code: 'PLAN_ALREADY_STARTED' as const, plan_id: planId, started_game_id: plan.started_game_id ?? undefined };
+      }
+      if (config.opponent !== plan.opponent || config.date !== plan.game_date || config.side !== plan.side) throw invalid('scheduled opponent, date and side must match the plan');
+      const created = this.createGameNow(teamId, config);
+      if (!created.ok) return created;
+      const started: CloudScheduledPlan = { ...plan, status: 'started', started_game_id: config.id, row_version: plan.row_version + 1 };
+      table.set(planId, started); this.s.scheduled.set(teamId, table);
+      return { ...created, already_started: false, plan_id: planId, plan_row_version: started.row_version };
+    });
+  }
   addProfileVersion(teamId: string, profile: LeagueProfile) {
     return this.s.call(() => {
       this.s.requireRole(teamId, this.userId, 'owner'); // v0.9.2: a team's custom profiles are managed by its owners
@@ -250,6 +314,61 @@ export class FakeGateway implements CloudGateway {
   canCreateTeams() {
     return this.s.call(() => ({ ok: true as const, can_create_teams: this.s.isTeamAdmin(this.s.uid(this.userId)) }));
   }
+  requestCaptainAccount(note = '') {
+    return this.s.call(() => {
+      const uid = this.s.uid(this.userId);
+      if (typeof note !== 'string' || [...note].length > 500) throw invalid('note');
+      if (this.s.isTeamAdmin(uid)) return { ok: true as const, status: 'approved' as const, already_captain_account: true };
+      const existing = this.s.captainRequests.find(r => r.user_id === uid && r.status === 'pending');
+      if (existing) return { ok: true as const, request_id: existing.id, status: existing.status, created_at: existing.created_at };
+      const user = this.s.users.get(uid)!;
+      const row: CaptainRequest = { id: ++this.s.requestSeq, user_id: uid, email: user.email, note: note.trim(), status: 'pending', created_at: this.s.nowIso(), decided_at: null, decided_by: null };
+      this.s.captainRequests.push(row);
+      return { ok: true as const, request_id: row.id, status: row.status, created_at: row.created_at };
+    });
+  }
+  captainAccountRequestStatus(): Promise<CaptainAccountStatus> {
+    return this.s.call(() => {
+      const uid = this.s.uid(this.userId);
+      const row = [...this.s.captainRequests].reverse().find(r => r.user_id === uid);
+      return {
+        ok: true, status: row?.status ?? 'none', ...(row ? { request_id: row.id, note: row.note, created_at: row.created_at, decided_at: row.decided_at } : {}),
+        is_captain_account: this.s.isTeamAdmin(uid), is_app_admin: this.s.isAppAdmin(uid),
+      };
+    });
+  }
+  adminListCaptainAccountRequests(): Promise<CaptainAccountRequest[]> {
+    return this.s.call(() => {
+      const uid = this.s.uid(this.userId); if (!this.s.isAppAdmin(uid)) throw forbidden();
+      return [...this.s.captainRequests].sort((a, b) => (a.status === 'pending' ? 0 : 1) - (b.status === 'pending' ? 0 : 1) || b.created_at.localeCompare(a.created_at) || b.id - a.id)
+        .map(r => ({ request_id: r.id, user_id: r.user_id, email: r.email, note: r.note, status: r.status, created_at: r.created_at, decided_at: r.decided_at, is_captain_account: this.s.isTeamAdmin(r.user_id) }));
+    });
+  }
+  adminDecideCaptainAccountRequest(requestId: number, approve: boolean) {
+    return this.s.call(() => {
+      const uid = this.s.uid(this.userId); if (!this.s.isAppAdmin(uid)) throw forbidden();
+      const row = this.s.captainRequests.find(r => r.id === requestId);
+      if (!row) return { ok: false as const, code: 'NOT_FOUND' as const };
+      if (row.status !== 'pending') return { ok: false as const, code: 'ALREADY_DECIDED' as const, status: row.status };
+      row.status = approve ? 'approved' : 'declined'; row.decided_at = this.s.nowIso(); row.decided_by = uid;
+      if (approve) this.s.admins.add(row.user_id);
+      return { ok: true as const, request_id: row.id, status: row.status, is_captain_account: this.s.isTeamAdmin(row.user_id) };
+    });
+  }
+  adminSetCaptainAccount(email: string, grant: boolean) {
+    return this.s.call(() => {
+      const uid = this.s.uid(this.userId); if (!this.s.isAppAdmin(uid)) throw forbidden();
+      const e = (email ?? '').trim().toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) || e.length > 254) throw invalid('email');
+      const user = [...this.s.users.values()].find(u => u.email === e);
+      if (!user) return { ok: false as const, code: 'NOT_FOUND' as const };
+      if (grant) this.s.admins.add(user.id); else this.s.admins.delete(user.id);
+      for (const row of this.s.captainRequests) if (row.user_id === user.id && row.status === 'pending') {
+        row.status = grant ? 'approved' : 'declined'; row.decided_at = this.s.nowIso(); row.decided_by = uid;
+      }
+      return { ok: true as const, user_id: user.id, email: e, is_captain_account: this.s.isTeamAdmin(user.id) };
+    });
+  }
   invitationPreview(code: string) {
     return this.s.call(() => {
       const uid = this.s.uid(this.userId); const hour = this.s.now() - 3600000;
@@ -297,7 +416,9 @@ export class FakeGateway implements CloudGateway {
   private lastOwner(teamId: string, userId: string): boolean { return ![...this.s.members.get(teamId)!.entries()].some(([u, m]) => u !== userId && m.role === 'owner'); }
 
   createGame(teamId: string, config: GameConfig) {
-    return this.s.call(() => {
+    return this.s.call(() => this.createGameNow(teamId, config));
+  }
+  private createGameNow(teamId: string, config: GameConfig) {
       const uid = this.userId; this.s.requireRole(teamId, uid, 'scorer');
       if (!isId(this.deviceId)) throw invalid('device id');
       if (!config || typeof config !== 'object' || config.schema !== 4 || config.engine !== 'diamond-v4') throw invalid('only schema 4 / diamond-v4 games are stored in the cloud');
@@ -310,7 +431,6 @@ export class FakeGateway implements CloudGateway {
       const row: GameRow = { id: config.id, team_id: teamId, config: clone(config), config_hash: hash, version: 0, head_hash: hash, active_stack: [], status: 'active', us: null, them: null, result: null, scorer_user_id: uid, scorer_device_id: this.deviceId, authority_epoch: 1, discarded_at: null, created_at: now, updated_at: now, events: [], ids: new Set() };
       this.s.games.set(config.id, row);
       return { ok: true as const, created: true, config_hash: hash, ...this.s.head(row) };
-    });
   }
   appendEvents(gameId: string, expectedVersion: number, baseHash: string, epoch: number, events: readonly GameEvent[], summary: GameSummary | null) {
     return this.s.call(() => {

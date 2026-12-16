@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { installFakeIndexedDb } from './fakeIndexedDb.ts';
 installFakeIndexedDb();
 const { FakeCloud } = await import('../../src/sync/fakeGateway.ts');
-const { SyncStore } = await import('../../src/sync/syncStore.ts');
+const { SyncStore, conflictLocalGameId } = await import('../../src/sync/syncStore.ts');
 const { SyncEngine, retryDelay, RETRY_MAX_MS, RETRY_MIN_MS } = await import('../../src/sync/engine.ts');
 import type { LocalData } from '../../src/sync/engine.ts';
 import { GatewayError } from '../../src/sync/gateway.ts';
@@ -16,8 +16,8 @@ import { createGame, replay } from '../../src/domain/engine.ts';
 import { statsCsv, importBackup, backupJson } from '../../src/domain/export.ts';
 import { importDecision } from '../../src/domain/library.ts';
 import type { GameState } from '../../src/domain/types.ts';
-import type { Team } from '../../src/domain/teams.ts';
-import type { LeagueProfile } from '../../src/domain/profiles.ts';
+import type { GameTeamBinding } from '../../src/storage/persistence.ts';
+import type { Team } from '../../src/domain/teams.ts';import type { LeagueProfile } from '../../src/domain/profiles.ts';
 import { endHalf, exec, makeConfig, play } from '../v05/helpers.ts';
 
 let n = 0;
@@ -44,6 +44,7 @@ function memoryLocal() {
     libraryGames: async () => [...lib.values()],
     async importGames(states) { for (const s of states) { if (s.config.id === active?.config.id) continue; const d = importDecision(lib.get(s.config.id)?.events ?? null, s.events); if (d === 'add' || d === 'update') lib.set(s.config.id, s); } },
     async replaceGame(s) { if (s.config.id !== active?.config.id) lib.set(s.config.id, s); },
+    async removeLibraryGame(id) { if (active?.config.id !== id) lib.delete(id); },
     teams: async () => [...teams.values()],
     async saveTeam(t) { teams.set(t.teamId, structuredClone(t)); },
     profiles: async () => [...profiles],
@@ -479,4 +480,149 @@ test('v0.9.2: when the cloud answers with a server error the message still says 
   const { commandFailure } = await import('../../src/sync/engine.ts');
   assert.match(commandFailure(new GatewayError('unreachable', 'The cloud is not available right now.', 503)), /^The cloud cannot be reached right now: it answered with an error \(HTTP 503\)\./);
   assert.equal(commandFailure(new GatewayError('unreachable', 'The cloud cannot be reached.')), 'The cloud cannot be reached. Try again when you are online.');
+});
+
+/** v0.9.5 (SK-10): a Scorer starts a prepared game offline; another device wins the plan; the local game survives and the Conflict resolves. */
+async function schedulingRace() {
+  const w = world();
+  const a = w.device(w.owner, 'race-a'), b = w.device(w.owner, 'race-b');
+  const plan = { id: 'plan-race', opponent: 'Owls', date: '2026-06-01', time: '18:30', side: 'away' as const, profileId: 'seed-generic', profileVersion: 1, lineup: ['p1'], bench: [], notAttending: [], status: 'scheduled' as const };
+  const t = { ...team('t-race'), scheduledGames: [plan] };
+  await a.local.saveTeam(t);
+  assert.equal(await a.engine.shareTeam(t), null);
+  await b.engine.syncNow();
+
+  const localBase = scoreMore(newGame('g-local-race'), 2);
+  const local = { ...localBase, config: { ...localBase.config, opponent: 'Owls', date: '2026-06-01', side: 'away' as const } };
+  a.local.score(local);
+  await a.engine.assign('g-local-race', 't-race');
+  w.cloud.offline = true;
+  assert.deepEqual(await a.engine.startScheduledGame('t-race', plan.id, local.config), { kind: 'offline' });
+  assert.equal((await a.local.teams()).find(x => x.teamId === 't-race')?.scheduledGames?.[0].pendingStartGameId, 'g-local-race');
+  w.cloud.offline = false;
+
+  const otherBase = scoreMore(newGame('g-other-race'), 3);
+  const other = { ...otherBase, config: { ...otherBase.config, opponent: 'Owls', date: '2026-06-01', side: 'away' as const } };
+  b.local.score(other);
+  assert.deepEqual(await b.engine.startScheduledGame('t-race', plan.id, other.config), { kind: 'cloud-saved' });
+  await a.engine.syncNow();
+  const conflict = a.engine.snapshot().conflicts.find(c => c.case === 'C6');
+  assert.ok(conflict, 'the losing device keeps a Conflict');
+  assert.equal(conflict.gameId, 'g-other-race', 'the Conflict points at the cloud game that won the plan');
+  assert.equal(conflictLocalGameId(conflict), 'g-local-race', 'and carries the local game identity');
+  assert.equal(status(a, 'g-local-race')?.conflict?.id, conflict.id, 'the local game is blocked from uploading behind the Conflict');
+  assert.equal(w.cloud.games.has('g-local-race'), false, 'the losing local id is not uploaded as a duplicate');
+  assert.equal(a.local.game('g-local-race')?.events.length, local.events.length, 'the local game is preserved');
+  const aPlan = (await a.local.teams()).find(x => x.teamId === 't-race')?.scheduledGames?.[0];
+  assert.equal(aPlan?.status, 'started'); assert.equal(aPlan?.startedGameId, 'g-other-race');
+  return { w, a, b, local, other };
+}
+
+test('v0.9.5 scheduling race: Keep my game re-keys the local log and leaves the winning cloud log immutable', async () => {
+  const { w, a, local } = await schedulingRace();
+  const before = w.cloud.games.get('g-other-race')!;
+  const writer = async (state: GameState) => { a.local.score(state); return true; };
+  const kept = await a.engine.keepMyGame('g-other-race', false, writer, 'g-local-race');
+  assert.equal(typeof kept, 'object');
+  const active = await a.local.activeGame();
+  assert.ok(active && active.config.id.startsWith('kept-'), 'the device moves to a new game id');
+  assert.notEqual(active.config.id, 'g-local-race');
+  assert.equal(cloudState(w, active.config.id).events.length, local.events.length);
+  assert.equal(a.local.game('g-local-race'), undefined, 'the old local identity is removed');
+  assert.equal(a.local.game('g-other-race'), undefined, 'the winning cloud copy is not counted twice locally');
+  assert.equal(a.engine.snapshot().conflicts.length, 0, 'the Conflict is resolved');
+  assert.equal(w.cloud.games.get('g-other-race')!.version, before.version, 'the winning log is not edited');
+  assert.equal(w.cloud.games.get('g-other-race')!.head_hash, before.head_hash);
+  assert.notEqual(w.cloud.games.get('g-other-race')!.discarded_at, null, 'the owner soft-discards the earlier cloud game');
+});
+
+test('v0.9.5 scheduling race: Use the cloud game replaces the local identity and clears the Conflict', async () => {
+  const { w, a } = await schedulingRace();
+  const before = w.cloud.games.get('g-other-race')!;
+  const writer = async (state: GameState) => { a.local.score(state); return true; };
+  const used = await a.engine.useCloudCopy('g-other-race', false, writer, 'g-local-race');
+  assert.equal(typeof used, 'object');
+  assert.equal((await a.local.activeGame())?.config.id, 'g-other-race');
+  assert.equal(a.local.game('g-local-race'), undefined, 'the losing local copy is removed');
+  assert.equal(a.engine.snapshot().conflicts.length, 0);
+  assert.equal(w.cloud.games.get('g-other-race')!.version, before.version);
+  assert.equal(w.cloud.games.get('g-other-race')!.discarded_at, null, 'using the cloud game does not discard it');
+});
+
+test('v0.9.5 JF-1 retries after a lost response reuse the same new game id and leave the old log untouched', async () => {
+  const w = world();
+  const a = w.device(w.owner, 'keep-retry');
+  await a.local.saveTeam(team('t-retry'));
+  assert.equal(await a.engine.shareTeam(team('t-retry')), null);
+  const old = scoreMore(newGame('g-old-retry'), 2);
+  a.local.score(old);
+  await a.engine.assign('g-old-retry', 't-retry');
+  await a.engine.syncNow();
+  const before = w.cloud.games.get('g-old-retry')!;
+  await a.ctx.store.addConflict({ userId: a.ctx.userId, gameId: 'g-old-retry', teamId: 't-retry', case: 'C6', createdAt: NOW, detail: 'retry test', json: backupJson(old) });
+
+  const writer = async (state: GameState) => { a.local.score(state); return true; };
+  w.cloud.loseNextResponse = true;
+  const first = await a.engine.keepMyGame('g-old-retry', true, writer);
+  assert.equal(typeof first, 'string', 'a lost response leaves the Conflict for a retry');
+  const newIds = () => [...w.cloud.games.keys()].filter(id => id.startsWith('kept-'));
+  assert.equal(newIds().length, 1, 'the cloud create may have committed, but only one new id exists');
+  const retry = await a.engine.keepMyGame('g-old-retry', true, writer, 'g-old-retry');
+  assert.equal(typeof retry, 'object');
+  assert.deepEqual(newIds(), [newIds()[0]], 'the retry reuses the deterministic id instead of creating an orphan');
+  const newId = newIds()[0];
+  assert.equal((await a.local.activeGame())?.config.id, newId);
+  assert.equal(a.local.game('g-old-retry'), undefined);
+  assert.equal(w.cloud.games.get('g-old-retry')!.version, before.version);
+  assert.equal(w.cloud.games.get('g-old-retry')!.head_hash, before.head_hash);
+});
+
+test('v0.9.5 JF-1 keeps a non-active library game with an uploadable binding', async () => {
+  const w = world();
+  const setup = w.device(w.owner, 'lib-setup');
+  await setup.local.saveTeam(team('t-lib'));
+  assert.equal(await setup.engine.shareTeam(team('t-lib')), null);
+  const old = scoreMore(newGame('g-lib'), 2);
+  setup.local.score(old);
+  await setup.engine.assign('g-lib', 't-lib');
+  await setup.engine.syncNow();
+
+  const base = memoryLocal();
+  await base.saveTeam(team('t-lib'));
+  base.score(old);
+  base.open(null); // the conflicting game is a library copy, not the active game
+  let seenSource: unknown;
+  const local = {
+    ...base,
+    async replaceGame(state: GameState, source: GameTeamBinding) { seenSource = source; await base.replaceGame(state, source); },
+  };
+  const ctx = { gateway: w.cloud.gateway(w.owner.id, 'lib-device'), store: new SyncStore(`eng-lib-${++n}`), userId: w.owner.id, now: () => NOW };
+  const engine = new SyncEngine({ ctx, local, random: () => 0.5, now: () => 0 });
+  await engine.assign('g-lib', 't-lib');
+  await engine.syncNow();
+  await ctx.store.addConflict({ userId: ctx.userId, gameId: 'g-lib', teamId: 't-lib', case: 'C6', createdAt: NOW, detail: 'library test', json: backupJson(old) });
+  const kept = await engine.keepMyGame('g-lib', false, undefined, 'g-lib');
+  assert.equal(typeof kept, 'object');
+  assert.deepEqual(seenSource, { userId: w.owner.id, teamId: 't-lib', upload: true }, 'the kept library copy is uploadable, not a read-only cloud copy');
+  assert.ok([...w.cloud.games.keys()].some(id => id.startsWith('kept-')));
+  assert.equal(base.game('g-lib'), undefined);
+});
+
+test('v0.9.5 scheduled plans and later plan-only edits reach a teammate through the sync engine', async () => {
+  const w = world();
+  const a = w.device(w.owner, 'plan-pull-a'), b = w.device(w.mate, 'plan-pull-b');
+  const plan = { id: 'plan-pull', opponent: 'Owls', date: '2026-06-01', time: '18:30', side: 'away' as const, profileId: 'seed-generic', profileVersion: 1, lineup: ['p1'], bench: ['p2'], notAttending: [], status: 'scheduled' as const };
+  const t = { ...team('t-plan-pull'), scheduledGames: [plan] };
+  await a.local.saveTeam(t);
+  assert.equal(await a.engine.shareTeam(t), null);
+  await invite(w, a, 't-plan-pull', w.mate, 'scorer');
+  await b.engine.syncNow();
+  assert.equal((await b.local.teams()).find(x => x.teamId === 't-plan-pull')?.scheduledGames?.[0]?.opponent, 'Owls', 'the plan arrives with the team');
+
+  const current = (await a.local.teams()).find(x => x.teamId === 't-plan-pull')!;
+  await a.local.saveTeam({ ...current, scheduledGames: [{ ...plan, time: '19:00' }], updatedAt: '2026-11-29T13:00:00.000Z' });
+  await a.engine.syncNow();
+  await b.engine.syncNow();
+  const pulled = (await b.local.teams()).find(x => x.teamId === 't-plan-pull');
+  assert.equal(pulled?.scheduledGames?.[0]?.time, '19:00', 'a later plan-only edit is not mistaken for no team change');
 });

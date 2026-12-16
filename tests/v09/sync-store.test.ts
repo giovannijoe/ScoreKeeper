@@ -41,7 +41,7 @@ test('record sync state, conflict copies and the cloud cache are kept per user; 
   assert.equal((await store.listConflicts('u1'))[0].id, c.id); assert.equal((await store.listConflicts('u2')).length, 0);
   const cached = { gameId: 'g1', teamId: 't1', config: {} as never, events: [], hashes: ['h0'], fetchedAt: 'now' };
   await store.putGameCache('u1', cached); await store.putGameCache('u2', { ...cached, gameId: 'g2' });
-  await store.putTeamCache('u1', 't1', { team: { id: 't1' } as never, records: { players: [], presets: [], profiles: [] }, games: [], fetchedAt: 'now' });
+  await store.putTeamCache('u1', 't1', { team: { id: 't1' } as never, records: { players: [], presets: [], profiles: [], plans: [] }, games: [], fetchedAt: 'now' });
   assert.equal((await store.listCache('u1')).games.length, 1); assert.equal((await store.listCache('u1')).teams.length, 1);
   await store.clearCache('u1');
   assert.deepEqual(await store.listCache('u1'), { teams: [], games: [] });

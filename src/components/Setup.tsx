@@ -9,6 +9,7 @@ import { configFrom, initialGameplay, lineupLabel, pickProfile, profileKey, quic
 import type { GameBasics, QuickPrefs } from '../domain/quickSetup.ts';
 import type { CourtesyPolicy, FenceMode, FieldStatus, GameConfig, GameplayRules, Player, RuleCategory, RuleField } from '../domain/types.ts';
 import { COURTESY_POLICIES, COURTESY_POLICY_LABEL, courtesyText } from '../domain/courtesy.ts';
+import { statPolicyLabel } from '../domain/statLabels.ts';
 
 import { newId } from '../newId.ts';
 import { SidePicker, StepBar, Stepper } from './SetupParts.tsx';
@@ -18,7 +19,7 @@ import type { DragBinding } from './RosterParts.tsx';
 const uid = () => newId();
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 /** Setup values handed to Confirm Game. savedTeamId / lineupChoice / profileKey (v0.6) are selections, remembered after Start; they never enter the game record. */
-interface Basics extends GameBasics { savedTeamId?: string; lineupChoice?: string; profileKey?: string }
+interface Basics extends GameBasics { savedTeamId?: string; lineupChoice?: string; profileKey?: string; /** v0.9.5 (SK-10): set when this Setup was opened from a scheduled game; the start links the plan to the new game. */ scheduledPlanId?: string }
 const SAMPLE: Player[] = [['Mike', '12'], ['Giovanni', '24'], ['Chris', '7'], ['Alex', '18'], ['Taylor', '31'], ['Jordan', '9'], ['Sam', '42'], ['Riley', '5'], ['Morgan', '16'], ['Casey', '33']].map(([name, number]) => ({ id: `${name.toLowerCase()}-${number}`, name, number }));
 function Roster({ title, players, onChange, note, coed, across, badge, dnd }: { title: string; players: Player[]; onChange: (p: Player[]) => void; note: string; coed: boolean; across?: { label: string; aria: string; onMove: (p: Player) => void }; /** v0.9.2: a small label for a player (a call-up is marked so nobody is mistaken for a regular). v0.9.3 (F1): on the row's second line, so the ⋮ menu keeps its place. */ badge?: (p: Player) => ReactNode;
   /** v0.9.3 (F4): the shared drag binding, so a row can be dragged to the other list as well as within this one. */ dnd: DragBinding }) {
@@ -101,7 +102,7 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
   const currentBasics = (data: FormData): Basics => ({ teamName: String(data.get('teamName') ?? '').trim(), opponent: String(data.get('opponent') ?? '').trim(), date: String(data.get('date') ?? ''), side,
     innings: Number(innings), runCap: Number(cap), openLastInning: openLast, coed,
     lineup: lineup.map(p => ({ ...p, name: p.name.trim(), number: p.number.trim() })), bench: bench.map(p => ({ ...p, name: p.name.trim(), number: p.number.trim() })),
-    savedTeamId: team ? team.teamId : '', lineupChoice: team ? lineupChoice : 'default', ...(profile ? { profileKey: profileKey(profile) } : {}) });
+    savedTeamId: team ? team.teamId : '', lineupChoice: team ? lineupChoice : 'default', ...(profile ? { profileKey: profileKey(profile) } : {}), ...(initial?.scheduledPlanId ? { scheduledPlanId: initial.scheduledPlanId } : {}) });
   /** Problems on the Game page, checked when the game is started (its fields are hidden while the Lineup page shows; the page reopens on a problem). */
   const gameProblem = (data: FormData): string => !String(data.get('teamName') ?? '').trim() ? 'Enter your team’s name.' : !String(data.get('opponent') ?? '').trim() ? 'Enter the opponent.'
     : !/^\d{4}-\d{2}-\d{2}$/.test(String(data.get('date') ?? '')) ? 'Choose the game date.' : !(Number(innings) >= 1 && Number(innings) <= 12) ? 'Scheduled innings must be 1–12.' : !(Number(cap) >= 1 && Number(cap) <= 99) ? 'Run cap must be 1–99.' : '';
@@ -264,7 +265,7 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
 }
 export type { Basics };
 function Status({ status, field, origin, onChange }: { status: FieldStatus; field: RuleField; origin: string | undefined; onChange: (s: FieldStatus) => void }) {
-  return <span style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}><select aria-label={`${FIELD_LABELS[field]} status`} className={`status-chip ${status}`} style={{ width: 'auto', minHeight: 44, padding: '4px 8px' }} value={status} onChange={e => onChange(e.target.value as FieldStatus)}><option value="confirmed">confirmed</option><option value="proposed">proposed</option><option value="unconfirmed">unconfirmed</option></select>{origin === 'override' && <span className="status-chip override">changed for this game</span>}{origin === 'global' && <span className="status-chip proposed">global default</span>}</span>;
+  return <span style={{ display: 'flex', gap: 'var(--space-1)', flexWrap: 'wrap', alignItems: 'center' }}><select aria-label={`${FIELD_LABELS[field]} status`} className={`status-chip ${status}`} style={{ width: 'auto', minHeight: 'var(--tap-min)', padding: 'var(--space-1) var(--space-2)' }} value={status} onChange={e => onChange(e.target.value as FieldStatus)}><option value="confirmed">confirmed</option><option value="proposed">proposed</option><option value="unconfirmed">unconfirmed</option></select>{origin === 'override' && <span className="status-chip override">changed for this game</span>}{origin === 'global' && <span className="status-chip proposed">global default</span>}</span>;
 }
 const MODES: [FenceMode, string][] = [['none', 'No fence (N/A)'], ['unlimited', 'Unlimited'], ['fixed', 'Fixed total C'], ['match', 'Match, then lead by K'], ['unconfirmed', 'Unconfirmed named mode']];
 export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, onSaveProfile, onSaveGlobals, preferredProfile, canSaveProfile = true }: {
@@ -346,7 +347,7 @@ export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, 
     {field('roe', roeControl)}
     {field('extraErrorRbi', <><div className="seg" role="group" aria-label="Extra throw/error RBI">{(['inherit', 'on', 'off'] as const).map(v => <button type="button" key={v} className="secondary" aria-pressed={extra === v} onClick={() => setExtra(v)}>{v === 'inherit' ? `Inherit global (${globals.extraErrorRbi ? 'ON' : 'OFF'})` : v.toUpperCase()}</button>)}</div>
       <label className="check"><input type="checkbox" checked={globals.extraErrorRbi} onChange={e => onSaveGlobals({ ...globals, extraErrorRbi: e.target.checked })} />Global default: allow errors for RBI (proposed ON)</label>
-      <p className="muted">Resolves to <strong>{resolved.stat.label.toUpperCase()}</strong> statistics. Custom ON makes extra throw/error-mediated runs RBI-eligible (default YES, labeled custom); strict asks the scorer per run. Never creates hits.</p></>)}
+      <p className="muted">Resolves to <strong>{statPolicyLabel(resolved.stat.label)}</strong> statistics. Custom ON makes extra throw/error-mediated runs RBI-eligible (default YES, labeled custom); strict asks the scorer per run. Never creates hits.</p></>)}
     {field('absence', <div className="inline-fields"><label>Absent batter<select value={g.absence.policy} onChange={e => set({ absence: { ...g.absence, policy: e.target.value as GameplayRules['absence']['policy'] } })}><option value="unresolved">Unresolved — umpire rules each time</option><option value="skip">Skip (no PA, AB or out)</option><option value="auto-out">Auto-out</option></select></label>
       {g.absence.policy === 'auto-out' && <label>Auto-out repeats<select value={g.absence.repeat} onChange={e => set({ absence: { ...g.absence, repeat: e.target.value as 'each-turn' | 'once' } })}><option value="each-turn">Each due turn</option><option value="once">Once per slot</option></select></label>}
       {g.absence.policy !== 'skip' && <label>Auto-out statistics<select value={g.absence.stat} onChange={e => set({ absence: { ...g.absence, stat: e.target.value as 'pending' | 'team-only' } })}><option value="pending">Player AB/PA pending until confirmed</option><option value="team-only">Team-only (player PA 0 / AB 0)</option></select></label>}</div>)}

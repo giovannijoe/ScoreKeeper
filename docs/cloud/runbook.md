@@ -43,17 +43,29 @@ Do this for `scorekeeper-dev` first; repeat for `scorekeeper-prod` before the pi
    after the first deploy has applied the migrations, so do this step after D1.)
 5. **Authentication → URL Configuration:** Site URL `https://<pages-project>.pages.dev`.
 6. **Authentication → Rate limits:** keep the defaults (with custom SMTP: 30 emails an hour). Raise only for an onboarding day.
-7. **First owner (bootstrap):** after D1, in **SQL Editor** run
-   `insert into private.signup_allowlist (email, note) values ('<your email>', 'owner');`
+7. **First owner / first App Admin (bootstrap, B-109):** every environment needs one App Admin before the in-app
+   Captain-account screens can be used. Development bootstraps one automatically; production is always explicit.
+   - **Development (D1, automatic):** after the migrations, `deploy.yml` applies `scripts/ops/bootstrap-dev-admin.sql`. It is
+     idempotent and lets `diamond.scorekeeper@gmail.com` sign up while sign-up is invitation-only; once that account exists it sets
+     `auth.users.raw_app_meta_data.is_app_admin = true` and `can_create_teams = true`, then removes the allowlist row once the
+     app_metadata admin flag is present, so a later revocation clears both Captain-account sources. **Never run this file for
+     production.**
+   - **Production (manual, own address):** D2 never runs that file. In the production **SQL Editor**, run the equivalent for the
+     production owner's own email (replace `<prod-admin email>`):
+     `insert into private.signup_allowlist (email, note) values ('<prod-admin email>', 'owner') on conflict (email) do nothing;`
+     After that account has signed in once:
+     `update auth.users set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb) || '{"is_app_admin": true, "can_create_teams": true}'::jsonb where lower(btrim(email)) = '<prod-admin email>';`
+     then remove the allowlist source:
+     `delete from private.signup_allowlist a where a.email = '<prod-admin email>' and exists (select 1 from auth.users u where lower(btrim(u.email)) = a.email and coalesce(u.raw_app_meta_data ->> 'is_app_admin', '') = 'true');`
    Everyone else joins by invitation from the app.
-   **Team admins (v0.9.2):** only a *team admin* creates teams; invited people join a team that already exists. An account on
-   `private.signup_allowlist` is a team admin. To make another coach a team admin without adding them to the sign-up list, run in the
-   SQL editor (one statement, replace the address):
+   **Captain accounts (team admins, v0.9.2 / v0.9.5):** only a Captain account creates teams; invited people join a team that
+   already exists. `private.is_team_admin` is true when either `raw_app_meta_data.can_create_teams` is true or the account's email is
+   on `private.signup_allowlist`. In v0.9.5 an App Admin approves requests and grants/revokes in the app; those decisions are
+   audited and revocation clears both sources. Manual equivalent (one statement, replace the address):
    `update auth.users set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb) || '{"can_create_teams": true}'::jsonb where lower(email) = 'coach@example.com';`
-   To take it away: set it to `false` (and delete the allowlist row if there is one). Teams the person already owns, and their
-   members, are not affected. Who is a team admin now:
+   To take it away manually: set it to `false` **and** delete the allowlist row if there is one. Teams the person already owns, and
+   their members, are not affected. Who is a Captain account now:
    `select u.email, (a.email is not null) as on_signup_list, coalesce(u.raw_app_meta_data ->> 'can_create_teams', '') as flag from auth.users u left join private.signup_allowlist a on a.email = lower(u.email) where a.email is not null or u.raw_app_meta_data ->> 'can_create_teams' = 'true' order by 1;`
-   An in-app screen for granting and revoking team admins is planned for v0.9.4 or later.
 8. **Connect → Session pooler:** this connection string (with the database password) is the `SK_DEV_DB_URL` / `SK_PROD_DB_URL`
    secret in S3. Use the session pooler, not the direct connection: GitHub's runners have no IPv6.
 
@@ -87,8 +99,11 @@ age-keygen -o scorekeeper-backup-key.txt      # prints "Public key: age1…"
 
 | | How | Checks |
 |---|---|---|
-| **D1 development** | push a commit to `deploy/development` (kit: `sk deploy-dev`) | unit tests; build with the dev project's public settings; secrets guard; the commit's migrations applied to dev; upload; live check of HTTPS, headers and the app |
-| **D2 production** | push the tip of `main`, tagged `v<version>`, to `deploy/production` (kit: `sk deploy-prod`, after typing `Deploy v<version> to production`) | the same, and the workflow refuses anything that is not the tagged tip of `main` |
+| **D1 development** | push a commit to `deploy/development` (kit: `sk deploy-dev`) | unit tests; build with the dev project's public settings; secrets guard; the commit's migrations applied to dev; development App Admin bootstrap (`diamond.scorekeeper@gmail.com`); upload; live check of HTTPS, headers and the app |
+| **D2 production** | push the tip of `main`, tagged `v<version>`, to `deploy/production` (kit: `sk deploy-prod`, after typing `Deploy v<version> to production`) | the same, and the workflow refuses anything that is not the tagged tip of `main`; no App Admin bootstrap (S2 step 7) |
+
+**App Admin bootstrap is development-only.** D1 applies `scripts/ops/bootstrap-dev-admin.sql` after migrations. D2 never runs
+it: production's first App Admin is created by the explicit SQL in S2 step 7.
 
 **Rolling back the app:** Cloudflare dashboard → Workers & Pages → the project → Deployments → an earlier deployment → **Rollback**.
 (The deploy workflow itself only ever deploys the tagged tip of `main` to production.) A deploy never rolls the database back:

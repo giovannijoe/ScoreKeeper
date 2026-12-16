@@ -84,7 +84,7 @@ test.describe('v0.8.1 Export and Game menu', () => {
     expect(season.suggestedFilename()).toBe('season-stats-Sunday-Sluggers-2026.csv');
     const csv = readFileSync((await season.path())!, 'utf8');
     expect(csv.startsWith('\uFEFF"SEASON STATISTICS","Sunday Sluggers","2026"')).toBe(true);
-    expect(csv).toContain('"Player","#","G","PA","AB","H","2B","3B","HR","R","RBI","BB","SF","AVG","OBP","SLG"');
+    expect(csv).toContain('"Player","#","G","PA","AB","H","2B","3B","HR","R","RBI","BB","SF","OBP","OPS","SLG","AVG"');
     await expect(page.getByText('Keep your scorebook')).toHaveCount(0);
     await expect(page.getByText(/schema 4|v0\.5 uses its own database/)).toHaveCount(0);
   });

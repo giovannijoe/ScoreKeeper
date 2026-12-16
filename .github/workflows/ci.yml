@@ -1,7 +1,12 @@
 name: Validate scorekeeper
+# v0.9.5: feature-branch commits do not each start a run. Work is bundled into one PR; CI runs for that PR and again on
+# main after the merge. workflow_dispatch is available for an explicit on-demand run.
 on:
-  push:
   pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
 jobs:
   validate:
     runs-on: ubuntu-latest

@@ -12,7 +12,7 @@ import { GatewayError } from '../../src/sync/gateway.ts';
 const PORT = Number(process.env.SK_SIM_PORT ?? 54399);
 const ACCESS_SECONDS = Number(process.env.SK_SIM_ACCESS_SECONDS ?? 3600);
 const cloud = new FakeCloud();
-const allow = new Set<string>(); const codes = new Map<string, string>();
+const allow = new Map<string, boolean>(); const codes = new Map<string, string>();
 const access = new Map<string, { userId: string; expires: number }>(); const refresh = new Map<string, string>();
 
 const token = () => randomBytes(24).toString('hex');
@@ -45,6 +45,7 @@ async function read(table: string, q: URLSearchParams, userId: string): Promise<
     case 'team_members': return page((await g.listTeams()).map(t => ({ team_id: t.id, role: t.role })), q);
     case 'team_players': return page(await rows(async () => (await g.teamRecords(eq(q, 'team_id')!)).players.map(p => pick(p as never, select))), q);
     case 'lineup_presets': return page(await rows(async () => (await g.teamRecords(eq(q, 'team_id')!)).presets.map(p => pick(p as never, select))), q);
+    case 'scheduled_games': return page(await rows(async () => (await g.teamRecords(eq(q, 'team_id')!)).plans.map(p => pick(p as never, select))), q);
     case 'league_profiles': return page(await rows(async () => (await g.teamRecords(eq(q, 'team_id')!)).profiles.map(p => pick(p as never, select))), q);
     case 'games': {
       const id = eq(q, 'id');
@@ -66,9 +67,16 @@ function rpc(fn: string, a: A, userId: string): Promise<unknown> {
     case 'create_team': return g.createTeam(a.p_team_id, a.p_name);
     case 'update_team': return g.updateTeam(a.p_team_id, a.p_expected_row_version, a.p_name, a.p_player_order, a.p_default_lineup, a.p_mutation_id ?? undefined, (a.p_team_type || undefined) as never);
     case 'can_create_teams': return g.canCreateTeams();
+    case 'request_captain_account': return g.requestCaptainAccount(a.p_note ?? '');
+    case 'captain_account_request_status': return g.captainAccountRequestStatus();
+    case 'admin_list_captain_account_requests': return g.adminListCaptainAccountRequests();
+    case 'admin_decide_captain_account_request': return g.adminDecideCaptainAccountRequest(a.p_request_id, a.p_approve);
+    case 'admin_set_captain_account': return g.adminSetCaptainAccount(a.p_email, a.p_grant);
     case 'invitation_preview': return g.invitationPreview(a.p_code);
     case 'save_players': return g.savePlayers(a.p_team_id, a.p_players, a.p_mutation_id ?? undefined);
     case 'save_preset': return g.savePreset(a.p_team_id, a.p_preset_id, a.p_expected_row_version, a.p_name, a.p_lineup, a.p_bench, a.p_deleted, a.p_mutation_id ?? undefined);
+    case 'save_scheduled_game': return g.saveScheduledGame(a.p_team_id, a.p_plan_id, a.p_expected_row_version, { opponent: a.p_opponent, date: a.p_game_date, time: a.p_game_time, side: a.p_side, profileId: a.p_profile_id, profileVersion: a.p_profile_version, lineup: a.p_lineup, bench: a.p_bench, notAttending: a.p_not_attending }, a.p_deleted, a.p_mutation_id ?? undefined);
+    case 'start_scheduled_game': return g.startScheduledGame(a.p_team_id, a.p_plan_id, a.p_device_id, a.p_config);
     case 'add_profile_version': return g.addProfileVersion(a.p_team_id, a.p_profile);
     case 'delete_team': return g.deleteTeam(a.p_team_id);
     case 'create_invitation': return g.createInvitation(a.p_team_id, a.p_email, a.p_role);
@@ -98,7 +106,9 @@ const server = createServer(async (req, res) => {
     // ---- test controls ----
     if (path === '/__sim/health') return send(res, 200, { ok: true });
     if (path === '/__sim/otp') return send(res, codes.has(url.searchParams.get('email') ?? '') ? 200 : 404, { code: codes.get(url.searchParams.get('email') ?? '') ?? null });
-    if (path === '/__sim/allow' && req.method === 'POST') { allow.add(String((await body(req)).email).toLowerCase()); return send(res, 200, { ok: true }); }
+    if (path === '/__sim/game') { const g = cloud.games.get(url.searchParams.get('id') ?? ''); return send(res, g ? 200 : 404, g ? { version: g.version, head_hash: g.head_hash, discarded_at: g.discarded_at } : {}); }
+    if (path === '/__sim/allow' && req.method === 'POST') { const b = await body(req); allow.set(String(b.email).toLowerCase(), b.teamAdmin !== false); return send(res, 200, { ok: true }); }
+    if (path === '/__sim/app-admin' && req.method === 'POST') { const email = String((await body(req)).email).toLowerCase(); const u = userByEmail(email); if (u) cloud.appAdmins.add(u.id); return send(res, u ? 200 : 404, { ok: !!u }); }
     // ---- Auth (GoTrue) ----
     if (path === '/auth/v1/otp' && req.method === 'POST') {
       const b = await body(req), email = String(b.email ?? '').trim().toLowerCase();
@@ -109,7 +119,7 @@ const server = createServer(async (req, res) => {
       const b = await body(req), email = String(b.email ?? '').trim().toLowerCase();
       if (b.type !== 'email' || !codes.has(email) || codes.get(email) !== b.token) return send(res, 403, { code: 403, error_code: 'otp_expired', msg: 'Token has expired or is invalid' });
       codes.delete(email);
-      return send(res, 200, session((userByEmail(email) ?? cloud.addUser(email, { teamAdmin: allow.has(email) })).id)); // on the sign-up list = team admin, as on the real server
+      return send(res, 200, session((userByEmail(email) ?? cloud.addUser(email, { teamAdmin: allow.get(email) ?? false })).id)); // on the sign-up list = team admin, as on the real server
     }
     if (path === '/auth/v1/token' && req.method === 'POST') {
       const r = String((await body(req)).refresh_token ?? ''), userId = refresh.get(r);
