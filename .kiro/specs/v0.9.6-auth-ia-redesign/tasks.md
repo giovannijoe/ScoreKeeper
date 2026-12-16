@@ -79,8 +79,9 @@ Status: planned. The work runs in five phases, each testable on its own: Phase 1
     - Done: approved after five rounds; review records in `.agents/tasks/2.19/`. The lock order that came out of it is in design.md
     - _Requirements: 11.1, 9.1_
 
-- [ ] 3. Checkpoint: Phase 1 green in CI
+- [x] 3. Checkpoint: Phase 1 green in CI
   - Run `npm test` for the touched modules and `npm run build`; push the branch and open the one draft PR to `main`; run `scripts/ops/ci-status.sh` once and read its log. Database and contract jobs must be green before Phase 2. Fix forward once; a second identical failure is reported instead
+  - Done: draft PR #19; CI run 49894346098 green (validate, database, visual, backup). The first run failed only in backup: the test-stack wipe missed `captain_account_requests` and `league_admins`; fixed with a regression test
   - _Requirements: 11.1, 4.4_
 
 - [ ] 4. Phase 2: account and administrative UX
