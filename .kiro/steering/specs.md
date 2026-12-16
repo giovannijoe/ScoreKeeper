@@ -18,9 +18,14 @@ One Kiro spec per release; it replaces the old plan and feature-status files.
 ## design.md
 - Name the files, functions, migrations and screens that change, and the expected visual baseline changes (which screens, both phone sizes).
 - Any migration or permission change: the additive plan, its pgTAP or contract tests, and who does the independent review.
+- A migration that replaces existing functions or triggers lists every replaced object, including triggers it changes indirectly, and the rollback restores each one.
+- A migration that adds or reorders row locks has a lock table: every path that locks the affected tables, in order, including existing triggers and foreign-key cascades (for example an `auth.users` deletion). One global order for the whole release.
+- Say which tests prove server behaviour against the real stack. Property tests that run on the fake cloud prove the fake only.
 
 ## tasks.md
 - Small tasks, each naming the tests it adds or updates. Tests come before or with the code, never after the PR.
+- A server rule, its pgTAP tests, the fake-cloud rule and its contract cases belong to one task, done by one agent (`cost-discipline.md`, Sub-agents). Tests written first are fine inside that task.
+- Each finished task gets one short "Done:" line. Review rounds and fix history go in `.agents/` or git, not here.
 - End every release spec with these tasks: open the PR and run `ci-status.sh`; visual approval and `release-baselines.sh`; `deploy-dev.sh` and device acceptance; "Merge vX.Y.Z" and `merge-release.sh`; close-out (spec status line, `project-state.md`, decisions, backlog).
 
 ## Not in a spec
