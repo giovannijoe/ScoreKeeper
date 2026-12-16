@@ -24,7 +24,7 @@ Normative. Changes only by Giovanni. These rules outrank convenience, speed and 
 | Flakes | Never fix a flaky test by re-running it; find the nondeterminism |
 | Publishing | An artifact-storage or quota failure is a separate publishing blocker, never a test result |
 | Data | Preserve scoring history, frozen game formats, player identities, cloud data, permissions and offline-first behaviour. Migrations are additive (new columns or functions, `create or replace` with the same signature, widened constraints), each with a written plan in the spec |
-| Risky changes | Release scripts, anything that changes git state, destructive or recovery logic, data migrations and permission or security logic need executable tests including failure cases (pgTAP and contract tests for the database) plus an independent review by an agent or person that did not write the change. Never a self-review. Wording and docs: CI only (D-15) |
+| Risky changes | Release scripts, anything that changes git state, destructive or recovery logic, data migrations and permission or security logic need executable tests including failure cases (pgTAP and contract tests for the database) plus an independent review by an agent or person that did not write the change, using the severity rule and the two-round limit in `cost-discipline.md`. Never a self-review. Wording and docs: CI only (D-15) |
 | Deploy | Production needs its own approval; migrations before the site. No production instance exists yet |
 | Honesty | Ground every claim in what you ran or read; say "unproven" otherwise. Giovanni's Mac, GitHub CI and his devices are the judges |
 
