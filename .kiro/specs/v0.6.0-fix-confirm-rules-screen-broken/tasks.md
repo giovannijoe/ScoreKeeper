@@ -1,3 +1,5 @@
+Status: shipped in v0.6.0 (fix commit 85e93de). All tasks done.
+
 # Implementation Plan
 
 - [x] 1. Write bug condition exploration test
