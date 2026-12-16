@@ -14,6 +14,8 @@ The client code that talks to it is described in `docs/cloud/client.md` (Milesto
 | `supabase/migrations/20261129000200_v090_functions.sql` | The write functions (the only way to change data) |
 | `supabase/migrations/20261129000300_v090_signup_hook.sql` | Invitation-only sign-up (Before User Created hook) |
 | `supabase/migrations/20261211000100_v093_courtesy_runner_events.sql` | v0.9.3: `append_game_events` accepts `courtesyRunner` plays (same body, one more play type; nothing rewritten) |
+| `supabase/migrations/20261216000100_v096_league_admin_ownership.sql` | v0.9.6: League Admins, accountable team Owners, Owner-guarded writes, v0.9.5 compatibility wrappers, one-time backfill |
+| `supabase/rollback/v096_rollback.sql` | v0.9.6: manual rollback to the v0.9.5 schema and behaviour. Never applied by a deploy; see "Rolling back v0.9.6" |
 | `supabase/tests/database/*.test.sql` | pgTAP tests: privileges, cross-team attacks, games, hook |
 | `supabase/config.toml`, `supabase/seed.sql` | Local stack for CI and for a Mac with Docker. No secrets. |
 | `scripts/check-db-conventions.mjs` | Static rules: pinned `search_path`, `SECURITY DEFINER`, RLS on every table, test plans |
@@ -28,12 +30,14 @@ The client code that talks to it is described in `docs/cloud/client.md` (Milesto
 - **No secret key anywhere:** `service_role` has no privilege on any table or function.
 - **Invitation-only:** an account can be created only for an email with an open invitation, or on the
   bootstrap list (`private.signup_allowlist`, edited by hand in the SQL editor for the first owner).
-- **Team admins (v0.9.2):** `create_team` refuses anyone who is not a team admin (`NOT_TEAM_ADMIN`): an account on the bootstrap list, or one
-  whose app metadata has `can_create_teams: true` (`private.is_team_admin`). `can_create_teams()` lets the app ask first. Invited people
-  join teams that already exist; owning a team grants no right to create another. `add_profile_version` needs the team's **owner** and
+- **League Admins (v0.9.6):** `create_team` refuses anyone without an active `public.league_admins` row (`NOT_TEAM_ADMIN`).
+  That table is the single source of team-creation eligibility (Q-19): `app_metadata.can_create_teams` and
+  `private.signup_allowlist` are no longer read for this purpose, and the allowlist now only permits sign-up. `can_create_teams()`
+  and the v0.9.5 Captain-account RPCs keep their names and result keys as wrappers over this model. Invited people join teams that
+  already exist; owning a team grants no right to create another. `add_profile_version` needs a team **Captain** and
   refuses built-in profile ids (`seed-…`). `invitation_preview(code)` shows the invited person the team name and role before they accept.
 
-| Action | Owner | Scorer | Viewer | Not a member |
+| Action | Captain (role `owner`) | Scorer | Viewer | Not a member |
 |---|---|---|---|---|
 | Read team, roster, presets, profiles, games, plays | ✓ | ✓ | ✓ | ✗ |
 | See member emails (`list_team_members`), invitations, audit trail | ✓ | ✗ | ✗ | ✗ |
@@ -45,8 +49,166 @@ The client code that talks to it is described in `docs/cloud/client.md` (Milesto
 | Take over scoring | any game | own games only (other device) | ✗ | ✗ |
 | Discard a game (soft) | ✓ | the game they hold | ✗ | ✗ |
 | Restore a discarded game | ✓ | ✗ | ✗ | ✗ |
-| Invite, revoke, change roles, remove members, delete the team (soft) | ✓ | ✗ | ✗ | ✗ |
-| Leave the team | ✓ (not the last owner) | ✓ | ✓ | ✗ |
+| Invite, revoke, change roles, remove members | ✓ except Captains | ✗ | ✗ | ✗ |
+| Delete the team (soft) | accountable Owner only | ✗ | ✗ | ✗ |
+| Transfer ownership | accountable Owner only | ✗ | ✗ | ✗ |
+| Leave the team | ✓ (not the accountable Owner) | ✓ | ✓ | ✗ |
+
+Since v0.9.6 (Q-17) the accountable Owner (`teams.owned_by`) is the only member who may invite a Captain, promote or
+demote a Captain, remove a Captain, delete the team, or transfer ownership. A Captain who is not the Owner keeps every other
+Captain action, including managing Co-Captains, Scorers and Viewers. The accountable Owner must transfer ownership before leaving.
+
+## League Admins and accountable Owners (v0.9.6)
+
+### League Admin: one source of truth
+
+`public.league_admins` is the single source of the account-level ability to create cloud teams and receive ownership
+(Q-19). It is app-level eligibility, not league membership: v0.9.6 has no league entity, league id, tenant structure or
+league-management function. App Admin (`app_metadata.is_app_admin`) is a separate grant; one does not imply the other.
+
+| Column | Meaning |
+|---|---|
+| `user_id` | `uuid` primary key, references `auth.users (id) on delete cascade` |
+| `active` | `boolean not null default true`; a revoked row grants nothing but keeps its history |
+| `team_quota` | `integer not null default 5`, check `0..50`; lowering it never removes teams |
+| `granted_at` | `timestamptz not null default now()` |
+| `granted_by` | `uuid`; null for the migration backfill and bootstrap |
+| `revoked_at`, `revoked_by` | set on revocation, cleared on a later grant |
+| `updated_at` | `timestamptz not null default now()` |
+
+The `league_admins_revoked` check requires `revoked_at` to be null while active and set while inactive. The
+`league_admins_select` policy lets a signed-in account read only its own row (`user_id = auth.uid()`); an account with no row
+reads none. `anon` and `service_role` have no privilege, and no client role has `INSERT`, `UPDATE` or `DELETE`. The only
+application writes are the App Admin `SECURITY DEFINER` functions `admin_decide_league_admin_request`,
+`admin_set_league_admin` and `admin_set_team_quota`; the migration backfill and the documented bootstrap SQL run as the
+database owner.
+
+### Accountable Owner
+
+`teams.owned_by uuid` is the team's one accountable Owner (Q-16). It has no foreign key, matching `teams.created_by` (an Auth
+user may be removed), and `created_by` never changes when the Owner changes. The Owner normally also holds the team's
+`owner` (Captain) membership; the only exception is a `needs_review` backfill row. The partial index
+`teams_owned_by_idx on public.teams (owned_by) where deleted_at is null` supports owned-count and ownership lookups over live
+teams.
+
+`private.guard_owner_membership()` is a `before update or delete` trigger on `team_members`. It refuses to delete the
+accountable Owner's membership, to demote it from `owner`, or to change its team/user keys, raising SQLSTATE `42501` with
+message `OWNER_MEMBERSHIP`. The same protection makes `leave_team` fail for the accountable Owner until ownership moves. A
+cascade from an actual team delete is allowed because the team row is already gone. A transfer or reassignment sets the new
+Owner's Captain membership and `owned_by` in one transaction, and leaves the previous Owner as a Captain.
+
+### Public functions
+
+All of these are `SECURITY DEFINER` with an empty `search_path`, refuse `anon` and `service_role`, and are executable by
+`authenticated`; the checks live inside the functions.
+
+| Function | Who may call it | Result |
+|---|---|---|
+| `account_status()` | the signed-in account | Its own `is_app_admin`, `league_admin` (`active`, `team_quota`, `owned_count`, or null) and latest `request` (`id`, `status`, `created_at`, or null). No other account's rows |
+| `request_league_admin(p_note text default '')` | Standard User | Creates a pending request; repeating while pending returns the same request. An active League Admin gets `status = approved`, `already_league_admin = true` |
+| `admin_list_league_admin_requests()` | App Admin | Every request, pending first, with the account's current `is_league_admin` |
+| `admin_decide_league_admin_request(p_request_id bigint, p_approve boolean)` | App Admin | Approval creates or reactivates the row with quota 5 (an existing quota is kept) and records the decision; decline creates no row. Already-decided requests return `ALREADY_DECIDED` |
+| `admin_set_league_admin(p_email text, p_grant boolean)` | App Admin | Grant/revoke by account email. Revocation sets `active = false` and `revoked_at`, keeping the quota and every team. An unknown email returns `NOT_FOUND` |
+| `admin_set_team_quota(p_email text, p_quota integer)` | App Admin | Sets 0..50; out-of-range is `INVALID`, an account with no row is `NOT_ELIGIBLE`. Returns the stored quota and owned count |
+| `admin_list_league_admins()` | App Admin | Every account ever granted, with email, active state, quota and owned count; revoked rows stay visible |
+| `admin_list_team_ownership()` | App Admin | Ownership metadata only (team id/name, Owner email, Owner's League Admin state, member count, `needs_review`); no roster, lineup or game contents |
+| `transfer_team_ownership(p_team_id text, p_email text)` | accountable Owner | Immediate, audited transfer to an eligible active League Admin by email |
+| `admin_reassign_team_owner(p_team_id text, p_email text)` | App Admin | The same transfer/reassignment path, audited as `team.reassign` instead of `team.transfer` |
+
+Transfers and reassignments require an active League Admin other than the current Owner and below quota (`NOT_ELIGIBLE`
+or `QUOTA`). The new Owner becomes a Captain, the previous Owner stays a Captain, and games, events, rosters, lineups,
+schedules and other memberships are untouched.
+
+The existing functions keep their signatures and gain these rules:
+
+| Function | v0.9.6 rule |
+|---|---|
+| `create_team(p_team_id text, p_name text)` | Active League Admin only; sets `created_by` and `owned_by` to the caller and checks the owned-team quota under the account's row lock |
+| `delete_team(p_team_id text)` | Accountable Owner only; still a soft delete |
+| `create_invitation(p_team_id text, p_email text, p_role text)` | An invitation with role `owner` (Captain) needs the accountable Owner; every other role needs Co-Captain or above |
+| `change_role(p_team_id text, p_user_id uuid, p_role text)` | Touching an existing Captain, or granting `owner`, needs the accountable Owner; other role changes need Co-Captain or above |
+| `remove_member(p_team_id text, p_user_id uuid)` | Removing a Captain needs the accountable Owner; other removals need Co-Captain or above |
+
+### v0.9.5 compatibility wrappers (Q-23)
+
+Old clients keep the old RPC names and result keys; every wrapper answers from the League Admin model and no wrapper keeps
+a second grant source.
+
+| v0.9.5 function | v0.9.6 behaviour |
+|---|---|
+| `request_captain_account(p_note text default '')` | Calls `request_league_admin`; renames `already_league_admin` back to `already_captain_account` |
+| `captain_account_request_status()` | Builds the v0.9.5 answer from `account_status` and the caller's latest request: `is_captain_account` is League Admin active, plus `is_app_admin` and the same request keys |
+| `admin_list_captain_account_requests()` | Calls `admin_list_league_admin_requests`; renames `is_league_admin` to `is_captain_account` and keeps the order |
+| `admin_decide_captain_account_request(p_request_id bigint, p_approve boolean)` | Delegates the decision and key rename; a successful approval also removes the request email's old allowlist source, as v0.9.5 did |
+| `admin_set_captain_account(p_email text, p_grant boolean)` | Delegates grant/revoke and key rename; on success removes that email's old allowlist source |
+
+`public.can_create_teams()` (v0.9.2) and `private.is_captain_account(uuid)` (v0.9.4) also keep their names: the latter calls
+`private.is_team_admin`, which now answers from `league_admins`.
+
+### Private helpers
+
+| Helper | Purpose |
+|---|---|
+| `private.is_league_admin(p_uid uuid)` | True only for an active `league_admins` row |
+| `private.is_team_admin_v095(p_uid uuid)` | The frozen v0.9.5 OR rule (`can_create_teams` or allowlist), kept for the one-time backfill and as the reference for the written rollback |
+| `private.is_team_admin(p_uid uuid)` | Same signature as before, now `private.is_league_admin(p_uid)`; `private.is_captain_account` calls it unchanged |
+| `private.owned_count(p_uid uuid)` | Non-deleted teams with `owned_by = p_uid`; memberships in other people's teams never count |
+| `private.lock_league_admin(p_uid uuid)` | `select ... for update` on the account's row, returning an empty row when it was never granted; serializes quota checks |
+| `private.is_team_owner(p_team_id text, p_uid uuid)` | True when the live team's `owned_by` is the account |
+| `private.require_team_owner(p_team_id text)` | The current account or `FORBIDDEN`; unknown, deleted and non-owned teams look the same |
+| `private.apply_ownership(p_team_id text, p_target uuid, p_actor uuid, p_kind text)` | Shared transfer/reassignment: eligibility, quota, Captain membership, `owned_by` update and audit |
+
+### Quota and lock order
+
+`owned_count` counts only live owned teams, so soft-deleting one frees an allocation and revocation never changes it.
+Creation and incoming transfer are serialized by row locks in a fixed order:
+
+- `create_team` locks the caller's `league_admins` row (`private.lock_league_admin`) before counting, so concurrent
+  creations for one account cannot both take the last slot.
+- `private.apply_ownership` locks the **team row first**, then the **target membership row**, then the **target account's
+  `league_admins` row**. Membership-before-account matches the auth-user delete cascade (membership, then `league_admins`),
+  so apply never holds the account row while waiting for a membership the cascade holds. Concurrent transfers to one
+  recipient still serialize on that account's quota, and same-team transfers serialize on the team. Both return `QUOTA`
+  with `quota` and `owned` when no allocation remains.
+- `admin_decide_league_admin_request` locks the request row; `admin_set_league_admin` updates the pending request first and
+  then locks the League Admin row, the same request-then-account order, so the two admin paths cannot deadlock.
+
+A revoked League Admin, or one whose quota is below its owned count, keeps every owned team and all Owner powers; only new
+creation and incoming transfers stop (D-50).
+
+### One-time backfill
+
+`private.v096_backfill()` is idempotent, returns
+`{"teams_owned": n, "league_admins_added": n, "needs_review": [team ids]}`, and is called once by the migration's `do` block,
+which logs `v0.9.6 backfill summary: ...` for the deploy log. It changes only `league_admins` and `teams.owned_by`; every
+other table is untouched.
+
+1. **Owners:** for each team with `owned_by is null` (row locked, ordered by id), use the creator when they hold the
+   Captain membership; otherwise the earliest-joined Captain (`joined_at`, then `user_id` as the deterministic tie-break);
+   otherwise the creator, and add the team id to `needs_review` because its membership rows are deliberately not rewritten.
+2. **League Admins:** insert every account the frozen `private.is_team_admin_v095` accepted, active, with a **transitional
+   quota of `greatest(5, owned_count)`** after step 1 (so an owner of 7 gets 7), `granted_by = null`, `on conflict do nothing`.
+   Owning a team alone does not grant League Admin. Existing rows, including revoked rows and custom quotas, are untouched.
+
+A second run on unchanged data selects no ownerless teams and inserts no rows, so it changes nothing and returns an empty
+`needs_review`. `admin_list_team_ownership()` separately flags `needs_review` for any live team whose current Owner is not an
+active League Admin, which also covers a later revocation.
+
+### Rolling back v0.9.6
+
+`supabase/rollback/v096_rollback.sql` is the written rollback (Requirement 11.10). It is deliberately outside
+`supabase/migrations`, so no deploy, `supabase db push` or `supabase db reset` can pick it up. Apply it by hand only, and
+never against production without Giovanni's separate explicit approval. In one transaction it:
+
+1. Copies each `league_admins.active` state to `auth.users.raw_app_meta_data.can_create_teams`; for inactive rows it also
+   removes the account's `private.signup_allowlist` email so the restored v0.9.5 OR rule cannot re-grant access.
+2. Restores the v0.9.5 bodies of `private.is_team_admin`, `create_team`, `create_invitation`, `change_role`, `delete_team`,
+   `remove_member` and the five Captain-account functions.
+3. Drops the Owner membership guard, the v0.9.6 functions, `public.league_admins` and `teams.owned_by`, leaving the exact
+   v0.9.5 table/trigger/function inventory. Games, events, teams, memberships, rosters, profiles and audit rows are not touched.
+
+CI proves it on the throw-away local stack with `scripts/ops/prove-v096-rollback.sh`: it applies the script, runs the complete
+v0.9.5 pgTAP suite against the rolled-back schema, then the database job re-applies the migrations from empty.
 
 ## Function results
 
@@ -102,10 +264,11 @@ must reproduce):
 
 ## Limits (US$0 footprint)
 
-20 teams per account, 60 members and 30 open invitations per team, 60 active players (200 records),
-20 presets, 200 league profile versions, 2,000 games per team, 10,000 plays per game, 10 failed invitation
-codes per user per hour, 20 error reports per user per hour (newest 2,000 kept). Idempotency records are
-purged after 30 days inside the write functions; no scheduler, Edge Function, Storage or Realtime is used.
+League Admin team quota (default 5, 0–50; the v0.9.6 backfill gives migrated accounts the greater of 5 and their owned
+count), 60 members and 30 open invitations per team, 60 active players (200 records), 20 presets, 200 league profile
+versions, 2,000 games per team, 10,000 plays per game, 10 failed invitation codes per user per hour, 20 error reports
+per user per hour (newest 2,000 kept). Idempotency records are purged after 30 days inside the write functions; no
+scheduler, Edge Function, Storage or Realtime is used.
 
 ## Not in v0.9.0
 

@@ -126,6 +126,11 @@ jobs:
           set -a; . "$RUNNER_TEMP/sb.env"; set +a
           export SK_SUPABASE_URL="${API_URL}" SK_SUPABASE_KEY="${ANON_KEY}" SK_SUPABASE_ADMIN_KEY="${SERVICE_ROLE_KEY}" SK_SUPABASE_PUBLISHABLE_KEY="${PUBLISHABLE_KEY:-}"
           node --experimental-strip-types --test tests/cloud/*.test.ts
+      # v0.9.6: prove the manual rollback restores the v0.9.5 schema and behaviour on this throw-away
+      # local stack. The script swaps in the v0.9.5 tagged tests, applies supabase/rollback/v096_rollback.sql,
+      # runs `supabase test db`, and restores the v0.9.6 tests.
+      - name: Rollback proof (v0.9.6 -> v0.9.5 schema, then the v0.9.5 pgTAP suite)
+        run: bash scripts/ops/prove-v096-rollback.sh
       - name: Migrations apply cleanly from an empty database again
         run: supabase db reset
 

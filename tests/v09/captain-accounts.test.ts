@@ -55,17 +55,20 @@ test('a declined request can be made again and an existing Captain account needs
   assert.ok(third.ok && third.status === 'approved' && third.already_captain_account);
 });
 
-test('declining a pending request never revokes an independently granted Captain account', async () => {
+test('an independently granted Captain account survives a later request decision; only explicit revocation removes it', async () => {
   const cloud = new FakeCloud();
   const applicant = cloud.addUser('applicant@example.com', { teamAdmin: false });
   const admin = cloud.addUser('admin@example.com', { appAdmin: true, teamAdmin: false });
   const ga = cloud.gateway(applicant.id, 'a1'), gd = cloud.gateway(admin.id, 'd1');
   const first = await ga.requestCaptainAccount('Please');
   assert.ok(first.ok);
-  cloud.admins.add(applicant.id); // an independent grant (the allowlist or another admin) after the request
+  // An independent grant through the App Admin API (v0.9.6: this also decides the pending request).
+  const granted = await gd.adminSetLeagueAdmin(applicant.email, true);
+  assert.ok(granted.ok && granted.is_league_admin, 'the independent grant is active');
   const declined = await gd.adminDecideCaptainAccountRequest(first.request_id!, false);
-  assert.ok(declined.ok && declined.is_captain_account, 'the decision does not undo the independent grant');
-  assert.deepEqual(await ga.canCreateTeams(), { ok: true, can_create_teams: true });
+  assert.equal(declined.ok, false);
+  assert.equal(declined.code, 'ALREADY_DECIDED', 'the grant already decided the request');
+  assert.deepEqual(await ga.canCreateTeams(), { ok: true, can_create_teams: true }, 'the refused decision does not undo the independent grant');
   const revoked = await gd.adminSetCaptainAccount(applicant.email, false);
   assert.ok(revoked.ok && !revoked.is_captain_account, 'explicit revocation removes the capability');
 });

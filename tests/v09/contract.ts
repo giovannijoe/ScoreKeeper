@@ -14,13 +14,20 @@ import { exec, makeConfig, play } from '../v05/helpers.ts';
 import type { Team } from '../../src/domain/teams.ts';
 
 export interface ContractUser { userId: string; email: string; device(deviceId: string): CloudGateway }
-/** `teamAdmin` defaults to true: most tests only need an account that can create a team. */
-export interface ContractEnv { name: string; newUser(label: string, opts?: { teamAdmin?: boolean }): Promise<ContractUser> }
+/**
+ * `teamAdmin` defaults to true: most tests only need an account that can create a team.
+ * v0.9.6: `appAdmin` creates an App Admin (the real helper grants League Admin through that account,
+ * never through app_metadata/allowlist state).
+ */
+export interface ContractEnv { name: string; newUser(label: string, opts?: { teamAdmin?: boolean; appAdmin?: boolean }): Promise<ContractUser> }
 
 let n = 0;
 const uniq = (p: string) => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}-${++n}`;
 async function forbidden(p: Promise<unknown>, what: string) {
   await assert.rejects(p, (e: unknown) => isGatewayError(e, 'forbidden'), `${what} must be refused as FORBIDDEN`);
+}
+async function forbiddenWith(p: Promise<unknown>, what: string, re: RegExp) {
+  await assert.rejects(p, (e: unknown) => isGatewayError(e, 'forbidden') && re.test((e as Error).message), `${what} must be refused as FORBIDDEN matching ${re}`);
 }
 async function invalid(p: Promise<unknown>, what: string, re?: RegExp) {
   await assert.rejects(p, (e: unknown) => isGatewayError(e, 'invalid') && (!re || re.test((e as Error).message)), `${what} must be refused as INVALID`);
@@ -97,7 +104,8 @@ export function runContract(env: ContractEnv): void {
     await forbidden(gv.savePlayers(team, players(['p1'])), 'a Scorer roster write (v0.9.4: Co-Captain or Captain only)');
     assert.deepEqual(await go.changeRole(team, viewer.userId, 'co_captain'), { ok: true });
     assert.ok((await gv.savePlayers(team, players(['p1']))).ok, 'promoted to Co-Captain, the teammate can edit the roster');
-    await invalid(go.leaveTeam(team), 'the last owner leaving', /LAST_OWNER/);
+    // v0.9.6 (Q-17): the accountable Owner's membership is structural, so the Owner cannot leave.
+    await forbiddenWith(go.leaveTeam(team), 'the accountable Owner leaving', /OWNER_MEMBERSHIP/);
     assert.deepEqual(await gv.leaveTeam(team), { ok: true });
     assert.equal((await gv.listTeams()).some(x => x.id === team), false);
   });
@@ -384,6 +392,251 @@ export function runContract(env: ContractEnv): void {
     assert.equal(row.status, 'started'); assert.equal(row.started_game_id, config.id);
     const edit = await go.saveScheduledGame(team, 'plan-1', 2, plan);
     assert.equal(edit.ok, false); assert.equal(edit.code, 'ALREADY_STARTED');
+  });
+
+  // ---- v0.9.6 (B-205): account status, League Admin requests, quotas and accountable ownership ----
+
+  t('v0.9.6 account_status and League Admin request/approval: a Standard User requests, an App Admin approves, quota counts owned teams', async () => {
+    const appAdmin = await env.newUser('app-admin', { appAdmin: true, teamAdmin: false });
+    const standard = await env.newUser('standard', { teamAdmin: false });
+    const ga = appAdmin.device('a1'), gs = standard.device('s1');
+
+    const before = await gs.accountStatus();
+    assert.equal(before.is_app_admin, false);
+    assert.equal(before.league_admin, null, 'a Standard User has no League Admin row');
+    assert.equal(before.request, null);
+    assert.equal((await ga.accountStatus()).is_app_admin, true, 'the App Admin account sees its own flag');
+
+    const first = await gs.requestLeagueAdmin('please');
+    assert.ok(first.ok); assert.equal(first.status, 'pending');
+    assert.equal(typeof first.request_id, 'number'); assert.equal(typeof first.created_at, 'string');
+    const again = await gs.requestLeagueAdmin('a different note');
+    assert.deepEqual(again, first, 'a pending request is idempotent');
+
+    const requests = await ga.adminListLeagueAdminRequests();
+    const row = requests.find(r => r.email === standard.email.toLowerCase());
+    assert.ok(row); assert.equal(row.request_id, first.request_id); assert.equal(row.status, 'pending'); assert.equal(row.is_league_admin, false);
+
+    const decided = await ga.adminDecideLeagueAdminRequest(first.request_id!, true);
+    assert.deepEqual(decided, { ok: true, request_id: first.request_id, status: 'approved', is_league_admin: true });
+
+    const active = await gs.accountStatus();
+    assert.deepEqual(active.league_admin, { active: true, team_quota: 5, owned_count: 0 });
+    assert.equal(active.request?.status, 'approved');
+
+    const team = uniq('team');
+    assert.ok((await gs.createTeam(team, 'Counted')).ok);
+    assert.equal((await gs.accountStatus()).league_admin?.owned_count, 1, 'a created team counts against the quota');
+
+    const quota = await ga.adminSetTeamQuota(standard.email, 0);
+    assert.deepEqual(quota, { ok: true, team_quota: 0, owned_count: 1 });
+    const blocked = await gs.createTeam(uniq('team'), 'Over quota');
+    assert.equal(blocked.ok, false); assert.equal(blocked.code, 'QUOTA');
+
+    const admins = await ga.adminListLeagueAdmins();
+    const mine = admins.find(a => a.email === standard.email.toLowerCase());
+    assert.deepEqual({ active: mine?.active, team_quota: mine?.team_quota, owned_count: mine?.owned_count }, { active: true, team_quota: 0, owned_count: 1 });
+    const ownership = await ga.adminListTeamOwnership();
+    // Q-24: quota 0 with one owned team is over quota; the Owner keeps the team and is flagged for review.
+    assert.deepEqual(ownership.find(o => o.team_id === team), {
+      team_id: team, name: 'Counted', owner_email: standard.email.toLowerCase(), owner_is_league_admin: true, member_count: 1, needs_review: true,
+    });
+  });
+
+  t('v0.9.6 App Admin methods and v0.9.5 wrappers keep their result keys and behavior; non-admins are forbidden', async () => {
+    const appAdmin = await env.newUser('app-admin', { appAdmin: true, teamAdmin: false });
+    const standard = await env.newUser('standard', { teamAdmin: false });
+    const leagueAdmin = await env.newUser('league-admin');
+    const ga = appAdmin.device('a1'), gs = standard.device('s1'), gl = leagueAdmin.device('l1');
+
+    await forbidden(gs.adminListLeagueAdminRequests(), 'a Standard User listing League Admin requests');
+    await forbidden(gs.adminDecideLeagueAdminRequest(1, true), 'a Standard User deciding a League Admin request');
+    await forbidden(gs.adminSetLeagueAdmin(leagueAdmin.email, true), 'a Standard User granting League Admin');
+    await forbidden(gs.adminSetTeamQuota(leagueAdmin.email, 5), 'a Standard User setting a quota');
+    await forbidden(gs.adminListLeagueAdmins(), 'a Standard User listing League Admins');
+    await forbidden(gs.adminListTeamOwnership(), 'a Standard User listing ownership');
+    await forbidden(gs.adminReassignTeamOwner(uniq('team'), leagueAdmin.email), 'a Standard User reassigning ownership');
+    await forbidden(gl.adminListLeagueAdmins(), 'a League Admin is not an App Admin');
+
+    const granted = await ga.adminSetLeagueAdmin(standard.email, true);
+    assert.deepEqual(granted, { ok: true, user_id: standard.userId, email: standard.email.toLowerCase(), is_league_admin: true });
+    const quota = await ga.adminSetTeamQuota(standard.email, 7);
+    assert.deepEqual(quota, { ok: true, team_quota: 7, owned_count: 0 });
+
+    const team = uniq('team');
+    assert.ok((await gs.createTeam(team, 'Admin methods')).ok);
+    const ownership = await ga.adminListTeamOwnership();
+    assert.deepEqual(ownership.find(o => o.team_id === team), {
+      team_id: team, name: 'Admin methods', owner_email: standard.email.toLowerCase(), owner_is_league_admin: true, member_count: 1, needs_review: false,
+    });
+    assert.ok(Array.isArray(await ga.adminListLeagueAdminRequests()));
+    const reassigned = await ga.adminReassignTeamOwner(team, leagueAdmin.email);
+    assert.ok(reassigned.ok); assert.equal(reassigned.owned_by_email, leagueAdmin.email.toLowerCase());
+
+    // v0.9.5 compatibility wrappers: exact old result keys and behavior.
+    const old = await env.newUser('old-client', { teamAdmin: false });
+    const go = old.device('old');
+    const first = await go.requestCaptainAccount('please');
+    assert.ok(first.ok); assert.equal(first.status, 'pending');
+    assert.equal(typeof first.request_id, 'number'); assert.equal(typeof first.created_at, 'string');
+    assert.equal('already_captain_account' in first, false);
+    assert.deepEqual(await go.requestCaptainAccount('a different note'), first, 'the old request is idempotent too');
+
+    let status = await go.captainAccountRequestStatus();
+    assert.equal(status.ok, true); assert.equal(status.status, 'pending'); assert.equal(status.request_id, first.request_id);
+    assert.equal(status.note, 'please'); assert.equal(status.is_captain_account, false); assert.equal(status.is_app_admin, false);
+
+    const requests = await ga.adminListCaptainAccountRequests();
+    const row = requests.find(r => r.email === old.email.toLowerCase());
+    assert.ok(row); assert.equal(row.request_id, first.request_id); assert.equal(row.status, 'pending');
+    assert.equal(row.is_captain_account, false); assert.equal('is_league_admin' in row, false);
+
+    const decided = await ga.adminDecideCaptainAccountRequest(first.request_id!, true);
+    assert.deepEqual(decided, { ok: true, request_id: first.request_id, status: 'approved', is_captain_account: true });
+    status = await go.captainAccountRequestStatus();
+    assert.equal(status.status, 'approved'); assert.equal(status.is_captain_account, true);
+
+    const revoked = await ga.adminSetCaptainAccount(old.email, false);
+    assert.deepEqual(revoked, { ok: true, user_id: old.userId, email: old.email.toLowerCase(), is_captain_account: false });
+    status = await go.captainAccountRequestStatus();
+    assert.equal(status.is_captain_account, false);
+    const regranted = await ga.adminSetCaptainAccount(old.email, true);
+    assert.deepEqual(regranted, { ok: true, user_id: old.userId, email: old.email.toLowerCase(), is_captain_account: true });
+    assert.deepEqual(await go.requestCaptainAccount(), { ok: true, status: 'approved', already_captain_account: true });
+  });
+
+  t('v0.9.6 ownership transfer preserves the team, records, games and events; the previous Owner stays a Captain and created_by is unchanged', async () => {
+    const owner = await env.newUser('transfer-owner');
+    const target = await env.newUser('transfer-target');
+    const captain = await env.newUser('non-owner-captain', { teamAdmin: false });
+    const standard = await env.newUser('standard-target', { teamAdmin: false });
+    const appAdmin = await env.newUser('transfer-app-admin', { appAdmin: true, teamAdmin: false });
+    const go = owner.device('o1'), gt = target.device('t1'), gc = captain.device('c1'), ga = appAdmin.device('a1');
+    const team = uniq('team');
+    assert.ok((await go.createTeam(team, 'Preserved')).ok);
+
+    // Seed every kind of team record, a scheduled game and a scored game.
+    assert.ok((await go.savePlayers(team, players(['p1', 'p2']))).ok);
+    assert.ok((await go.savePreset(team, 'pre-1', 0, 'Lineup', ['p1'], ['p2'])).ok);
+    const profile = { profileId: uniq('custom'), version: 1, name: 'Mine', provenance: 'test', status: 'draft' as const, gameplay: {} as never, extraErrorRbi: 'inherit' as const, fieldStatus: {} as never, notes: '' } as never;
+    assert.ok((await go.addProfileVersion(team, profile)).ok);
+    const plan = { opponent: 'Owls', date: '2026-06-01', time: '18:30', side: 'away' as const, profileId: 'seed-generic', profileVersion: 1, lineup: ['p1'], bench: ['p2'], notAttending: [] };
+    assert.ok((await go.saveScheduledGame(team, 'plan-1', 0, plan)).ok);
+    const game = realGame(uniq('game'), 4), h = chainHashes(game.config, game.events);
+    assert.ok((await go.createGame(team, game.config)).ok);
+    assert.ok((await go.appendEvents(game.config.id, 0, h[0], 1, game.events.slice(0, 4), null)).ok);
+
+    const inv = await go.createInvitation(team, captain.email, 'owner'); assert.ok(inv.ok);
+    assert.ok((await gc.acceptInvitation(inv.code)).ok);
+
+    // Refusals: a non-Owner Captain, a Standard User target, a zero-quota target and an unknown email.
+    await forbidden(gc.transferTeamOwnership(team, target.email), 'a non-Owner Captain transferring ownership');
+    const ineligible = await go.transferTeamOwnership(team, standard.email);
+    assert.equal(ineligible.ok, false); assert.equal(ineligible.code, 'NOT_ELIGIBLE');
+    const quotaTarget = await env.newUser('quota-target');
+    assert.ok((await ga.adminSetTeamQuota(quotaTarget.email, 0)).ok);
+    const overQuota = await go.transferTeamOwnership(team, quotaTarget.email);
+    assert.equal(overQuota.ok, false); assert.equal(overQuota.code, 'QUOTA');
+    assert.deepEqual(await go.transferTeamOwnership(team, `${uniq('nobody')}@example.com`), { ok: false, code: 'NOT_FOUND' });
+
+    const recordsBefore = await go.teamRecords(team);
+    const gamesBefore = await go.listGames(team);
+    const configBefore = await go.gameConfig(game.config.id);
+    const eventsBefore = await go.gameEvents(game.config.id, 0);
+    const before = (await go.listTeams()).find(x => x.id === team);
+    assert.equal(before?.owned_by, owner.userId); assert.equal(before?.role, 'owner');
+
+    const moved = await go.transferTeamOwnership(team, target.email);
+    assert.ok(moved.ok);
+    assert.equal(moved.owned_by_email, target.email.toLowerCase());
+    assert.equal(moved.previous_owner, owner.userId);
+    assert.equal(moved.new_owner, target.userId);
+    assert.equal(moved.prior_role, null);
+
+    const ownerView = (await go.listTeams()).find(x => x.id === team);
+    assert.equal(ownerView?.owned_by, target.userId); assert.equal(ownerView?.role, 'owner');
+    const targetView = (await gt.listTeams()).find(x => x.id === team);
+    assert.equal(targetView?.owned_by, target.userId); assert.equal(targetView?.role, 'owner');
+    const members = await go.listMembers(team);
+    assert.equal(members.find(m => m.user_id === owner.userId)?.role, 'owner', 'the previous Owner stays a Captain');
+
+    // created_by is not exposed; behavior proves it: the creator's retry is still idempotent, the new Owner is not the creator.
+    const retry = await go.createTeam(team, 'Preserved');
+    assert.ok(retry.ok && retry.created === false);
+    assert.deepEqual(await gt.createTeam(team, 'Not the creator'), { ok: false, code: 'ID_TAKEN' });
+
+    assert.deepEqual(await go.teamRecords(team), recordsBefore, 'roster, presets, profiles and scheduled games are unchanged');
+    assert.deepEqual(await go.listGames(team), gamesBefore, 'games are unchanged');
+    assert.deepEqual(await go.gameConfig(game.config.id), configBefore);
+    assert.deepEqual(await go.gameEvents(game.config.id, 0), eventsBefore, 'events are unchanged');
+    assert.equal((await go.listTeams()).find(x => x.id === team)?.name, 'Preserved');
+  });
+
+  t('v0.9.6 carrgiancarlog: a Standard User invited as Captain keeps Captain powers but cannot create, delete, transfer or manage Captains', async () => {
+    const owner = await env.newUser('owner');
+    const carr = await env.newUser('carr', { teamAdmin: false });
+    const captain = await env.newUser('captain', { teamAdmin: false });
+    const co = await env.newUser('co-captain', { teamAdmin: false });
+    const scorer = await env.newUser('scorer', { teamAdmin: false });
+    const viewer = await env.newUser('viewer', { teamAdmin: false });
+    const go = owner.device('o1'), gc = carr.device('carr-device');
+    const team = uniq('team');
+    assert.ok((await go.createTeam(team, 'Carr team')).ok);
+    for (const [who, role] of [[carr, 'owner'], [captain, 'owner'], [co, 'co_captain'], [scorer, 'scorer'], [viewer, 'viewer']] as const) {
+      const inv = await go.createInvitation(team, who.email, role); assert.ok(inv.ok);
+      const joined = await who.device('join').acceptInvitation(inv.code); assert.ok(joined.ok); assert.equal(joined.role, role);
+    }
+
+    // Co-Captain, Scorer and Viewer stay below Captain-level account and membership powers.
+    for (const [who, label] of [[co, 'Co-Captain'], [scorer, 'Scorer'], [viewer, 'Viewer']] as const) {
+      const created = await who.device(`${label}-create`).createTeam(uniq('team'), 'Not allowed');
+      assert.equal(created.ok, false); assert.equal(created.code, 'NOT_TEAM_ADMIN', `${label} has no League Admin capability`);
+    }
+    assert.ok((await co.device('co').savePlayers(team, players(['cp1']))).ok, 'a Co-Captain still edits the roster');
+    await forbidden(co.device('co').deleteTeam(team), 'a Co-Captain deleting the team');
+    await forbidden(co.device('co').transferTeamOwnership(team, owner.email), 'a Co-Captain transferring ownership');
+    await forbidden(co.device('co').createInvitation(team, `${uniq('x')}@example.com`, 'owner'), 'a Co-Captain inviting a Captain');
+    await forbidden(co.device('co').changeRole(team, captain.userId, 'scorer'), 'a Co-Captain demoting a Captain');
+    await forbidden(co.device('co').removeMember(team, captain.userId), 'a Co-Captain removing a Captain');
+    await forbidden(scorer.device('s').savePlayers(team, players(['sp1'])), 'a Scorer roster write');
+    await forbidden(scorer.device('s').saveScheduledGame(team, uniq('plan'), 0, { opponent: 'X', date: '2026-06-01', time: '', side: 'away', profileId: 'seed-generic', profileVersion: 1, lineup: [], bench: [], notAttending: [] }), 'a Scorer scheduling');
+    await forbidden(scorer.device('s').updateTeam(team, 1, 'Nope', [], null), 'a Scorer team write');
+    await forbidden(scorer.device('s').createInvitation(team, `${uniq('x')}@example.com`, 'owner'), 'a Scorer inviting a Captain');
+    await forbidden(scorer.device('s').changeRole(team, captain.userId, 'scorer'), 'a Scorer changing a Captain');
+    await forbidden(scorer.device('s').removeMember(team, captain.userId), 'a Scorer removing a Captain');
+    await forbidden(viewer.device('v').createGame(team, realGame(uniq('game'), 0).config), 'a Viewer creating a game');
+    await forbidden(viewer.device('v').savePlayers(team, players(['vp1'])), 'a Viewer roster write');
+    await forbidden(viewer.device('v').createInvitation(team, `${uniq('x')}@example.com`, 'owner'), 'a Viewer inviting a Captain');
+    await forbidden(viewer.device('v').changeRole(team, captain.userId, 'scorer'), 'a Viewer changing a Captain');
+    await forbidden(viewer.device('v').removeMember(team, captain.userId), 'a Viewer removing a Captain');
+
+    // Captain-level powers that are not Owner-only: roster, team, scheduling, scoring and non-Captain members.
+    assert.ok((await gc.savePlayers(team, players(['cp2', 'cp3']))).ok, 'carrgiancarlog saves the roster');
+    const updated = await gc.updateTeam(team, 1, 'Carr team', ['cp2', 'cp3'], null);
+    assert.ok(updated.ok); assert.equal(updated.row_version, 2);
+    const plan = { opponent: 'Owls', date: '2026-06-01', time: '18:30', side: 'away' as const, profileId: 'seed-generic', profileVersion: 1, lineup: ['cp2'], bench: ['cp3'], notAttending: [] };
+    assert.ok((await gc.saveScheduledGame(team, 'carr-plan', 0, plan)).ok, 'carrgiancarlog schedules a game');
+    const base = realGame(uniq('game'), 1).config;
+    const config = { ...base, id: uniq('game'), opponent: 'Owls', date: '2026-06-01', side: 'away' as const };
+    const started = await gc.startScheduledGame(team, 'carr-plan', 'carr-device', config);
+    assert.ok(started.ok, 'carrgiancarlog starts the scheduled game');
+    const game = realGame(uniq('game'), 2), h = chainHashes(game.config, game.events);
+    assert.ok((await gc.createGame(team, game.config)).ok, 'carrgiancarlog creates a game');
+    assert.ok((await gc.appendEvents(game.config.id, 0, h[0], 1, game.events.slice(0, 2), null)).ok, 'carrgiancarlog records plays');
+    const viewerInvite = await gc.createInvitation(team, `${uniq('viewer')}@example.com`, 'viewer');
+    assert.ok(viewerInvite.ok, 'carrgiancarlog invites a Viewer');
+    assert.deepEqual(await gc.changeRole(team, scorer.userId, 'co_captain'), { ok: true }, 'carrgiancarlog promotes a Scorer to Co-Captain');
+    assert.deepEqual(await gc.removeMember(team, viewer.userId), { ok: true }, 'carrgiancarlog removes a Viewer');
+
+    // Owner-only powers remain refused.
+    const created = await gc.createTeam(uniq('team'), 'Not allowed');
+    assert.equal(created.ok, false); assert.equal(created.code, 'NOT_TEAM_ADMIN');
+    await forbidden(gc.deleteTeam(team), 'carrgiancarlog deleting the team');
+    await forbidden(gc.transferTeamOwnership(team, owner.email), 'carrgiancarlog transferring ownership');
+    await forbidden(gc.createInvitation(team, `${uniq('x')}@example.com`, 'owner'), 'carrgiancarlog inviting a Captain');
+    await forbidden(gc.changeRole(team, captain.userId, 'scorer'), 'carrgiancarlog demoting a Captain');
+    await forbidden(gc.changeRole(team, scorer.userId, 'owner'), 'carrgiancarlog promoting to Captain');
+    await forbidden(gc.removeMember(team, captain.userId), 'carrgiancarlog removing a Captain');
   });
 }
 

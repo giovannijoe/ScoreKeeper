@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
  *  backup: a table added by a later migration must be added here on purpose. */
 export const RESTORE_ORDER = [
   'auth.users', 'auth.identities',
-  'private.signup_allowlist', 'public.captain_account_requests',
+  'private.signup_allowlist', 'public.captain_account_requests', 'public.league_admins',
   'public.teams', 'public.team_members', 'public.team_invitations', 'public.team_players', 'public.lineup_presets', 'public.league_profiles',
   'public.games', 'public.scheduled_games', 'public.game_events', 'public.game_event_ids', 'public.client_mutations', 'public.audit_log', 'public.client_error_reports',
 ] as const;

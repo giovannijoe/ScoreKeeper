@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(84);
+select plan(95);
 
 -- Six people: team A's owner, scorer and viewer, team B's owner, an outsider and an invitee.
 insert into auth.users (id, email, email_confirmed_at, aud, role, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
@@ -13,7 +13,11 @@ values
   ('aaaaaaaa-0000-4000-8000-000000000003', 'a.viewer@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{}'::jsonb, '{}'::jsonb),
   ('bbbbbbbb-0000-4000-8000-000000000001', 'b.owner@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{"can_create_teams": true}'::jsonb, '{}'::jsonb),
   ('cccccccc-0000-4000-8000-000000000001', 'outsider@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{}'::jsonb, '{}'::jsonb),
-  ('dddddddd-0000-4000-8000-000000000001', 'invitee@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{}'::jsonb, '{}'::jsonb);
+  ('dddddddd-0000-4000-8000-000000000001', 'invitee@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{}'::jsonb, '{}'::jsonb),
+  ('aaaaaaaa-0000-4000-8000-000000000004', 'a.captain@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{}'::jsonb, '{}'::jsonb);
+
+-- v0.9.6: migrate the legacy app_metadata grant to League Admin rows before any assertion.
+do $$ begin perform private.v096_backfill(); end $$;
 
 -- ===== Teams and invitations (through the real functions) =====
 reset role;
@@ -159,12 +163,40 @@ select throws_ok($$ select count(*) from public.team_players $$, '42501', null, 
 select throws_ok($$ select public.create_team('t-anon', 'X') $$, '42501', null, 'signed-out users cannot call write functions');
 select throws_ok($$ select public.accept_invitation('x') $$, '42501', null, 'signed-out users cannot redeem invitations');
 
+-- ===== Q-17: a non-owner Captain cannot delete the team or manage Captains =====
+-- Q-17 / Requirement 9.3/9.4: the Captain role is team-scoped; only the accountable Owner (owned_by)
+-- may delete the team or grant/remove the Captain role. aaaa...004 is a team_members 'owner' row
+-- but is neither team-a's creator/owned_by nor an active League Admin.
+reset role;
+select is(private.is_league_admin('aaaaaaaa-0000-4000-8000-000000000004'), false, 'Q-17 a non-owner Captain is not automatically a League Admin');
+select set_config('request.jwt.claims', '{"sub":"aaaaaaaa-0000-4000-8000-000000000001","role":"authenticated"}', true);
+set local role authenticated;
+select set_config('t.inv_c', public.create_invitation('team-a', 'a.captain@test.local', 'owner')::text, true);
+select is(current_setting('t.inv_c')::jsonb ->> 'ok', 'true', 'Q-17 the accountable Owner can invite a Captain');
+reset role;
+select set_config('request.jwt.claims', '{"sub":"aaaaaaaa-0000-4000-8000-000000000004","role":"authenticated"}', true);
+set local role authenticated;
+select is(public.accept_invitation(current_setting('t.inv_c')::jsonb ->> 'code') ->> 'role', 'owner', 'Q-17 the non-owner Captain holds the Captain team role');
+select throws_ok($$ select public.delete_team('team-a') $$, '42501', 'FORBIDDEN', 'Q-17 a non-owner Captain cannot delete the team');
+select throws_ok($$ select public.create_invitation('team-a', 'another.captain@test.local', 'owner') $$, '42501', 'FORBIDDEN', 'Q-17 a non-owner Captain cannot invite a Captain');
+select throws_ok($$ select public.change_role('team-a', 'aaaaaaaa-0000-4000-8000-000000000003', 'owner') $$, '42501', 'FORBIDDEN', 'Q-17 a non-owner Captain cannot promote to Captain');
+select throws_ok($$ select public.change_role('team-a', 'aaaaaaaa-0000-4000-8000-000000000004', 'scorer') $$, '42501', 'FORBIDDEN', 'Q-17 a non-owner Captain cannot demote a Captain');
+select throws_ok($$ select public.remove_member('team-a', 'aaaaaaaa-0000-4000-8000-000000000004') $$, '42501', 'FORBIDDEN', 'Q-17 a non-owner Captain cannot remove a Captain');
+reset role;
+select set_config('request.jwt.claims', '{"sub":"aaaaaaaa-0000-4000-8000-000000000001","role":"authenticated"}', true);
+set local role authenticated;
+select is(public.change_role('team-a', 'aaaaaaaa-0000-4000-8000-000000000003', 'owner') ->> 'ok', 'true', 'Q-17 the accountable Owner can promote to Captain');
+select is(public.change_role('team-a', 'aaaaaaaa-0000-4000-8000-000000000003', 'viewer') ->> 'ok', 'true', 'Q-17 the accountable Owner can demote from Captain');
+select is(public.remove_member('team-a', 'aaaaaaaa-0000-4000-8000-000000000004') ->> 'ok', 'true', 'Q-17 the accountable Owner can remove a non-owner Captain');
+
 -- ===== Membership management and the last owner =====
 reset role;
 select set_config('request.jwt.claims', '{"sub":"aaaaaaaa-0000-4000-8000-000000000001","role":"authenticated"}', true);
 set local role authenticated;
-select throws_ok($$ select public.leave_team('team-a') $$, '55000', null, 'the last owner cannot leave');
-select throws_ok($$ select public.change_role('team-a', 'aaaaaaaa-0000-4000-8000-000000000001', 'viewer') $$, '55000', null, 'the last owner cannot demote themselves');
+-- v0.9.2's last-Captain rule raised 55000 from the LAST_OWNER trigger. Since v0.9.6 the accountable
+-- Owner's membership is protected first: the guard raises 42501 OWNER_MEMBERSHIP (Requirement 5.3, Q-17).
+select throws_ok($$ select public.leave_team('team-a') $$, '42501', 'OWNER_MEMBERSHIP', 'the last owner cannot leave');
+select throws_ok($$ select public.change_role('team-a', 'aaaaaaaa-0000-4000-8000-000000000001', 'viewer') $$, '42501', 'OWNER_MEMBERSHIP', 'the last owner cannot demote themselves');
 select is(public.create_invitation('team-a', 'a.viewer@test.local', 'scorer') ->> 'code', 'ALREADY_MEMBER', 'inviting an existing member is refused');
 select is(public.change_role('team-a', 'aaaaaaaa-0000-4000-8000-000000000002', 'viewer') ->> 'ok', 'true', 'the owner demotes the scorer');
 select is(public.revoke_invitation((current_setting('t.inv_r')::jsonb ->> 'invitation_id')::uuid) ->> 'code', 'NOT_OPEN', 'revoking an invitation twice changes nothing');
@@ -187,6 +219,7 @@ select is((select count(*)::int from public.team_players), 0, 'a removed member 
 reset role;
 select set_config('request.jwt.claims', '{"sub":"aaaaaaaa-0000-4000-8000-000000000001","role":"authenticated"}', true);
 set local role authenticated;
+-- Q-17 / Requirement 9.3/9.4: the accountable Owner's positive delete case (the non-owner Captain was refused above).
 select is(public.delete_team('team-a') ->> 'ok', 'true', 'the owner deletes the team');
 select is((select count(*)::int from public.teams), 0, 'a deleted team is hidden, even from its owner');
 select throws_ok($$ select public.update_team('team-a', 2, 'Back', '[]'::jsonb, null) $$, '42501', 'FORBIDDEN', 'a deleted team accepts no writes');

@@ -37,6 +37,7 @@ function spec(g: GameState = GAME, teamName = 'Mavs\tA\\B\nC'): Spec {
     'public.team_members': { columns: ['team_id', 'user_id', 'role'], rows: [['t1', U1, 'owner'], ['t1', U2, 'viewer'], ['t2', U3, 'owner']] },
     'public.team_invitations': empty(['id']), 'public.team_players': empty(['team_id', 'player_id']), 'public.lineup_presets': empty(['team_id']),
     'public.captain_account_requests': empty(['id']),
+    'public.league_admins': empty(['user_id', 'active', 'team_quota', 'granted_at', 'granted_by', 'revoked_at', 'revoked_by', 'updated_at']),
     'public.league_profiles': empty(['team_id']),
     'public.games': { columns: ['id', 'team_id', 'config', 'config_hash', 'version', 'head_hash', 'status', 'discarded_at'], rows: [['g1', 't1', JSON.stringify(config), configHash(config), String(events.length), chain[events.length], 'active', null]] },
     'public.scheduled_games': empty(['team_id', 'plan_id']),
