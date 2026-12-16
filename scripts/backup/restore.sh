@@ -59,7 +59,7 @@ held=$(q "select (select count(*) from auth.users) + (select count(*) from publi
 if [ "$held" != 0 ]; then
   if [ "$TEST_STACK" = yes ]; then
     echo "Wiping the local test stack ($held users and teams)"
-    q "truncate public.teams cascade; truncate private.signup_allowlist, private.rate_events, public.client_mutations, public.audit_log, public.client_error_reports; delete from auth.users;"
+    q "truncate public.teams cascade; truncate private.signup_allowlist, private.rate_events, public.captain_account_requests, public.league_admins, public.client_mutations, public.audit_log, public.client_error_reports; delete from auth.users;"
   else
     refuse_nonempty "$held"
   fi
