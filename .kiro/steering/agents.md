@@ -15,7 +15,7 @@ This is an existing, working slowpitch softball scorekeeping app in incremental 
 2. No unauthorized writes: the server enforces permissions; hiding something in the UI is not security.
 3. History stays true: cloud game logs are append-only and hash-chained; frozen game formats replay exactly; statistics are recalculated from plays; player identities and imported records are never silently changed.
 4. Team scorebooks stay independent: an official league score is a separate future authority.
-5. Roles are scoped: team Captain, global App Admin and League Admin are different things.
+5. Roles are scoped: team Captain, global App Admin and League Admin are different things. Account level, team level, Owner rules, the permission matrix and the v2.0 boundary: `.kiro/steering/authorization.md`.
 6. One official scorer per team-owned game.
 7. Free tiers only (Cloudflare Pages Free, Supabase Free). Migrations are additive and never rewrite history.
 
@@ -23,7 +23,7 @@ This is an existing, working slowpitch softball scorekeeping app in incremental 
 1. Locate the files and functions responsible, and the tests that cover them, before editing.
 2. Bug fix: add a regression test that reproduces the bug first, where practical. New feature: add tests for the main workflow and important edge cases.
 3. Never delete, skip, weaken or loosen a test to get green, and never fix a flaky test by re-running it.
-4. Run the relevant local checks, then let CI judge (see `cost-discipline.md`). Do not commit or merge failing changes.
+4. Run the relevant local checks (database changes: `scripts/ops/local-db-test.sh`), then let CI judge (see `cost-discipline.md`). Do not commit or merge failing changes.
 5. Before the completion report, read `.kiro/steering/delivery.md` and use its format.
 
 Releases, merges, baselines and deploys: `.kiro/steering/release-process.md` (include it with `#release-process`).

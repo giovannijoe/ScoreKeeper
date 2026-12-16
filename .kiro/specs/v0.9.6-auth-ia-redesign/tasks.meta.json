@@ -1,0 +1,213 @@
+{
+  "pbtResults": {
+    "2.11 Property test: quota never exceeded": {
+      "status": "passed",
+      "lastRunTimestamp": 1797444613930
+    },
+    "2.12 Property test: one Owner who is always a Captain": {
+      "status": "passed",
+      "lastRunTimestamp": 1797444615395
+    },
+    "2.13 Property test: ownership changes preserve team data": {
+      "status": "passed",
+      "lastRunTimestamp": 1797444616868
+    },
+    "2.14 Property test: revocation and quota changes never remove teams": {
+      "status": "passed",
+      "lastRunTimestamp": 1797444617901
+    },
+    "2.15 Property test: client capabilities equal server decisions": {
+      "status": "passed",
+      "lastRunTimestamp": 1797444619869
+    },
+    "2.16 Property test: isolation across teams": {
+      "status": "passed",
+      "lastRunTimestamp": 1797444620879
+    },
+    "2.17 Property test: admin functions refuse non-admins": {
+      "status": "passed",
+      "lastRunTimestamp": 1797444621820
+    }
+  },
+  "executionHistory": {
+    "1. Release setup and steering": [
+      {
+        "executionId": "e6b49395-4503-44fd-a50e-54a5e7eba68d",
+        "chatSessionId": "sess_456d12dd-9a6f-46ea-b23c-1a7827299aa1",
+        "timestamp": 1797395108791
+      },
+      {
+        "executionId": "e6b49395-4503-44fd-a50e-54a5e7eba68d",
+        "chatSessionId": "sess_456d12dd-9a6f-46ea-b23c-1a7827299aa1",
+        "timestamp": 1797395390228
+      }
+    ],
+    "1.1 Create the worktree and branch": [
+      {
+        "executionId": "e6b49395-4503-44fd-a50e-54a5e7eba68d",
+        "chatSessionId": "sess_456d12dd-9a6f-46ea-b23c-1a7827299aa1",
+        "timestamp": 1797395411741
+      }
+    ],
+    "1.2 Record the approved model in project memory and steering": [
+      {
+        "executionId": "e6b49395-4503-44fd-a50e-54a5e7eba68d",
+        "chatSessionId": "sess_456d12dd-9a6f-46ea-b23c-1a7827299aa1",
+        "timestamp": 1797395411842
+      }
+    ],
+    "2. Phase 1: authorization model, ownership and migration": [
+      {
+        "executionId": "48baa86c-8b2d-4b05-9f3c-c304ba663553",
+        "chatSessionId": "sess_c332804e-349c-43ab-9ea3-29f3a805108c",
+        "timestamp": 1797395758149
+      }
+    ],
+    "2.1 Write the pgTAP file first": [
+      {
+        "executionId": "48baa86c-8b2d-4b05-9f3c-c304ba663553",
+        "chatSessionId": "sess_c332804e-349c-43ab-9ea3-29f3a805108c",
+        "timestamp": 1797395762785
+      },
+      {
+        "executionId": "48baa86c-8b2d-4b05-9f3c-c304ba663553",
+        "chatSessionId": "sess_c332804e-349c-43ab-9ea3-29f3a805108c",
+        "timestamp": 1797396619444
+      }
+    ],
+    "2.10 Client permission mirror": [
+      {
+        "executionId": "48baa86c-8b2d-4b05-9f3c-c304ba663553",
+        "chatSessionId": "sess_c332804e-349c-43ab-9ea3-29f3a805108c",
+        "timestamp": 1797395762851
+      },
+      {
+        "executionId": "48baa86c-8b2d-4b05-9f3c-c304ba663553",
+        "chatSessionId": "sess_c332804e-349c-43ab-9ea3-29f3a805108c",
+        "timestamp": 1797396619524
+      }
+    ],
+    "2.2 Migration part 1: schema, helpers and backfill": [
+      {
+        "executionId": "48baa86c-8b2d-4b05-9f3c-c304ba663553",
+        "chatSessionId": "sess_c332804e-349c-43ab-9ea3-29f3a805108c",
+        "timestamp": 1797396622672
+      },
+      {
+        "executionId": "48baa86c-8b2d-4b05-9f3c-c304ba663553",
+        "chatSessionId": "sess_c332804e-349c-43ab-9ea3-29f3a805108c",
+        "timestamp": 1797402257224
+      }
+    ],
+    "2.3 Migration part 2: Owner rules on existing functions": [
+      {
+        "executionId": "48baa86c-8b2d-4b05-9f3c-c304ba663553",
+        "chatSessionId": "sess_c332804e-349c-43ab-9ea3-29f3a805108c",
+        "timestamp": 1797402259932
+      },
+      {
+        "executionId": "53b53fff-a570-469b-9ad0-a04011aca7b3",
+        "chatSessionId": "sess_c332804e-349c-43ab-9ea3-29f3a805108c",
+        "timestamp": 1797440146474
+      }
+    ],
+    "2.4 Migration part 3: transfer, admin and status functions": [
+      {
+        "executionId": "33a3ae56-f4c4-4173-bd5c-ba363c4aa5f2",
+        "chatSessionId": "sess_c332804e-349c-43ab-9ea3-29f3a805108c",
+        "timestamp": 1797444602606
+      }
+    ],
+    "2.5 Update existing pgTAP files for the Q-17 rule": [
+      {
+        "executionId": "33a3ae56-f4c4-4173-bd5c-ba363c4aa5f2",
+        "chatSessionId": "sess_c332804e-349c-43ab-9ea3-29f3a805108c",
+        "timestamp": 1797444604095
+      }
+    ],
+    "2.6 Rollback script and its CI proof": [
+      {
+        "executionId": "33a3ae56-f4c4-4173-bd5c-ba363c4aa5f2",
+        "chatSessionId": "sess_c332804e-349c-43ab-9ea3-29f3a805108c",
+        "timestamp": 1797444605093
+      }
+    ],
+    "2.7 Bootstrap, expected SQL and backup lists": [
+      {
+        "executionId": "33a3ae56-f4c4-4173-bd5c-ba363c4aa5f2",
+        "chatSessionId": "sess_c332804e-349c-43ab-9ea3-29f3a805108c",
+        "timestamp": 1797444606599
+      }
+    ],
+    "2.8 Gateway interface, Supabase gateway and fake cloud": [
+      {
+        "executionId": "33a3ae56-f4c4-4173-bd5c-ba363c4aa5f2",
+        "chatSessionId": "sess_c332804e-349c-43ab-9ea3-29f3a805108c",
+        "timestamp": 1797444608109
+      }
+    ],
+    "2.9 Contract tests, including real concurrency": [
+      {
+        "executionId": "33a3ae56-f4c4-4173-bd5c-ba363c4aa5f2",
+        "chatSessionId": "sess_c332804e-349c-43ab-9ea3-29f3a805108c",
+        "timestamp": 1797444609109
+      }
+    ],
+    "2.18 Database documentation": [
+      {
+        "executionId": "33a3ae56-f4c4-4173-bd5c-ba363c4aa5f2",
+        "chatSessionId": "sess_c332804e-349c-43ab-9ea3-29f3a805108c",
+        "timestamp": 1797444610113
+      }
+    ],
+    "2.11 Property test: quota never exceeded": [
+      {
+        "executionId": "33a3ae56-f4c4-4173-bd5c-ba363c4aa5f2",
+        "chatSessionId": "sess_c332804e-349c-43ab-9ea3-29f3a805108c",
+        "timestamp": 1797444625759
+      }
+    ],
+    "2.12 Property test: one Owner who is always a Captain": [
+      {
+        "executionId": "33a3ae56-f4c4-4173-bd5c-ba363c4aa5f2",
+        "chatSessionId": "sess_c332804e-349c-43ab-9ea3-29f3a805108c",
+        "timestamp": 1797444626747
+      }
+    ],
+    "2.13 Property test: ownership changes preserve team data": [
+      {
+        "executionId": "33a3ae56-f4c4-4173-bd5c-ba363c4aa5f2",
+        "chatSessionId": "sess_c332804e-349c-43ab-9ea3-29f3a805108c",
+        "timestamp": 1797444628253
+      }
+    ],
+    "2.14 Property test: revocation and quota changes never remove teams": [
+      {
+        "executionId": "33a3ae56-f4c4-4173-bd5c-ba363c4aa5f2",
+        "chatSessionId": "sess_c332804e-349c-43ab-9ea3-29f3a805108c",
+        "timestamp": 1797444629741
+      }
+    ],
+    "2.15 Property test: client capabilities equal server decisions": [
+      {
+        "executionId": "33a3ae56-f4c4-4173-bd5c-ba363c4aa5f2",
+        "chatSessionId": "sess_c332804e-349c-43ab-9ea3-29f3a805108c",
+        "timestamp": 1797444631354
+      }
+    ],
+    "2.16 Property test: isolation across teams": [
+      {
+        "executionId": "33a3ae56-f4c4-4173-bd5c-ba363c4aa5f2",
+        "chatSessionId": "sess_c332804e-349c-43ab-9ea3-29f3a805108c",
+        "timestamp": 1797444632251
+      }
+    ],
+    "2.17 Property test: admin functions refuse non-admins": [
+      {
+        "executionId": "33a3ae56-f4c4-4173-bd5c-ba363c4aa5f2",
+        "chatSessionId": "sess_c332804e-349c-43ab-9ea3-29f3a805108c",
+        "timestamp": 1797444633302
+      }
+    ]
+  }
+}
