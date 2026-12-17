@@ -2,7 +2,7 @@
 
 A phone-first web app for scoring slowpitch softball games. It is built for one scorekeeper on one device and works offline. Built with React, TypeScript and Vite, it installs as a Progressive Web App (PWA).
 
-**Current release: v0.9.5.** Still offline-first and complete on one device. New in v0.9.0: optional cloud sign-in for invited teammates, so teams, rosters and games are shared across devices, with one official scorer per game. A build without cloud settings works exactly as v0.8.1. No licence has been chosen yet ([see Licence](#licence)).
+**Current release: v0.9.6.** Still offline-first and complete on one device. New in v0.9.0: optional cloud sign-in for invited teammates, so teams, rosters and games are shared across devices, with one official scorer per game. A build without cloud settings works exactly as v0.8.1. No licence has been chosen yet ([see Licence](#licence)).
 
 ## What it does
 
@@ -113,7 +113,8 @@ GitHub Actions runs every gate on pull requests to `main`, pushes to `main`, and
 | Prior | v0.8.0 | Stats and a game library: This game, Season and Games. Every game is kept on the device, not just the active one. |
 | Prior | v0.8.1 | Field feedback: leagues based on NSA / SPN / USSSA (your leagues built in); HR never locked; a smaller play grid with the scoreboard on Score only; Discard; one-file backup of every game; Game and Lineup pages with drag to reorder; an Export view; plain-language text |
 | Prior | v0.9.0–v0.9.4 | **First release on real internet infrastructure, at US$0 a month:** Cloudflare Pages hosting; Supabase database and invitation-only email-code sign-in; teams, rosters and games shared between teammates' devices; offline-first sync with Local Saved / Syncing / Cloud Saved / Conflict and one official scorer per game; encrypted, restore-tested backups, followed by field fixes through v0.9.4 ([docs/cloud](docs/cloud/runbook.md)) |
-| **Current** | **v0.9.5** | **Scheduling, account administration and scoring feedback:** prepared games with their own lineups and offline-start linking; App Admin approval for Captain accounts; Captain-reviewed team rule copies; Team scoring choices; OBP/OPS leaders; a calm fixed-size save status; Keep my game as a new cloud game; and an approved update-now control |
+| **Current** | **v0.9.6** | **Accounts and navigation:** League Admins with team allocations replace Captain accounts; one accountable Owner per team, with ownership transfer and App Admin oversight; a Home dashboard, app navigation and team dashboards for signed-in users |
+| Prior | v0.9.5 | Scheduling, account administration and scoring feedback: prepared games with their own lineups and offline-start linking; App Admin approval for Captain accounts; Captain-reviewed team rule copies; Team scoring choices; OBP/OPS leaders; a calm fixed-size save status; Keep my game as a new cloud game; and an approved update-now control |
 | Next | v0.9.x | Pilot feedback |
 
 ## Forking this repository
