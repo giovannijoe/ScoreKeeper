@@ -32,7 +32,7 @@ CREATED=$(sed -n 's/.*"createdAt": *"\([^"]*\)".*/\1/p' "$MANIFEST" | head -1)
 [ "$STATUS" = verified ] || die "development backup $NEWEST is ${STATUS:-unknown}, not verified"
 [ -z "$RUNID" ] || [ "$RUNID" = "$ID" ] || die "newest development backup $NEWEST is from run $RUNID, not $ID"
 if command -v sha256sum >/dev/null; then GOT=$(sha256sum "$DEST/$NEWEST" | cut -d' ' -f1); else GOT=$(shasum -a 256 "$DEST/$NEWEST" | cut -d' ' -f1); fi
-WANT=$(cut -d' ' -f1 < "$DEST/$BASE.sha256" 2>/dev/null || true)
+WANT=$(cut -d' ' -f1 < "$DEST/$NEWEST.sha256" 2>/dev/null || true)
 [ -n "$WANT" ] && [ "$GOT" = "$WANT" ] || die "checksum mismatch for $NEWEST in $DEST"
 log "DEVELOPMENT_BACKUP=$NEWEST"
 log "BACKUP_DATE=${CREATED:-$BASE}"
