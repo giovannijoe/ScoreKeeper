@@ -2,7 +2,7 @@
 import { expect, test } from '@playwright/test';
 import { openSetup, importTeams, SLUGGERS, batters } from './setup-helpers.ts';
 import { tap, gameTab } from './support.ts';
-import { allow, back, device, email, makeTeam, openAccount, pill, signIn } from './cloud-support.ts';
+import { allow, back, device, email, makeTeam, openAccount, openTeams, pill, signIn } from './cloud-support.ts';
 
 test.describe('scheduled games', () => {
   test('a Captain prepares a game with its own lineup and starts it from Upcoming', async ({ page }) => {
@@ -24,8 +24,10 @@ test.describe('scheduled games', () => {
     await tap(page, 'Done');
     await tap(page, 'Save scheduled game');
     await tap(page, 'Save team');
-    await expect(page.getByRole('heading', { name: 'Teams & rosters' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Sluggers' })).toBeVisible();
 
+    await page.locator('a.brand').click();
+    await tap(page, 'Manage teams & rosters');
     await tap(page, 'Edit Sluggers');
     await tap(page, 'Games');
     const upcoming = page.getByRole('list', { name: 'Upcoming games' });
@@ -73,17 +75,15 @@ test.describe('scheduled games', () => {
     await expect(scorer.page.getByText(`You joined ${team} as Scorer`)).toBeVisible({ timeout: 20_000 });
 
     // The Captain prepares one game with its own lineup.
-    await back(owner.page);
-    await tap(owner.page, 'Manage teams & rosters');
-    await tap(owner.page, `Edit ${team}`);
-    await tap(owner.page, 'Games');
+    await owner.page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Games', exact: true }).click();
     await tap(owner.page, '+ Schedule a game');
     const editor = owner.page.getByRole('region', { name: 'Scheduled game' });
     await editor.getByLabel('Opponent').fill('Offline Owls');
     await editor.getByLabel('Game date').fill('2026-12-21');
     await tap(owner.page, 'Save scheduled game');
     await tap(owner.page, 'Save team');
-    await expect(owner.page.getByRole('heading', { name: 'Teams & rosters' })).toBeVisible();
+    await expect(owner.page.getByRole('heading', { name: team })).toBeVisible();
+    await openTeams(owner.page);
     await expect(owner.page.getByRole('listitem').filter({ hasText: team })).toContainText('Cloud Saved', { timeout: 30_000 });
     // Wait for the Captain's plan to reach the cloud before the Scorer pulls it.
     await openAccount(owner.page);
@@ -95,8 +95,7 @@ test.describe('scheduled games', () => {
     // The join flow leaves this page on Account & sync, where Sync now is available.
     await tap(scorer.page, 'Sync now');
     await expect(scorer.page.getByRole('listitem').filter({ hasText: team })).toContainText('In the cloud', { timeout: 30_000 });
-    await back(scorer.page);
-    await tap(scorer.page, 'Manage teams & rosters');
+    await openTeams(scorer.page);
     await expect(scorer.page.getByRole('button', { name: `Upcoming games for ${team}` })).toBeVisible({ timeout: 30_000 });
     await tap(scorer.page, `Upcoming games for ${team}`);
     await expect(scorer.page.getByRole('list', { name: 'Upcoming games' })).toContainText('Offline Owls', { timeout: 30_000 });

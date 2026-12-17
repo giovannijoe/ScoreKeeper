@@ -5,7 +5,7 @@
 import { expect, test } from '@playwright/test';
 import { gameTab, tap } from './support.ts';
 
-import { activeId, allow, back, cloudEvents, CLOUD_URL, device, email, LOCAL_URL, makeTeam, nextSeq, openAccount, pill, signIn, SIM_URL, startFor, strikeout } from './cloud-support.ts';
+import { activeId, allow, appLink, back, cloudEvents, CLOUD_URL, device, email, LOCAL_URL, makeTeam, nextSeq, openAccount, openSetupFromHome, openTeams, pill, signIn, SIM_URL, startFor, strikeout } from './cloud-support.ts';
 
 test.describe('Cloud off and signed out', () => {
   test('the default build (no cloud settings) is v0.8.1: no Account & sync, and no request leaves the app\'s own address', async ({ page }) => {
@@ -60,13 +60,14 @@ test.describe('Two devices', () => {
     await expect(b.page.getByRole('group', { name: 'Confirm joining' })).toContainText('You are joining'); await tap(b.page, 'Join this team');
     await expect(b.page.getByText(/^You joined /)).toBeVisible();
     await expect(b.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · In the cloud · Viewer`);
-    await back(b.page);
+    await openSetupFromHome(b.page);
     await expect(b.page.getByLabel('Playing for').locator('option', { hasText: team })).toHaveCount(1);
     await tap(b.page, 'Manage teams & rosters');
     await expect(b.page.getByRole('button', { name: `Edit ${team}` })).toHaveCount(0);
     await expect(b.page.getByRole('button', { name: `Delete ${team}` })).toHaveCount(0);
-    await tap(b.page, 'View roster'); await expect(b.page.getByRole('list', { name: `${team} roster` })).toContainText('Ann');
-    await tap(b.page, '← Back to setup');
+    await tap(b.page, 'View roster');
+    await b.page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Roster', exact: true }).click();
+    await expect(b.page.getByRole('list', { name: `${team} roster` })).toContainText('Ann');
     // 3. A scorer creates a game; every play is saved on the device first, then in the cloud.
     await startFor(a.page, team);
     const gameId = await activeId(a.page);
@@ -104,8 +105,9 @@ test.describe('Two devices', () => {
     await back(a.page); await gameTab(a.page, 'Score').click();
     await expect(a.page.getByText('Final', { exact: true })).toBeVisible();
     // 5. An authorized teammate sees the game and its statistics.
-    await openAccount(b.page); await tap(b.page, 'Sync now'); await back(b.page);
-    await b.page.getByRole('button', { name: /^Season stats and past games/ }).click();
+    await openAccount(b.page); await tap(b.page, 'Sync now');
+    await appLink(b.page, 'STATS').click();
+    await expect(b.page.getByRole('heading', { name: 'Season stats and past games' })).toBeVisible();
     await expect(b.page.getByText(/Northside Owls/).first()).toBeVisible();
     await b.page.getByRole('group', { name: 'Stats views' }).getByRole('button', { name: 'Season' }).click();
     await expect(b.page.getByText('Ann').first()).toBeVisible();
@@ -208,7 +210,7 @@ test.describe('Two devices', () => {
     expect(await cloudEvents(a.page, gameId)).toBe(1);
     const b = await device(browser); await signIn(b.page, owner);
     await expect(b.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · In the cloud · Captain`);
-    await back(b.page); await tap(b.page, 'Manage teams & rosters');
+    await openTeams(b.page);
     await expect(b.page.getByRole('button', { name: `Edit ${team}` })).toHaveCount(1);
     await a.context.close(); await b.context.close();
   });
@@ -231,7 +233,7 @@ test.describe('Two devices', () => {
       await b.page.getByLabel('Invitation code').fill(code); await tap(b.page, 'Join', { exact: true });
       await tap(b.page, 'Join this team');
       await expect(b.page.getByText(/You joined /)).toBeVisible();
-      await back(b.page);
+      await openSetupFromHome(b.page);
       await b.page.getByLabel('Playing for').selectOption({ label: `${localTeam} · 3 active` });
       await b.page.getByLabel('Opponent').fill(localOpponent); await b.page.getByLabel('Game date').fill('2026-11-29');
       await tap(b.page, 'Next · lineup →'); await tap(b.page, 'Next · confirm league rules →');
@@ -252,10 +254,10 @@ test.describe('Two devices', () => {
       await expect(sharedGame).toBeVisible();
       await b.page.bringToFront(); await openAccount(b.page);
 
-      // Team access fetches current members on open; the inviter's original panel predates the join.
-      const access = a.page.getByRole('button', { name: 'Team access', exact: true });
-      await expect(access).toHaveAttribute('aria-expanded', 'true');
-      await access.click(); await access.click();
+      // Team access now opens the dashboard Access section, which fetches current members on open.
+      await openAccount(a.page);
+      await tap(a.page, 'Team access');
+      await expect(a.page).toHaveURL(/#\/teams\/[^/]+\/access$/u);
       const member = a.page.locator('.team-access').getByRole('listitem').filter({ has: a.page.getByLabel(`Role of ${mate}`) });
       await expect(member).toBeVisible();
       a.page.once('dialog', d => void d.accept());

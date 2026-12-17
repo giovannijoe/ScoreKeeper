@@ -5,10 +5,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AuthClient, localSessionStorage, SESSION_KEY } from '../sync/auth.ts';
 import type { CloudConfig, Session } from '../sync/auth.ts';
 import { exclusive } from '../sync/cloud.ts';
-import { commandFailure, SyncEngine } from '../sync/engine.ts';
-import type { GameSync, LocalData, SyncSnapshot, TeamStatus } from '../sync/engine.ts';
+import { commandFailure, LEAGUE_ADMIN_PROBLEM, SyncEngine } from '../sync/engine.ts';
+import type { GameSync, LocalData, SyncSnapshot, TeamStatus, TeamSync } from '../sync/engine.ts';
 import { canEditRoster, hasRole, ROLES } from '../sync/gateway.ts';
-import type { CloudGameRow, CloudGateway, CaptainAccountRequest, CaptainAccountStatus, Member, Role } from '../sync/gateway.ts';
+import type { AccountStatus, CloudGameRow, CloudGateway, LeagueAdmin, LeagueAdminRequest, Member, Role, TeamOwnership } from '../sync/gateway.ts';
 import { STATUS_LABEL } from '../sync/model.ts';
 import type { SyncStatus } from '../sync/model.ts';
 import { SupabaseGateway } from '../sync/supabaseGateway.ts';
@@ -17,10 +17,12 @@ import type { ConflictCopy, RosterRoleSnapshot } from '../sync/syncStore.ts';
 import { conflictLocalGameId } from '../sync/syncStore.ts';
 import { teamsExportJson } from '../domain/teams.ts';
 import type { Team } from '../domain/teams.ts';
+import { teamHref } from '../appRoute.ts';
 import type { GameState } from '../domain/types.ts';
 import { backupJson } from '../domain/export.ts';
 import type { GameTeamBinding } from '../storage/persistence.ts';
 import { conflictExportJson, mayExportSharedTeam } from '../storage/scopedAccess.ts';
+import { Dialog } from './Dialog.tsx';
 
 export interface CloudApi { auth: AuthClient; store: SyncStore; session: Session | null; membership: RosterRoleSnapshot | null; snap: SyncSnapshot | null; engine: SyncEngine | null; gateway: CloudGateway | null }
 
@@ -198,32 +200,44 @@ function DiscardedGames({ gateway, teamId, onRestore }: { gateway: CloudGateway;
     {note && <p className="muted" role="status">{note}</p>}</>;
 }
 
-function TeamAccess({ gateway, teamId, myId, onRestore }: { gateway: CloudGateway; teamId: string; myId: string; onRestore?: (gameId: string) => Promise<string | null> }) {
+export function TeamAccess({ gateway, teamId, myId, isOwner = false, onRestore }: { gateway: CloudGateway; teamId: string; myId: string; isOwner?: boolean; onRestore?: (gameId: string) => Promise<string | null> }) {
   const [members, setMembers] = useState<Member[] | null>(null); const [message, setMessage] = useState('');
   const [email, setEmail] = useState(''); const [role, setRole] = useState<Role>('scorer'); const [invite, setInvite] = useState<{ email: string; code: string; expires: string } | null>(null);
   const load = async () => { try { setMembers(await gateway.listMembers(teamId)); } catch (e) { setMembers(old => old ?? []); setMessage(`Members could not be loaded. ${commandFailure(e)}`); } };
   useEffect(() => { void load(); }, [teamId]);
+  useEffect(() => { if (!isOwner) setRole(r => r === 'owner' ? 'scorer' : r); }, [isOwner]);
   const act = async (fn: () => Promise<{ ok: boolean; code?: string }>, done: string) => {
     setMessage('');
-    try { const r = await fn(); setMessage(r.ok ? done : r.code === 'LAST_OWNER' ? 'A team needs at least one Captain.' : `Not changed (${r.code}).`); await load(); }
-    catch (e) { setMessage(/LAST_OWNER/.test(String((e as Error).message)) ? 'A team needs at least one Captain.' : commandFailure(e)); }
+    try { const r = await fn(); setMessage(r.ok ? done : r.code === 'LAST_OWNER' ? 'A team needs at least one Captain.' : r.code === 'OWNER_MEMBERSHIP' ? LEAGUE_ADMIN_PROBLEM.OWNER_MEMBERSHIP : `Not changed (${r.code}).`); await load(); }
+    catch (e) { setMessage(/LAST_OWNER/.test(String((e as Error).message)) ? 'A team needs at least one Captain.' : /OWNER_MEMBERSHIP/.test(String((e as Error).message)) ? LEAGUE_ADMIN_PROBLEM.OWNER_MEMBERSHIP : commandFailure(e)); }
   };
   const create = async () => {
     setMessage('');
     try { const r = await gateway.createInvitation(teamId, email, role); if (r.ok) { setInvite({ email: email.trim().toLowerCase(), code: r.code, expires: r.expires_at.slice(0, 10) }); setEmail(''); } else setMessage(r.code === 'ALREADY_MEMBER' ? 'That email is already a member.' : `No invitation was created (${r.code}).`); }
     catch (e) { setMessage(commandFailure(e)); }
   };
+  // Q-17: only the team's Owner may invite, promote, demote or remove a Captain (database role `owner`).
+  const inviteRoles: Role[] = isOwner ? ['scorer', 'co_captain', 'viewer', 'owner'] : ['scorer', 'co_captain', 'viewer'];
+  const memberRoles: Role[] = isOwner ? [...ROLES] : ROLES.filter(r => r !== 'owner');
   return <div className="team-access">
     <h4>Members</h4>
-    {members === null ? <p className="muted">Loading…</p> : members.length === 0 ? null : <ul className="summary-list">{members.map(m => <li key={m.user_id}>
-      <span>{m.email ?? 'Member'}{m.user_id === myId ? ' (you)' : ''}</span>{' '}
-      <label className="inline">Role<select aria-label={`Role of ${m.email ?? 'member'}`} value={m.role} onChange={e => void act(() => gateway.changeRole(teamId, m.user_id, e.target.value as Role), 'Role changed.')}>{ROLES.map(r => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select></label>
-      {m.user_id !== myId && <button className="quiet small" onClick={() => { if (window.confirm(`Remove ${m.email ?? 'this member'} from the team? Games they scored stay.`)) void act(() => gateway.removeMember(teamId, m.user_id), 'Member removed.'); }}>Remove</button>}
-    </li>)}</ul>}
+    {members === null ? <p className="muted">Loading…</p> : members.length === 0 ? null : <ul className="summary-list">{members.map(m => {
+      const captain = m.role === 'owner', mine = m.user_id === myId;
+      return <li key={m.user_id}>
+        <span>{m.email ?? 'Member'}{mine ? ' (you)' : ''}</span>{' '}
+        {captain ? (isOwner && !mine ? <>
+          <label className="inline">Role<select aria-label={`Role of ${m.email ?? 'member'}`} value={m.role} onChange={e => void act(() => gateway.changeRole(teamId, m.user_id, e.target.value as Role), 'Role changed.')}>{ROLES.map(r => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select></label>
+          <button className="quiet small" onClick={() => { if (window.confirm(`Remove ${m.email ?? 'this member'} from the team? Games they scored stay.`)) void act(() => gateway.removeMember(teamId, m.user_id), 'Member removed.'); }}>Remove</button>
+        </> : <span className="badge">{mine && isOwner ? 'Owner' : 'Captain'}</span>) : <>
+          <label className="inline">Role<select aria-label={`Role of ${m.email ?? 'member'}`} value={m.role} onChange={e => void act(() => gateway.changeRole(teamId, m.user_id, e.target.value as Role), 'Role changed.')}>{memberRoles.map(r => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select></label>
+          {!mine && <button className="quiet small" onClick={() => { if (window.confirm(`Remove ${m.email ?? 'this member'} from the team? Games they scored stay.`)) void act(() => gateway.removeMember(teamId, m.user_id), 'Member removed.'); }}>Remove</button>}
+        </>}
+      </li>;
+    })}</ul>}
     <h4>Invite someone</h4>
     <form onSubmit={e => { e.preventDefault(); void create(); }}>
       <label>Their email<input type="email" value={email} maxLength={254} onChange={e => setEmail(e.target.value)} /></label>
-      <label>Invite as<select value={role} onChange={e => setRole(e.target.value as Role)}>{(['scorer', 'co_captain', 'viewer', 'owner'] as const).map(r => <option key={r} value={r}>{ROLE_HELP[r]}</option>)}</select></label>
+      <label>Invite as<select value={role} onChange={e => setRole(e.target.value as Role)}>{inviteRoles.map(r => <option key={r} value={r}>{ROLE_HELP[r]}</option>)}</select></label>
       <button className="secondary" disabled={!email.trim()}>Create invitation</button></form>
     {onRestore && <DiscardedGames gateway={gateway} teamId={teamId} onRestore={onRestore} />}
     {invite && <div className="info" role="status"><p>Invitation for <strong>{invite.email}</strong>, valid until {invite.expires}. Send them this code. They open ScoreKeeper, sign in with that email, then enter the code under Join a team.</p>
@@ -234,60 +248,254 @@ function TeamAccess({ gateway, teamId, myId, onRestore }: { gateway: CloudGatewa
 
 const SCORER_TEXT: Record<GameSync['scorer'], string> = { 'this-device': 'Scoring on this device', 'other-device': 'Scoring on another device', nobody: 'Nobody is scoring', unknown: '' };
 
-/** v0.9.5 (B-109): a signed-in account asks for the Captain-account capability; an App Admin decides and grants/revokes.
- *  Approval only allows creating teams. It never changes a team membership or role. */
-function CaptainAccountSection({ gateway, busy }: { gateway: CloudGateway; busy: boolean }) {
-  const [status, setStatus] = useState<CaptainAccountStatus | null>(null);
-  const [requests, setRequests] = useState<CaptainAccountRequest[]>([]);
+const transferFailure = (code: string): string => code === 'NOT_ELIGIBLE' ? LEAGUE_ADMIN_PROBLEM.NOT_ELIGIBLE
+  : code === 'QUOTA' ? 'That League Admin has no team allocation left.'
+  : code === 'NOT_FOUND' ? 'No account with that email.'
+  : code === 'FORBIDDEN' ? 'Only the team’s Owner can transfer ownership.'
+  : code === 'INVALID' ? 'Enter a valid email address.'
+  : `Ownership was not transferred (${code}).`;
+const accountFailure = (code: string): string => code === 'NOT_FOUND' ? 'No signed-in account has that email.'
+  : code === 'INVALID' ? 'Enter a valid email address.'
+  : `The account could not be changed (${code}).`;
+const quotaFailure = (code: string): string => code === 'INVALID' ? 'Enter a quota from 0 to 50.'
+  : code === 'NOT_ELIGIBLE' ? 'That account has never been a League Admin.'
+  : code === 'NOT_FOUND' ? 'No account with that email.'
+  : `The quota was not changed (${code}).`;
+
+/** v0.9.6 (B-205): a signed-in account's League Admin status, allocation and owned teams. The Server decides every value. */
+function LeagueAdminPanel({ gateway, busy, teams, onOpenTeam, onChanged }: {
+  gateway: CloudGateway; busy: boolean; teams: readonly TeamSync[]; onOpenTeam?: (teamId: string) => void;
+  /** v0.9.6: let the shell refresh its snapshot after an ownership change. */
+  onChanged?: () => void;
+}) {
+  const [status, setStatus] = useState<AccountStatus | null>(null);
+  const [serverTeams, setServerTeams] = useState<{ teamId: string; name: string; role: Role; isOwner: boolean }[] | null>(null);
   const [note, setNote] = useState('');
+  const [message, setMessage] = useState('');
+  const [working, setWorking] = useState(false);
+  const [transfer, setTransfer] = useState<{ teamId: string; name: string } | null>(null);
+  const refresh = async () => { setStatus(await gateway.accountStatus()); };
+  const loadTeams = async () => {
+    const rows = await gateway.listTeams();
+    setServerTeams(rows.map(t => ({ teamId: t.id, name: t.name, role: t.role, isOwner: t.owned_by != null && t.owned_by === gateway.userId })));
+  };
+  useEffect(() => {
+    let live = true;
+    void gateway.accountStatus().then(s => { if (live) setStatus(s); }).catch(e => { if (live) setMessage(commandFailure(e)); });
+    void gateway.listTeams().then(rows => { if (live) setServerTeams(rows.map(t => ({ teamId: t.id, name: t.name, role: t.role, isOwner: t.owned_by != null && t.owned_by === gateway.userId }))); }).catch(() => {});
+    return () => { live = false; };
+  }, [gateway]);
+  // A transfer or a newly created team changes owned counts; re-read the Server's allocation and teams.
+  const allocationKey = teams.map(t => `${t.teamId}:${t.isOwner ? 1 : 0}:${t.role ?? ''}`).join('|');
+  useEffect(() => {
+    void refresh().catch(() => {});
+    void loadTeams().catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allocationKey]);
+  const act = async (fn: () => Promise<string | null>) => {
+    setWorking(true); setMessage('');
+    try { const m = await fn(); await refresh(); if (m) setMessage(m); }
+    catch (e) { setMessage(commandFailure(e)); }
+    finally { setWorking(false); }
+  };
+  const disabled = busy || working;
+  const active = status?.league_admin?.active === true;
+  const revoked = !!status?.league_admin && !active;
+  const pending = status?.request?.status === 'pending';
+  const remaining = status?.league_admin ? Math.max(0, status.league_admin.team_quota - status.league_admin.owned_count) : 0;
+  const shownTeams: readonly { teamId: string; name: string; role: Role | null; isOwner?: boolean; accessRemoved?: true }[] = serverTeams ?? teams;
+  const captainTeams = shownTeams.filter(t => t.role === 'owner' && !t.accessRemoved);
+  const ownedTeams = shownTeams.filter(t => t.isOwner === true && !t.accessRemoved);
+  const participating = shownTeams.filter(t => t.isOwner !== true && !!t.role && !t.accessRemoved);
+  return <>
+    <section className="panel" aria-label="League Admin">
+      <h3>League Admin</h3>
+      {status === null ? <p className="muted">Checking…</p> : <>
+        {active ? <p>This account is a <strong>League Admin</strong>.</p>
+          : revoked ? <p>This account’s League Admin access is <strong>revoked</strong>. Teams it owns stay with it.</p>
+          : <p>This account does not create its own cloud teams.</p>}
+        {status.league_admin && <ul className="summary-list" aria-label="Team allocation">
+          <li>Owned teams: <strong>{status.league_admin.owned_count}</strong></li>
+          <li>Team quota: <strong>{status.league_admin.team_quota}</strong></li>
+          <li>Remaining: <strong>{remaining}</strong>{remaining === 0 ? ' · No allocation left' : ''}</li>
+        </ul>}
+        {captainTeams.length > 0 && <div>
+          <h4>You are Captain of</h4>
+          <ul className="summary-list" aria-label="Teams you are Captain of">{captainTeams.map(t => <li key={t.teamId}>{t.name}</li>)}</ul>
+        </div>}
+        {!active && (pending
+          ? <p>Your League Admin request is <strong>pending</strong> and waiting for an App Admin.</p>
+          : <div className="button-row"><label>Note for the App Admin<input value={note} maxLength={500} onChange={e => setNote(e.target.value)} /></label>
+              <button type="button" className="quiet" disabled={disabled} onClick={() => void act(async () => {
+                const r = await gateway.requestLeagueAdmin(note);
+                if (!r.ok) return 'The request could not be sent. Try again.';
+                setNote('');
+                return r.status === 'approved' ? 'This account is already a League Admin.' : 'Request sent.';
+              })}>Request League Admin access</button></div>)}
+        {!active && !pending && status.request?.status === 'declined' && <p className="muted">Your last request was declined. You can ask again.</p>}
+        {ownedTeams.length > 0 && <div>
+          <h4>Teams you own</h4>
+          <ul className="summary-list" aria-label="Teams you own">{ownedTeams.map(t => <li key={t.teamId}><strong>{t.name}</strong>
+            <div className="button-row">
+              {onOpenTeam && <button type="button" className="secondary small" onClick={() => onOpenTeam(t.teamId)}>Open team</button>}
+              <button type="button" className="secondary small" disabled={disabled} onClick={() => setTransfer({ teamId: t.teamId, name: t.name })}>Transfer ownership</button>
+            </div>
+          </li>)}</ul>
+        </div>}
+        {participating.length > 0 && <div>
+          <h4>Your teams</h4>
+          <ul className="summary-list" aria-label="Your teams">{participating.map(t => <li key={t.teamId}><strong>{t.name}</strong> · {t.role ? ROLE_LABEL[t.role] : 'Member'}</li>)}</ul>
+        </div>}
+      </>}
+      {message && <p className="info" role="status">{message}</p>}
+    </section>
+    {status?.is_app_admin && <AppAdminPanel gateway={gateway} busy={busy} />}
+    {transfer && <TransferOwnershipDialog gateway={gateway} team={transfer} busy={busy} onClose={() => setTransfer(null)} onChanged={async () => { await refresh(); await loadTeams(); onChanged?.(); }} />}
+  </>;
+}
+
+/** v0.9.6 (B-205, Requirement 13.3/13.4): the Owner picks an eligible League Admin by email and confirms the team. */
+function TransferOwnershipDialog({ gateway, team, busy, onClose, onChanged }: {
+  gateway: CloudGateway; team: { teamId: string; name: string }; busy: boolean;
+  onClose: () => void; onChanged: () => Promise<void>;
+}) {
+  const [email, setEmail] = useState('');
+  const [confirming, setConfirming] = useState(false);
+  const [working, setWorking] = useState(false);
+  const [message, setMessage] = useState('');
+  const valid = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim());
+  const submit = async () => {
+    setWorking(true); setMessage('');
+    try {
+      const r = await gateway.transferTeamOwnership(team.teamId, email.trim());
+      if (r.ok) { setMessage(`Ownership of ${team.name} transferred to ${r.owned_by_email}.`); await onChanged(); }
+      else setMessage(transferFailure(r.code));
+    } catch (e) { setMessage(commandFailure(e)); }
+    finally { setWorking(false); }
+  };
+  return <Dialog title={`Transfer ownership · ${team.name}`} onClose={onClose}>
+    <p>Transfer <strong>{team.name}</strong> to another League Admin. They become its Owner and a Captain. You stay a Captain.</p>
+    <label>New owner’s email<input type="email" value={email} maxLength={254} disabled={working} onChange={e => { setEmail(e.target.value); setConfirming(false); }} /></label>
+    {!confirming ? <div className="button-row">
+      <button type="button" className="primary" disabled={busy || working || !valid} onClick={() => setConfirming(true)}>Continue</button>
+      <button type="button" className="quiet" disabled={working} onClick={onClose}>Cancel</button>
+    </div> : <>
+      <p>Transfer <strong>{team.name}</strong> to <strong>{email.trim()}</strong>?</p>
+      <div className="button-row">
+        <button type="button" className="primary" disabled={busy || working} onClick={() => void submit()}>Confirm transfer</button>
+        <button type="button" className="quiet" disabled={working} onClick={() => setConfirming(false)}>Back</button>
+      </div>
+    </>}
+    {message && <p className="info" role="status">{message}</p>}
+  </Dialog>;
+}
+
+/** v0.9.6 (B-205): App Admin requests, League Admin grants/quotas and ownership oversight. Rendered only for App Admins. */
+function AppAdminPanel({ gateway, busy }: { gateway: CloudGateway; busy: boolean }) {
+  const [requests, setRequests] = useState<LeagueAdminRequest[]>([]);
+  const [admins, setAdmins] = useState<LeagueAdmin[]>([]);
+  const [ownership, setOwnership] = useState<TeamOwnership[]>([]);
   const [grantEmail, setGrantEmail] = useState('');
+  const [quotaDraft, setQuotaDraft] = useState<Record<string, string>>({});
+  const [reassignEmail, setReassignEmail] = useState<Record<string, string>>({});
   const [message, setMessage] = useState('');
   const [working, setWorking] = useState(false);
   const refresh = async () => {
-    const s = await gateway.captainAccountRequestStatus();
-    setStatus(s);
-    if (s.is_app_admin) setRequests(await gateway.adminListCaptainAccountRequests());
+    const [r, a, o] = await Promise.all([gateway.adminListLeagueAdminRequests(), gateway.adminListLeagueAdmins(), gateway.adminListTeamOwnership()]);
+    setRequests(r); setAdmins(a); setOwnership(o);
   };
-  useEffect(() => { let live = true; void gateway.captainAccountRequestStatus().then(s => { if (!live) return; setStatus(s); if (s.is_app_admin) void gateway.adminListCaptainAccountRequests().then(r => { if (live) setRequests(r); }); }).catch(e => { if (live) setMessage(commandFailure(e)); }); return () => { live = false; }; }, [gateway]);
-  const act = async (fn: () => Promise<string | null>) => { setWorking(true); setMessage(''); try { const m = await fn(); await refresh(); if (m) setMessage(m); } catch (e) { setMessage(commandFailure(e)); } finally { setWorking(false); } };
+  useEffect(() => {
+    let live = true;
+    void Promise.all([gateway.adminListLeagueAdminRequests(), gateway.adminListLeagueAdmins(), gateway.adminListTeamOwnership()])
+      .then(([r, a, o]) => { if (!live) return; setRequests(r); setAdmins(a); setOwnership(o); })
+      .catch(e => { if (live) setMessage(commandFailure(e)); });
+    return () => { live = false; };
+  }, [gateway]);
+  const act = async (fn: () => Promise<string | null>) => {
+    setWorking(true); setMessage('');
+    try { const m = await fn(); await refresh(); if (m) setMessage(m); }
+    catch (e) { setMessage(commandFailure(e)); }
+    finally { setWorking(false); }
+  };
   const disabled = busy || working;
-  return <section className="panel" aria-label="Captain account">
-    <h3>Captain account</h3>
-    <p className="muted">A Captain account can create new teams. It does not change your role in any team.</p>
-    {status === null ? <p className="muted">Checking…</p> : <>
-      {status.is_captain_account ? <p>This account is a <strong>Captain account</strong>.</p>
-        : status.status === 'pending' ? <p>Your request is <strong>waiting for an App Admin</strong>.</p>
-        : status.status === 'declined' ? <p>Your last request was declined. You can ask again.</p>
-        : <p>This account is not a Captain account yet.</p>}
-      {!status.is_captain_account && status.status !== 'pending' && <div className="button-row"><label>Note for the App Admin<input value={note} maxLength={500} onChange={e => setNote(e.target.value)} /></label>
-        <button type="button" className="secondary" disabled={disabled} onClick={() => void act(async () => { const r = await gateway.requestCaptainAccount(note); if (!r.ok) return 'The request could not be sent. Try again.'; setNote(''); return r.status === 'approved' ? 'This account is already a Captain account.' : 'Request sent.'; })}>Request a Captain account</button></div>}
-    </>
-    }
-    {status?.is_app_admin && <><h4>App Admin</h4>
-      <p className="muted">Approve requests, or grant/revoke an existing signed-in account by email. Revoking removes both sources of the capability.</p>
-      {requests.length === 0 ? <p className="muted">No Captain-account requests.</p> : <ul className="summary-list" aria-label="Captain account requests">{requests.map(r => <li key={r.request_id}><strong>{r.email}</strong> · {r.status}{r.note ? ` · ${r.note}` : ''}<div className="button-row">
-        {r.status === 'pending' && <><button type="button" className="secondary small" disabled={disabled} onClick={() => void act(async () => { const x = await gateway.adminDecideCaptainAccountRequest(r.request_id, true); return x.ok ? `Approved ${r.email}.` : 'The request could not be decided.'; })}>Approve {r.email}</button>
-          <button type="button" className="quiet small" disabled={disabled} onClick={() => void act(async () => { const x = await gateway.adminDecideCaptainAccountRequest(r.request_id, false); return x.ok ? `Declined ${r.email}.` : 'The request could not be decided.'; })}>Decline {r.email}</button></>}
-        {r.is_captain_account && <button type="button" className="quiet small" disabled={disabled} onClick={() => void act(async () => { const x = await gateway.adminSetCaptainAccount(r.email, false); return x.ok ? `Revoked ${r.email}.` : 'The account could not be changed.'; })}>Revoke {r.email}</button>}
-      </div></li>)}</ul>}
-      <div className="button-row"><label>Account email<input type="email" value={grantEmail} onChange={e => setGrantEmail(e.target.value)} /></label>
-        <button type="button" className="secondary" disabled={disabled || !grantEmail.trim()} onClick={() => void act(async () => { const x = await gateway.adminSetCaptainAccount(grantEmail.trim(), true); if (!x.ok) return x.code === 'NOT_FOUND' ? 'No signed-in account has that email.' : 'The account could not be changed.'; setGrantEmail(''); return `Granted ${x.email}.`; })}>Grant Captain account</button>
-        <button type="button" className="quiet" disabled={disabled || !grantEmail.trim()} onClick={() => void act(async () => { const x = await gateway.adminSetCaptainAccount(grantEmail.trim(), false); if (!x.ok) return x.code === 'NOT_FOUND' ? 'No signed-in account has that email.' : 'The account could not be changed.'; return `Revoked ${x.email}.`; })}>Revoke</button></div>
-    </>}
+  return <section className="panel" aria-label="App Admin">
+    <h3>App Admin</h3>
+    <p className="muted">Approve League Admin requests, set team quotas, and review who owns each cloud team.</p>
+    <h4>League Admin requests</h4>
+    {requests.length === 0 ? <p className="muted">No League Admin requests.</p> : <ul className="summary-list" aria-label="League Admin requests">{requests.map(r => <li key={r.request_id}>
+      <strong>{r.email}</strong> · {r.status}{r.note ? ` · ${r.note}` : ''}{r.is_league_admin && r.status !== 'pending' ? ' · League Admin' : ''}
+      <div className="button-row">
+        {r.status === 'pending' && <>
+          <button type="button" className="secondary small" disabled={disabled} onClick={() => void act(async () => {
+            const x = await gateway.adminDecideLeagueAdminRequest(r.request_id, true);
+            return x.ok ? `Approved ${r.email}.` : x.code === 'ALREADY_DECIDED' ? 'That request was already decided.' : `The request could not be decided (${x.code}).`;
+          })}>Approve {r.email}</button>
+          <button type="button" className="quiet small" disabled={disabled} onClick={() => void act(async () => {
+            const x = await gateway.adminDecideLeagueAdminRequest(r.request_id, false);
+            return x.ok ? `Declined ${r.email}.` : x.code === 'ALREADY_DECIDED' ? 'That request was already decided.' : `The request could not be decided (${x.code}).`;
+          })}>Decline {r.email}</button>
+        </>}
+      </div>
+    </li>)}</ul>}
+    <h4>League Admins</h4>
+    {admins.length === 0 ? <p className="muted">No League Admins yet.</p> : <ul className="summary-list" aria-label="League Admins">{admins.map(a => <li key={a.user_id}>
+      <strong>{a.email}</strong> · {a.active ? 'Active' : 'Revoked'} · Owned teams: {a.owned_count} · Team quota: {a.team_quota}
+      <div className="button-row">
+        <label>Team quota<input type="number" min={0} max={50} aria-label={`Team quota for ${a.email}`} value={quotaDraft[a.email] ?? String(a.team_quota)} onChange={e => setQuotaDraft({ ...quotaDraft, [a.email]: e.target.value })} /></label>
+        <button type="button" className="secondary small" disabled={disabled} onClick={() => void act(async () => {
+          const quota = Number(quotaDraft[a.email] ?? a.team_quota);
+          const r = await gateway.adminSetTeamQuota(a.email, quota);
+          if (!r.ok) return quotaFailure(r.code);
+          setQuotaDraft(d => { const next = { ...d }; delete next[a.email]; return next; });
+          return `Quota for ${a.email} is ${r.team_quota}.`;
+        })}>Save quota</button>
+        <button type="button" className="quiet small" disabled={disabled} onClick={() => void act(async () => {
+          const r = await gateway.adminSetLeagueAdmin(a.email, !a.active);
+          if (!r.ok) return accountFailure(r.code);
+          return r.is_league_admin ? `Granted ${a.email}.` : `Revoked ${a.email}. Their teams stay with them.`;
+        })}>{a.active ? `Revoke ${a.email}` : `Grant ${a.email}`}</button>
+      </div>
+    </li>)}</ul>}
+    <h4>Grant League Admin</h4>
+    <div className="button-row"><label>Account email<input type="email" value={grantEmail} onChange={e => setGrantEmail(e.target.value)} /></label>
+      <button type="button" className="secondary" disabled={disabled || !grantEmail.trim()} onClick={() => void act(async () => {
+        const r = await gateway.adminSetLeagueAdmin(grantEmail.trim(), true);
+        if (!r.ok) return accountFailure(r.code);
+        setGrantEmail('');
+        return `Granted ${r.email}.`;
+      })}>Grant League Admin</button></div>
+    <h4>Team ownership</h4>
+    {ownership.length === 0 ? <p className="muted">No cloud teams yet.</p> : <ul className="summary-list" aria-label="Team ownership">{ownership.map(t => <li key={t.team_id}>
+      <strong>{t.name}</strong> · {t.owner_email ?? 'No owner'} · {t.member_count} {t.member_count === 1 ? 'member' : 'members'}
+      {t.needs_review && <span className="badge">Needs review</span>}
+      {!t.owner_is_league_admin && <span className="badge">Owner is not a League Admin</span>}
+      <div className="button-row">
+        <label>New owner email<input type="email" aria-label={`New owner email for ${t.name}`} value={reassignEmail[t.team_id] ?? ''} onChange={e => setReassignEmail({ ...reassignEmail, [t.team_id]: e.target.value })} /></label>
+        <button type="button" className="secondary small" disabled={disabled || !(reassignEmail[t.team_id] ?? '').trim()} onClick={() => void act(async () => {
+          const email = (reassignEmail[t.team_id] ?? '').trim();
+          const r = await gateway.adminReassignTeamOwner(t.team_id, email);
+          if (!r.ok) return transferFailure(r.code);
+          setReassignEmail(d => { const next = { ...d }; delete next[t.team_id]; return next; });
+          return `Ownership of ${t.name} moved to ${r.owned_by_email}.`;
+        })}>Reassign {t.name}</button>
+      </div>
+    </li>)}</ul>}
     {message && <p className="info" role="status">{message}</p>}
   </section>;
 }
 
-export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, onOpenGame, canReadTeam, canShareTeam }: {
+export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, onOpenGame, canReadTeam, canShareTeam, onOpenTeam }: {
   cloud: CloudApi; teams: Team[]; activeId: string | null; busy: boolean; onBack: () => void;
   onDownload: (name: string, json: string) => boolean | void;
   canReadTeam: (teamId: string) => boolean;
   canShareTeam: (team: Team) => boolean;
+  /** v0.9.6: open one owned team from the League Admin panel. */
+  onOpenTeam?: (teamId: string) => void;
   /** Opens a game in the active slot (asks first when another game is open). */
   onOpenGame: (state: GameState, source: GameTeamBinding) => Promise<boolean>;
 }) {
   const { auth, session, snap, engine, gateway } = cloud;
-  const [shown, setShown] = useState<{ where: string | null; text: string }>({ where: null, text: '' }); const [join, setJoin] = useState(''); const [preview, setPreview] = useState<{ code: string; team: string; role: Role } | null>(null); const [working, setWorking] = useState(false); const [access, setAccess] = useState<string | null>(null);
+  const [shown, setShown] = useState<{ where: string | null; text: string }>({ where: null, text: '' }); const [join, setJoin] = useState(''); const [preview, setPreview] = useState<{ code: string; team: string; role: Role } | null>(null); const [working, setWorking] = useState(false);
   // v0.9.1 fix 2: a result is shown beside the button that was pressed (the page is long and the top may be out of view on a phone).
   // The text and the item it belongs to are set together when the action finishes, so overlapping actions can never show a result under the wrong item.
   const run = async (fn: () => Promise<string | null | void>, where: string | null = null) => { setWorking(true); setShown({ where: null, text: '' }); try { const r = await fn(); if (r) setShown({ where, text: r }); } catch (e) { setShown({ where, text: commandFailure(e) }); } finally { setWorking(false); } };
@@ -300,6 +508,7 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
   const signOut = () => { if (window.confirm(`Sign out on this device? Your games and teams stay on this device. Account teams and pending uploads are available when you sign back in.${unsyncedTotal ? ` ${unsyncedTotal} plays not yet in the cloud upload after you sign in again.` : ''}`)) void (async () => { await auth.signOut(); await engine?.ctx.store.clearCache(session.userId).catch(() => {}); })(); };
   const cloudTeams = (snap?.teams ?? []).filter(t => t.accessRemoved || visibleTeam(t.teamId)), cloudIds = new Set(cloudTeams.map(t => t.teamId));
   const localOnly = teams.filter(t => !cloudIds.has(t.teamId) && canShareTeam(t));
+  const allocationLeft = snap?.leagueAdmin?.active ? Math.max(0, snap.leagueAdmin.team_quota - snap.leagueAdmin.owned_count) : null;
   const phase = !snap ? 'Starting…' : snap.phase === 'syncing' ? 'Syncing…' : snap.phase === 'offline' ? (snap.message ?? 'Offline') : snap.phase === 'signed-out' ? (snap.message ?? 'Signed out') : snap.lastSyncAt ? `Last synced ${new Date(snap.lastSyncAt).toLocaleTimeString()}` : 'Not synced yet';
   const fileName = (g: { label: string }, suffix: string) => `${g.label.replace(/[^\w-]+/g, '-').replace(/-+/g, '-').toLowerCase()}-${suffix}.json`;
   const isCurrent = () => auth.session()?.userId === session.userId;
@@ -373,7 +582,7 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
       <div className="button-row"><button className="secondary" disabled={!engine || working} onClick={() => void run(async () => { await engine!.syncNow(); })}>Sync now</button><button className="quiet" onClick={signOut}>Sign out</button></div>
       {shown.text && (shown.where === null || !(shown.where === 'join' || visibleConflicts.some(c => c.id === shown.where) || visibleGames.some(g => g.gameId === shown.where) || cloudTeams.some(t => t.teamId === shown.where) || localOnly.some(t => t.teamId === shown.where))) && <p className="info" role="status">{shown.text}</p>}
     </section>
-    {gateway && <CaptainAccountSection gateway={gateway} busy={working || busy} />}
+    {gateway && <LeagueAdminPanel gateway={gateway} busy={working || busy} teams={snap?.teams ?? []} onOpenTeam={onOpenTeam} onChanged={() => engine?.nudge(0)} />}
     {snap && visibleConflicts.length > 0 && <section className="panel" aria-label="Conflicts"><h3>Conflicts</h3>
       <p className="muted">Nothing was overwritten. Choose what to keep; you can download your version while you have team access.{visibleConflicts.some(c => !c.gameId && c.teamId) ? ` ${KEEP_HELP}` : ''}</p>
       <ul className="summary-list">{visibleConflicts.map(c => { const localId = conflictLocalGameId(c) ?? c.gameId; const g = visibleGames.find(x => x.gameId === localId) ?? visibleGames.find(x => x.gameId === c.gameId); const t = snap.teams.find(x => x.teamId === c.teamId); return <li key={c.id}>
@@ -402,7 +611,7 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
     <section className="panel" aria-label="Teams in the cloud"><h3>Teams</h3>
       <ul className="summary-list">
         {cloudTeams.map(t => <li key={t.teamId}><strong>{t.name}</strong> · {TEAM_STATUS_LABEL[t.status]}{t.role ? ` · ${ROLE_LABEL[t.role]}` : ''}{t.problem && <p className="muted">{t.problem}</p>}
-          <div className="button-row">{t.role === 'owner' && gateway && (t.status === 'cloud-saved' || t.status === 'unverified') && <button className="secondary small" aria-expanded={access === t.teamId} onClick={() => setAccess(access === t.teamId ? null : t.teamId)}>Team access</button>}
+          <div className="button-row">{(t.role === 'owner' || t.isOwner) && gateway && (t.status === 'cloud-saved' || t.status === 'unverified') && <button className="secondary small" onClick={() => { window.location.hash = teamHref(t.teamId, 'access'); }}>Team access</button>}
             {t.problem && t.role && <button className="secondary small" disabled={working} onClick={() => {
               const local = teams.find(x => x.teamId === t.teamId);
               if (!local || !visibleTeam(t.teamId) || auth.session()?.userId !== session.userId || !window.confirm('Replace this device’s roster with the cloud copy? Your current roster will be downloaded first.')) return;
@@ -412,10 +621,10 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
                 return engine!.useCloudTeam(t.teamId);
               });
             }}>Use the cloud team</button>}
-            {t.problem && canEditRoster(t.role) && <button className="secondary small" disabled={working || !engine} onClick={() => { if (window.confirm(KEEP_CONFIRM)) void keepMine(t.teamId, t.name, t.teamId); }}>Keep my team</button>}</div>{note(t.teamId)}
-          {access === t.teamId && t.role === 'owner' && gateway && <TeamAccess gateway={gateway} teamId={t.teamId} myId={session.userId} onRestore={engine ? id => engine.restoreGame(id) : undefined} />}</li>)}
+            {t.problem && canEditRoster(t.role) && <button className="secondary small" disabled={working || !engine} onClick={() => { if (window.confirm(KEEP_CONFIRM)) void keepMine(t.teamId, t.name, t.teamId); }}>Keep my team</button>}</div>{note(t.teamId)}</li>)}
         {localOnly.map(t => <li key={t.teamId}><strong>{t.name}</strong> · On this device only
-          {snap?.canCreateTeams === false ? <p className="muted">Only a Captain account can put a new team in the cloud. Ask your team’s Captain to invite you: you will join a team that is already set up.</p>
+          {snap?.canCreateTeams === false ? <p className="muted">League Admins create cloud teams. Your teams on this device still work.</p>
+            : allocationLeft === 0 ? <p className="muted">No team allocation left. Ask the App Admin for more.</p>
             : <div className="button-row"><button className="secondary small" disabled={working || !engine} onClick={() => void run(async () => (await engine!.shareTeam(t)) ?? `${t.name} is in the cloud. You are its owner.`, t.teamId)}>Put this team in the cloud</button></div>}{note(t.teamId)}</li>)}
       </ul>
       {!cloudTeams.length && !localOnly.length && <p className="muted">No teams yet. Create one in Teams, or join one with an invitation code.</p>}

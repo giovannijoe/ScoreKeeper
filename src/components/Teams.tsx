@@ -22,8 +22,17 @@ interface TeamsProps {
   canEdit?: (team: Team) => boolean;
   canDelete?: (team: Team) => boolean;
   cloudStatus?: (team: Team) => string;
-  /** v0.9.2: false when the signed-in account is not a team admin. New teams are made by team admins; invited people join teams that already exist. */
+  /** v0.9.6: false when the signed-in account may not create cloud teams (Standard User or revoked League Admin). */
   canCreate?: boolean;
+  /** v0.9.6: remaining League Admin allocation; 0 disables creation even though the form is shown. Null/undefined = unknown or not applicable. */
+  allocationLeft?: number | null;
+  /** v0.9.6: where a team belongs in the signed-in list. Defaults to device-only (the build without cloud). */
+  teamGroup?: (team: Team) => TeamGroup;
+  /** v0.9.6: open this team once, e.g. from the Account panel's "Open team" action. */
+  openTeamId?: string | null;
+  onOpenTeamConsumed?: () => void;
+  /** v0.9.6: open a team's dashboard from the standalone Teams list. */
+  onOpenTeam?: (teamId: string) => void;
   /** v0.9.2 (SK-09): this device's saved games, for each team's Games section. */
   games?: readonly LibrarySummary[]; onOpenStats?: () => void;
   /** v0.9.5 (SK-10): profiles available to a prepared game, and who may start one. */
@@ -31,6 +40,7 @@ interface TeamsProps {
   canStart?: (team: Team) => boolean;
   onStartPlan?: (team: Team, plan: ScheduledPlan) => void;
 }
+export type TeamGroup = 'owned' | 'member' | 'device';
 type Section = 'roster' | 'lineups' | 'games';
 type Editing = { draft: RosterDraft; token: string | null; dirty: boolean; problem?: string };
 // If durable storage fails, retain the current edit across same-document navigation and warn before refresh.
@@ -46,7 +56,7 @@ function keepVolatile(key: string, entry: Editing | null) {
 export function Teams({ draftContext = null, ...props }: TeamsProps) {
   return <TeamsForContext key={JSON.stringify(draftContext)} {...props} draftContext={draftContext} />;
 }
-function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onImport, onBack, backLabel = '← Back to setup', inGame = false, draftContext = null, canReadDraft, canEdit, canDelete, cloudStatus, canCreate = true, games = [], onOpenStats, profiles = [], canStart, onStartPlan }: TeamsProps) {
+function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onImport, onBack, backLabel = '← Back to setup', inGame = false, draftContext = null, canReadDraft, canEdit, canDelete, cloudStatus, canCreate = true, allocationLeft = null, teamGroup, openTeamId = null, onOpenTeamConsumed, onOpenTeam, games = [], onOpenStats, profiles = [], canStart, onStartPlan }: TeamsProps) {
   const store = useMemo(() => { try { return rosterDraftStore(window.localStorage, draftContext); } catch { return null; } }, [draftContext]);
   const key = (teamId: string) => rosterDraftKey(draftContext, teamId);
   const entries = (): Editing[] => {
@@ -85,6 +95,17 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
     }
   };
   const close = () => { setEdit(null); setErrors([]); };
+  // v0.9.6: Account's "Open team" opens the team's editor once. The caller clears the id so closing does not reopen it.
+  useEffect(() => {
+    if (!openTeamId) return;
+    const team = teams.find(t => t.teamId === openTeamId);
+    if (!team) return;
+    const draft = entries().find(e => e.draft.team.teamId === team.teamId);
+    setErrors([]); setSection('roster');
+    setEdit(draft ?? { draft: { team: structuredClone(team), baseline: team }, token: null, dirty: false });
+    onOpenTeamConsumed?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openTeamId, teams]);
   if (edit && allowed(edit.draft)) {
     const { team, baseline } = edit.draft;
     const isNew = baseline === null;
@@ -142,20 +163,30 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
   const scheduleTeam = teams.find(t => t.teamId === scheduleTeamId) ?? null;
   const resume = (entry: Editing) => { setErrors([]); setSection('roster'); setEdit(entry); };
   const open = (team: Team) => resume(drafts.find(e => e.draft.team.teamId === team.teamId) ?? { draft: { team: structuredClone(team), baseline: team }, token: null, dirty: false });
+  const dashboard = !inGame ? onOpenTeam : undefined;
+  const teamRow = (t: Team) => <li key={t.teamId} className="team-row">
+    <div className="team-card"><Monogram name={t.name} /><div><strong>{t.name}</strong><span className="muted"> · {activePlayers(t).length} active / {t.players.length} players</span>{cloudStatus && <p className="muted">{cloudStatus(t)}</p>}</div></div>
+    <div className="button-row">{(!canEdit || canEdit(t)) ? <button type="button" className="secondary small" aria-label={`Edit ${t.name}`} onClick={() => dashboard ? dashboard(t.teamId) : open(t)}>Edit</button> : <button type="button" className="secondary small" aria-expanded={dashboard ? undefined : viewId === t.teamId} onClick={() => dashboard ? dashboard(t.teamId) : setViewId(viewId === t.teamId ? null : t.teamId)}>View roster</button>}{canStart?.(t) && <button type="button" className="secondary small" aria-label={`Upcoming games for ${t.name}`} onClick={() => setScheduleTeamId(t.teamId)}>Upcoming</button>}{(!canDelete || canDelete(t)) && <button type="button" className="secondary small" aria-label={`Delete ${t.name}`} onClick={() => setConfirmDelete(t)}>Delete</button>}</div>{!dashboard && viewId === t.teamId && <div><p className="muted">Roster read-only</p><ol aria-label={`${t.name} roster`}>{t.players.map(player => <li key={player.id}>{player.name}{player.number ? ` · #${player.number}` : ''}{player.active ? '' : ' · Inactive'}</li>)}</ol></div>}</li>;
+  const groupOf = teamGroup ?? (() => 'device' as const);
+  const teamList = inGame ? <ul className="summary-list" aria-label="Saved teams">{teams.map(teamRow)}</ul>
+    : <>{([['owned', 'Teams you own'], ['member', 'Your teams'], ['device', 'On this device']] as const).map(([key, label]) => {
+        const list = teams.filter(t => groupOf(t) === key);
+        return list.length ? <section key={key} aria-label={label}><h3>{label}</h3><ul className="summary-list" aria-label={label}>{list.map(teamRow)}</ul></section> : null;
+      })}</>;
+  const noAllocation = canCreate && allocationLeft !== null && allocationLeft <= 0;
   return <section className="panel" aria-label="Teams and rosters">
     <div className="section-heading"><h2>Teams &amp; rosters</h2><button type="button" className="quiet small" onClick={onBack}>{backLabel}</button></div>
     <p className="muted">{cloudStatus ? 'Team changes are saved on this device first. Each team shows its cloud status.' : 'Saved on this device only. Use export to move your teams to another browser.'}{inGame ? ' Changes here never change the game in progress: it keeps its own copy of the roster.' : ''}</p>
     {message && <p className="info" role="status">{message}</p>}
     {drafts.length > 0 && <ul className="summary-list" aria-label="Device roster drafts">{drafts.map(e => <li key={e.draft.team.teamId}><button type="button" className="secondary" onClick={() => resume(e)}>Resume draft · {e.draft.team.name.trim() || 'Unnamed team'}</button></li>)}</ul>}
-    {teams.length === 0 ? <p className="muted">No saved teams yet.</p> : <ul className="summary-list" aria-label="Saved teams">{teams.map(t => <li key={t.teamId} className="team-row">
-      <div className="team-card"><Monogram name={t.name} /><div><strong>{t.name}</strong><span className="muted"> · {activePlayers(t).length} active / {t.players.length} players</span>{cloudStatus && <p className="muted">{cloudStatus(t)}</p>}</div></div>
-      <div className="button-row">{(!canEdit || canEdit(t)) ? <button type="button" className="secondary small" aria-label={`Edit ${t.name}`} onClick={() => open(t)}>Edit</button> : <button type="button" className="secondary small" aria-expanded={viewId === t.teamId} onClick={() => setViewId(viewId === t.teamId ? null : t.teamId)}>View roster</button>}{canStart?.(t) && <button type="button" className="secondary small" aria-label={`Upcoming games for ${t.name}`} onClick={() => setScheduleTeamId(t.teamId)}>Upcoming</button>}{(!canDelete || canDelete(t)) && <button type="button" className="secondary small" aria-label={`Delete ${t.name}`} onClick={() => setConfirmDelete(t)}>Delete</button>}</div>{viewId === t.teamId && <div><p className="muted">Roster read-only</p><ol aria-label={`${t.name} roster`}>{t.players.map(player => <li key={player.id}>{player.name}{player.number ? ` · #${player.number}` : ''}{player.active ? '' : ' · Inactive'}</li>)}</ol></div>}</li>)}</ul>}
+    {teams.length === 0 ? <p className="muted">No saved teams yet.</p> : teamList}
     {canCreate ? <>
-    <label>New team name<input value={newName} maxLength={100} placeholder="e.g. Sunday Sluggers" onChange={e => setNewName(e.target.value)} /></label>
-    <label>Team type<select value={newType} onChange={e => setNewType(e.target.value as TeamType | '')}><option value="">Not set</option>{TEAM_TYPES.map(t => <option key={t} value={t}>{TEAM_TYPE_LABEL[t]}</option>)}</select></label>
+    <label>New team name<input value={newName} maxLength={100} placeholder="e.g. Sunday Sluggers" disabled={noAllocation} onChange={e => setNewName(e.target.value)} /></label>
+    <label>Team type<select value={newType} disabled={noAllocation} onChange={e => setNewType(e.target.value as TeamType | '')}><option value="">Not set</option>{TEAM_TYPES.map(t => <option key={t} value={t}>{TEAM_TYPE_LABEL[t]}</option>)}</select></label>
+    {noAllocation && <p className="muted" role="status">No team allocation left. Ask the App Admin for more.</p>}
     {!edit && errors.length > 0 && <div className="error" role="alert"><ul className="summary-list">{errors.map(e => <li key={e}>{e}</li>)}</ul></div>}
-    <button type="button" className="primary full" disabled={busy} onClick={() => void create()}>Create team</button></>
-      : <p className="notice" role="status"><strong>New teams are created by Captain accounts.</strong> You are signed in as a member, not a Captain account. Ask your team’s Captain to invite you: you will join a team that is already set up, with its roster and games.</p>}
+    <button type="button" className="primary full" disabled={busy || noAllocation} onClick={() => void create()}>Create team</button></>
+      : <p className="muted" role="status">League Admins create cloud teams, and your teams on this device still work.</p>}
     <div className="button-row">
       <button type="button" className="secondary" disabled={teams.length === 0} onClick={onExport}>Export teams (JSON)</button>
       <label className="secondary file-picker">Import teams (JSON)<input type="file" accept="application/json,.json" disabled={busy} onChange={e => { onImport(e.target.files?.[0]); e.target.value = ''; }} /></label>
@@ -171,7 +202,7 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
 }
 
 /** v0.8.1: the team editor's roster rows, with drag to reorder and Move to top / up / down / bottom. */
-function TeamRosterList({ players, onChange }: { players: RosterPlayer[]; onChange: (players: RosterPlayer[]) => void }) {
+export function TeamRosterList({ players, onChange }: { players: RosterPlayer[]; onChange: (players: RosterPlayer[]) => void }) {
   const edit = (id: string, change: Partial<RosterPlayer>) => onChange(players.map(p => p.id === id ? { ...p, ...change } : p));
   const move = (from: number, to: number) => onChange(moveItem(players, from, to));
   const { listRef, handle, rowClass } = useDragReorder(players.length, move);
@@ -195,7 +226,7 @@ function TeamRosterList({ players, onChange }: { players: RosterPlayer[]; onChan
 }
 
 /** v0.9.2 (SK-09): this team's saved batting orders. v0.9.3 (F5): they can also be made and changed here (committed with Save team, like the roster). */
-function TeamLineups({ team, onChange, disabled }: { team: Team; onChange: (change: Partial<Team>) => void; disabled: boolean }) {
+export function TeamLineups({ team, onChange, disabled }: { team: Team; onChange: (change: Partial<Team>) => void; disabled: boolean }) {
   const [editing, setEditing] = useState<{ kind: 'default' } | { kind: 'preset'; id: string | null } | null>(null);
   const name = (id: string) => team.players.find(p => p.id === id)?.name || 'Unnamed player';
   const list = (ids: string[]) => ids.length ? ids.map(name).join(', ') : 'nobody';
@@ -280,7 +311,7 @@ function LineupEditor({ team, spec, named, initialName, title, disabled, onSave,
 }
 
 /** v0.9.5 (SK-10): the Games section holds prepared games, their own lineups and the games already saved on this device. */
-function TeamGames({ team, games, onOpenStats, profiles = [], onChange, canEdit = false, canStart = false, onStartPlan }: {
+export function TeamGames({ team, games, onOpenStats, profiles = [], onChange, canEdit = false, canStart = false, onStartPlan }: {
   team: Team; games: readonly LibrarySummary[]; onOpenStats?: () => void; profiles?: LeagueProfile[];
   onChange?: (team: Team) => void; canEdit?: boolean; canStart?: boolean; onStartPlan?: (plan: ScheduledPlan) => void;
 }) {
@@ -325,7 +356,7 @@ function TeamGames({ team, games, onOpenStats, profiles = [], onChange, canEdit 
 const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
 /** Edit the prepared game's metadata. The lineup is edited separately and never writes to the team roster. */
-function ScheduledPlanEditor({ team, plan, profiles, onCancel, onSave }: { team: Team; plan: ScheduledPlan; profiles: LeagueProfile[]; onCancel: () => void; onSave: (plan: ScheduledPlan) => void }) {
+export function ScheduledPlanEditor({ team, plan, profiles, onCancel, onSave }: { team: Team; plan: ScheduledPlan; profiles: LeagueProfile[]; onCancel: () => void; onSave: (plan: ScheduledPlan) => void }) {
   const [draft, setDraft] = useState(plan);
   const [lineupOpen, setLineupOpen] = useState(false);
   const [problem, setProblem] = useState('');

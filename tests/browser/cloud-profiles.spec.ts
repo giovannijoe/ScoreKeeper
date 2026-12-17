@@ -3,7 +3,7 @@
 import { expect, test } from '@playwright/test';
 import { SEED_PROFILES } from '../../src/domain/profiles.ts';
 import { tap } from './support.ts';
-import { allow, back, device, email, makeTeam, nextSeq, openAccount, signIn, SIM_URL } from './cloud-support.ts';
+import { allow, device, email, makeTeam, nextSeq, openAccount, openSetupFromHome, signIn, SIM_URL } from './cloud-support.ts';
 
 const teamIdOf = (page: import('@playwright/test').Page) => page.evaluate(() => new Promise<string>(resolve => {
   const o = indexedDB.open('diamond-ledger-v4');
@@ -34,13 +34,14 @@ test.describe('Team league profiles', () => {
     await a.page.getByLabel('Their email').fill(mate); await a.page.getByLabel('Invite as').selectOption('viewer');
     await tap(a.page, 'Create invitation');
     const code = await a.page.getByLabel('Code to send').inputValue();
+    await openAccount(a.page);
     await tap(a.page, 'Sync now');
     await signIn(b.page, mate);
     await b.page.getByLabel('Invitation code').fill(code); await tap(b.page, 'Join');
     await expect(b.page.getByRole('group', { name: 'Confirm joining' })).toContainText('You are joining'); await tap(b.page, 'Join this team');
     await expect(b.page.getByText(/^You joined /)).toBeVisible();
     for (const { page, who } of [{ page: b.page, who: 'the member' }, { page: a.page, who: 'the owner' }]) {
-      await back(page);
+      await openSetupFromHome(page);
       const value = await page.getByLabel('Playing for').locator('option', { hasText: team }).getAttribute('value');
       await page.getByLabel('Playing for').selectOption(value!);
       await page.getByLabel('Opponent').fill('Northside Owls'); await page.getByLabel('Game date').fill('2026-11-29');

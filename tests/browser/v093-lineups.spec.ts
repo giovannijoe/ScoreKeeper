@@ -87,7 +87,7 @@ test.describe('Team lineups (v0.9.3, F5)', () => {
   async function lineups(page: Page) {
     await openSetup(page); await importTeams(page, [SLUGGERS]);
     await tap(page, 'Manage teams & rosters'); await tap(page, 'Edit Sluggers');
-    await page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Lineups' }).click();
+    await page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Roster', exact: true }).click();
   }
   test('a new lineup is made from the roster, committed with Save team, and offered in game setup', async ({ page }) => {
     await lineups(page);
@@ -100,10 +100,11 @@ test.describe('Team lineups (v0.9.3, F5)', () => {
     await expect(page.getByRole('region', { name: 'Saved lineups' })).toContainText('Rain');
     await expect(page.getByRole('region', { name: 'Saved lineups' })).toContainText('Bats: Di, Bo, Cy, Ed, Flo. Bench: Ann.');
     await tap(page, 'Save team');
-    await expect(page.getByRole('region', { name: 'Edit team' })).toHaveCount(0);
+    await expect(page.getByRole('group', { name: 'Team sections' })).toBeVisible();
     const saved = (await storedTeams(page)).find(t => t.teamId === 'team-sluggers')!;
     expect(saved.presets?.find(x => x.name === 'Rain')).toMatchObject({ lineup: ['d', 'b', 'c', 'e', 'f'], bench: ['a'] });
-    await tap(page, '← Back to setup');
+    await page.locator('a.brand').click();
+    await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
     await page.getByLabel('Playing for').selectOption({ label: 'Sluggers · 6 active' });
     await toLineup(page);
     await page.getByRole('combobox', { name: /^Lineup/ }).selectOption({ label: 'Rain' });
@@ -123,7 +124,7 @@ test.describe('Team lineups (v0.9.3, F5)', () => {
     await tap(page, 'Done'); await expect(page.getByRole('alert')).toHaveText('Put at least one player in the batting order.');
     await tap(page, 'Cancel');
     await tap(page, 'Save team');
-    await expect(page.getByRole('region', { name: 'Edit team' })).toHaveCount(0);
+    await expect(page.getByRole('group', { name: 'Team sections' })).toBeVisible();
     const saved = (await storedTeams(page)).find(t => t.teamId === 'team-sluggers')!;
     expect(saved.presets).toEqual([{ id: 'preset-night', name: 'Late', lineup: ['b', 'd', 'f', 'e', 'a'], bench: ['c'] }]);
     expect(saved.defaultLineup).toEqual(SLUGGERS.defaultLineup);

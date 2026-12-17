@@ -84,89 +84,89 @@ Status: planned. The work runs in five phases, each testable on its own: Phase 1
   - Done: draft PR #19; CI run 49894346098 green (validate, database, visual, backup). The first run failed only in backup: the test-stack wipe missed `captain_account_requests` and `league_admins`; fixed with a regression test
   - _Requirements: 11.1, 4.4_
 
-- [ ] 4. Phase 2: account and administrative UX
-  - [ ] 4.1 Sync engine wording and status
+- [x] 4. Phase 2: account and administrative UX
+  - [x] 4.1 Sync engine wording and status
     - `src/sync/engine.ts`: `canCreateTeams` from `accountStatus`; `isOwner` in the roles map; League Admin messages for `NOT_TEAM_ADMIN`, `QUOTA`, `NOT_ELIGIBLE`, `OWNER_MEMBERSHIP`; `tests/v09/sync-engine.test.ts` assertion `/Captain account/` becomes `/League Admin/` (wording change, B-205)
     - _Requirements: 3.7, 12.1, 12.6_
-  - [ ] 4.2 League Admin panel for Standard Users and League Admins
+  - [x] 4.2 League Admin panel for Standard Users and League Admins
     - `Cloud.tsx` `LeagueAdminPanel` replaces `CaptainAccountPanel`: "You are Captain of …", neutral creation line with quiet request action, pending state; League Admin status, Owned_Count, Team_Quota, remaining, owned teams separate from participating teams with roles
     - _Requirements: 12.1, 12.2, 12.3, 12.4, 12.5, 13.1, 13.2, 13.5_
-  - [ ] 4.3 Ownership transfer dialog
+  - [x] 4.3 Ownership transfer dialog
     - Transfer action on each owned team; email entry, confirmation naming the team, Server result in plain words
     - _Requirements: 13.3, 13.4_
-  - [ ] 4.4 App Admin panel
+  - [x] 4.4 App Admin panel
     - `AppAdminPanel`: requests with approve and decline; League Admins with quota editor and revoke; grant by email; ownership list with `needs_review` and non-League-Admin flags and reassignment by email; rendered only for App Admins
     - _Requirements: 8.5, 14.1, 14.2, 14.3, 14.4, 14.5_
-  - [ ] 4.5 Teams list copy and grouping
+  - [x] 4.5 Teams list copy and grouping
     - `Teams.tsx`: groups "Teams you own", "Your teams", "On this device"; League Admin creation copy; creation disabled with no allocation left; the `inGame` path unchanged
     - _Requirements: 4.6, 12.6, 13.2, 13.5_
-  - [ ] 4.6 Account UX tests
+  - [x] 4.6 Account UX tests
     - Rename `tests/v09/captain-accounts.test.ts` to `league-admins.test.ts` keeping every case under League Admin names; `tests/browser/v096-account.spec.ts` (from `v095-captain-account.spec.ts`): Standard User Captain copy, no "Captain account" text anywhere, pending state, non-default quota display, transfer, App Admin screens; update `v095-structural.spec.ts` entries for the renamed panel
     - _Requirements: 3.7, 12.1, 12.2, 12.3, 12.4, 12.5, 13.1, 13.3, 13.4, 14.1, 14.2, 14.3, 14.4, 14.5_
 
-- [ ] 5. Phase 3: authenticated navigation
-  - [ ] 5.1 Routes and navigation choice
+- [x] 5. Phase 3: authenticated navigation
+  - [x] 5.1 Routes and navigation choice
     - `src/appRoute.ts`: `team` route `#/teams/<id>[/section]`, `signedIn` in `resolveAppRoute`, `navFor`; extend `tests/v09/navigation.test.ts`
     - _Requirements: 15.1, 15.2, 15.3, 16.1, 16.2, 16.3, 16.4_
-  - [ ] 5.2 Property test: landing and navigation choice
+  - [x] 5.2 Property test: landing and navigation choice
     - **Property 8: Landing and navigation choice**
     - **Validates: Requirements 15.1, 15.2, 15.3, 16.1, 16.2, 16.3, 16.4**
-  - [ ] 5.3 App navigation component and shell wiring
+  - [x] 5.3 App navigation component and shell wiring
     - `BottomNav.tsx` `AppNav` with `aria-current="page"`; `App.tsx` shows it when `navFor` returns `app`; `has-nav` padding; Game_Nav untouched
     - _Requirements: 16.1, 16.2, 16.3, 16.4, 16.5, 16.6, 20.2, 20.5_
-  - [ ] 5.4 Home selectors
+  - [x] 5.4 Home selectors
     - `src/domain/teamActions.ts` `homeSections`; `tests/v09/team-actions.test.ts` examples for empty, limits and order
     - _Requirements: 17.1, 17.2, 17.3, 17.4, 17.6_
-  - [ ] 5.5 Property test: Home sections bounded and ordered
+  - [x] 5.5 Property test: Home sections bounded and ordered
     - **Property 10: Home sections are bounded and ordered**
     - **Validates: Requirements 17.1, 17.2, 17.3**
-  - [ ] 5.6 Home dashboard screen
+  - [x] 5.6 Home dashboard screen
     - `src/components/Home.tsx`; `App.tsx` renders it for signed-in `home` and keeps Setup for guests; Start Quick Game opens Setup; renders from local data offline
     - _Requirements: 15.2, 15.4, 15.5, 17.1, 17.2, 17.3, 17.4, 17.5, 17.6, 20.1, 20.5_
-  - [ ] 5.7 Navigation browser tests
+  - [x] 5.7 Navigation browser tests
     - `tests/browser/v096-navigation.spec.ts`: guest lands on Setup; signed-in lands on Home; bare launch with an open game returns to Score; App_Nav routes and back; Game_Nav unchanged in a game; sign-out returns to the guest experience; offline Home from local data
     - _Requirements: 15.1, 15.2, 15.3, 15.4, 15.5, 16.1, 16.2, 16.3, 16.4, 16.5, 16.6, 21.2_
 
-- [ ] 6. Phase 4: team dashboards and operational workflows
-  - [ ] 6.1 Primary action selector
+- [x] 6. Phase 4: team dashboards and operational workflows
+  - [x] 6.1 Primary action selector
     - `primaryTeamAction` in `src/domain/teamActions.ts`; examples per role and state in `team-actions.test.ts`
     - _Requirements: 19.1, 19.2, 19.3, 19.4, 19.5, 19.7_
-  - [ ] 6.2 Property test: primary action follows state and permission
+  - [x] 6.2 Property test: primary action follows state and permission
     - **Property 9: Primary action follows state and permission**
     - **Validates: Requirements 19.1, 19.2, 19.3, 19.4, 19.5, 19.6, 19.7**
-  - [ ] 6.3 Team dashboard Overview
+  - [x] 6.3 Team dashboard Overview
     - `src/components/TeamDashboard.tsx`: name, season year, role or Owner badge, record and runs via `seasonView`, next game, 3 recent results, Primary_Action wired to the existing schedule, lineup, start (`onStartPlan`), resume and summary paths, quick links
     - _Requirements: 18.1, 18.3, 18.4, 18.5, 19.1, 19.2, 19.3, 19.4, 19.5, 20.4_
-  - [ ] 6.4 Roster, Games and Access sections
+  - [x] 6.4 Roster, Games and Access sections
     - Host the existing roster editor, saved lineups, `TeamGames`, `ScheduledPlanEditor` and `TeamAccess` (Captain options only for the Owner); Access shown to Captain and Owner; `Cloud.tsx` Teams panel links to Access instead of embedding it (Q-22)
     - _Requirements: 9.6, 18.1, 18.2, 18.6_
-  - [ ] 6.5 Open the dashboard from the Teams list and Home
+  - [x] 6.5 Open the dashboard from the Teams list and Home
     - Edit or View on a team and My Teams on Home navigate to the `team` route; Setup's "Manage teams & rosters" unchanged
     - _Requirements: 17.4, 18.1_
-  - [ ] 6.6 Team dashboard browser tests
+  - [x] 6.6 Team dashboard browser tests
     - `tests/browser/v096-team-dashboard.spec.ts`: sections and Primary_Action for Owner, Captain, Co-Captain, Scorer, Viewer and a Device_Team; the Captain-not-League-Admin flow manages the roster, schedules a game and scores it; offline start and continue scoring from the dashboard
     - _Requirements: 9.5, 18.1, 18.2, 19.6, 19.7, 21.4_
-  - [ ] 6.7 Layout, touch targets and new visual screens
+  - [x] 6.7 Layout, touch targets and new visual screens
     - `structural.ts` and `touch-targets.spec.ts` cover Home, Team Overview and App_Nav at 360x800 and 390x844; `cloud-visual.spec.ts` adds `home-dashboard` and `team-overview` (Q-25); contrast check on the new screens
     - _Requirements: 20.1, 20.2, 20.3, 20.4, 20.5_
-  - [ ] 6.8 Checkpoint: local unit tests and build
+  - [x] 6.8 Checkpoint: local unit tests and build
     - `npm test` and `npm run build` pass in the worktree before pushing Phase 2 to 4
     - _Requirements: 21.1_
 
 - [ ] 7. Phase 5: regression testing and release readiness
-  - [ ] 7.1 Push and run CI
+  - [-] 7.1 Push and run CI
     - Push; `scripts/ops/ci-status.sh`; read the log once. Expected visual differences only: `cloud-account-unsynced`, `cloud-conflict`, `teams` (both sizes) and the 4 new baselines; all other suites (quick-score, shell-recovery, export-restore, scoring, scorebook, cloud, frozen) green. Fix forward once
     - _Requirements: 21.1, 21.2, 21.3_
-  - [ ] 7.2 Visual approval and baselines
+  - [~] 7.2 Visual approval and baselines
     - List the differences for Giovanni; after he types exactly "Approve v0.9.6 visual differences": `SK_APPROVAL="<his words>" scripts/ops/release-baselines.sh v0.9.6 <ci-run-id>`; record the new baseline count as an update to D-04
     - _Requirements: 20.1_
-  - [ ] 7.3 Backup, dev deploy and device acceptance
+  - [~] 7.3 Backup, dev deploy and device acceptance
     - `scripts/ops/pull-backups.sh` before `scripts/ops/deploy-dev.sh`; read the backfill `needs_review` notice; Giovanni accepts on his devices, including carrgiancarlog on IHT/FT (roster, schedule, score without League Admin) and the App Admin ownership list
     - _Requirements: 9.5, 11.3, 11.4, 21.1_
-  - [ ] 7.4 Merge
+  - [~] 7.4 Merge
     - After he types exactly "Merge v0.9.6": `SK_APPROVAL="<his words>" scripts/ops/merge-release.sh v0.9.6 <pr> <head-sha>`
     - _Requirements: 21.1_
-  - [ ] 7.5 Close-out
+  - [~] 7.5 Close-out
     - Spec status line `Status: shipped in v0.9.6 (merge <sha>)`, all tasks checked; `project-state.md`; decisions; move B-205 and B-206 out of `backlog.md`; one docs commit
     - _Requirements: 22.4_
 

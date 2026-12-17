@@ -61,14 +61,14 @@ test.describe('v0.9.5 structural checks', () => {
     });
   });
 
-  test('Captain-account request and App Admin screens', async ({ browser }) => {
+  test('League Admin request and App Admin screens', async ({ browser }) => {
     const applicant = await device(browser), admin = await device(browser);
     const applicantEmail = email('applicant'), adminEmail = email('admin');
     await allow(applicant.page, applicantEmail, false);
     await signIn(applicant.page, applicantEmail);
-    await checkWidths(applicant.page, 'Captain account request', async () => {
-      await expect(applicant.page.getByRole('region', { name: 'Captain account' })).toBeVisible();
-      await expect(applicant.page.getByRole('button', { name: 'Request a Captain account' })).toBeVisible();
+    await checkWidths(applicant.page, 'League Admin request', async () => {
+      await expect(applicant.page.getByRole('region', { name: 'League Admin' })).toBeVisible();
+      await expect(applicant.page.getByRole('button', { name: 'Request League Admin access' })).toBeVisible();
     });
     await allow(admin.page, adminEmail);
     await signIn(admin.page, adminEmail);
@@ -76,8 +76,8 @@ test.describe('v0.9.5 structural checks', () => {
     await back(admin.page);
     await openAccount(admin.page);
     await checkWidths(admin.page, 'App Admin', async () => {
-      await expect(admin.page.getByRole('region', { name: 'Captain account' })).toContainText('App Admin');
-      await expect(admin.page.getByRole('button', { name: 'Grant Captain account' })).toBeVisible();
+      await expect(admin.page.getByRole('region', { name: 'App Admin' })).toBeVisible();
+      await expect(admin.page.getByRole('button', { name: 'Grant League Admin' })).toBeVisible();
     });
     await applicant.context.close(); await admin.context.close();
   });

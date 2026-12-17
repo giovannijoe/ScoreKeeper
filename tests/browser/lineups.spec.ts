@@ -168,11 +168,14 @@ test.describe('Default lineup and presets', () => {
     await page.getByText('Save this lineup').click(); await tap(page, 'Save as default lineup');
     await expect(note(page).filter({ hasText: 'Saved as the default' })).toBeVisible();
     await tap(page, 'Manage teams & rosters'); await tap(page, 'Edit Sluggers');
+    await page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Roster', exact: true }).click();
     await page.getByLabel('Player 1 name').fill('Annie');       // rename Ann
     await rowAction(page, 'Remove player 2'); // remove Bo
     await tap(page, '+ Add player');
     await page.getByLabel('Player 7 name').fill('Hal'); await page.getByLabel('Player 7 number').fill('8');
-    await tap(page, 'Save team'); await tap(page, '← Back to setup');
+    await tap(page, 'Save team');
+    await page.evaluate(() => { window.location.hash = '#/setup'; });
+    await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
     await pick(page);
     expect(await lineupNames(page)).toEqual(['Annie', 'Cy', 'Di', 'Ed']);
     expect(await benchNames(page)).toEqual(['Flo', 'Hal']);
@@ -214,9 +217,12 @@ test.describe('Games, substitutions and history', () => {
     await page.getByText('Save this lineup').click(); await tap(page, 'Save as default lineup');
     await expect(note(page).filter({ hasText: 'Saved as the default' })).toBeVisible();
     await tap(page, 'Manage teams & rosters'); await tap(page, 'Edit Sluggers');
+    await page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Roster', exact: true }).click();
     await page.getByLabel('Player 1 name').fill('Annie'); await page.getByLabel('Player 1 number').fill('77');
     await rowAction(page, 'Remove player 3');
     await tap(page, 'Save team');
+    await page.locator('a.brand').click();
+    await tap(page, 'Manage teams & rosters');
     await expect(page.getByRole('status').filter({ hasText: 'Saved Sluggers.' })).toBeVisible();
     const team = (await storedTeams(page))[0];
     expect(team.players[0]).toMatchObject({ name: 'Annie', number: '77' });

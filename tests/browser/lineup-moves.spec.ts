@@ -61,11 +61,14 @@ test('Playing for is the first field of the Game page; the team editor has the s
   await page.getByLabel('Import teams (JSON)').setInputFiles({ name: 'teams.json', mimeType: 'application/json', buffer: Buffer.from(teamsExportJson([SLUGGERS, OWLS], '2026-11-01T10:00:00.000Z')) });
   await expect(page.getByRole('status').filter({ hasText: /Imported/ })).toBeVisible();
   await tap(page, 'Edit Sluggers');
+  await page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Roster', exact: true }).click();
   await rowAction(page, 'Move player 6 to the top');
   await expect(page.getByLabel('Player 1 name')).toHaveValue('Flo');
   await page.getByRole('button', { name: 'Drag Flo to reorder (arrow keys also move it)' }).focus(); await page.keyboard.press('ArrowDown');
   await expect(page.getByLabel('Player 2 name')).toHaveValue('Flo');
-  await tap(page, 'Save team'); await tap(page, '← Back to setup');
+  await tap(page, 'Save team');
+  await page.evaluate(() => { window.location.hash = '#/setup'; });
+  await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
   const first = page.locator('form label, form select, form input').first();
   await expect(first).toContainText('Playing for');
   await page.getByLabel('Playing for').selectOption({ label: 'Owls B · 2 active' });
@@ -83,6 +86,7 @@ test('a ⋮ action hands focus back to its row only when nobody has moved on; a 
   await page.getByLabel('Import teams (JSON)').setInputFiles({ name: 'teams.json', mimeType: 'application/json', buffer: Buffer.from(teamsExportJson([SLUGGERS, OWLS], '2026-11-01T10:00:00.000Z')) });
   await expect(page.getByRole('status').filter({ hasText: /Imported/ })).toBeVisible();
   await tap(page, 'Edit Sluggers');
+  await page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Roster', exact: true }).click();
   const menu = page.locator('details.row-menu', { has: page.getByRole('button', { name: 'Move player 6 to the top', exact: true, includeHidden: true }) });
   await menu.locator('summary').click();
   const queued = await page.evaluate(() => { // hold the menu's focus-return callback for the length of this one click, then let frames run normally again

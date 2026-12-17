@@ -2,11 +2,13 @@
 // document.elementFromPoint along the horizontal and vertical lines through its centre, so invisible hit-area extensions (::after)
 // count and any neighbouring element that steals taps shows up. Runs at three phone sizes. Target: about 44 x 44 CSS px.
 import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import type { Browser, Page } from '@playwright/test';
 import { finishOurHalf, fixture, play, SEASON_GAMES, seasonGame } from './fixtures.ts';
 import { dialog, freezeClock, openGame, openWithLibrary, tap } from './support.ts';
 import { withBases } from '../v05/helpers.ts';
 import type { GameState } from '../../src/domain/types.ts';
+import { allow, device, email, signIn } from './cloud-support.ts';
+import { expectContrast, expectStructural, expectWithinFirstScreen } from './structural.ts';
 
 const VIEWPORTS = [{ width: 360, height: 800 }, { width: 390, height: 844 }, { width: 412, height: 915 }];
 const MIN = 44;
@@ -214,6 +216,88 @@ for (const viewport of VIEWPORTS) {
       await tap(page, /^vs Harbour Hawks/);
       const detail = await expectTouchable(page, 'main');
       for (const name of ['← All games', 'Download JSON backup', 'Discard game']) expect(detail.some(h => h.label.includes(name)), name).toBe(true);
+    });
+  });
+}
+// v0.9.6 (B-206): the new signed-in Home, Team Overview and App_Nav get the same structural, contrast and real-hit-area checks at both required phone sizes.
+const NEW_SCREEN_VIEWPORTS = [{ width: 360, height: 800 }, { width: 390, height: 844 }];
+const appNav = (page: Page) => page.getByRole('navigation', { name: 'App views' });
+const appLink = (page: Page, name: 'HOME' | 'TEAMS' | 'STATS' | 'ACCOUNT') => appNav(page).getByRole('link', { name, exact: true });
+
+/** Sign in on the cloud build and create one cloud team through the new TEAMS destination. */
+async function signedInWithTeam(browser: Browser, viewport: { width: number; height: number }, team: string) {
+  const d = await device(browser, viewport);
+  const address = email(`layout-${viewport.width}`);
+  await allow(d.page, address);
+  await signIn(d.page, address);
+  await appLink(d.page, 'TEAMS').click();
+  await expect(d.page.getByRole('heading', { name: 'Teams & rosters' })).toBeVisible();
+  await d.page.getByLabel('New team name').fill(team);
+  await tap(d.page, 'Create team');
+  for (const [i, [name, number]] of [['Ann', '7'], ['Bo', '12'], ['Cy', '3']].entries()) {
+    await tap(d.page, '+ Add player');
+    await d.page.getByLabel(`Player ${i + 1} name`).fill(name);
+    await d.page.getByLabel(`Player ${i + 1} number`).fill(number);
+  }
+  await tap(d.page, 'Save team');
+  await expect(d.page.getByRole('region', { name: 'Teams and rosters' })).toBeVisible();
+  await expect(d.page.getByRole('listitem').filter({ hasText: team }).first()).toContainText('Cloud Saved', { timeout: 30_000 });
+  return d;
+}
+
+async function expectAppNavTouchable(page: Page) {
+  const hits = await expectTouchable(page, '.app-nav');
+  expect(hits).toHaveLength(4);
+  for (const name of ['HOME', 'TEAMS', 'STATS', 'ACCOUNT']) {
+    const hit = hits.find(h => h.label.includes(name));
+    expect(hit, `${name} App_Nav item`).toBeDefined();
+    expect(hit!.w, `${name} App_Nav width`).toBeGreaterThanOrEqual(MIN - TOLERANCE);
+    expect(hit!.h, `${name} App_Nav height`).toBeGreaterThanOrEqual(MIN - TOLERANCE);
+    expect(hit!.selfHit, `${name} App_Nav is not covered`).toBe(true);
+  }
+}
+
+for (const viewport of NEW_SCREEN_VIEWPORTS) {
+  test.describe(`v0.9.6 Home, Team Overview and App_Nav ${viewport.width}x${viewport.height}`, () => {
+    test.use({ viewport });
+
+    test('structure, AA text contrast, touch targets and the first-screen Primary_Action', async ({ browser }) => {
+      test.setTimeout(180_000);
+      const team = `Layout ${viewport.width}`;
+      const d = await signedInWithTeam(browser, viewport, team);
+      try {
+        const page = d.page;
+        await appLink(page, 'HOME').click();
+        await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+        await expect(page.getByRole('list', { name: 'My Teams' })).toContainText(team);
+        await expect(appLink(page, 'HOME')).toHaveAttribute('aria-current', 'page');
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await expectStructural(page, `Home ${viewport.width}x${viewport.height}`);
+        await expectContrast(page, `Home ${viewport.width}x${viewport.height}`, 'main, .app-nav, .app-header, .status-strip');
+        const homeHits = await expectTouchable(page, 'main');
+        for (const name of ['Start Quick Game', `Open ${team}`]) {
+          expect(homeHits.some(h => h.label.includes(name)), `Home action ${name}`).toBe(true);
+        }
+        await expectAppNavTouchable(page);
+
+        await tap(page, `Open ${team}`);
+        await expect(page.getByRole('heading', { name: team, exact: true })).toBeVisible();
+        await expect(appLink(page, 'TEAMS')).toHaveAttribute('aria-current', 'page');
+        const primary = page.getByRole('button', { name: 'Schedule Game', exact: true });
+        await expect(primary).toBeVisible();
+        await page.evaluate(() => window.scrollTo(0, 0));
+        // Requirement 20.4: a new team's Primary_Action is fully inside the first screen.
+        await expectWithinFirstScreen(page, primary, `Team Overview ${viewport.width}x${viewport.height}`);
+        await expectStructural(page, `Team Overview ${viewport.width}x${viewport.height}`);
+        await expectContrast(page, `Team Overview ${viewport.width}x${viewport.height}`, 'main, .app-nav, .app-header, .status-strip');
+        const teamHits = await expectTouchable(page, 'main');
+        for (const name of ['Schedule Game', 'All games', 'Roster', 'Schedule a game']) {
+          expect(teamHits.some(h => h.label.includes(name)), `Team Overview action ${name}`).toBe(true);
+        }
+        await expectAppNavTouchable(page);
+      } finally {
+        await d.context.close();
+      }
     });
   });
 }

@@ -77,14 +77,15 @@ test.describe('Team sections', () => {
   test('Lineups lists the saved lineups and removes them with Save team; Games says when the team has none', async ({ page }) => {
     await openSetup(page); await importTeams(page);
     await tap(page, 'Manage teams & rosters'); await tap(page, 'Edit Sluggers');
-    await page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Lineups' }).click();
+    await page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Roster', exact: true }).click();
     const lineups = page.getByRole('region', { name: 'Saved lineups' });
     await expect(lineups).toContainText('Default lineup'); await expect(lineups).toContainText('Bats: Bo, Ann, Cy, Di. Bench: Ed, Flo.'); await expect(lineups).toContainText('Night');
     await page.getByRole('button', { name: 'Remove lineup Night' }).click();
     await tap(page, 'Remove default lineup'); await expect(lineups).toContainText('None saved');
-    await page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Games' }).click();
+    await page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Games', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Team games' })).toContainText('No saved games for this team on this device yet.');
-    await tap(page, 'Save team'); await expect(page.getByRole('region', { name: 'Teams and rosters' })).toBeVisible();
+    await tap(page, 'Save team');
+    await expect(page.getByRole('group', { name: 'Team sections' })).toBeVisible();
     const sluggers = (await storedTeams(page)).find(t => t.name === 'Sluggers')!;
     expect(sluggers.defaultLineup).toBeUndefined(); expect(sluggers.presets).toBeUndefined();
   });
