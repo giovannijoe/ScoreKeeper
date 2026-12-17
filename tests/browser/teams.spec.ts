@@ -51,7 +51,8 @@ async function addPlayer(page: Page, n: number, name: string, number: string, ca
 }
 async function saveTeam(page: Page): Promise<void> {
   await tap(page, 'Save team');
-  await expect(page.getByRole('region', { name: 'Teams and rosters' }).or(page.getByRole('group', { name: 'Team sections' })).first()).toBeVisible();
+  // The editor closes only after the save is persisted, so wait for the post-save list, not the already-visible editor.
+  await expect(page.getByRole('region', { name: 'Teams and rosters' })).toBeVisible();
 }
 const storedTeams = (page: Page): Promise<Team[]> => page.evaluate(() => new Promise((resolve, reject) => {
   const open = indexedDB.open('diamond-ledger-v4');
