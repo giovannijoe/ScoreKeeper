@@ -51,7 +51,9 @@ async function addPlayer(page: Page, n: number, name: string, number: string, ca
 }
 async function saveTeam(page: Page): Promise<void> {
   await tap(page, 'Save team');
-  await expect(page.getByRole('region', { name: 'Teams and rosters' }).or(page.getByRole('group', { name: 'Team sections' })).first()).toBeVisible();
+  // A new team closes the editor; an existing team stays on its dashboard. In both flows the draft status line goes away
+  // only after the save is persisted, so wait for it instead of a section that is already visible while editing.
+  await expect(page.getByRole('status').filter({ hasText: /Draft (not )?saved on this device/ })).toHaveCount(0);
 }
 const storedTeams = (page: Page): Promise<Team[]> => page.evaluate(() => new Promise((resolve, reject) => {
   const open = indexedDB.open('diamond-ledger-v4');
