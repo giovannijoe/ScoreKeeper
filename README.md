@@ -55,7 +55,7 @@ The design rests on seven ideas:
 4. **Old games stay readable.** A change to the saved format gets a new database. The previous engine is kept, unchanged, in `src/frozen/`. Older games open read-only, and older databases are never written to.
 5. **Season figures are never stored.** Each save also refreshes the game's copy in the library, in the same database transaction. Season totals and leaders are recomputed by replaying those games, so they can never drift from the box scores.
 6. **Offline first.** The service worker caches the app and its self-hosted fonts, and the app makes no network calls.
-7. **The look is defined once.** Colours, type, spacing, corner radius and touch sizes are design tokens in `src/tokens.css`. `src/styles.css` uses only those tokens. See [docs/ux/design-system.md](docs/ux/design-system.md).
+7. **The look is defined once.** Colours, type, spacing, corner radius and touch sizes are design tokens in `src/tokens.css`. `src/styles.css` holds no colour literals; new rules use tokens, and the remaining older size and spacing literals are listed in [docs/ux/design-system.md](docs/ux/design-system.md).
 
 ### Where things are
 
@@ -75,7 +75,7 @@ The design rests on seven ideas:
 | `scripts/deploy/`, `scripts/backup/`, `scripts/ops/` | Cloudflare Pages preparation and live check; encrypted, restore-tested backups; the Mac's backup copy and recovery drill ([runbook](docs/cloud/runbook.md)) |
 | `.github/workflows/` | CI (`ci.yml`), the manual screenshot-baseline workflow, deploys (`deploy.yml`) and backups (`backup.yml`) |
 | `docs/` | Scoring audit, rule research, design system, and visual change notes for each release. Older material is in `docs/history/`. |
-| `.kiro/steering/` | Rules for AI coding assistants: scope control and the design system |
+| `.kiro/steering/` | Rules for AI coding assistants: scope control, domain rules, authorization, the design system, delivery and release process |
 
 ## Quality gates
 

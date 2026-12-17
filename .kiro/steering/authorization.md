@@ -37,5 +37,7 @@ Each cloud team has exactly one accountable **Owner** (`teams.owned_by`), who al
 ## The Server decides; `permissions.ts` mirrors
 The database functions, RLS policies and triggers are the only authority. `src/sync/permissions.ts` (`teamCapabilities`) mirrors the matrix only to show or hide controls; hiding a control is never security. The fake cloud mirrors the same rules, and property/contract tests prove the mirror equals the Server. Every write is re-checked server-side.
 
+Role-aware screens (Home, Team Dashboard, Account panels, primary actions) may differ by account level, Team_Role, Owner and Device_Team, but take those facts from the Server through this mirror and never add permission logic of their own. Name props and variables for what they hold: a list filtered by `role === 'owner'` is Captain teams, not owned teams (D-56).
+
 ## v2.0 boundary
 v0.9.6 has no league entity, league id, tenant structure or league management function. League Admin is global and app-level. v2.0 adds `leagues`, nullable `teams.league_id` and `league_memberships`; one membership per active `league_admins` row seeds it, quotas may move per league, and `owned_by`, `created_by`, memberships, games and events stay unchanged. League-scoped checks become `private.is_league_admin_of(league_id, uid)`; team-role checks (`has_team_role`) do not change. The official league score stays separate from team scorebooks (invariant 4).

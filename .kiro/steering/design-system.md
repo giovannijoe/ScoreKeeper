@@ -1,22 +1,83 @@
 ---
 inclusion: fileMatch
-fileMatchPattern: "src/**/*.{css,tsx}"
+fileMatchPattern: ["src/**/*.{css,ts,tsx}", "tests/browser/**/*.{ts,css}", "docs/ux/**", "index.html", "public/**/*"]
 ---
-# Design system (UX modernization)
+# Design system (durable UX guidance)
 
-Scorekeeper's look is defined by tokens in `src/tokens.css` and the CSS primitives in `src/styles.css`. Details: `docs/ux/design-system.md`.
+The current app is the visual and behaviour baseline. This file guides presentation and interaction changes; it does not authorize scoring, persistence, authorization or navigation changes. Restructuring navigation, setup, scoring layouts or dashboards needs an approved spec with updated tests (D-56).
 
-#[[file:src/tokens.css]]
+Read before changing:
+- Design tokens: `src/tokens.css`
+- Shared styles and cascade-sensitive legacy rules: `src/styles.css`
+- Current components, navigation, layouts and known exceptions: `docs/ux/design-system.md`
+- Product invariants: `agents.md`. Account and team authority: `authorization.md`. Scoring, statistics and profile rules: `domain-rules.md`
+- Test maintenance: `delivery.md` and `tests/browser/README.md`. Visual approval: `release-process.md`
 
-1. Use tokens. Never add colour, radius, shadow, font-size or font-family literals to styles.css or TSX. Use a spacing literal only where no `--space-*` step fits, with a comment.
-2. Reuse primitives before adding a class or component: .panel, .primary/.secondary/.quiet/.danger, .small/.big/.full, .badge, .chip, .seg, .tabs, .notice/.info/.error, .eyebrow, .section-heading, .button-row, .form-grid, .check (.switch), .status-chip, .status-pill, .file-picker, .play-group, .setup-card, .stepper, .side-pill, .sticky-actions, .roster-row, .monogram, and the Dialog, BottomNav, StepBar, Stepper, SidePicker, RowMenu and Monogram components. The dark feature surface (--feature*) is for the live scoreboard and the season summary (.season-card) only.
-3. Rule order in styles.css is significant: never move rules; add screen styles to that screen's section.
-4. Never rename or remove classes, ids or aria names used by tests. Never add text-transform (tests read innerText).
-5. Touch targets: 48px default (`--tap`), 44px minimum (`--tap-min`; the play buttons use it since v0.8.1), at least 8px between scoring targets; keep the invisible ::after hit-area extensions.
-6. Colour meaning: red = OUT or destructive, green = safe, amber = warning or unconfirmed, navy accent = primary or selected. Colour is never the only signal.
-7. Hover only inside @media (hover: hover). Transitions only inside @media (prefers-reduced-motion: no-preference), and only for colour, border and shadow.
-8. Visual changes follow docs/ux/design-system.md "Visual change process": committed screenshot baselines are updated once per release, only after Giovanni approves the CI diagnostics report. Never update baselines or thresholds on your own.
-9. Large text (200 %) must never break a word or scroll sideways: size columns and flex bases in rem (not px), or use the `scoreboard` / `scoring` container queries in em; never rely on hyphenation. `tests/browser/scoring-layout.spec.ts` checks this on the scoring screens, and that all 14 play buttons fit above the bottom bar at 390 x 844, also after a play.
-10. Roster rows keep their row actions (move to the top / up / down / to the bottom, bench, remove) in the ⋮ RowMenu with the same accessible names ("Move Mike up"), and start with a drag grip (`useDragReorder` in RosterParts.tsx: pointer events and arrow keys). Setup is two pages in one form (Game, Lineup); tests move between them with `toLineup()` / `coedOn()` in tests/browser/setup-helpers.ts and reach row actions with `rowAction()` in tests/browser/support.ts. During a game, exports, Set up a new game and Restore live in the More view; Teams is a bottom-bar view. `tests/browser/setup-layout.spec.ts` checks setup, rows, the bar and 200 % text on setup screens.
-11. Stats (v0.8.0) opens on This game, whose table keeps the heading "Batting statistics" (tests read it with `statsRow()`). Season and Games read the game library: figures come from `src/domain/library.ts` (pure, unit-tested in tests/v08), never from screen code. Library records live in the 'snapshots' store under `game:<id>` keys and are written only by `saveGame` (in the same transaction as the active slot) and deleted only by `removeFromLibrary`. A season player is one name + jersey number (ids are reused by Setup's sample rows). `tests/browser/stats-library.spec.ts` checks the views, the sums and 200 % text.
-12. v0.8.1: HR(F) is never locked by the fence limit; what a tap records over the limit comes from `src/domain/overLimit.ts` (unit-tested), never from screen code. League profiles may name the association they are based on (`applyAssociation` in profiles.ts sets only the coed option, the over-limit penalty and `sacFly`); a game without `sacFly` keeps the outfield-only rule. The scoreboard is drawn on the Score view only. Discard goes through `discardGame` and all-games import through `importLibrary` (never the active slot).
+## 1. Field-first and action-first
+- Design for a scorer on a softball field: mobile first, readable in varying light, touch friendly and usable one-handed where practical.
+- Make the next permitted scoring or team action immediately recognizable. Secondary settings, exports and administration belong in menus, disclosures or dedicated views.
+- Keep live scoring local-first. Never make an interaction wait for connectivity, and distinguish saved locally from saved to the cloud.
+
+## 2. Progressive disclosure without loss of context
+- Prefer compact, task-focused screens; reduce scrolling and navigation depth for frequent workflows.
+- Disclose secondary detail progressively, but keep required state, confirmations, errors and the effect of an action visible.
+- Preserve entered state when moving between steps. A single-screen workflow is a preference, not a reason to hide a necessary decision or to build an overlong page.
+- Hiding a destination or control is never an authorization control.
+
+## 3. One component system, responsibility-aware experiences
+- Every account and team context uses the same foundations; dashboards, navigation and primary actions may differ by responsibility.
+- Account level: App Admin, League Admin, Standard User, Guest. Team level: Owner (`teams.owned_by`), Captain (database role `owner`), Co-Captain, Scorer, Viewer. A Device_Team is local and has no Access section.
+- Never confuse Owner with Captain: Owner powers come from `teams.owned_by`, never from the Captain role alone.
+- Derive the actions offered from Server-provided facts through the capability mirror (`src/sync/permissions.ts`). The Server remains the authority. Components never carry their own permission logic.
+- A role-specific variant needs requirements and tests for each role it serves.
+
+## 4. Tokens and visual foundations
+- Use semantic tokens for colour, typography, radius, elevation, spacing, touch sizes and motion. Read `src/tokens.css` before adding or changing one; names describe the role, never the hue.
+- New or changed declarations use a token wherever one fits. Structural geometry may use the CSS unit that suits it. When a scale lacks a needed step, add a token or write a commented, focused exception.
+- Do not rewrite unrelated legacy literals during a feature or layout change. Significant exceptions are listed in `docs/ux/design-system.md`.
+- Use `--feature*` foreground and background tokens together. Approved dark surfaces: the live scoreboard and the season summary. Another use is a design decision.
+
+## 5. Reuse and evolve components safely
+- Reuse a current component or class when it expresses the interaction. Do not add a near-duplicate to avoid understanding the existing one.
+- A legacy pattern may be replaced when it no longer fits: record the reason, update the inventory and migrate the tests without reducing coverage.
+- `src/styles.css` is cascade-sensitive: later rules intentionally override earlier ones. Never reorder or move rules as part of unrelated work.
+- Modularizing the CSS is a dedicated refactor with visual and functional regression evidence. Until then, follow the file's actual section and append conventions; its opening index is out of date.
+
+## 6. Colour, status and contrast
+- Red means OUT or destructive; green means safe or success; amber means warning, proposed or unconfirmed; the navy accent means primary or selected. Focus and disabled states use their own tokens.
+- Colour is never the only signal: pair it with a label, icon, shape or state.
+- New and changed screens meet WCAG 2.1 AA text contrast (`tests/browser/structural.ts`). Do not infer contrast from a token name.
+
+## 7. Touch, keyboard and focus
+- Touch targets default to 48px (`--tap`); 44px (`--tap-min`) is the floor, measured as the real hit area including invisible extensions. Keep at least 8px between scoring targets; nothing overlaps or clips a control.
+- Every pointer interaction has a keyboard and assistive-technology path. Reordering works by pointer and by keys; every roster action stays reachable with a player-specific accessible name.
+- Menus, dialogs and step changes keep a logical focus order, close predictably and return focus. Never reuse a detached focus target after rows remount.
+- Selected, pressed, current, expanded and disabled states are exposed semantically, not only visually.
+
+## 8. Responsive text and reflow
+- At 200% text, affected screens have no word broken inside itself and no page-level sideways scroll. Whole words may wrap; long user-entered values wrap or stay contained.
+- Use intrinsic layouts, relative units and container queries where they help. Do not design around one screen size, an exact button count or a fixed column count.
+- A component may scroll internally (a data table) when the page itself does not.
+- Verify every affected role, workflow and state at a small and a large phone size, and tablet when the design supports it. `delivery.md` and `tests/browser/README.md` hold the current matrix.
+
+## 9. Hover and motion
+- Hover styles only inside `@media (hover: hover)`.
+- Non-essential transitions and animation only inside `@media (prefers-reduced-motion: no-preference)`, using the motion tokens.
+- Motion may use opacity, transform or other properties when it explains continuity or state. It is never needed to understand the screen, and reduced motion keeps every piece of information and every action.
+
+## 10. Accessible and testable UI contracts
+- Roles, accessible names, labels, state announcements, keyboard operation and focus behaviour are user-facing contracts. Keep them unless an approved change replaces them.
+- Tests locate controls by role, name and observable behaviour rather than class, id, DOM position or styled `innerText`.
+- Classes, ids and helpers may change when the tests change in the same task. Never delete, skip, weaken or loosen a test to get green.
+- Visible text comes from real DOM content, not CSS-generated text. Styling such as `text-transform` never stands in for a clear label.
+
+## 11. Domain, storage and authorization boundaries
+- Screens present domain outcomes. They never re-derive scoring, fence-limit, association, statistics, season-identity or permission rules (owners: `domain-rules.md`, `authorization.md`).
+- Statistics come from replay. Game-library writes and deletes go through `src/storage/persistence.ts`; screens never touch the `snapshots` store directly.
+- Presentation work never changes frozen game formats, append-only history, player identities or imported records.
+
+## 12. Current state and visual change control
+- `docs/ux/design-system.md` describes the current inventory, navigation contexts, setup, scoring, roster and Stats layouts and the known legacy exceptions. Keep it current and descriptive; it is not a permanent ban on improvement.
+- Until an approved change replaces them, these are regression baselines: Game_Nav and App_Nav, the Stats default views, and the live scoreboard on the Score view only.
+- Intentional visual changes follow `release-process.md`. Never self-approve screenshot baselines or change comparison thresholds.
+- A UX change updates its requirements, tests, `docs/ux/design-system.md` and its expected visual differences together.

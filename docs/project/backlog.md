@@ -2,7 +2,7 @@
 Status: advisory. Agent-maintained; Giovanni decides scheduling. IDs are never reused.
 - When an item is scheduled for a release, add it to that release's spec (`.kiro/specs/vX.Y.Z-<name>/requirements.md`) with the same ID and mark it here as `Scheduled vX.Y.Z`. Remove it from this file once the release is merged.
 - When a question is answered, write the decision into `decisions.md` with a new D- ID and delete the question here (the D- row names it).
-- Next IDs: B-207, Q-26, E-09.
+- Next IDs: B-211, Q-27, E-09.
 
 Types: Bug (observed wrong behaviour), Finding (new need), Design, Wording, Hardening, Planned, Investigation. Sizes: S / M / L.
 
@@ -14,6 +14,10 @@ Types: Bug (observed wrong behaviour), Finding (new need), Design, Wording, Hard
 | B-202 | Modern look for the CR tag on the base | Design | S | Redesign (v0.9.6+) |
 | B-203 | Why the `stats-season` baseline shows no About line (CI shows it stable) | Investigation | S | Any time; curiosity only |
 | B-204 | Dropped with the handover kit (D-41): the kit `sk fix` step no longer applies. Kept only so the ID is not reused | — | — | — |
+| B-207 | 200 % text check (no broken words, no sideways scroll) for Home, Team Overview and App_Nav; today `touch-targets` checks them at normal text only (D-56) | Hardening | S | Next release that touches those screens |
+| B-208 | Responsive checks beyond the two visual phone sizes: a large phone and a tablet for the screens whose layout supports them, functional (not new baselines unless approved) (D-56) | Hardening | S–M | With the next UX release |
+| B-209 | Source cleanup found in the D-56 audit: rename `RuleProfiles` `ownerTeams` (it holds Captain teams, role `owner`), fix the `--feature*` comment in `tokens.css` (season summary too), remove the unused `.tabs` CSS | Wording | S | Any code release; `.tabs` removal needs a visual check |
+| B-210 | Optional CSS modularization of `styles.css` (late overrides, stale index) as its own refactor with visual and functional regression evidence | Design | M | Only if Giovanni schedules it |
 | JF-2 | Joint finding 2: "Use the cloud game → The cloud cannot be reached" while Sync works. Likely the fetch-verify-then-download order in `Cloud.tsx` `resolveGame` (unproven) | Bug | S–M | After evidence E-02 |
 | JF-4 | Joint finding 4 hardening: H1 keep an in-progress setup lineup across reconnect; H2 name lost lineups before "Keep my team" | Hardening | M | After evidence E-03 |
 
@@ -21,6 +25,7 @@ Types: Bug (observed wrong behaviour), Finding (new need), Design, Wording, Hard
 
 | ID | Item | Question |
 |---|---|---|
+| Q-26 | D-56 | Promote the fence-limit, association and season-identity behaviour (now a descriptive section of `.kiro/steering/domain-rules.md`) into the normative table of `docs/project/domain-rules.md`, and reword "CR: display" so the CR tag's meaning is fixed but its look may change? Recommended: yes to both; wording only, no behaviour change |
 | Q-10 | B-101 | Now that team-wide discard has shipped, should the empty IHT/FT vs Buffaloes duplicate (`f8835d11-602e-4675-8363-cb805e1e9ecb`) and the H8 Us vs PGM game be discarded? Data change only through the app's discard, with his OK |
 Answered questions Q-01 to Q-09 and Q-11 to Q-25 are recorded as D-22 to D-36 and D-42 to D-51.
 

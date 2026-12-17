@@ -7,13 +7,13 @@ This is an existing, working slowpitch softball scorekeeping app in incremental 
 - Prefer small, targeted edits. No unrelated redesigns, rewrites or refactors. If a request needs a broader change than expected, explain why before proceeding.
 - Do not change scoring rules for an appearance or layout request. Scoring, credit and statistic rules: `docs/project/domain-rules.md`; confirm anything it does not cover with Giovanni.
 - Do not change data structures or persisted game formats without explicit approval.
-- Reuse existing components, functions and CSS conventions. Keep mobile-first, touch-friendly controls.
+- Reuse existing components, functions and CSS conventions where they fit; replace a legacy pattern only through approved UX work (`design-system.md`). Keep mobile-first, touch-friendly controls.
 - Do not start a full spec workflow for a minor change. Releases use one spec each (`.kiro/specs/`).
 
 ## Product invariants
 1. Local first, cloud second: never block live scoring on connectivity; distinguish saved locally from saved to the cloud.
 2. No unauthorized writes: the server enforces permissions; hiding something in the UI is not security.
-3. History stays true: cloud game logs are append-only and hash-chained; frozen game formats replay exactly; statistics are recalculated from plays; player identities and imported records are never silently changed.
+3. History stays true: cloud game logs are append-only and hash-chained; frozen game formats replay exactly; statistics are recalculated from plays, never stored; player identities and imported records are never silently changed. Local game-library writes and deletes go only through `src/storage/persistence.ts`.
 4. Team scorebooks stay independent: an official league score is a separate future authority.
 5. Roles are scoped: team Captain, global App Admin and League Admin are different things. Account level, team level, Owner rules, the permission matrix and the v2.0 boundary: `.kiro/steering/authorization.md`.
 6. One official scorer per team-owned game.
