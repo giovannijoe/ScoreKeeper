@@ -2882,13 +2882,15 @@ html:has(.sticky-actions) {
 .home-list > li > .secondary {
   flex: 0 0 auto;
 }
-/* v0.9.6 (B-205): the League Admin request note shares a wrapping row. At 200 % text the label may shrink
-   instead of forcing the page wider than the phone. */
-.panel[aria-label="League Admin"] .button-row > label {
+/* v0.9.6 (B-205): the League Admin request note and App Admin forms share wrapping rows. At 200 % text the
+   label may shrink instead of forcing the page wider than the phone (App Admin also loads lists at 200 %). */
+.panel[aria-label="League Admin"] .button-row > label,
+.panel[aria-label="App Admin"] .button-row > label {
   flex: 1 1 14rem;
   min-width: 0;
 }
-.panel[aria-label="League Admin"] .button-row > label input {
+.panel[aria-label="League Admin"] .button-row > label input,
+.panel[aria-label="App Admin"] .button-row > label input {
   min-width: 0;
   max-width: 100%;
 }

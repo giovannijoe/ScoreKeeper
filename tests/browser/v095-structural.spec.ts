@@ -78,6 +78,9 @@ test.describe('v0.9.5 structural checks', () => {
     await checkWidths(admin.page, 'App Admin', async () => {
       await expect(admin.page.getByRole('region', { name: 'App Admin' })).toBeVisible();
       await expect(admin.page.getByRole('button', { name: 'Grant League Admin' })).toBeVisible();
+      // The App Admin lists load asynchronously; check the 200 % layout with the request rows present,
+      // otherwise this test passes or fails on a race with the network.
+      await expect(admin.page.getByRole('list', { name: 'League Admins' }).getByText(adminEmail)).toBeVisible();
     });
     await applicant.context.close(); await admin.context.close();
   });
