@@ -9,6 +9,8 @@ sk_init ci-status
 SHA=$(git rev-parse "${1:-HEAD}") || die "unknown ref ${1:-HEAD}"
 log "COMMIT=${SHA:0:7}"
 ID=$(find_run ci.yml "$SHA") || die "no ci.yml run for ${SHA:0:7} after 10 minutes (CI runs for ready-for-review PRs to main that change more than docs, and by hand: gh workflow run ci.yml --ref <branch>)"
+# The newest run may be the draft's skipped run while GitHub is still creating the run for "ready for review".
+if [ "$(run_state "$ID")" = skipped ] && N=$(newer_run "$SHA" "$ID"); then log "SKIPPED_DRAFT_RUN=$ID"; ID=$N; fi
 if wait_run "$ID" CI; then done_ok; exit 0; fi
 if [ "$(run_state "$ID")" = skipped ]; then
   log "NOT_TESTED: every job was skipped because the PR is a draft. Mark it ready for review (gh pr ready <pr>) to run CI."

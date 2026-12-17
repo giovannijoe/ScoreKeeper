@@ -63,5 +63,12 @@ view completed failure failure
 if ci_green abc; then r=0; else r=1; fi
 check 'ci_green refuses a failed run' '1 failure' "$r $CI_STATE"
 
+SK_FIND_TRIES=2; SK_FIND_SLEEP=0
+SK_FAKE_LIST='[{"databaseId":43}]'
+check 'newer_run finds the run created after the skipped draft run' 43 "$(newer_run abc 42)"
+SK_FAKE_LIST='[{"databaseId":42}]'
+if newer_run abc 42 > /dev/null; then r=0; else r=1; fi
+check 'newer_run gives up when no newer run appears' 1 "$r"
+
 echo "$N tests, $FAILS failed"
 [ "$FAILS" -eq 0 ]

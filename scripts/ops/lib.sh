@@ -53,6 +53,18 @@ ci_green() {
   if [ -z "$CI_RUN" ]; then CI_STATE=none; else CI_STATE=$(run_state "$CI_RUN"); fi
   [ "$CI_STATE" = success ]
 }
+# newer_run <sha> <run-id>: print the newest ci.yml run id for that commit once it differs from <run-id>; waits up to
+# SK_FIND_TRIES x SK_FIND_SLEEP seconds (default 8 x 15). Used when <run-id> is a draft's skipped run and the PR was just marked
+# ready, before GitHub has created the real run.
+newer_run() {
+  _i=0
+  while [ $_i -lt "${SK_FIND_TRIES:-8}" ]; do
+    _n=$(gh run list --repo "$R" --workflow ci.yml --commit "$1" --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+    [ -n "$_n" ] && [ "$_n" != "$2" ] && { echo "$_n"; return 0; }
+    _i=$((_i + 1)); sleep "${SK_FIND_SLEEP:-15}"
+  done
+  return 1
+}
 # wait_run <run-id> <label>: block until the run completes, log its jobs, and on failure the first error lines.
 # Returns 0 only if run_state is success (so a run whose jobs were all skipped never passes).
 wait_run() {
