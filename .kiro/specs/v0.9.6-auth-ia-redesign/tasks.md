@@ -1,8 +1,10 @@
 # Implementation Plan: v0.9.6 authorization and information-architecture redesign
 
+Status: shipped in v0.9.6 (merge 8757ca2)
+
 ## Overview
 
-Status: planned. The work runs in five phases, each testable on its own: Phase 1 is the server model and migration (tasks 2 and 3), Phase 2 is account UX (4), Phase 3 is navigation (5), Phase 4 is team dashboards (6), and Phase 5 is release readiness (7). Requirements, design and the recommended Q-16 to Q-25 answers were approved on 2026-12-15. Work happens in a separate worktree on `feature/v0.9.6` (name confirmed by Giovanni, D-05), never in Giovanni's checkout. Local checks are the unit tests for touched modules and `npm run build`; browser, visual and database suites run in PR CI.
+The work runs in five phases, each testable on its own: Phase 1 is the server model and migration (tasks 2 and 3), Phase 2 is account UX (4), Phase 3 is navigation (5), Phase 4 is team dashboards (6), and Phase 5 is release readiness (7). Requirements, design and the recommended Q-16 to Q-25 answers were approved on 2026-12-15. Work happens in a separate worktree on `feature/v0.9.6` (name confirmed by Giovanni, D-05), never in Giovanni's checkout. Local checks are the unit tests for touched modules and `npm run build`; browser, visual and database suites run in PR CI.
 
 ## Tasks
 
@@ -145,29 +147,37 @@ Status: planned. The work runs in five phases, each testable on its own: Phase 1
     - _Requirements: 17.4, 18.1_
   - [x] 6.6 Team dashboard browser tests
     - `tests/browser/v096-team-dashboard.spec.ts`: sections and Primary_Action for Owner, Captain, Co-Captain, Scorer, Viewer and a Device_Team; the Captain-not-League-Admin flow manages the roster, schedules a game and scores it; offline start and continue scoring from the dashboard
+    - Done: `v096-team-dashboard.spec.ts`, 4 tests; green in CI
     - _Requirements: 9.5, 18.1, 18.2, 19.6, 19.7, 21.4_
   - [x] 6.7 Layout, touch targets and new visual screens
     - `structural.ts` and `touch-targets.spec.ts` cover Home, Team Overview and App_Nav at 360x800 and 390x844; `cloud-visual.spec.ts` adds `home-dashboard` and `team-overview` (Q-25); contrast check on the new screens
+    - Done: Home, Team Overview and App_Nav in `touch-targets.spec.ts` at both sizes, with a contrast and first-screen check in `structural.ts`; `home-dashboard` and `team-overview` in `cloud-visual.spec.ts`
     - _Requirements: 20.1, 20.2, 20.3, 20.4, 20.5_
   - [x] 6.8 Checkpoint: local unit tests and build
     - `npm test` and `npm run build` pass in the worktree before pushing Phase 2 to 4
+    - Done: 514 unit and property tests and the build pass
     - _Requirements: 21.1_
 
-- [ ] 7. Phase 5: regression testing and release readiness
+- [x] 7. Phase 5: regression testing and release readiness
   - [x] 7.1 Push and run CI
     - Push; `scripts/ops/ci-status.sh`; read the log once. Expected visual differences only: `cloud-account-unsynced`, `cloud-conflict`, `teams` (both sizes) and the 4 new baselines; all other suites (quick-score, shell-recovery, export-restore, scoring, scorebook, cloud, frozen) green. Fix forward once
+    - Done: CI run 49960552736 green except the expected visual differences
     - _Requirements: 21.1, 21.2, 21.3_
   - [x] 7.2 Visual approval and baselines
     - List the differences for Giovanni; after he types exactly "Approve v0.9.6 visual differences": `SK_APPROVAL="<his words>" scripts/ops/release-baselines.sh v0.9.6 <ci-run-id>`; record the new baseline count as an update to D-04
+    - Done: approved; 30 baselines (D-53); CI run 49984499109 green
     - _Requirements: 20.1_
-  - [-] 7.3 Backup, dev deploy and device acceptance
+  - [x] 7.3 Backup, dev deploy and device acceptance
     - `scripts/ops/pull-backups.sh` before `scripts/ops/deploy-dev.sh`; read the backfill `needs_review` notice; Giovanni accepts on his devices, including carrgiancarlog on IHT/FT (roster, schedule, score without League Admin) and the App Admin ownership list
+    - Done: verified development backup (run 49990996144, new `scripts/ops/backup-dev.sh`); deployed `48e8b0c` to development; About shows v0.9.6 (`BUILD` had stayed v0.9.5, fixed with a regression test); Giovanni accepted and typed "Merge v0.9.6"
     - _Requirements: 9.5, 11.3, 11.4, 21.1_
-  - [~] 7.4 Merge
+  - [x] 7.4 Merge
     - After he types exactly "Merge v0.9.6": `SK_APPROVAL="<his words>" scripts/ops/merge-release.sh v0.9.6 <pr> <head-sha>`
+    - Done: merge 8757ca2, tag v0.9.6, main CI run 49996995662 green; no production deploy
     - _Requirements: 21.1_
-  - [~] 7.5 Close-out
+  - [x] 7.5 Close-out
     - Spec status line `Status: shipped in v0.9.6 (merge <sha>)`, all tasks checked; `project-state.md`; decisions; move B-205 and B-206 out of `backlog.md`; one docs commit
+    - Done: this commit
     - _Requirements: 22.4_
 
 ## Notes

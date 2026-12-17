@@ -2,10 +2,10 @@
 Update this file in the same commit that changes the state (release merged, release started, approval pending). Keep it under 40 lines; history belongs in git and `docs/project/decisions.md`.
 
 ## Releases
-- Last release: **v0.9.5**, merge commit `2984992` on `main`, annotated tag `v0.9.5`. Main CI green (run 49687335720).
-- Development site: https://scorekeeper-dev.pages.dev, deployed from `deploy/development` (v0.9.5 content).
+- Last release: **v0.9.6**, authorization + information-architecture redesign (B-205, B-206), merge commit `8757ca2` on `main`, annotated tag `v0.9.6`. Main CI green (run 49996995662).
+- Development site: https://scorekeeper-dev.pages.dev, deployed from `deploy/development` (v0.9.6 content, `48e8b0c`).
 - Production: no instance yet (D-14). `deploy/production` is never pushed without Giovanni's separate approval.
-- In progress: **v0.9.6**, authorization + information-architecture redesign (B-205 League Admin, B-206 dashboard and bottom navigation; D-40). Approved spec: `.kiro/specs/v0.9.6-auth-ia-redesign/`; branch `feature/v0.9.6` in a separate worktree. Phase 1 (tasks 2.x) committed; locally 807 pgTAP, 28 contract and the rollback proof pass. Task 3 done: draft PR #19, CI green (run 49894346098). Next: Phase 2, task 4.
+- In progress: none. Next release not yet planned.
 
 ## Pending approvals
 - None.
