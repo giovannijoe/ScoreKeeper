@@ -25,7 +25,6 @@ Types: Bug (observed wrong behaviour), Finding (new need), Design, Wording, Hard
 
 | ID | Item | Question |
 |---|---|---|
-| Q-26 | D-56 | Promote the fence-limit, association and season-identity behaviour (now a descriptive section of `.kiro/steering/domain-rules.md`) into the normative table of `docs/project/domain-rules.md`, and reword "CR: display" so the CR tag's meaning is fixed but its look may change? Recommended: yes to both; wording only, no behaviour change |
 | Q-10 | B-101 | Now that team-wide discard has shipped, should the empty IHT/FT vs Buffaloes duplicate (`f8835d11-602e-4675-8363-cb805e1e9ecb`) and the H8 Us vs PGM game be discarded? Data change only through the app's discard, with his OK |
 Answered questions Q-01 to Q-09 and Q-11 to Q-25 are recorded as D-22 to D-36 and D-42 to D-51.
 
