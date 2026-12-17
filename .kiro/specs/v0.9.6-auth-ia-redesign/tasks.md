@@ -154,13 +154,13 @@ Status: planned. The work runs in five phases, each testable on its own: Phase 1
     - _Requirements: 21.1_
 
 - [ ] 7. Phase 5: regression testing and release readiness
-  - [-] 7.1 Push and run CI
+  - [x] 7.1 Push and run CI
     - Push; `scripts/ops/ci-status.sh`; read the log once. Expected visual differences only: `cloud-account-unsynced`, `cloud-conflict`, `teams` (both sizes) and the 4 new baselines; all other suites (quick-score, shell-recovery, export-restore, scoring, scorebook, cloud, frozen) green. Fix forward once
     - _Requirements: 21.1, 21.2, 21.3_
-  - [~] 7.2 Visual approval and baselines
+  - [x] 7.2 Visual approval and baselines
     - List the differences for Giovanni; after he types exactly "Approve v0.9.6 visual differences": `SK_APPROVAL="<his words>" scripts/ops/release-baselines.sh v0.9.6 <ci-run-id>`; record the new baseline count as an update to D-04
     - _Requirements: 20.1_
-  - [~] 7.3 Backup, dev deploy and device acceptance
+  - [-] 7.3 Backup, dev deploy and device acceptance
     - `scripts/ops/pull-backups.sh` before `scripts/ops/deploy-dev.sh`; read the backfill `needs_review` notice; Giovanni accepts on his devices, including carrgiancarlog on IHT/FT (roster, schedule, score without League Admin) and the App Admin ownership list
     - _Requirements: 9.5, 11.3, 11.4, 21.1_
   - [~] 7.4 Merge
