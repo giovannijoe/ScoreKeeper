@@ -35,12 +35,42 @@ find_run() {
   return 1
 }
 
+# run_state <run-id>: print "success" only if the run completed and every job ran and succeeded. A run started while the
+# pull request was a draft skips every job (D-55); GitHub may still call it success, so it prints "skipped" here instead.
+# Otherwise prints in_progress, partly_skipped or GitHub's conclusion (failure, cancelled, ...).
+run_state() {
+  gh run view "$1" --repo "$R" --json status,conclusion,jobs --jq '
+    if .status != "completed" then "in_progress"
+    elif .conclusion == "success" and (.jobs | length) > 0 and all(.jobs[]; .conclusion == "success") then "success"
+    elif (.jobs | length) == 0 or all(.jobs[]; .conclusion == "skipped") then "skipped"
+    elif .conclusion == "success" then "partly_skipped"
+    else .conclusion end'
+}
+# ci_green <sha>: succeed only if the newest ci.yml run for that commit is green by run_state.
+# Sets CI_RUN (run id, empty if none) and CI_STATE (none, or the run_state value).
+ci_green() {
+  CI_RUN=$(gh run list --repo "$R" --workflow ci.yml --commit "$1" --limit 5 --json databaseId --jq '.[0].databaseId // empty')
+  if [ -z "$CI_RUN" ]; then CI_STATE=none; else CI_STATE=$(run_state "$CI_RUN"); fi
+  [ "$CI_STATE" = success ]
+}
+# newer_run <sha> <run-id>: print the newest ci.yml run id for that commit once it differs from <run-id>; waits up to
+# SK_FIND_TRIES x SK_FIND_SLEEP seconds (default 8 x 15). Used when <run-id> is a draft's skipped run and the PR was just marked
+# ready, before GitHub has created the real run.
+newer_run() {
+  _i=0
+  while [ $_i -lt "${SK_FIND_TRIES:-8}" ]; do
+    _n=$(gh run list --repo "$R" --workflow ci.yml --commit "$1" --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+    [ -n "$_n" ] && [ "$_n" != "$2" ] && { echo "$_n"; return 0; }
+    _i=$((_i + 1)); sleep "${SK_FIND_SLEEP:-15}"
+  done
+  return 1
+}
 # wait_run <run-id> <label>: block until the run completes, log its jobs, and on failure the first error lines.
-# Returns 0 only if the run concluded success.
+# Returns 0 only if run_state is success (so a run whose jobs were all skipped never passes).
 wait_run() {
   log "$2_RUN=$1 https://github.com/$R/actions/runs/$1"
   gh run watch "$1" --repo "$R" --interval 60 > /dev/null 2>&1
-  _c=$(gh run view "$1" --repo "$R" --json conclusion --jq .conclusion)
+  _c=$(run_state "$1")
   log "$2=$_c"
   gh run view "$1" --repo "$R" --json jobs --jq '.jobs[] | "  job " + .name + " = " + .conclusion' >> "$SK_LOG"
   if [ "$_c" != success ]; then

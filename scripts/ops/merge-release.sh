@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Merge a release PR into main with a merge commit, verify the merge, push an annotated tag and wait for CI on main.
+# Merge a release PR into main with a merge commit, verify the merge and push an annotated tag. Main does not run CI again
+# (D-55): the PR must contain origin/main, so the verified merge tree is exactly the tree the PR's CI passed.
 # Never deploys production. Stops before writing anything if main, the PR head or the PR's CI is not as expected.
 # Usage: SK_APPROVAL="Merge v0.9.6" scripts/ops/merge-release.sh v0.9.6 <pr-number> <expected-head-sha>
 # Optional: SK_MERGE_SUBJECT (default "Merge vX.Y.Z"), SK_TAG_NOTE (second paragraph of the tag message).
@@ -18,9 +19,8 @@ read -r HEAD_SHA BASE_REF STATE <<< "$(gh pr view "$PR" --repo "$R" --json headR
 case "$HEAD_SHA" in "$EXP"*) ;; *) die "PR head is ${HEAD_SHA:0:7}, expected $EXP" ;; esac
 git fetch -q origin "$HEAD_SHA" 2> /dev/null || git fetch -q origin "refs/pull/$PR/head" || die "fetch PR head"
 git merge-base --is-ancestor "$BASE" "$HEAD_SHA" || die "PR does not contain origin/main ${BASE:0:7}; update the branch first"
-CI=$(gh run list --repo "$R" --workflow ci.yml --commit "$HEAD_SHA" --limit 5 --json conclusion --jq '.[0].conclusion // empty')
-[ "$CI" = success ] || die "PR CI on ${HEAD_SHA:0:7} is '${CI:-none}'"
-log "PRECHECK_OK base=${BASE:0:7} head=${HEAD_SHA:0:7} prCI=$CI"
+ci_green "$HEAD_SHA" || die "PR CI on ${HEAD_SHA:0:7} is '$CI_STATE'"
+log "PRECHECK_OK base=${BASE:0:7} head=${HEAD_SHA:0:7} prCI=$CI_STATE run=$CI_RUN"
 
 gh pr ready "$PR" --repo "$R" > /dev/null 2>&1
 gh pr merge "$PR" --repo "$R" --merge --match-head-commit "$HEAD_SHA" --subject "${SK_MERGE_SUBJECT:-Merge $V}" \
@@ -35,7 +35,6 @@ log "TREE == PR head tree"
 git tag -a "$V" -m "ScoreKeeper $V" ${SK_TAG_NOTE:+-m "$SK_TAG_NOTE"} "$M" || die "tag"
 git push -q origin "refs/tags/$V" || die "tag push"
 log "TAG $V -> $(git rev-parse --short "$V^{commit}") type=$(git cat-file -t "$V")"
-ID=$(find_run ci.yml "$M") || die "no main CI run for ${M:0:7}"
-OK=0; wait_run "$ID" MAIN_CI || OK=1
+log "MAIN_CI=not run (D-55: main has no push trigger; the merge tree equals the PR head tree that CI run $CI_RUN passed)"
 log "PRODUCTION_DEPLOY=not run (deploy/production: $(git ls-remote origin refs/heads/deploy/production | cut -c1-7))"
-done_ok; exit $OK
+done_ok

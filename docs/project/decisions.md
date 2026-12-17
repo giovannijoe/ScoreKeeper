@@ -1,6 +1,6 @@
 # Decisions log
 Status: normative. Binding until Giovanni changes them. Append-only: a later entry wins over an earlier one, and IDs are never reused.
-To change a decision, add a new row that names the one it supersedes. Next ID: D-55.
+To change a decision, add a new row that names the one it supersedes. Next ID: D-56.
 Release mechanics (merge commits, typed phrases, baselines): `.kiro/steering/release-process.md`. Open questions: `backlog.md`.
 Entries D-01 to D-40 were moved from the retired handover pack (v9); "Handoff", "assessment" and "kit" sources refer to that archive.
 
@@ -59,3 +59,4 @@ Entries D-01 to D-40 were moved from the retired handover pack (v9); "Handoff", 
 | D-52 | 2026-12-16 | v0.9.6 Phase 1 retrospective: database work runs pgTAP locally (`scripts/ops/local-db-test.sh`) before review or push once the local stack is installed; CI stays the final judge (refines D-15). One agent owns a server rule with its pgTAP, fake-cloud and contract changes. Reviews get a severity rule and, before 1.0, at most two rounds before reporting to Giovanni. Lock-changing migrations carry a lock table covering triggers and cascades. Rules: `cost-discipline.md`, `specs.md`, `authorization.md` | Chat |
 | D-53 | 2026-12-17 | v0.9.6 visual approval: Giovanni typed `Approve v0.9.6 visual differences`; 30 stable baselines (15 per size) installed, adding `home-dashboard` and `team-overview` at 360x800 and 390x844 from baseline run 49983199119 after review of CI run 49960552736; updates D-04 (26, 13 per size) | Chat |
 | D-54 | 2026-12-17 | v0.9.6 merged ("Merge v0.9.6") after development deploy and device acceptance; merge commit 8757ca2, annotated tag v0.9.6, main CI run 49996995662; no production deploy | Chat |
+| D-55 | 2026-12-17 | CI triggers narrowed (replaces D-37): `ci.yml` runs on pull requests to main that are ready for review (draft PRs skip every job), not for docs-only PRs (`docs/**`, `.kiro/**`, `.agents/**`, `*.md`), and by manual dispatch; a newer push cancels the older PR run; no push trigger, including main, because `merge-release.sh` verifies the merge tree equals the CI-tested PR head. `deploy/development` is the live pilot and counts as production until a separate instance exists (after 1.0); it has no CI trigger and is deployed only by `deploy-dev.sh`, which accepts a run only if every job ran and passed. `[skip ci]` is not used | Chat |
