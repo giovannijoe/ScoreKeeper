@@ -24,6 +24,7 @@ test.describe('scheduled games', () => {
     await tap(page, 'Done');
     await tap(page, 'Save scheduled game');
     await tap(page, 'Save team');
+    await expect(page.getByText('Draft saved on this device only. Select Save team to commit these changes.')).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'Sluggers' })).toBeVisible();
 
     await page.locator('a.brand').click();
@@ -82,9 +83,10 @@ test.describe('scheduled games', () => {
     await editor.getByLabel('Game date').fill('2026-12-21');
     await tap(owner.page, 'Save scheduled game');
     await tap(owner.page, 'Save team');
+    await expect(owner.page.getByText('Draft saved on this device only. Select Save team to commit these changes.')).toHaveCount(0);
     await expect(owner.page.getByRole('heading', { name: team })).toBeVisible();
     await openTeams(owner.page);
-    await expect(owner.page.getByRole('listitem').filter({ hasText: team })).toContainText('Cloud Saved', { timeout: 30_000 });
+    await expect(owner.page.getByRole('region', { name: 'Teams you own' }).getByRole('listitem').filter({ hasText: team })).toContainText('Cloud Saved', { timeout: 30_000 });
     // Wait for the Captain's plan to reach the cloud before the Scorer pulls it.
     await openAccount(owner.page);
     await tap(owner.page, 'Sync now');
@@ -94,7 +96,7 @@ test.describe('scheduled games', () => {
     // The Scorer starts it with the cloud unreachable. The plan marker is written in the account-scoped copy.
     // The join flow leaves this page on Account & sync, where Sync now is available.
     await tap(scorer.page, 'Sync now');
-    await expect(scorer.page.getByRole('listitem').filter({ hasText: team })).toContainText('In the cloud', { timeout: 30_000 });
+    await expect(scorer.page.getByRole('region', { name: 'Teams in the cloud' }).getByRole('listitem').filter({ hasText: team })).toContainText('In the cloud', { timeout: 30_000 });
     await openTeams(scorer.page);
     await expect(scorer.page.getByRole('button', { name: `Upcoming games for ${team}` })).toBeVisible({ timeout: 30_000 });
     await tap(scorer.page, `Upcoming games for ${team}`);

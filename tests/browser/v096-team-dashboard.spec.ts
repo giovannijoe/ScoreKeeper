@@ -93,7 +93,7 @@ async function schedulePlan(page: Page, team: string, opponent: string, date: st
     await editor.getByRole('button', { name: /^Edit lineup ·/ }).click();
     for (const name of ['Ann', 'Bo', 'Cy']) {
       const batting = page.getByRole('region', { name: 'Batting order' });
-      const row = batting.locator('li.roster-row').filter({ hasText: name });
+      const row = batting.locator('li.roster-row').filter({ hasText: name }).first();
       await row.locator('summary').click();
       await page.getByRole('button', { name: `Move ${name} to bench`, exact: true }).click();
     }
@@ -102,6 +102,7 @@ async function schedulePlan(page: Page, team: string, opponent: string, date: st
   }
   await tap(page, 'Save scheduled game');
   await tap(page, 'Save team');
+  await expect(page.getByText('Draft saved on this device only. Select Save team to commit these changes.')).toHaveCount(0);
   await expect(page.getByRole('list', { name: 'Upcoming games' })).toContainText(opponent);
   // The plan must reach the cloud before another account's dashboard can show its Primary_Action.
   await openAccount(page);

@@ -32,7 +32,8 @@ export async function openTeams(page: Page) {
 export async function openSetupFromHome(page: Page) {
   if (await page.getByRole('navigation', { name: 'App views' }).isVisible()) await appLink(page, 'HOME').click();
   else if (await page.getByRole('heading', { name: 'Account & sync' }).isVisible()) await back(page);
-  if (await page.getByRole('heading', { name: 'Home', exact: true }).isVisible()) await tap(page, 'Start Quick Game');
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+  await tap(page, 'Start Quick Game');
   await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
 }
 export async function openAccount(page: Page) {
@@ -69,13 +70,18 @@ export async function makeTeam(page: Page, name: string) {
   for (const [i, [n, no]] of [['Ann', '7'], ['Bo', '12'], ['Cy', '3']].entries()) { await tap(page, '+ Add player'); await page.getByLabel(`Player ${i + 1} name`).fill(n); await page.getByLabel(`Player ${i + 1} number`).fill(no); }
   await tap(page, 'Save team'); await expect(page.getByRole('region', { name: 'Teams and rosters' })).toBeVisible();
   await tap(page, '← Back to setup');
-  // Signed-in Home has no Setup form; enter the existing Setup flow before returning.
-  if (await page.getByRole('heading', { name: 'Home', exact: true }).isVisible()) await tap(page, 'Start Quick Game');
-  await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
+  // Signed-in Back returns to Home; a guest returns to the existing Setup screen.
+  const home = page.getByRole('heading', { name: 'Home', exact: true });
+  const setup = page.getByRole('heading', { name: '1 · Game' });
+  await expect(home.or(setup)).toBeVisible();
+  if (await home.isVisible()) await tap(page, 'Start Quick Game');
+  await expect(setup).toBeVisible();
 }
 export async function startFor(page: Page, team: string) {
   await page.goto('./');
-  if (await page.getByRole('heading', { name: 'Home', exact: true }).isVisible()) await tap(page, 'Start Quick Game');
+  // A signed-in bare launch lands on Home; wait for it instead of racing the local-data render.
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+  await tap(page, 'Start Quick Game');
   await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
   const value = await page.getByLabel('Playing for').locator('option', { hasText: team }).getAttribute('value');
   await page.getByLabel('Playing for').selectOption(value!);

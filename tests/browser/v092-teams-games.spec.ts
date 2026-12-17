@@ -85,9 +85,11 @@ test.describe('Team sections', () => {
     await page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Games', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Team games' })).toContainText('No saved games for this team on this device yet.');
     await tap(page, 'Save team');
-    await expect(page.getByRole('group', { name: 'Team sections' })).toBeVisible();
-    const sluggers = (await storedTeams(page)).find(t => t.name === 'Sluggers')!;
-    expect(sluggers.defaultLineup).toBeUndefined(); expect(sluggers.presets).toBeUndefined();
+    await expect(page.getByText('Draft saved on this device only. Select Save team to commit these changes.')).toHaveCount(0);
+    await expect.poll(async () => {
+      const sluggers = (await storedTeams(page)).find(t => t.name === 'Sluggers');
+      return [sluggers?.defaultLineup, sluggers?.presets];
+    }).toEqual([undefined, undefined]);
   });
 });
 

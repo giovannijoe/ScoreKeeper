@@ -169,11 +169,11 @@ export function TeamDashboard({
     try {
       if (edit.token !== null) store?.assertCurrent(team.teamId, edit.token);
       const ok = await onSaveTeam(cleaned, false, edit.baseline);
-      if (!ok) { setErrors(['Team not saved. Your draft was kept.']); return; }
+      if (!ok) { setErrors(['Team not saved. Your roster draft was kept.']); return; }
       if (edit.token !== null) store?.discard(team.teamId, edit.token);
       setEdit(null); setErrors([]);
     } catch (e) {
-      setErrors([e instanceof Error ? e.message : 'Team not saved. Your draft was kept.']);
+      setErrors([e instanceof Error ? e.message : 'Team not saved. Your roster draft was kept.']);
     } finally {
       setSaving(false);
     }
