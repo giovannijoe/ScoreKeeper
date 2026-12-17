@@ -26,7 +26,7 @@ async function dragTo(page: Page, from: string, onto: string, where: 'above' | '
   await grip(scope, from).scrollIntoViewIfNeeded();
   const a = (await grip(scope, from).boundingBox())!;
   await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2); await page.mouse.down();
-  const row = (await scope.locator('li.roster-row', { has: grip(scope, onto) }).boundingBox())!;
+  const row = (await scope.locator('li.roster-row').filter({ hasText: onto }).first().boundingBox())!;
   await page.mouse.move(a.x + a.width / 2, where === 'above' ? row.y + row.height * 0.25 : row.y + row.height * 0.75, { steps: 12 });
   await expect(scope.locator('li.roster-row.dragging')).toHaveCount(1);
   await page.mouse.up();

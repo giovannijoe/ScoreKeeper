@@ -426,14 +426,14 @@ function AppAdminPanel({ gateway, busy }: { gateway: CloudGateway; busy: boolean
       <strong>{r.email}</strong> · {r.status}{r.note ? ` · ${r.note}` : ''}{r.is_league_admin && r.status !== 'pending' ? ' · League Admin' : ''}
       <div className="button-row">
         {r.status === 'pending' && <>
-          <button type="button" className="secondary small" disabled={disabled} onClick={() => void act(async () => {
+          <button type="button" className="secondary small" aria-label={`Approve ${r.email}`} disabled={disabled} onClick={() => void act(async () => {
             const x = await gateway.adminDecideLeagueAdminRequest(r.request_id, true);
             return x.ok ? `Approved ${r.email}.` : x.code === 'ALREADY_DECIDED' ? 'That request was already decided.' : `The request could not be decided (${x.code}).`;
-          })}>Approve {r.email}</button>
-          <button type="button" className="quiet small" disabled={disabled} onClick={() => void act(async () => {
+          })}>Approve</button>
+          <button type="button" className="quiet small" aria-label={`Decline ${r.email}`} disabled={disabled} onClick={() => void act(async () => {
             const x = await gateway.adminDecideLeagueAdminRequest(r.request_id, false);
             return x.ok ? `Declined ${r.email}.` : x.code === 'ALREADY_DECIDED' ? 'That request was already decided.' : `The request could not be decided (${x.code}).`;
-          })}>Decline {r.email}</button>
+          })}>Decline</button>
         </>}
       </div>
     </li>)}</ul>}
@@ -449,11 +449,11 @@ function AppAdminPanel({ gateway, busy }: { gateway: CloudGateway; busy: boolean
           setQuotaDraft(d => { const next = { ...d }; delete next[a.email]; return next; });
           return `Quota for ${a.email} is ${r.team_quota}.`;
         })}>Save quota</button>
-        <button type="button" className="quiet small" disabled={disabled} onClick={() => void act(async () => {
+        <button type="button" className="quiet small" aria-label={`${a.active ? 'Revoke' : 'Grant'} ${a.email}`} disabled={disabled} onClick={() => void act(async () => {
           const r = await gateway.adminSetLeagueAdmin(a.email, !a.active);
           if (!r.ok) return accountFailure(r.code);
           return r.is_league_admin ? `Granted ${a.email}.` : `Revoked ${a.email}. Their teams stay with them.`;
-        })}>{a.active ? `Revoke ${a.email}` : `Grant ${a.email}`}</button>
+        })}>{a.active ? 'Revoke' : 'Grant'}</button>
       </div>
     </li>)}</ul>}
     <h4>Grant League Admin</h4>
