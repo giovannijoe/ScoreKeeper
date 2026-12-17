@@ -77,7 +77,6 @@ test.describe('Keep my game', () => {
     await scorer.context.setOffline(true);
     await strikeout(scorer.page); await strikeout(scorer.page);
 
-    await back(owner.page);
     await openAccount(owner.page);
     const games = owner.page.getByRole('region', { name: 'Games and sync' });
     await expect(games.getByRole('button', { name: 'Take over scoring' })).toBeVisible({ timeout: 30_000 });

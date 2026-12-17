@@ -44,28 +44,37 @@ Do this for `scorekeeper-dev` first; repeat for `scorekeeper-prod` before the pi
 5. **Authentication → URL Configuration:** Site URL `https://<pages-project>.pages.dev`.
 6. **Authentication → Rate limits:** keep the defaults (with custom SMTP: 30 emails an hour). Raise only for an onboarding day.
 7. **First owner / first App Admin (bootstrap, B-109):** every environment needs one App Admin before the in-app
-   Captain-account screens can be used. Development bootstraps one automatically; production is always explicit.
+   League Admin and App Admin screens can be used. Development bootstraps one automatically; production is always explicit.
    - **Development (D1, automatic):** after the migrations, `deploy.yml` applies `scripts/ops/bootstrap-dev-admin.sql`. It is
      idempotent and lets `diamond.scorekeeper@gmail.com` sign up while sign-up is invitation-only; once that account exists it sets
-     `auth.users.raw_app_meta_data.is_app_admin = true` and `can_create_teams = true`, then removes the allowlist row once the
-     app_metadata admin flag is present, so a later revocation clears both Captain-account sources. **Never run this file for
-     production.**
-   - **Production (manual, own address):** D2 never runs that file. In the production **SQL Editor**, run the equivalent for the
-     production owner's own email (replace `<prod-admin email>`):
+     `auth.users.raw_app_meta_data.is_app_admin = true` and upserts an active `public.league_admins` row (a new row gets the default
+     quota of 5; a re-run keeps the existing quota and clears any revocation), then removes the allowlist row once the app_metadata
+     admin flag is present. v0.9.6 team creation no longer reads `app_metadata.can_create_teams`; the allowlist only permits
+     sign-up. **Never run this file for production.**
+   - **Production (manual, own address, approval-gated):** D2 never runs that file. Only with Giovanni's separate explicit
+     approval, in the production **SQL Editor**, run the equivalent for the production owner's own email (replace
+     `<prod-admin email>`):
      `insert into private.signup_allowlist (email, note) values ('<prod-admin email>', 'owner') on conflict (email) do nothing;`
-     After that account has signed in once:
-     `update auth.users set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb) || '{"is_app_admin": true, "can_create_teams": true}'::jsonb where lower(btrim(email)) = '<prod-admin email>';`
+     After that account has signed in once, grant App Admin (v0.9.6 does not write `can_create_teams`):
+     `update auth.users set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb) || '{"is_app_admin": true}'::jsonb where lower(btrim(email)) = '<prod-admin email>';`
+     then insert the active League Admin row. The `on conflict` update reactivates a previous row and clears its revocation
+     while preserving its quota and grant metadata:
+     `insert into public.league_admins (user_id, active, team_quota, granted_by) select id, true, 5, null from auth.users where lower(btrim(email)) = '<prod-admin email>' on conflict (user_id) do update set active = true, revoked_at = null, revoked_by = null, updated_at = now();`
      then remove the allowlist source:
      `delete from private.signup_allowlist a where a.email = '<prod-admin email>' and exists (select 1 from auth.users u where lower(btrim(u.email)) = a.email and coalesce(u.raw_app_meta_data ->> 'is_app_admin', '') = 'true');`
+     These statements are documentation for the approved bootstrap only; they are never run automatically and are not
+     part of D2.
    Everyone else joins by invitation from the app.
-   **Captain accounts (team admins, v0.9.2 / v0.9.5):** only a Captain account creates teams; invited people join a team that
-   already exists. `private.is_team_admin` is true when either `raw_app_meta_data.can_create_teams` is true or the account's email is
-   on `private.signup_allowlist`. In v0.9.5 an App Admin approves requests and grants/revokes in the app; those decisions are
-   audited and revocation clears both sources. Manual equivalent (one statement, replace the address):
-   `update auth.users set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb) || '{"can_create_teams": true}'::jsonb where lower(email) = 'coach@example.com';`
-   To take it away manually: set it to `false` **and** delete the allowlist row if there is one. Teams the person already owns, and
-   their members, are not affected. Who is a Captain account now:
-   `select u.email, (a.email is not null) as on_signup_list, coalesce(u.raw_app_meta_data ->> 'can_create_teams', '') as flag from auth.users u left join private.signup_allowlist a on a.email = lower(u.email) where a.email is not null or u.raw_app_meta_data ->> 'can_create_teams' = 'true' order by 1;`
+   **League Admins (team creation, v0.9.6):** only an active League Admin creates teams; invited people join a team that
+   already exists. `public.league_admins` is the only source: `private.is_team_admin` now answers from an active row.
+   `app_metadata.can_create_teams` and `private.signup_allowlist` are no longer read for team creation (the allowlist only
+   permits sign-up). In the app an App Admin approves requests and grants/revokes; those decisions are audited, and revocation
+   keeps the row, its quota and the teams the account already owns. Manual equivalent (one statement, replace the address):
+   `insert into public.league_admins (user_id, active, team_quota) select id, true, 5 from auth.users where lower(btrim(email)) = 'coach@example.com' on conflict (user_id) do update set active = true, revoked_at = null, revoked_by = null, updated_at = now();`
+   To take it away manually:
+   `update public.league_admins la set active = false, revoked_at = now(), updated_at = now() from auth.users u where u.id = la.user_id and lower(btrim(u.email)) = 'coach@example.com';`
+   Teams the person already owns, and their members, are not affected. Who is a League Admin now:
+   `select u.email, la.active, la.team_quota, la.revoked_at from public.league_admins la join auth.users u on u.id = la.user_id order by 1;`
 8. **Connect → Session pooler:** this connection string (with the database password) is the `SK_DEV_DB_URL` / `SK_PROD_DB_URL`
    secret in S3. Use the session pooler, not the direct connection: GitHub's runners have no IPv6.
 

@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(40);
+select plan(52);
 
 insert into auth.users (id, email, email_confirmed_at, aud, role, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
 values
@@ -11,8 +11,12 @@ values
   ('ee111111-0000-4000-8000-000000000002', 'listed.admin@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{}'::jsonb, '{}'::jsonb),
   ('ee111111-0000-4000-8000-000000000003', 'plain@test.local',        now(), 'authenticated', 'authenticated', now(), now(), '{}'::jsonb, '{}'::jsonb),
   ('ee111111-0000-4000-8000-000000000004', 'invitee@test.local',      now(), 'authenticated', 'authenticated', now(), now(), '{}'::jsonb, '{}'::jsonb),
+  ('ee111111-0000-4000-8000-000000000005', 'captain@test.local',      now(), 'authenticated', 'authenticated', now(), now(), '{}'::jsonb, '{}'::jsonb),
   ('ee111111-0000-4000-8000-000000000006', 'flag.false@test.local',   now(), 'authenticated', 'authenticated', now(), now(), '{"can_create_teams": false}'::jsonb, '{}'::jsonb);
 insert into private.signup_allowlist (email, note) values ('listed.admin@test.local', 'team admin');
+
+-- v0.9.6: migrate the legacy app_metadata/allowlist grants to League Admin rows before any assertion.
+do $$ begin perform private.v096_backfill(); end $$;
 
 -- ===== Who may create a team =====
 reset role;
@@ -109,12 +113,41 @@ reset role;
 select is((select count(*)::int from public.audit_log where team_id = 't-meta' and action = 'team.default_lineup_cleared'), 1, 'and exactly that is recorded in the audit log, so the cause can be found');
 
 -- ===== An owner keeps the team they have, even after losing the admin flag =====
-update auth.users set raw_app_meta_data = '{}'::jsonb where id = 'ee111111-0000-4000-8000-000000000001';
+-- v0.9.6 revocation is the League Admin row (Q-19), not the legacy app_metadata flag. Setting
+-- revoked_at in the same statement keeps the league_admins_revoked check constraint satisfied.
+update public.league_admins set active=false, revoked_at=now() where user_id='ee111111-0000-4000-8000-000000000001';
 select set_config('request.jwt.claims', '{"sub":"ee111111-0000-4000-8000-000000000001","role":"authenticated"}', true);
 set local role authenticated;
 select is(public.can_create_teams() ->> 'can_create_teams', 'false', 'when the admin flag is removed, creating teams stops');
 select is(public.create_team('t-meta', 'Meta FC') ->> 'created', 'false', 'but a retry for a team the owner already created is still an idempotent success');
 select is(public.create_team('t-meta-2', 'Second') ->> 'code', 'NOT_TEAM_ADMIN', 'and a new team is refused');
+
+-- ===== Q-17: a non-owner Captain cannot delete the team or manage Captains =====
+-- Q-17 / Requirement 9.3/9.4: the Captain role is team-scoped; only the accountable Owner (owned_by)
+-- may delete the team or grant/remove the Captain role. ee...005 is a team_members 'owner' row
+-- but is neither t-meta's creator/owned_by nor an active League Admin.
+reset role;
+select is(private.is_league_admin('ee111111-0000-4000-8000-000000000005'), false, 'Q-17 a non-owner Captain is not automatically a League Admin');
+select set_config('request.jwt.claims', '{"sub":"ee111111-0000-4000-8000-000000000001","role":"authenticated"}', true);
+set local role authenticated;
+select set_config('sk.captain_invite', public.create_invitation('t-meta', 'captain@test.local', 'owner')::text, true);
+select is(current_setting('sk.captain_invite')::jsonb ->> 'ok', 'true', 'Q-17 the accountable Owner can invite a Captain');
+reset role;
+select set_config('request.jwt.claims', '{"sub":"ee111111-0000-4000-8000-000000000005","role":"authenticated"}', true);
+set local role authenticated;
+select is(public.accept_invitation(current_setting('sk.captain_invite')::jsonb ->> 'code') ->> 'role', 'owner', 'Q-17 the non-owner Captain holds the Captain team role');
+select throws_ok($$ select public.delete_team('t-meta') $$, '42501', 'FORBIDDEN', 'Q-17 a non-owner Captain cannot delete the team');
+select throws_ok($$ select public.create_invitation('t-meta', 'another.captain@test.local', 'owner') $$, '42501', 'FORBIDDEN', 'Q-17 a non-owner Captain cannot invite a Captain');
+select throws_ok($$ select public.change_role('t-meta', 'ee111111-0000-4000-8000-000000000004', 'owner') $$, '42501', 'FORBIDDEN', 'Q-17 a non-owner Captain cannot promote to Captain');
+select throws_ok($$ select public.change_role('t-meta', 'ee111111-0000-4000-8000-000000000005', 'scorer') $$, '42501', 'FORBIDDEN', 'Q-17 a non-owner Captain cannot demote a Captain');
+select throws_ok($$ select public.remove_member('t-meta', 'ee111111-0000-4000-8000-000000000005') $$, '42501', 'FORBIDDEN', 'Q-17 a non-owner Captain cannot remove a Captain');
+reset role;
+select set_config('request.jwt.claims', '{"sub":"ee111111-0000-4000-8000-000000000001","role":"authenticated"}', true);
+set local role authenticated;
+select is(public.change_role('t-meta', 'ee111111-0000-4000-8000-000000000005', 'scorer') ->> 'ok', 'true', 'Q-17 the accountable Owner can demote a Captain');
+select is(public.change_role('t-meta', 'ee111111-0000-4000-8000-000000000005', 'owner') ->> 'ok', 'true', 'Q-17 the accountable Owner can promote to Captain');
+select is(public.remove_member('t-meta', 'ee111111-0000-4000-8000-000000000005') ->> 'ok', 'true', 'Q-17 the accountable Owner can remove a non-owner Captain');
+select is(public.delete_team('t-meta') ->> 'ok', 'true', 'Q-17 the accountable Owner can delete the team');
 
 reset role;
 select * from finish();

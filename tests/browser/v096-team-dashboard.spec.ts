@@ -1,0 +1,327 @@
+// v0.9.6 (B-206): Team_Dashboard sections, role-aware Primary_Action, the Standard User Captain workflow,
+// a Device_Team, and offline scoring from the dashboard. Database role `owner` is Captain; the accountable
+// Owner is teams.owned_by, so a Standard User Captain keeps every Captain action (D-42).
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { allow, device, email, makeTeam, nextSeq, openAccount, pill, signIn, strikeout } from './cloud-support.ts';
+import { backup, seasonGame } from './fixtures.ts';
+import { importTeams, openSetup, SLUGGERS, toConfirm, toLineup } from './setup-helpers.ts';
+import { tap } from './support.ts';
+
+const appNav = (page: Page) => page.getByRole('navigation', { name: 'App views' });
+const appLink = (page: Page, name: 'HOME' | 'TEAMS' | 'STATS' | 'ACCOUNT') => appNav(page).getByRole('link', { name, exact: true });
+const teamSections = (page: Page) => page.getByRole('group', { name: 'Team sections' });
+const section = (page: Page, name: 'Overview' | 'Roster' | 'Games' | 'Access') =>
+  teamSections(page).getByRole('button', { name, exact: true });
+const primary = (page: Page) => page.locator('section[aria-labelledby="team-overview-heading"] button.primary.big.full:visible');
+
+async function expectSections(page: Page, labels: ('Overview' | 'Roster' | 'Games' | 'Access')[]) {
+  await expect(teamSections(page).getByRole('button')).toHaveText(labels);
+}
+async function expectPrimary(page: Page, label: 'Schedule Game' | 'Prepare Lineup' | 'Start Scoring' | 'Resume Scoring' | 'View Game Summary') {
+  await expect(primary(page)).toHaveText(label);
+}
+async function expectNoPrimary(page: Page) {
+  await expect(primary(page)).toHaveCount(0);
+}
+async function expectBadge(page: Page, label: 'Owner' | 'Captain' | 'Co-Captain' | 'Scorer' | 'Viewer' | 'On this device') {
+  await expect(page.locator('.section-heading .badge').first()).toHaveText(label);
+}
+async function goHome(page: Page) {
+  if (await appNav(page).isVisible()) await appLink(page, 'HOME').click();
+  else await page.locator('a.brand').click();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+}
+async function openTeamFromHome(page: Page, team: string) {
+  await goHome(page);
+  const item = page.getByRole('list', { name: 'My Teams' }).getByRole('listitem').filter({ hasText: team });
+  await expect(item).toBeVisible();
+  await item.getByRole('button', { name: `Open ${team}` }).click();
+  await expect(page.getByRole('heading', { name: team, exact: true })).toBeVisible();
+  await expect(teamSections(page)).toBeVisible();
+}
+async function invite(page: Page, team: string, address: string, role: 'owner' | 'co_captain' | 'scorer' | 'viewer'): Promise<string> {
+  await openAccount(page);
+  await tap(page, 'Team access');
+  await expect(page).toHaveURL(/#\/teams\/[^/]+\/access$/u);
+  const access = page.locator('.team-access');
+  await expect(access).toBeVisible();
+  await access.getByLabel('Their email').fill(address);
+  await access.getByLabel('Invite as').selectOption(role);
+  await tap(page, 'Create invitation');
+  const code = access.getByLabel('Code to send');
+  await expect(code).toBeVisible();
+  return code.inputValue();
+}
+async function makeCloudTeam(page: Page, team: string) {
+  await makeTeam(page, team);
+  await openAccount(page);
+  await tap(page, 'Sync now');
+  await expect(pill(page)).toHaveText('✓ Cloud Saved', { timeout: 30_000 });
+}
+async function join(page: Page, address: string, code: string, team: string, role: 'Captain' | 'Co-Captain' | 'Scorer' | 'Viewer') {
+  await allow(page, address, false);
+  await signIn(page, address);
+  await page.getByLabel('Invitation code').fill(code);
+  await tap(page, 'Join', { exact: true });
+  await tap(page, 'Join this team');
+  await expect(page.getByText(`You joined ${team} as ${role}.`)).toBeVisible();
+}
+async function syncRole(page: Page, team: string, role: 'Captain' | 'Co-Captain' | 'Scorer' | 'Viewer') {
+  await openAccount(page);
+  await tap(page, 'Sync now');
+  await expect(page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · In the cloud · ${role}`, { timeout: 30_000 });
+}
+async function changeRole(page: Page, team: string, address: string, role: 'co_captain' | 'scorer' | 'viewer') {
+  await openAccount(page);
+  await tap(page, 'Team access');
+  const access = page.locator('.team-access');
+  const select = access.getByLabel(`Role of ${address}`);
+  await expect(select).toBeVisible({ timeout: 30_000 });
+  await select.selectOption(role);
+  await expect(access.getByText('Role changed.', { exact: true })).toBeVisible();
+}
+async function schedulePlan(page: Page, team: string, opponent: string, date: string, time?: string, emptyLineup = false) {
+  await openTeamFromHome(page, team);
+  await section(page, 'Games').click();
+  await tap(page, '+ Schedule a game');
+  const editor = page.getByRole('region', { name: 'Scheduled game' });
+  await editor.getByLabel('Opponent').fill(opponent);
+  await editor.getByLabel('Game date').fill(date);
+  if (time) await editor.getByLabel('Time (optional)').fill(time);
+  if (emptyLineup) {
+    await editor.getByRole('button', { name: /^Edit lineup ·/ }).click();
+    for (const name of ['Ann', 'Bo', 'Cy']) {
+      const batting = page.getByRole('region', { name: 'Batting order' });
+      const row = batting.locator('li.roster-row').filter({ hasText: name }).first();
+      await row.locator('summary').click();
+      await page.getByRole('button', { name: `Move ${name} to bench`, exact: true }).click();
+    }
+    await tap(page, 'Done');
+    await expect(editor.getByRole('button', { name: /^Edit lineup · 0 batting/ })).toBeVisible();
+  }
+  await tap(page, 'Save scheduled game');
+  await tap(page, 'Save team');
+  await expect(page.getByText('Draft saved on this device only. Select Save team to commit these changes.')).toHaveCount(0);
+  await expect(page.getByRole('list', { name: 'Upcoming games' })).toContainText(opponent);
+  // The plan must reach the cloud before another account's dashboard can show its Primary_Action.
+  await openAccount(page);
+  await tap(page, 'Sync now');
+  await expect(pill(page)).toHaveText('✓ Cloud Saved', { timeout: 30_000 });
+}
+async function restoreAsSignedIn(page: Page, state: ReturnType<typeof seasonGame>) {
+  await goHome(page);
+  await tap(page, 'Start Quick Game');
+  await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
+  await page.locator('input[type=file]').setInputFiles({ name: 'final.json', mimeType: 'application/json', buffer: Buffer.from(backup(state)) });
+  await expect(page.getByText('Final', { exact: true })).toBeVisible();
+}
+async function startPreparedGame(page: Page, opponent: string, date: string) {
+  await tap(page, 'Start Scoring');
+  await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
+  await expect(page.getByLabel('Opponent')).toHaveValue(opponent);
+  await expect(page.getByLabel('Game date')).toHaveValue(date);
+  await toLineup(page);
+  await toConfirm(page);
+  await page.getByRole('group', { name: 'ROE for this game' }).getByRole('button', { name: 'ROE OFF' }).click();
+  await tap(page, 'Start game →');
+  await expect(page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
+}
+
+test.describe('v0.9.6 Team dashboard', () => {
+  test.describe.configure({ timeout: 240_000 });
+
+  test('sections and Primary_Action for Owner, Captain, Co-Captain, Scorer and Viewer', async ({ browser }) => {
+    const ownerEmail = email('dashboard-owner'), memberEmail = email('dashboard-member');
+    const team = `Dashboard roles ${nextSeq()}`;
+    const owner = await device(browser), member = await device(browser);
+    try {
+      await allow(owner.page, ownerEmail);
+      await signIn(owner.page, ownerEmail);
+      await makeCloudTeam(owner.page, team);
+
+      // Owner: accountable Owner, every section and the scheduling action.
+      await openTeamFromHome(owner.page, team);
+      await expectSections(owner.page, ['Overview', 'Roster', 'Games', 'Access']);
+      await expectBadge(owner.page, 'Owner');
+      await expectPrimary(owner.page, 'Schedule Game');
+
+      // A Standard User invited as Captain keeps Captain sections and actions, but not Owner powers.
+      const captainCode = await invite(owner.page, team, memberEmail, 'owner');
+      await join(member.page, memberEmail, captainCode, team, 'Captain');
+      await openTeamFromHome(member.page, team);
+      await expectSections(member.page, ['Overview', 'Roster', 'Games', 'Access']);
+      await expectBadge(member.page, 'Captain');
+      await expectPrimary(member.page, 'Schedule Game');
+      await section(member.page, 'Access').click();
+      await expect(member.page.getByLabel('Invite as').locator('option[value="owner"]')).toHaveCount(0);
+
+      // Co-Captain: no Access; an empty plan lineup asks for preparation.
+      await changeRole(owner.page, team, memberEmail, 'co_captain');
+      await syncRole(member.page, team, 'Co-Captain');
+      await openTeamFromHome(member.page, team);
+      await expectSections(member.page, ['Overview', 'Roster', 'Games']);
+      await expectBadge(member.page, 'Co-Captain');
+      await expectPrimary(member.page, 'Schedule Game');
+      await expect(member.page.getByRole('heading', { name: 'Quick links' })).toBeVisible();
+
+      await schedulePlan(owner.page, team, 'Empty Owls', '2026-12-20', '18:30', true);
+      await syncRole(member.page, team, 'Co-Captain');
+      await openTeamFromHome(member.page, team);
+      await expectPrimary(member.page, 'Prepare Lineup');
+
+      // Scorer: an empty saved lineup still starts; game-only changes happen at setup (D-24).
+      await changeRole(owner.page, team, memberEmail, 'scorer');
+      await syncRole(member.page, team, 'Scorer');
+      await openTeamFromHome(member.page, team);
+      await expectSections(member.page, ['Overview', 'Roster', 'Games']);
+      await expectBadge(member.page, 'Scorer');
+      await expectPrimary(member.page, 'Start Scoring');
+      await expect(member.page.getByRole('button', { name: 'Schedule Game', exact: true })).toHaveCount(0);
+      await expect(member.page.getByRole('button', { name: 'Prepare Lineup', exact: true })).toHaveCount(0);
+      await expect(member.page.getByRole('heading', { name: 'Quick links' })).toHaveCount(0);
+
+      // Viewer: only View Game Summary or no action, never scoring or scheduling.
+      await changeRole(owner.page, team, memberEmail, 'viewer');
+      await syncRole(member.page, team, 'Viewer');
+      await openTeamFromHome(member.page, team);
+      await expectSections(member.page, ['Overview', 'Roster', 'Games']);
+      await expectBadge(member.page, 'Viewer');
+      await expectNoPrimary(member.page);
+      await expect(member.page.getByRole('heading', { name: 'Quick links' })).toHaveCount(0);
+
+      const base = seasonGame({ id: `viewer-final-${nextSeq()}`, opponent: 'Final Owls', date: '2026-12-19', side: 'home', ours: [['K', 'K', 'K']], theirs: [0] });
+      const final = { ...base, config: { ...base.config, teamName: team } };
+      await restoreAsSignedIn(member.page, final);
+      await openTeamFromHome(member.page, team);
+      await expectPrimary(member.page, 'View Game Summary');
+      for (const label of ['Schedule Game', 'Prepare Lineup', 'Start Scoring', 'Resume Scoring']) {
+        await expect(member.page.getByRole('button', { name: label, exact: true })).toHaveCount(0);
+      }
+      await tap(member.page, 'View Game Summary');
+      await expect(member.page.getByText('Final', { exact: true })).toBeVisible();
+    } finally {
+      await owner.context.close(); await member.context.close();
+    }
+  });
+
+  test('a Standard User Captain manages the roster, schedules a game and scores it', async ({ browser }) => {
+    const ownerEmail = email('captain-owner'), captainEmail = email('standard-captain');
+    const team = `Standard Captain ${nextSeq()}`;
+    const owner = await device(browser), captain = await device(browser);
+    try {
+      await allow(owner.page, ownerEmail);
+      await signIn(owner.page, ownerEmail);
+      await makeCloudTeam(owner.page, team);
+      const code = await invite(owner.page, team, captainEmail, 'owner');
+      await join(captain.page, captainEmail, code, team, 'Captain');
+
+      // Captain and League Admin are separate facts: this account does not create its own cloud teams.
+      await openAccount(captain.page);
+      const account = captain.page.getByRole('region', { name: 'League Admin' });
+      await expect(account).toContainText('This account does not create its own cloud teams.');
+      await expect(account.getByRole('list', { name: 'Teams you are Captain of' })).toContainText(team);
+
+      await openTeamFromHome(captain.page, team);
+      await expectBadge(captain.page, 'Captain');
+      await expectSections(captain.page, ['Overview', 'Roster', 'Games', 'Access']);
+
+      // Roster edit is saved on this device and then to the cloud.
+      await section(captain.page, 'Roster').click();
+      await tap(captain.page, '+ Add player');
+      await captain.page.getByLabel('Player 4 name').fill('Dee');
+      await captain.page.getByLabel('Player 4 number').fill('4');
+      await tap(captain.page, 'Save team');
+      await expect(captain.page.getByText('4 active of 4')).toBeVisible();
+      await expect(captain.page.getByLabel('Player 4 name')).toHaveValue('Dee');
+
+      // Scheduling is a Captain action; the new plan has the roster's default lineup.
+      await section(captain.page, 'Games').click();
+      await tap(captain.page, '+ Schedule a game');
+      const editor = captain.page.getByRole('region', { name: 'Scheduled game' });
+      await editor.getByLabel('Opponent').fill('Captain Owls');
+      await editor.getByLabel('Game date').fill('2026-12-21');
+      await editor.getByLabel('Time (optional)').fill('18:30');
+      await tap(captain.page, 'Save scheduled game');
+      await tap(captain.page, 'Save team');
+      await expect(captain.page.getByRole('list', { name: 'Upcoming games' })).toContainText('Captain Owls');
+
+      await section(captain.page, 'Overview').click();
+      await expectPrimary(captain.page, 'Start Scoring');
+      await startPreparedGame(captain.page, 'Captain Owls', '2026-12-21');
+      await strikeout(captain.page);
+
+      // The open non-Final game makes the dashboard's action Resume Scoring.
+      await openTeamFromHome(captain.page, team);
+      await expectPrimary(captain.page, 'Resume Scoring');
+      await tap(captain.page, 'Resume Scoring');
+      await expect(captain.page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
+    } finally {
+      await owner.context.close(); await captain.context.close();
+    }
+  });
+
+  test('a Device_Team offers every local roster, lineup and scheduling action, with no Access section', async ({ page }) => {
+    await openSetup(page);
+    await importTeams(page, [SLUGGERS]);
+    await tap(page, 'Manage teams & rosters');
+    await tap(page, 'Edit Sluggers');
+
+    await expect(page).toHaveURL(/#\/teams\/team-sluggers\/overview$/u);
+    await expectSections(page, ['Overview', 'Roster', 'Games']);
+    await expectBadge(page, 'On this device');
+    await expectPrimary(page, 'Schedule Game');
+    await expect(page.getByRole('heading', { name: 'Quick links' })).toBeVisible();
+
+    await section(page, 'Roster').click();
+    await expect(page.getByLabel('Player 1 name')).toHaveValue('Ann');
+    await expect(page.getByRole('button', { name: '+ Add player' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Saved lineups' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Save team' })).toBeVisible();
+
+    await section(page, 'Games').click();
+    await expect(page.getByRole('button', { name: '+ Schedule a game' })).toBeVisible();
+
+    await section(page, 'Overview').click();
+    await tap(page, 'Schedule Game');
+    await expect(page).toHaveURL(/#\/teams\/team-sluggers\/games$/u);
+    await expect(page.getByRole('button', { name: '+ Schedule a game' })).toBeVisible();
+    await expect(section(page, 'Access')).toHaveCount(0);
+  });
+
+  test('a Scorer starts and continues a team game offline from the dashboard', async ({ browser }) => {
+    const ownerEmail = email('offline-owner'), scorerEmail = email('offline-scorer');
+    const team = `Offline dashboard ${nextSeq()}`;
+    const owner = await device(browser), scorer = await device(browser);
+    try {
+      await allow(owner.page, ownerEmail);
+      await signIn(owner.page, ownerEmail);
+      await makeCloudTeam(owner.page, team);
+      await schedulePlan(owner.page, team, 'Offline Owls', '2026-12-22', '18:30');
+      await openAccount(owner.page);
+      await tap(owner.page, 'Sync now');
+      await expect(pill(owner.page)).toHaveText('✓ Cloud Saved', { timeout: 30_000 });
+
+      const code = await invite(owner.page, team, scorerEmail, 'scorer');
+      await join(scorer.page, scorerEmail, code, team, 'Scorer');
+      await syncRole(scorer.page, team, 'Scorer');
+      await openTeamFromHome(scorer.page, team);
+      await expectBadge(scorer.page, 'Scorer');
+      await expectPrimary(scorer.page, 'Start Scoring');
+
+      await scorer.context.setOffline(true);
+      await startPreparedGame(scorer.page, 'Offline Owls', '2026-12-22');
+      await strikeout(scorer.page);
+
+      // Offline, the dashboard still sees the open local game and resumes it.
+      await openTeamFromHome(scorer.page, team);
+      await expectPrimary(scorer.page, 'Resume Scoring');
+      await tap(scorer.page, 'Resume Scoring');
+      await expect(scorer.page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
+      await strikeout(scorer.page);
+      await expect(scorer.page.locator('.saved-play-bar')).toBeVisible();
+    } finally {
+      await owner.context.close(); await scorer.context.close();
+    }
+  });
+});

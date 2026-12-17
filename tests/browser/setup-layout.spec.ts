@@ -164,7 +164,7 @@ const SCREENS: Screen[] = [
   { name: 'Quick setup', open: async p => { await returningUser(p); } },
   { name: 'Confirm Game', open: async p => { await openSetup(p); await toConfirm(p); } },
   { name: 'Teams', open: async p => { await openSetup(p); await tap(p, 'Manage teams & rosters'); await importTwoTeams(p); await expect(p.getByRole('status').filter({ hasText: /Imported/ })).toBeVisible(); } },
-  { name: 'Edit team', open: async p => { await openSetup(p); await tap(p, 'Manage teams & rosters'); await importTwoTeams(p); await tap(p, 'Edit Sluggers'); await expect(p.getByRole('region', { name: 'Edit team' })).toBeVisible(); } },
+  { name: 'Edit team', open: async p => { await openSetup(p); await tap(p, 'Manage teams & rosters'); await importTwoTeams(p); await tap(p, 'Edit Sluggers'); await p.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Roster', exact: true }).click(); await expect(p.getByRole('heading', { name: 'Roster', exact: true })).toBeVisible(); } },
   { name: 'More', open: async p => { await openGame(p, play(fixture(), 'K')); await gameTab(p, 'More').click(); } },
 ];
 test.describe('v0.7.2 large text at 360 x 800', () => {

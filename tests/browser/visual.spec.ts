@@ -1,8 +1,8 @@
 // Visual regression, reduced in v0.9.2 ("option B") to a few stable core screens at 390x844 and 360x800 (projects visual-390x844 and
 // visual-360x800) while a visual redesign is planned: pixel baselines of screens that will be restyled only slow a release down.
 // What a dropped screenshot used to cover is still checked by the functional, walkthrough, accessibility and database suites (labels,
-// structure, 44 px touch targets, no sideways overflow at 360 px and 200 % text). 8 screens per size here plus the 5 cloud screens in
-// cloud-visual.spec.ts = 26 baselines. Baselines live in tests/browser/__screenshots__/<project>/ and are generated ONLY by the
+// structure, 44 px touch targets, no sideways overflow at 360 px and 200 % text). 8 screens per size here plus the 7 cloud screens in
+// cloud-visual.spec.ts = 30 baselines. Baselines live in tests/browser/__screenshots__/<project>/ and are generated ONLY by the
 // "Update visual baselines" workflow in the pinned Playwright container image; they are never updated automatically.
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';

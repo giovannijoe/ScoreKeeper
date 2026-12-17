@@ -82,12 +82,15 @@ test('definition of done 1, 2, 3 and 5: a team and roster made on one device app
   const w = world(); const a = w.device(w.owner, 'a'), b = w.device(w.mate, 'b');
   await a.local.saveTeam(team('t-dod'));
   assert.equal(await a.engine.shareTeam(team('t-dod')), null, 'the owner puts the team in the cloud');
+  await a.engine.syncNow();
+  assert.equal(a.engine.isOwner('t-dod'), true, 'the creator is the accountable Owner');
   await invite(w, a, 't-dod', w.mate, 'scorer');
   await b.engine.syncNow();
   const bTeam = (await b.local.teams()).find(t => t.teamId === 't-dod');
   assert.ok(bTeam, 'the roster is on the second device'); assert.deepEqual(bTeam.players.map(p => p.name), ['Ana', 'Ben', 'Cy']);
   assert.ok(b.changes.includes('teams'));
   assert.equal(b.engine.role('t-dod'), 'scorer');
+  assert.equal(b.engine.isOwner('t-dod'), false, 'a teammate is not the Owner');
 
   let s = scoreMore(newGame('g-dod'), 12); a.local.score(s); await a.engine.assign('g-dod', 't-dod');
   await a.engine.syncNow();
@@ -455,7 +458,7 @@ test('v0.9.2: the engine knows whether this account may create teams; a non-admi
   await a.engine.syncNow(); await p.engine.syncNow();
   assert.equal(a.engine.snapshot().canCreateTeams, true); assert.equal(p.engine.snapshot().canCreateTeams, false);
   await p.local.saveTeam(team('t-plain'));
-  assert.match(String(await p.engine.shareTeam(team('t-plain'))), /Captain account/i); // v0.9.4: "team admin" is now "Captain account" (D-08)
+  assert.match(String(await p.engine.shareTeam(team('t-plain'))), /League Admin/); // v0.9.6 (B-205): League Admin wording replaces "Captain account"
   assert.equal(w.cloud.teams.has('t-plain'), false);
   w.cloud.offline = true; await a.engine.syncNow(); assert.equal(a.engine.snapshot().canCreateTeams, true, 'an outage keeps the last answer');
 });

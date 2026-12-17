@@ -7,7 +7,7 @@ import type { GameConfig, GameEvent } from '../domain/types.ts';
 import type { AuthClient, Fetch } from './auth.ts';
 import { canonicalJson, eventPayload } from './canonical.ts';
 import { GatewayError, isGatewayError } from './gateway.ts';
-import type { CloudEvent, CloudGameRow, CloudGateway, CloudPlayer, CloudPreset, CloudProfile, CloudScheduledPlan, CloudTeam, CaptainAccountRequest, CaptainAccountStatus, GameHead, GameSummary, InvitationPreview, Member, PlayerWrite, Refusal, Result, Role, ScheduledPlanWrite, TeamRecords } from './gateway.ts';
+import type { CloudEvent, CloudGameRow, CloudGateway, CloudPlayer, CloudPreset, CloudProfile, CloudScheduledPlan, CloudTeam, AccountStatus, CaptainAccountRequest, CaptainAccountStatus, GameHead, GameSummary, InvitationPreview, LeagueAdmin, LeagueAdminRequest, Member, PlayerWrite, Refusal, Result, Role, ScheduledPlanWrite, TeamOwnership, TeamRecords } from './gateway.ts';
 
 const PAGE = 1000; // supabase/config.toml max_rows
 const GAME_COLUMNS = 'id,team_id,config_hash,version,head_hash,status,us,them,result,game_date,opponent,side,scorer_user_id,scorer_device_id,authority_epoch,discarded_at,reopened_at,updated_at';
@@ -62,11 +62,28 @@ export class SupabaseGateway implements CloudGateway {
   }
   private eq(v: string) { return `eq.${encodeURIComponent(v)}`; }
 
+  /**
+   * v0.9.6: teams gained owned_by after team_type. Read the current shape first, then fall back in stages:
+   * v0.9.5 (team_type, no owned_by) on a 400 mentioning owned_by; v0.9.1 (neither) on a 400 mentioning team_type.
+   * The first stage also tolerates a v0.9.1 server naming team_type, which is then retried through the same
+   * v0.9.5 -> v0.9.1 helper. An old server returns team_type/owned_by as undefined rather than failing the sync.
+   */
+  private async selectTeamRows(): Promise<Omit<CloudTeam, 'role'>[]> {
+    const v096 = 'id,name,player_order,default_lineup,team_type,owned_by,row_version,created_at,updated_at';
+    const v095 = 'id,name,player_order,default_lineup,team_type,row_version,created_at,updated_at';
+    const v091 = 'id,name,player_order,default_lineup,row_version,created_at,updated_at';
+    try { return await this.select<Omit<CloudTeam, 'role'>>('teams', `select=${v096}&order=id.asc`); }
+    catch (e) {
+      if (!(isGatewayError(e, 'server') && e.status === 400 && (e.message.includes('owned_by') || e.message.includes('team_type')))) throw e;
+      return this.selectNewColumns<Omit<CloudTeam, 'role'>>('teams', v095, v091, 'order=id.asc', 'team_type');
+    }
+  }
+
   // ---- Reads ----
   async listTeams(): Promise<CloudTeam[]> {
     const uid = this.userId; if (!uid) throw new GatewayError('signed-out', 'Not signed in.');
     const [teams, mine] = await Promise.all([
-      this.selectNewColumns<Omit<CloudTeam, 'role'>>('teams', 'id,name,player_order,default_lineup,team_type,row_version,created_at,updated_at', 'id,name,player_order,default_lineup,row_version,created_at,updated_at', 'order=id.asc', 'team_type'),
+      this.selectTeamRows(),
       this.select<{ team_id: string; role: Role }>('team_members', `select=team_id,role&user_id=${this.eq(uid)}`),
     ]);
     const roles = new Map(mine.map(m => [m.team_id, m.role]));
@@ -136,6 +153,18 @@ export class SupabaseGateway implements CloudGateway {
   adminListCaptainAccountRequests() { return this.rpc<CaptainAccountRequest[]>('admin_list_captain_account_requests', {}); }
   adminDecideCaptainAccountRequest(requestId: number, approve: boolean) { return this.rpc<Result<{ request_id: number; status: 'approved' | 'declined'; is_captain_account: boolean }>>('admin_decide_captain_account_request', { p_request_id: requestId, p_approve: approve }); }
   adminSetCaptainAccount(email: string, grant: boolean) { return this.rpc<Result<{ user_id: string; email: string; is_captain_account: boolean }>>('admin_set_captain_account', { p_email: email, p_grant: grant }); }
+
+  // ---- v0.9.6 League Admin, account status and accountable ownership ----
+  accountStatus() { return this.rpc<AccountStatus>('account_status', {}); }
+  requestLeagueAdmin(note = '') { return this.rpc<Result<{ request_id?: number; status: CaptainAccountStatus['status']; created_at?: string; already_league_admin?: boolean }>>('request_league_admin', { p_note: note }); }
+  transferTeamOwnership(teamId: string, email: string) { return this.rpc<Result<{ owned_by_email: string; previous_owner?: string; new_owner?: string; prior_role?: Role | null }>>('transfer_team_ownership', { p_team_id: teamId, p_email: email }); }
+  adminListLeagueAdminRequests() { return this.rpc<LeagueAdminRequest[]>('admin_list_league_admin_requests', {}); }
+  adminDecideLeagueAdminRequest(requestId: number, approve: boolean) { return this.rpc<Result<{ request_id: number; status: 'approved' | 'declined'; is_league_admin: boolean }>>('admin_decide_league_admin_request', { p_request_id: requestId, p_approve: approve }); }
+  adminSetLeagueAdmin(email: string, grant: boolean) { return this.rpc<Result<{ user_id: string; email: string; is_league_admin: boolean }>>('admin_set_league_admin', { p_email: email, p_grant: grant }); }
+  adminSetTeamQuota(email: string, quota: number) { return this.rpc<Result<{ team_quota: number; owned_count: number }>>('admin_set_team_quota', { p_email: email, p_quota: quota }); }
+  adminListLeagueAdmins() { return this.rpc<LeagueAdmin[]>('admin_list_league_admins', {}); }
+  adminListTeamOwnership() { return this.rpc<TeamOwnership[]>('admin_list_team_ownership', {}); }
+  adminReassignTeamOwner(teamId: string, email: string) { return this.rpc<Result<{ owned_by_email: string }>>('admin_reassign_team_owner', { p_team_id: teamId, p_email: email }); }
   listMembers(teamId: string) { return this.rpc<Member[]>('list_team_members', { p_team_id: teamId }); }
   changeRole(teamId: string, userId: string, role: Role) { return this.rpc<Result<object>>('change_role', { p_team_id: teamId, p_user_id: userId, p_role: role }); }
   removeMember(teamId: string, userId: string) { return this.rpc<Result<object>>('remove_member', { p_team_id: teamId, p_user_id: userId }); }

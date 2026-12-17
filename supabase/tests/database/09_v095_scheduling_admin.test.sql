@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(71);
+select plan(82);
 
 insert into auth.users (id, email, email_confirmed_at, aud, role, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
 values
@@ -15,7 +15,8 @@ values
   ('95000000-0000-4000-8000-000000000006', 'v95.admin@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{"is_app_admin": true}'::jsonb, '{}'::jsonb),
   ('95000000-0000-4000-8000-000000000007', 'v95.applicant@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{}'::jsonb, '{}'::jsonb),
   ('95000000-0000-4000-8000-000000000008', 'v95.allowlisted@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{}'::jsonb, '{}'::jsonb),
-  ('95000000-0000-4000-8000-000000000009', 'v95.declined@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{"can_create_teams": true}'::jsonb, '{}'::jsonb);
+  ('95000000-0000-4000-8000-000000000009', 'v95.declined@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{"can_create_teams": true}'::jsonb, '{}'::jsonb),
+  ('95000000-0000-4000-8000-000000000010', 'v95.nonowner.captain@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{}'::jsonb, '{}'::jsonb);
 insert into private.signup_allowlist (email, note) values
   ('v95.allowlisted@test.local', 'test both grant sources'),
   ('v95.declined@test.local', 'independent grant source');
@@ -29,10 +30,15 @@ insert into public.team_members (team_id, user_id, role) values
   ('t95', '95000000-0000-4000-8000-000000000003', 'scorer'),
   ('t95', '95000000-0000-4000-8000-000000000004', 'viewer'),
   ('t95x', '95000000-0000-4000-8000-000000000005', 'owner'),
-  ('t95full', '95000000-0000-4000-8000-000000000001', 'owner');
+  ('t95full', '95000000-0000-4000-8000-000000000001', 'owner'),
+  ('t95', '95000000-0000-4000-8000-000000000010', 'owner');
 insert into public.scheduled_games (team_id, plan_id, opponent, game_date, side, profile_id, profile_version, created_by)
 select 't95full', 'full-' || g, 'Full', '2026-06-01', 'away', 'seed-generic', 1, '95000000-0000-4000-8000-000000000001'
 from generate_series(1, 200) g;
+
+-- v0.9.6: migrate the legacy app_metadata/allowlist grants to League Admin rows and set owned_by
+-- before any assertion. The non-owner Captain fixture deliberately has no legacy grant.
+do $$ begin perform private.v096_backfill(); end $$;
 
 -- ===== Scheduled games: Captain/Co-Captain writes, everyone reads, Scorer starts =====
 reset role;
@@ -207,5 +213,28 @@ select is((select count(*)::int from public.captain_account_requests where statu
 select is((select count(*)::int from public.captain_account_requests where decided_by = '95000000-0000-4000-8000-000000000006'), 2, '50 both decisions are attributed to the App Admin');
 select is((select count(*)::int from public.scheduled_games), 202, '51 the scheduling tests left only their own two rows plus the quota fixture');
 
+-- ===== Q-17: a non-owner Captain cannot delete the team or manage Captains =====
+-- Q-17 / Requirements 9.3/9.4: ...010 holds the Captain team role in t95 but is neither the
+-- creator/owned_by nor a League Admin. Only the accountable Owner keeps delete and Captain management.
+-- Placed after every count assertion so the fixtures and audit/request visibility above are unchanged.
+reset role;
+select is(private.is_league_admin('95000000-0000-4000-8000-000000000010'), false, 'Q-17 a non-owner Captain is not automatically a League Admin');
+select set_config('request.jwt.claims', '{"sub":"95000000-0000-4000-8000-000000000010","role":"authenticated"}', true);
+set local role authenticated;
+select throws_ok($$ select public.delete_team('t95') $$, '42501', 'FORBIDDEN', 'Q-17 a non-owner Captain cannot delete the team');
+select throws_ok($$ select public.create_invitation('t95', 'v95.q17.owner@test.local', 'owner') $$, '42501', 'FORBIDDEN', 'Q-17 a non-owner Captain cannot invite a Captain');
+select throws_ok($$ select public.change_role('t95', '95000000-0000-4000-8000-000000000003', 'owner') $$, '42501', 'FORBIDDEN', 'Q-17 a non-owner Captain cannot promote to Captain');
+select throws_ok($$ select public.change_role('t95', '95000000-0000-4000-8000-000000000010', 'scorer') $$, '42501', 'FORBIDDEN', 'Q-17 a non-owner Captain cannot demote a Captain');
+select throws_ok($$ select public.remove_member('t95', '95000000-0000-4000-8000-000000000001') $$, '42501', 'FORBIDDEN', 'Q-17 a non-owner Captain cannot remove a Captain');
+reset role;
+select set_config('request.jwt.claims', '{"sub":"95000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+set local role authenticated;
+select is(public.create_invitation('t95', 'v95.q17.owner@test.local', 'owner') ->> 'ok', 'true', 'Q-17 the accountable Owner can invite a Captain');
+select is(public.change_role('t95', '95000000-0000-4000-8000-000000000003', 'owner') ->> 'ok', 'true', 'Q-17 the accountable Owner can promote to Captain');
+select is(public.change_role('t95', '95000000-0000-4000-8000-000000000003', 'scorer') ->> 'ok', 'true', 'Q-17 the accountable Owner can demote a Captain');
+select is(public.remove_member('t95', '95000000-0000-4000-8000-000000000010') ->> 'ok', 'true', 'Q-17 the accountable Owner can remove a non-owner Captain');
+select is(public.delete_team('t95') ->> 'ok', 'true', 'Q-17 the accountable Owner can delete the team');
+
+reset role;
 select * from finish();
 rollback;

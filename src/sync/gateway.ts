@@ -20,11 +20,13 @@ export type ConflictCode =
   | 'VERSION_CONFLICT' | 'DIVERGED' | 'AUTHORITY' | 'AUTHORITY_HELD' | 'AUTHORITY_CHANGED' | 'EVENT_ID_REUSED' | 'DUPLICATE'
   | 'ROW_VERSION_CONFLICT' | 'ID_TAKEN' | 'QUOTA' | 'DISCARDED' | 'RATE_LIMITED' | 'INVALID_INVITATION' | 'ALREADY_MEMBER'
   | 'PROFILE_VERSION_EXISTS' | 'NOT_A_MEMBER' | 'NOT_OPEN'
-  | 'NOT_TEAM_ADMIN'      // v0.9.2: only a team admin creates teams (invited people join a team that already exists)
+  | 'NOT_TEAM_ADMIN'      // v0.9.2/v0.9.6: only a League Admin creates teams (invited people join a team that already exists)
   | 'BUILT_IN_PROFILE'    // v0.9.2: built-in league profiles ship with the app and are never written to the cloud
   | 'GAME_COMPLETE'       // v0.9.4: the game is Final in the cloud; only a Captain or Co-Captain can reopen it
   | 'ALREADY_STARTED' | 'PLAN_ALREADY_STARTED' | 'PLAN_CANCELLED' | 'NOT_FOUND' // v0.9.5: scheduled-game start/admin outcomes
-  | 'ALREADY_DECIDED';
+  | 'ALREADY_DECIDED'
+  | 'NOT_ELIGIBLE'        // v0.9.6: the ownership recipient is not an active League Admin (or is already the Owner)
+  | 'INVALID';            // v0.9.6: an admin quota outside 0..50
 export type Refusal = { ok: false; code: ConflictCode; detail?: string };
 
 /** Failures the server RAISES, plus transport failures. Never a reason to discard local data or sign the user out. */
@@ -43,7 +45,7 @@ export const isGatewayError = (e: unknown, kind?: GatewayErrorKind): e is Gatewa
 /** The game's head and scoring authority as the server reports them after every game call. */
 export interface GameHead { version: number; head_hash: string; authority_epoch: number; scorer_user_id: string | null; scorer_device_id: string | null; discarded: boolean; /** v0.9.4 */ status?: 'active' | 'complete'; /** v0.9.4 */ reopened_at?: string | null }
 
-export interface CloudTeam { id: string; name: string; player_order: string[]; default_lineup: { lineup: string[]; bench: string[] } | null; team_type?: TeamType | null; row_version: number; created_at: string; updated_at: string; role: Role }
+export interface CloudTeam { id: string; name: string; player_order: string[]; default_lineup: { lineup: string[]; bench: string[] } | null; team_type?: TeamType | null; /** v0.9.6: the accountable Owner; optional because a v0.9.5 server does not have the column. */ owned_by?: string | null; row_version: number; created_at: string; updated_at: string; role: Role }
 export interface CloudPlayer { player_id: string; name: string; number: string; category: 'M' | 'F' | null; active: boolean; roster_status?: RosterStatus | null; removed_at: string | null; row_version: number }
 export interface CloudPreset { preset_id: string; name: string; lineup: string[]; bench: string[]; row_version: number; deleted_at: string | null }
 export interface CloudProfile { profile_id: string; version: number; body: LeagueProfile; content_hash: string }
@@ -66,6 +68,31 @@ export interface CaptainAccountRequest {
   request_id: number; user_id: string; email: string; note: string;
   status: Exclude<CaptainRequestStatus, 'none'>; created_at: string; decided_at: string | null;
   is_captain_account: boolean;
+}
+/** v0.9.6 (B-205): the signed-in account's League Admin allocation; null when never granted. */
+export interface LeagueAdminStatus {
+  active: boolean; team_quota: number; owned_count: number;
+}
+/** v0.9.6: account_status() has no `ok` key; it is a read of the caller's own authorization state. */
+export interface AccountStatus {
+  is_app_admin: boolean;
+  league_admin: LeagueAdminStatus | null;
+  request: { id: number; status: CaptainRequestStatus; created_at: string } | null;
+}
+/** v0.9.6: one League Admin request as the App Admin sees it. */
+export interface LeagueAdminRequest {
+  request_id: number; user_id: string; email: string; note: string;
+  status: Exclude<CaptainRequestStatus, 'none'>; created_at: string; decided_at: string | null;
+  is_league_admin: boolean;
+}
+/** v0.9.6: one account ever granted League Admin (revoked rows keep their quota). */
+export interface LeagueAdmin {
+  user_id: string; email: string; active: boolean; team_quota: number; owned_count: number;
+}
+/** v0.9.6: App Admin ownership metadata; no roster, lineup or game contents. */
+export interface TeamOwnership {
+  team_id: string; name: string; owner_email: string | null;
+  owner_is_league_admin: boolean; member_count: number; needs_review: boolean;
 }
 export interface TeamRecords { players: CloudPlayer[]; presets: CloudPreset[]; profiles: CloudProfile[]; plans: CloudScheduledPlan[] }
 export interface CloudGameRow {
@@ -119,6 +146,18 @@ export interface CloudGateway {
   adminListCaptainAccountRequests(): Promise<CaptainAccountRequest[]>;
   adminDecideCaptainAccountRequest(requestId: number, approve: boolean): Promise<Result<{ request_id: number; status: 'approved' | 'declined'; is_captain_account: boolean }>>;
   adminSetCaptainAccount(email: string, grant: boolean): Promise<Result<{ user_id: string; email: string; is_captain_account: boolean }>>;
+
+  /** v0.9.6 (B-205): League Admin requests, account status, accountable Owner transfers and App Admin ownership. */
+  accountStatus(): Promise<AccountStatus>;
+  requestLeagueAdmin(note?: string): Promise<Result<{ request_id?: number; status: CaptainRequestStatus; created_at?: string; already_league_admin?: boolean }>>;
+  transferTeamOwnership(teamId: string, email: string): Promise<Result<{ owned_by_email: string; previous_owner?: string; new_owner?: string; prior_role?: Role | null }>>;
+  adminListLeagueAdminRequests(): Promise<LeagueAdminRequest[]>;
+  adminDecideLeagueAdminRequest(id: number, approve: boolean): Promise<Result<{ request_id: number; status: 'approved' | 'declined'; is_league_admin: boolean }>>;
+  adminSetLeagueAdmin(email: string, grant: boolean): Promise<Result<{ user_id: string; email: string; is_league_admin: boolean }>>;
+  adminSetTeamQuota(email: string, quota: number): Promise<Result<{ team_quota: number; owned_count: number }>>;
+  adminListLeagueAdmins(): Promise<LeagueAdmin[]>;
+  adminListTeamOwnership(): Promise<TeamOwnership[]>;
+  adminReassignTeamOwner(teamId: string, email: string): Promise<Result<{ owned_by_email: string }>>;
 
   // Membership and invitations (owners invite; the invited person redeems the code after signing in).
   createInvitation(teamId: string, email: string, role: Role): Promise<Result<{ invitation_id: string; code: string; expires_at: string }>>;

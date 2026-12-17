@@ -1,7 +1,7 @@
 // v0.9.2 on the cloud build (simulated cloud): who is signed in is visible without opening Account & sync (SK-06); only a team admin creates
 // teams and the app says so (team-creation policy); an invited person sees the team and role before accepting (finding 5).
 import { expect, test } from '@playwright/test';
-import { allow, back, device, email, makeTeam, nextSeq, openAccount, pill, signIn, startFor, strikeout } from './cloud-support.ts';
+import { allow, device, email, makeTeam, nextSeq, openAccount, openTeams, pill, signIn, startFor, strikeout } from './cloud-support.ts';
 import { tap } from './support.ts';
 
 test.describe('Cloud: identity, team admins and invitations', () => {
@@ -35,8 +35,8 @@ test.describe('Cloud: identity, team admins and invitations', () => {
     const code = await a.page.getByLabel('Code to send').inputValue();
     // The invited person is not a team admin: the app hides "New team" and explains, instead of letting a team be made and refused later.
     await signIn(b.page, invitee);
-    await back(b.page); await tap(b.page, 'Manage teams & rosters');
-    await expect(b.page.getByText('New teams are created by Captain accounts.')).toBeVisible({ timeout: 20_000 });
+    await openTeams(b.page);
+    await expect(b.page.getByText('League Admins create cloud teams, and your teams on this device still work.')).toBeVisible({ timeout: 20_000 });
     await expect(b.page.getByLabel('New team name')).toHaveCount(0);
     await expect(b.page.getByRole('button', { name: 'Create team' })).toHaveCount(0);
     await tap(b.page, '← Back to setup');
@@ -52,8 +52,8 @@ test.describe('Cloud: identity, team admins and invitations', () => {
     await expect(b.page.getByText(`You joined ${team} as Scorer.`)).toBeVisible();
     await expect(b.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · In the cloud · Scorer`);
     // Joining a team does not make anyone a team admin.
-    await back(b.page); await tap(b.page, 'Manage teams & rosters');
-    await expect(b.page.getByText('New teams are created by Captain accounts.')).toBeVisible();
+    await openTeams(b.page);
+    await expect(b.page.getByText('League Admins create cloud teams, and your teams on this device still work.')).toBeVisible();
     await a.context.close(); await b.context.close();
   });
 });

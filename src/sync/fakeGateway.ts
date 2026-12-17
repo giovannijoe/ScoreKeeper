@@ -7,17 +7,21 @@ import type { TeamType } from '../domain/teams.ts';
 import type { GameConfig, GameEvent } from '../domain/types.ts';
 import { canonicalJson, jsonbTextBytes, nextChainHash, sha256Hex } from './canonical.ts';
 import { GatewayError } from './gateway.ts';
-import type { CloudEvent, CloudGameRow, CloudGateway, CloudPlayer, CloudPreset, CloudProfile, CloudScheduledPlan, CloudTeam, CaptainAccountRequest, CaptainAccountStatus, GameHead, GameSummary, Member, PlayerWrite, Role, ScheduledPlanWrite, TeamRecords } from './gateway.ts';
+import type { CloudEvent, CloudGameRow, CloudGateway, CloudPlayer, CloudPreset, CloudProfile, CloudScheduledPlan, CloudTeam, AccountStatus, CaptainAccountRequest, CaptainAccountStatus, GameHead, GameSummary, LeagueAdmin, LeagueAdminRequest, LeagueAdminStatus, Member, PlayerWrite, Role, ScheduledPlanWrite, TeamOwnership, TeamRecords } from './gateway.ts';
 
 const RANK: Record<Role, number> = { viewer: 1, scorer: 2, co_captain: 3, owner: 4 }; // v0.9.4: as private.role_rank
 const ACTION_TYPES = new Set(['play', 'runnerOut', 'opponentMode', 'opponentRun', 'opponentOut', 'opponentFence', 'quickScore', 'fenceReconcile', 'endHalf', 'substitute', 'courtesyRunner', 'availability', 'slotSkip', 'absentOut', 'coedChoice', 'declareFinal', 'timer', 'statResolve', 'endGame', 'group', 'undo']);
 const forbidden = () => new GatewayError('forbidden', 'FORBIDDEN', 403);
 const invalid = (detail: string) => new GatewayError('invalid', `INVALID: ${detail}`, 400);
+/** v0.9.6 (Q-17): the accountable Owner's membership is structural; it cannot be removed, demoted or left. */
+const ownerMembership = () => new GatewayError('forbidden', 'OWNER_MEMBERSHIP', 403);
 const isId = (x: unknown): x is string => typeof x === 'string' && x.trim() !== '' && [...x].length <= 100;
 const clone = <T>(x: T): T => structuredClone(x);
 
 interface User { id: string; email: string }
-interface TeamRow { id: string; name: string; player_order: string[]; default_lineup: { lineup: string[]; bench: string[] } | null; team_type: TeamType | null; row_version: number; created_by: string; created_at: string; updated_at: string; deleted_at: string | null }
+interface TeamRow { id: string; name: string; player_order: string[]; default_lineup: { lineup: string[]; bench: string[] } | null; team_type: TeamType | null; owned_by: string | null; row_version: number; created_by: string; created_at: string; updated_at: string; deleted_at: string | null }
+/** v0.9.6 (B-205): one row per account ever granted League Admin. Revoked rows keep their quota and history. */
+export interface LeagueAdminRow { user_id: string; active: boolean; team_quota: number; granted_at: string; granted_by: string | null; revoked_at: string | null; revoked_by: string | null; updated_at: string }
 interface Invitation { id: string; team_id: string; email: string; role: Role; code_hash: string; expires_at: number; accepted_at: string | null; revoked_at: string | null; created_by: string }
 interface CaptainRequest { id: number; user_id: string; email: string; note: string; status: 'pending' | 'approved' | 'declined'; created_at: string; decided_at: string | null; decided_by: string | null }
 interface GameRow { id: string; team_id: string; config: GameConfig; config_hash: string; version: number; head_hash: string; active_stack: string[]; status: 'active' | 'complete'; us: number | null; them: number | null; result: 'W' | 'L' | 'T' | null; scorer_user_id: string | null; scorer_device_id: string | null; authority_epoch: number; discarded_at: string | null; reopened_at?: string | null; reopened_by?: string | null; created_at: string; updated_at: string; events: CloudEvent[]; ids: Set<string> }
@@ -31,9 +35,9 @@ export class FakeCloud {
   profiles = new Map<string, Map<string, CloudProfile>>();
   scheduled = new Map<string, Map<string, CloudScheduledPlan>>();
   invitations: Invitation[] = [];
-  /** Accounts that may create teams (v0.9.2). The real server: the sign-up list or app_metadata can_create_teams. */
-  admins = new Set<string>();
-  /** v0.9.5 (B-109): App Administrators and the Captain-account request list. */
+  /** v0.9.6 (B-205): the one source of the account-level ability to create and own teams. */
+  leagueAdmins = new Map<string, LeagueAdminRow>();
+  /** v0.9.5 (B-109): App Administrators and the Captain/League Admin request list. */
   appAdmins = new Set<string>();
   captainRequests: CaptainRequest[] = [];
   requestSeq = 0;
@@ -50,10 +54,32 @@ export class FakeCloud {
   private id = (p: string) => `${p}-${++this.seq}`;
   private iso = () => new Date(this.now()).toISOString();
 
-  /** Test accounts are team admins unless said otherwise, so tests that only need a team to exist stay short. */
-  addUser(email: string, opts: { teamAdmin?: boolean; appAdmin?: boolean } = {}): User { const u = { id: `00000000-0000-4000-8000-${String(++this.seq).padStart(12, '0')}`, email: email.toLowerCase() }; this.users.set(u.id, u); if (opts.teamAdmin ?? true) this.admins.add(u.id); if (opts.appAdmin) this.appAdmins.add(u.id); return u; }
-  isTeamAdmin(userId: string | null): boolean { return !!userId && this.admins.has(userId); }
+  /** Test accounts are League Admins (quota 5) unless said otherwise, so tests that only need a team to exist stay short. */
+  addUser(email: string, opts: { teamAdmin?: boolean; appAdmin?: boolean } = {}): User {
+    const u = { id: `00000000-0000-4000-8000-${String(++this.seq).padStart(12, '0')}`, email: email.toLowerCase() };
+    this.users.set(u.id, u);
+    if (opts.teamAdmin ?? true) this.leagueAdmins.set(u.id, this.newLeagueAdmin(u.id, null, 5));
+    if (opts.appAdmin) this.appAdmins.add(u.id);
+    return u;
+  }
+  /** A fresh active League Admin row; the caller decides whether it is new or a re-grant. */
+  newLeagueAdmin(userId: string, grantedBy: string | null, quota: number): LeagueAdminRow {
+    const now = this.nowIso();
+    return { user_id: userId, active: true, team_quota: quota, granted_at: now, granted_by: grantedBy, revoked_at: null, revoked_by: null, updated_at: now };
+  }
+  isTeamAdmin(userId: string | null): boolean { return !!userId && this.leagueAdmins.get(userId)?.active === true; }
   isAppAdmin(userId: string | null): boolean { return !!userId && this.appAdmins.has(userId); }
+  /** Non-deleted teams this account is the accountable Owner of (private.owned_count). */
+  ownedCount(userId: string): number { return [...this.teams.values()].filter(t => t.owned_by === userId && !t.deleted_at).length; }
+  isTeamOwner(teamId: string, userId: string | null): boolean {
+    const t = this.teams.get(teamId);
+    return !!t && !t.deleted_at && !!userId && t.owned_by === userId;
+  }
+  requireTeamOwner(teamId: string, userId: string | null): string {
+    const uid = this.uid(userId);
+    if (!this.isTeamOwner(teamId, uid)) throw forbidden();
+    return uid;
+  }
   gateway(userId: string | null, deviceId: string): FakeGateway { return new FakeGateway(this, userId, deviceId); }
 
   /** Runs one server call: offline check, then the call, then optionally "lose" the response after the work was committed. */
@@ -89,7 +115,7 @@ export class FakeGateway implements CloudGateway {
   constructor(server: FakeCloud, userId: string | null, deviceId: string) { this.s = server; this.userId = userId; this.deviceId = deviceId; }
 
   listTeams(): Promise<CloudTeam[]> {
-    return this.s.call(() => { const uid = this.s.uid(this.userId); return [...this.s.teams.values()].flatMap(t => { const role = this.s.roleOf(t.id, uid); return role ? [{ id: t.id, name: t.name, player_order: t.player_order, default_lineup: t.default_lineup, team_type: t.team_type, row_version: t.row_version, created_at: t.created_at, updated_at: t.updated_at, role }] : []; }); });
+    return this.s.call(() => { const uid = this.s.uid(this.userId); return [...this.s.teams.values()].flatMap(t => { const role = this.s.roleOf(t.id, uid); return role ? [{ id: t.id, name: t.name, player_order: t.player_order, default_lineup: t.default_lineup, team_type: t.team_type, owned_by: t.owned_by, row_version: t.row_version, created_at: t.created_at, updated_at: t.updated_at, role }] : []; }); });
   }
   teamRecords(teamId: string): Promise<TeamRecords> {
     return this.s.call(() => {
@@ -122,10 +148,12 @@ export class FakeGateway implements CloudGateway {
         if (t.created_by === uid && !t.deleted_at && this.s.members.get(teamId)?.get(uid)?.role === 'owner') return { ok: true as const, created: false, team_id: t.id, row_version: t.row_version };
         return { ok: false as const, code: 'ID_TAKEN' as const };
       }
-      if (!this.s.isTeamAdmin(uid)) return { ok: false as const, code: 'NOT_TEAM_ADMIN' as const, detail: 'Only a team admin can create a team. Ask the admin of an existing team to invite you.' };
-      if ([...this.s.teams.values()].filter(x => x.created_by === uid && !x.deleted_at).length >= 20) return { ok: false as const, code: 'QUOTA' as const, detail: 'At most 20 teams per account' };
+      const admin = this.s.leagueAdmins.get(uid);
+      if (!admin?.active) return { ok: false as const, code: 'NOT_TEAM_ADMIN' as const, detail: 'Only a team admin can create a team. Ask the admin of an existing team to invite you.' };
+      const owned = this.s.ownedCount(uid);
+      if (owned >= admin.team_quota) return { ok: false as const, code: 'QUOTA' as const, quota: admin.team_quota, owned };
       const now = this.s.nowIso();
-      this.s.teams.set(teamId, { id: teamId, name: name.trim(), player_order: [], default_lineup: null, team_type: null, row_version: 1, created_by: uid, created_at: now, updated_at: now, deleted_at: null });
+      this.s.teams.set(teamId, { id: teamId, name: name.trim(), player_order: [], default_lineup: null, team_type: null, owned_by: uid, row_version: 1, created_by: uid, created_at: now, updated_at: now, deleted_at: null });
       this.s.members.set(teamId, new Map([[uid, { role: 'owner', joined_at: now }]]));
       return { ok: true as const, created: true, team_id: teamId, row_version: 1 };
     });
@@ -266,12 +294,19 @@ export class FakeGateway implements CloudGateway {
     });
   }
   deleteTeam(teamId: string) {
-    return this.s.call(() => { this.s.requireRole(teamId, this.userId, 'owner'); this.s.teams.get(teamId)!.deleted_at = this.s.nowIso(); return { ok: true as const }; });
+    return this.s.call(() => {
+      this.s.requireTeamOwner(teamId, this.userId);
+      this.s.teams.get(teamId)!.deleted_at = this.s.nowIso();
+      return { ok: true as const };
+    });
   }
 
   createInvitation(teamId: string, email: string, role: Role) {
     return this.s.call(() => {
-      this.s.requireRole(teamId, this.userId, 'owner'); const uid = this.userId!;
+      const uid = this.s.uid(this.userId);
+      // v0.9.6: inviting a new accountable Owner is Owner-only; every other role is Captain-level.
+      if (role === 'owner') this.s.requireTeamOwner(teamId, uid);
+      else this.s.requireRole(teamId, uid, 'owner');
       const e = (email ?? '').trim().toLowerCase();
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) || e.length > 254) throw invalid('email');
       if (!['owner', 'co_captain', 'scorer', 'viewer'].includes(role)) throw invalid('role');
@@ -314,23 +349,202 @@ export class FakeGateway implements CloudGateway {
   canCreateTeams() {
     return this.s.call(() => ({ ok: true as const, can_create_teams: this.s.isTeamAdmin(this.s.uid(this.userId)) }));
   }
+  // ---- v0.9.6 League Admin, account status and accountable ownership ----
+  private latestRequest(uid: string): CaptainRequest | undefined {
+    return this.s.captainRequests
+      .filter(r => r.user_id === uid)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id - a.id)[0];
+  }
+  /** Same rules as public.request_league_admin; the v0.9.5 wrapper below only renames the already-granted key. */
+  private requestLeagueAdminNow(uid: string, note: string) {
+    if (typeof note !== 'string' || [...note].length > 500) throw invalid('note');
+    if (this.s.isTeamAdmin(uid)) return { ok: true as const, status: 'approved' as const, already_league_admin: true };
+    const existing = this.s.captainRequests.find(r => r.user_id === uid && r.status === 'pending');
+    if (existing) return { ok: true as const, request_id: existing.id, status: existing.status, created_at: existing.created_at };
+    const user = this.s.users.get(uid)!;
+    const row: CaptainRequest = { id: ++this.s.requestSeq, user_id: uid, email: user.email, note: note.trim(), status: 'pending', created_at: this.s.nowIso(), decided_at: null, decided_by: null };
+    this.s.captainRequests.push(row);
+    return { ok: true as const, request_id: row.id, status: row.status, created_at: row.created_at };
+  }
+  private accountStatusNow(uid: string): AccountStatus {
+    const admin = this.s.leagueAdmins.get(uid);
+    const league_admin: LeagueAdminStatus | null = admin
+      ? { active: admin.active, team_quota: admin.team_quota, owned_count: this.s.ownedCount(uid) }
+      : null;
+    const row = this.latestRequest(uid);
+    return {
+      is_app_admin: this.s.isAppAdmin(uid),
+      league_admin,
+      request: row ? { id: row.id, status: row.status, created_at: row.created_at } : null,
+    };
+  }
+  private listLeagueAdminRequestsNow(): LeagueAdminRequest[] {
+    return [...this.s.captainRequests]
+      .sort((a, b) => (a.status === 'pending' ? 0 : 1) - (b.status === 'pending' ? 0 : 1) || b.created_at.localeCompare(a.created_at) || b.id - a.id)
+      .map(r => ({ request_id: r.id, user_id: r.user_id, email: r.email, note: r.note, status: r.status, created_at: r.created_at, decided_at: r.decided_at, is_league_admin: this.s.isTeamAdmin(r.user_id) }));
+  }
+  private decideLeagueAdminRequestNow(uid: string, requestId: number, approve: boolean) {
+    if (requestId === null || requestId === undefined || approve === null || approve === undefined) throw invalid('request decision');
+    const row = this.s.captainRequests.find(r => r.id === requestId);
+    if (!row) return { ok: false as const, code: 'NOT_FOUND' as const };
+    if (row.status !== 'pending') return { ok: false as const, code: 'ALREADY_DECIDED' as const, status: row.status };
+    if (approve) {
+      const now = this.s.nowIso();
+      const existing = this.s.leagueAdmins.get(row.user_id);
+      // Approval clears revocation but keeps an existing quota, including one an App Admin lowered.
+      if (existing) Object.assign(existing, { active: true, revoked_at: null, revoked_by: null, updated_at: now });
+      else this.s.leagueAdmins.set(row.user_id, this.s.newLeagueAdmin(row.user_id, uid, 5));
+    }
+    row.status = approve ? 'approved' : 'declined'; row.decided_at = this.s.nowIso(); row.decided_by = uid;
+    return { ok: true as const, request_id: row.id, status: row.status, is_league_admin: this.s.isTeamAdmin(row.user_id) };
+  }
+  private setLeagueAdminNow(uid: string, email: string, grant: boolean) {
+    if (grant === null || grant === undefined) throw invalid('decision');
+    const e = (email ?? '').trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) || e.length > 254) throw invalid('email');
+    const user = [...this.s.users.values()].find(u => u.email === e);
+    if (!user) return { ok: false as const, code: 'NOT_FOUND' as const };
+    const now = this.s.nowIso();
+    for (const row of this.s.captainRequests) if (row.user_id === user.id && row.status === 'pending') {
+      row.status = grant ? 'approved' : 'declined'; row.decided_at = now; row.decided_by = uid;
+    }
+    if (grant) {
+      const existing = this.s.leagueAdmins.get(user.id);
+      if (existing) Object.assign(existing, { active: true, revoked_at: null, revoked_by: null, updated_at: now });
+      else this.s.leagueAdmins.set(user.id, this.s.newLeagueAdmin(user.id, uid, 5));
+    } else {
+      const existing = this.s.leagueAdmins.get(user.id);
+      if (existing) Object.assign(existing, { active: false, revoked_at: now, revoked_by: uid, updated_at: now });
+    }
+    return { ok: true as const, user_id: user.id, email: e, is_league_admin: this.s.isTeamAdmin(user.id) };
+  }
+  private setTeamQuotaNow(email: string, quota: number) {
+    const e = (email ?? '').trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) || e.length > 254) throw invalid('email');
+    if (quota === null || quota === undefined || !Number.isSafeInteger(quota) || quota < 0 || quota > 50) return { ok: false as const, code: 'INVALID' as const };
+    const user = [...this.s.users.values()].find(u => u.email === e);
+    if (!user) return { ok: false as const, code: 'NOT_FOUND' as const };
+    const row = this.s.leagueAdmins.get(user.id);
+    if (!row) return { ok: false as const, code: 'NOT_ELIGIBLE' as const };
+    row.team_quota = quota; row.updated_at = this.s.nowIso();
+    return { ok: true as const, team_quota: quota, owned_count: this.s.ownedCount(user.id) };
+  }
+  private listLeagueAdminsNow(): LeagueAdmin[] {
+    return [...this.s.leagueAdmins.values()]
+      .map(la => ({ user_id: la.user_id, email: this.s.users.get(la.user_id)?.email ?? '', active: la.active, team_quota: la.team_quota, owned_count: this.s.ownedCount(la.user_id) }))
+      .sort((a, b) => a.email.localeCompare(b.email) || a.user_id.localeCompare(b.user_id));
+  }
+  private listTeamOwnershipNow(): TeamOwnership[] {
+    return [...this.s.teams.values()].filter(t => !t.deleted_at).sort((a, b) => a.id.localeCompare(b.id)).map(t => {
+      const ownerId = t.owned_by;
+      const ownerIsLeagueAdmin = this.s.isTeamAdmin(ownerId);
+      // Q-24: revoked/over-quota Owners keep their teams but need review. A missing League Admin row
+      // has quota 0; also flag the no-Captain edge where the Owner has no owner membership row.
+      const needsReview = !ownerId || !ownerIsLeagueAdmin
+        || this.s.members.get(t.id)?.get(ownerId)?.role !== 'owner'
+        || this.s.ownedCount(ownerId) > (this.s.leagueAdmins.get(ownerId)?.team_quota ?? 0);
+      return {
+        team_id: t.id, name: t.name,
+        owner_email: t.owned_by ? this.s.users.get(t.owned_by)?.email ?? null : null,
+        owner_is_league_admin: ownerIsLeagueAdmin,
+        member_count: this.s.members.get(t.id)?.size ?? 0,
+        needs_review: needsReview,
+      };
+    });
+  }
+  /** Shared by transferTeamOwnership and adminReassignTeamOwner: one set of eligibility and quota rules. */
+  private applyOwnership(teamId: string, email: string, _actor: string, _kind: 'transfer' | 'reassign') {
+    const e = (email ?? '').trim().toLowerCase();
+    const target = [...this.s.users.values()].find(u => u.email === e);
+    if (!target) return { ok: false as const, code: 'NOT_FOUND' as const };
+    const team = this.s.teams.get(teamId);
+    if (!team) return { ok: false as const, code: 'NOT_FOUND' as const };
+    // A self-transfer would only add a false audit row; SQL refuses it as NOT_ELIGIBLE.
+    if (target.id === team.owned_by) return { ok: false as const, code: 'NOT_ELIGIBLE' as const };
+    const admin = this.s.leagueAdmins.get(target.id);
+    if (!admin?.active) return { ok: false as const, code: 'NOT_ELIGIBLE' as const };
+    const owned = this.s.ownedCount(target.id);
+    if (owned >= admin.team_quota) return { ok: false as const, code: 'QUOTA' as const, quota: admin.team_quota, owned };
+    const previousOwner = team.owned_by;
+    let members = this.s.members.get(teamId);
+    if (!members) { members = new Map(); this.s.members.set(teamId, members); }
+    const priorRole = members.get(target.id)?.role ?? null;
+    const existing = members.get(target.id);
+    if (existing) existing.role = 'owner';
+    else members.set(target.id, { role: 'owner', joined_at: this.s.nowIso() });
+    // The previous Owner keeps the Captain role and membership; created_by and row_version never change.
+    team.owned_by = target.id;
+    return { ok: true as const, owned_by_email: e, previous_owner: previousOwner ?? undefined, new_owner: target.id, prior_role: priorRole };
+  }
+
+  accountStatus(): Promise<AccountStatus> {
+    return this.s.call(() => this.accountStatusNow(this.s.uid(this.userId)));
+  }
+  requestLeagueAdmin(note = '') {
+    return this.s.call(() => this.requestLeagueAdminNow(this.s.uid(this.userId), note));
+  }
+  transferTeamOwnership(teamId: string, email: string) {
+    return this.s.call(() => {
+      const uid = this.s.requireTeamOwner(teamId, this.userId);
+      return this.applyOwnership(teamId, email, uid, 'transfer');
+    });
+  }
+  adminListLeagueAdminRequests(): Promise<LeagueAdminRequest[]> {
+    return this.s.call(() => {
+      const uid = this.s.uid(this.userId); if (!this.s.isAppAdmin(uid)) throw forbidden();
+      return this.listLeagueAdminRequestsNow();
+    });
+  }
+  adminDecideLeagueAdminRequest(requestId: number, approve: boolean) {
+    return this.s.call(() => {
+      const uid = this.s.uid(this.userId); if (!this.s.isAppAdmin(uid)) throw forbidden();
+      return this.decideLeagueAdminRequestNow(uid, requestId, approve);
+    });
+  }
+  adminSetLeagueAdmin(email: string, grant: boolean) {
+    return this.s.call(() => {
+      const uid = this.s.uid(this.userId); if (!this.s.isAppAdmin(uid)) throw forbidden();
+      return this.setLeagueAdminNow(uid, email, grant);
+    });
+  }
+  adminSetTeamQuota(email: string, quota: number) {
+    return this.s.call(() => {
+      const uid = this.s.uid(this.userId); if (!this.s.isAppAdmin(uid)) throw forbidden();
+      return this.setTeamQuotaNow(email, quota);
+    });
+  }
+  adminListLeagueAdmins(): Promise<LeagueAdmin[]> {
+    return this.s.call(() => {
+      const uid = this.s.uid(this.userId); if (!this.s.isAppAdmin(uid)) throw forbidden();
+      return this.listLeagueAdminsNow();
+    });
+  }
+  adminListTeamOwnership(): Promise<TeamOwnership[]> {
+    return this.s.call(() => {
+      const uid = this.s.uid(this.userId); if (!this.s.isAppAdmin(uid)) throw forbidden();
+      return this.listTeamOwnershipNow();
+    });
+  }
+  adminReassignTeamOwner(teamId: string, email: string) {
+    return this.s.call(() => {
+      const uid = this.s.uid(this.userId); if (!this.s.isAppAdmin(uid)) throw forbidden();
+      return this.applyOwnership(teamId, email, uid, 'reassign');
+    });
+  }
+
+  /** v0.9.5 compatibility wrappers: exact old result keys, backed by League Admin rows. */
   requestCaptainAccount(note = '') {
     return this.s.call(() => {
       const uid = this.s.uid(this.userId);
-      if (typeof note !== 'string' || [...note].length > 500) throw invalid('note');
-      if (this.s.isTeamAdmin(uid)) return { ok: true as const, status: 'approved' as const, already_captain_account: true };
-      const existing = this.s.captainRequests.find(r => r.user_id === uid && r.status === 'pending');
-      if (existing) return { ok: true as const, request_id: existing.id, status: existing.status, created_at: existing.created_at };
-      const user = this.s.users.get(uid)!;
-      const row: CaptainRequest = { id: ++this.s.requestSeq, user_id: uid, email: user.email, note: note.trim(), status: 'pending', created_at: this.s.nowIso(), decided_at: null, decided_by: null };
-      this.s.captainRequests.push(row);
-      return { ok: true as const, request_id: row.id, status: row.status, created_at: row.created_at };
+      const result = this.requestLeagueAdminNow(uid, note);
+      if (result.already_league_admin) return { ok: true as const, status: 'approved' as const, already_captain_account: true };
+      return { ok: true as const, request_id: result.request_id, status: result.status, created_at: result.created_at };
     });
   }
   captainAccountRequestStatus(): Promise<CaptainAccountStatus> {
     return this.s.call(() => {
       const uid = this.s.uid(this.userId);
-      const row = [...this.s.captainRequests].reverse().find(r => r.user_id === uid);
+      const row = this.latestRequest(uid);
       return {
         ok: true, status: row?.status ?? 'none', ...(row ? { request_id: row.id, note: row.note, created_at: row.created_at, decided_at: row.decided_at } : {}),
         is_captain_account: this.s.isTeamAdmin(uid), is_app_admin: this.s.isAppAdmin(uid),
@@ -340,33 +554,23 @@ export class FakeGateway implements CloudGateway {
   adminListCaptainAccountRequests(): Promise<CaptainAccountRequest[]> {
     return this.s.call(() => {
       const uid = this.s.uid(this.userId); if (!this.s.isAppAdmin(uid)) throw forbidden();
-      return [...this.s.captainRequests].sort((a, b) => (a.status === 'pending' ? 0 : 1) - (b.status === 'pending' ? 0 : 1) || b.created_at.localeCompare(a.created_at) || b.id - a.id)
-        .map(r => ({ request_id: r.id, user_id: r.user_id, email: r.email, note: r.note, status: r.status, created_at: r.created_at, decided_at: r.decided_at, is_captain_account: this.s.isTeamAdmin(r.user_id) }));
+      return this.listLeagueAdminRequestsNow().map(({ is_league_admin, ...row }) => ({ ...row, is_captain_account: is_league_admin }));
     });
   }
   adminDecideCaptainAccountRequest(requestId: number, approve: boolean) {
     return this.s.call(() => {
       const uid = this.s.uid(this.userId); if (!this.s.isAppAdmin(uid)) throw forbidden();
-      const row = this.s.captainRequests.find(r => r.id === requestId);
-      if (!row) return { ok: false as const, code: 'NOT_FOUND' as const };
-      if (row.status !== 'pending') return { ok: false as const, code: 'ALREADY_DECIDED' as const, status: row.status };
-      row.status = approve ? 'approved' : 'declined'; row.decided_at = this.s.nowIso(); row.decided_by = uid;
-      if (approve) this.s.admins.add(row.user_id);
-      return { ok: true as const, request_id: row.id, status: row.status, is_captain_account: this.s.isTeamAdmin(row.user_id) };
+      const result = this.decideLeagueAdminRequestNow(uid, requestId, approve);
+      if (!result.ok) return result;
+      return { ok: true as const, request_id: result.request_id, status: result.status, is_captain_account: result.is_league_admin };
     });
   }
   adminSetCaptainAccount(email: string, grant: boolean) {
     return this.s.call(() => {
       const uid = this.s.uid(this.userId); if (!this.s.isAppAdmin(uid)) throw forbidden();
-      const e = (email ?? '').trim().toLowerCase();
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) || e.length > 254) throw invalid('email');
-      const user = [...this.s.users.values()].find(u => u.email === e);
-      if (!user) return { ok: false as const, code: 'NOT_FOUND' as const };
-      if (grant) this.s.admins.add(user.id); else this.s.admins.delete(user.id);
-      for (const row of this.s.captainRequests) if (row.user_id === user.id && row.status === 'pending') {
-        row.status = grant ? 'approved' : 'declined'; row.decided_at = this.s.nowIso(); row.decided_by = uid;
-      }
-      return { ok: true as const, user_id: user.id, email: e, is_captain_account: this.s.isTeamAdmin(user.id) };
+      const result = this.setLeagueAdminNow(uid, email, grant);
+      if (!result.ok) return result;
+      return { ok: true as const, user_id: result.user_id, email: result.email, is_captain_account: result.is_league_admin };
     });
   }
   invitationPreview(code: string) {
@@ -392,8 +596,13 @@ export class FakeGateway implements CloudGateway {
   }
   changeRole(teamId: string, userId: string, role: Role) {
     return this.s.call(() => {
-      this.s.requireRole(teamId, this.userId, 'owner'); if (!['owner', 'co_captain', 'scorer', 'viewer'].includes(role)) throw invalid('role');
+      this.s.requireRole(teamId, this.userId, 'owner');
+      if (!['owner', 'co_captain', 'scorer', 'viewer'].includes(role)) throw invalid('role');
+      const team = this.s.teams.get(teamId)!;
       const m = this.s.members.get(teamId)!.get(userId); if (!m) return { ok: false as const, code: 'NOT_A_MEMBER' as const };
+      // v0.9.6 (Q-17): touching an existing Captain or granting Captain needs the accountable Owner.
+      if (m.role === 'owner' || role === 'owner') this.s.requireTeamOwner(teamId, this.userId);
+      if (m.role === 'owner' && team.owned_by === userId && role !== 'owner') throw ownerMembership();
       if (m.role === 'owner' && role !== 'owner' && this.lastOwner(teamId, userId)) throw new GatewayError('invalid', 'LAST_OWNER: a team needs at least one owner', 400);
       m.role = role; return { ok: true as const };
     });
@@ -401,16 +610,24 @@ export class FakeGateway implements CloudGateway {
   removeMember(teamId: string, userId: string) {
     return this.s.call(() => {
       this.s.requireRole(teamId, this.userId, 'owner'); const m = this.s.members.get(teamId)!;
-      if (!m.has(userId)) return { ok: false as const, code: 'NOT_A_MEMBER' as const };
-      if (m.get(userId)!.role === 'owner' && this.lastOwner(teamId, userId)) throw new GatewayError('invalid', 'LAST_OWNER: a team needs at least one owner', 400);
+      const target = m.get(userId); if (!target) return { ok: false as const, code: 'NOT_A_MEMBER' as const };
+      // v0.9.6 (Q-17): removing a Captain needs the accountable Owner.
+      if (target.role === 'owner') this.s.requireTeamOwner(teamId, this.userId);
+      const team = this.s.teams.get(teamId)!;
+      // The DELETE guard fires for the accountable Owner's row whatever its role (a needs_review edge case).
+      if (team.owned_by === userId) throw ownerMembership();
+      if (target.role === 'owner' && this.lastOwner(teamId, userId)) throw new GatewayError('invalid', 'LAST_OWNER: a team needs at least one owner', 400);
       m.delete(userId); return { ok: true as const };
     });
   }
   leaveTeam(teamId: string) {
     return this.s.call(() => {
       this.s.requireRole(teamId, this.userId, 'viewer'); const m = this.s.members.get(teamId)!;
-      if (m.get(this.userId!)!.role === 'owner' && this.lastOwner(teamId, this.userId!)) throw new GatewayError('invalid', 'LAST_OWNER: a team needs at least one owner', 400);
-      m.delete(this.userId!); return { ok: true as const };
+      const uid = this.userId!;
+      const team = this.s.teams.get(teamId)!;
+      if (team.owned_by === uid) throw ownerMembership();
+      if (m.get(uid)!.role === 'owner' && this.lastOwner(teamId, uid)) throw new GatewayError('invalid', 'LAST_OWNER: a team needs at least one owner', 400);
+      m.delete(uid); return { ok: true as const };
     });
   }
   private lastOwner(teamId: string, userId: string): boolean { return ![...this.s.members.get(teamId)!.entries()].some(([u, m]) => u !== userId && m.role === 'owner'); }

@@ -60,15 +60,17 @@ export interface GameSync {
   problem: string | null;
 }
 export type TeamStatus = 'cloud-saved' | 'pending' | 'offline' | 'unverified' | 'conflict' | 'blocked';
-export interface TeamSync { teamId: string; name: string; role: Role | null; problem: string | null; status: TeamStatus; updatedAt?: string; accessRemoved?: true }
+export interface TeamSync { teamId: string; name: string; role: Role | null; problem: string | null; status: TeamStatus; updatedAt?: string; accessRemoved?: true; /** v0.9.6: this account is the team's accountable Owner (teams.owned_by). */ isOwner?: boolean }
 export type Phase = 'idle' | 'syncing' | 'offline' | 'signed-out';
 /** One read of a team as the cloud holds it (see cloudTeamSnapshot). */
 export interface TeamSnapshot { teamId: string; role: Role; records: ReadonlyMap<RecordKey, RecordSync>; json: string }
 export interface SyncSnapshot {
   phase: Phase; lastSyncAt: string | null; nextRetryAt: number | null; message: string | null;
   games: GameSync[]; teams: TeamSync[]; conflicts: ConflictCopy[]; membership: RosterRoleSnapshot;
-  /** v0.9.2: may this account create teams? `undefined`/null until the cloud has answered (nothing is hidden before then). */
+  /** v0.9.2/v0.9.6: may this account create teams? Derived from account_status().league_admin.active; `undefined` until the cloud has answered (nothing is hidden before then). */
   canCreateTeams?: boolean | null;
+  /** v0.9.6: the account's League Admin allocation from account_status; null when never granted. */
+  leagueAdmin?: { active: boolean; team_quota: number; owned_count: number } | null;
 }
 
 export interface EngineOptions {
@@ -88,14 +90,28 @@ export const retryDelay = (failures: number, random: () => number): number => {
 };
 const ROSTER_ROLE = 'Your current role in this team cannot change its roster or lineup.';
 const label = (s: GameState) => `${s.config.teamName} ${s.config.side === 'home' ? 'vs' : '@'} ${s.config.opponent} · ${s.config.date}`;
+/** v0.9.6 (B-205): League Admin wording for account/ownership refusals, shared with the Account screens. */
+export const LEAGUE_ADMIN_PROBLEM: Readonly<Record<'NOT_TEAM_ADMIN' | 'QUOTA' | 'NOT_ELIGIBLE' | 'OWNER_MEMBERSHIP', string>> = {
+  NOT_TEAM_ADMIN: 'League Admins create cloud teams. Your teams on this device still work.',
+  QUOTA: 'No team allocation left. Ask the App Admin for more.',
+  NOT_ELIGIBLE: 'That account is not a League Admin.',
+  OWNER_MEMBERSHIP: 'Transfer ownership first: the owner stays Captain.',
+};
+/** Team-write refusals: creation/ownership use League Admin wording; record-limit quotas keep the Server's detail. */
+const teamRefusal = (code: string, detail?: string): string => {
+  if (code === 'NOT_TEAM_ADMIN') return LEAGUE_ADMIN_PROBLEM.NOT_TEAM_ADMIN;
+  if (code === 'QUOTA' && !detail) return LEAGUE_ADMIN_PROBLEM.QUOTA;
+  return detail ?? PROBLEM[code] ?? `The cloud refused the team (${code}).`;
+};
 const PROBLEM: Partial<Record<string, string>> = {
   forbidden: 'Your role in this team cannot add or change this game.',
   NOT_A_MEMBER: 'Your role in this team cannot add or change this game.',
+  // QUOTA on a game path means the team's game limit; team creation uses LEAGUE_ADMIN_PROBLEM.
   QUOTA: 'The team has reached its limit of games in the cloud.',
   ID_TAKEN: 'Another team already uses this game id.',
   DISCARDED: 'This game was discarded for the team.',
   GAME_COMPLETE: 'This game is Final in the cloud. A Captain or Co-Captain can reopen it (Game info); until then, changes stay on this device.',
-  NOT_TEAM_ADMIN: 'Only a Captain account can put a new team in the cloud. Ask your team’s Captain to invite you: you will join a team that is already set up.',
+  NOT_TEAM_ADMIN: LEAGUE_ADMIN_PROBLEM.NOT_TEAM_ADMIN,
 };
 
 export class SyncEngine {
@@ -104,7 +120,7 @@ export class SyncEngine {
   private listeners = new Set<(s: SyncSnapshot) => void>();
   private failures = 0; private timer: ReturnType<typeof setTimeout> | null = null; private timerAt = 0; private running: Promise<void> | null = null; private again = false;
   private stopped = true; private inFlight = new Set<string>(); private problems = new Map<string, string>();
-  private rows = new Map<string, CloudGameRow>(); private roles = new Map<string, Pick<CloudTeam, 'name' | 'role'>>();
+  private rows = new Map<string, CloudGameRow>(); private roles = new Map<string, { name: string; role: Role; isOwner: boolean }>();
   private roleCheckedAt = -Infinity;
   private roleRequest: Promise<void> | null = null;
   private localRosterRoles: RosterRoleSnapshot = this.snap.membership;
@@ -165,6 +181,7 @@ export class SyncEngine {
       const created = await this.pushTeams();
       if (created.length) {
         await this.readRoles();
+        await this.readCapabilities();
         for (const teamId of created) if (this.canEditShared(teamId)) await this.o.local.completeTeamCreate?.(teamId);
       }
       await this.pushScheduledStarts();
@@ -184,12 +201,20 @@ export class SyncEngine {
   }
 
   // ---- Push ----
-  /** v0.9.2: whether this account may create teams. Any failure keeps the last answer: this must never stop a sync round. */
+  /** v0.9.6: may this account create teams, and what is its League Admin allocation? Any failure keeps the last answer: this must never stop a sync round. */
   private async readCapabilities(): Promise<void> {
     try {
-      const c = await this.ctx.gateway.canCreateTeams();
+      const status = await this.ctx.gateway.accountStatus();
       this.assertAccount();
-      if (c.ok && c.can_create_teams !== this.snap.canCreateTeams) this.emit({ canCreateTeams: c.can_create_teams });
+      const canCreate = status.league_admin?.active === true;
+      const leagueAdmin = status.league_admin ?? null;
+      const previous = this.snap.leagueAdmin;
+      if (canCreate !== this.snap.canCreateTeams
+        || (leagueAdmin?.active ?? null) !== (previous?.active ?? null)
+        || (leagueAdmin?.team_quota ?? null) !== (previous?.team_quota ?? null)
+        || (leagueAdmin?.owned_count ?? null) !== (previous?.owned_count ?? null)) {
+        this.emit({ canCreateTeams: canCreate, leagueAdmin });
+      }
     } catch (e) { if (isGatewayError(e, 'signed-out')) throw e; }
   }
   private readRoles(): Promise<void> {
@@ -203,7 +228,9 @@ export class SyncEngine {
       this.assertAccount();
       this.adoptLocalRoles(local);
       // Only a fresh server response grants a role for sync. A newer durable result can restrict an older overlapping response.
-      this.roles = new Map(teams.filter(t => this.localRosterRoles.roles.get(t.id) === t.role).map(t => [t.id, t]));
+      // v0.9.6: ownership is a separate fact from the Captain role; compare the owner id to this account (no owner email is read).
+      this.roles = new Map(teams.filter(t => this.localRosterRoles.roles.get(t.id) === t.role)
+        .map(t => [t.id, { name: t.name, role: t.role, isOwner: t.owned_by != null && t.owned_by === this.ctx.userId }]));
       this.roleCheckedAt = this.now();
     })().finally(() => { this.roleRequest = null; });
     return this.roleRequest;
@@ -258,7 +285,7 @@ export class SyncEngine {
       try { r = await pushTeam(this.ctx, team, createName ?? null); }
       catch (e) { if (!isGatewayError(e, 'forbidden')) throw e; this.problems.set(key, ROSTER_ROLE); continue; }
       if (r.kind === 'offline') throw r.reason === 'signed-out' ? signedOut() : new OfflineSignal();
-      if (r.kind === 'refused' || r.kind === 'invalid') this.problems.set(key, r.kind === 'refused' ? (r.detail ?? `The cloud refused this team (${r.code}).`) : r.message);
+      if (r.kind === 'refused' || r.kind === 'invalid') this.problems.set(key, r.kind === 'refused' ? teamRefusal(r.code, r.detail) : r.message);
       else this.problems.delete(key);
       if (r.kind === 'cloud-saved' && createName) created.push(team.teamId);
     }
@@ -515,7 +542,7 @@ export class SyncEngine {
       const status: TeamStatus = conflict ? 'conflict' : problem ? 'blocked'
         : pending || copy?.createName ? (phase === 'offline' ? 'offline' : 'pending')
         : membershipUnverified ? 'unverified' : role ? 'cloud-saved' : 'blocked';
-      teams.push({ teamId, name: copy?.team.name ?? remote!.name, role, problem, status, updatedAt: copy?.team.updatedAt });
+      teams.push({ teamId, name: copy?.team.name ?? remote!.name, role, problem, status, updatedAt: copy?.team.updatedAt, isOwner: remote?.isOwner ?? false });
     }
     if (seq !== this.refreshSeq) { if (Object.keys(patch).length) this.emit(patch); return; }
     this.emit({ ...patch, games, conflicts, teams: teams.sort((a, b) => a.name.localeCompare(b.name)) });
@@ -533,6 +560,8 @@ export class SyncEngine {
     return active?.config.id === gameId ? active : (await this.o.local.libraryGames()).find(g => g.config.id === gameId) ?? null;
   }
   role(teamId: string): Role | null { return this.roles.get(teamId)?.role ?? null; }
+  /** v0.9.6: true only for the team's accountable Owner (also its Captain). */
+  isOwner(teamId: string): boolean { return this.roles.get(teamId)?.isOwner === true; }
   gameRow(gameId: string): CloudGameRow | null { return this.rows.get(gameId) ?? null; }
 
   // ---- Commands (each is an explicit user action) ----
@@ -565,7 +594,7 @@ export class SyncEngine {
     if (r.kind === 'cloud-saved') return null;
     if (r.kind === 'offline') return r.reason === 'signed-out' ? 'Sign in again first.' : 'The cloud cannot be reached. Try again when you are online.';
     if (r.kind === 'conflict') return 'A team with this id is already in the cloud and differs. Nothing was overwritten.';
-    return r.kind === 'refused' ? (PROBLEM[r.code] ?? `The cloud refused the team (${r.code}).`) : r.message;
+    return r.kind === 'refused' ? teamRefusal(r.code, r.detail) : r.message;
   }
   /** Hand off scoring: only when every play is Cloud Saved, so the next scorer starts from the complete game. */
   async release(gameId: string): Promise<string | null> {

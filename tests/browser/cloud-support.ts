@@ -15,9 +15,36 @@ export async function makeAppAdmin(page: Page, address: string) { const r = awai
 export async function device(browser: Browser, viewport = phone.viewport): Promise<{ context: BrowserContext; page: Page }> { const context = await browser.newContext({ ...phone, viewport, baseURL: CLOUD_URL }); return { context, page: await context.newPage() }; }
 
 export const pill = (page: Page) => page.locator('.status-strip .status-pill').first();
+export const appLink = (page: Page, name: 'HOME' | 'TEAMS' | 'STATS' | 'ACCOUNT') =>
+  page.getByRole('navigation', { name: 'App views' }).getByRole('link', { name, exact: true });
+/** v0.9.6: signed-in Home has no Setup-only Manage teams button; use App_Nav TEAMS (guest Setup keeps the old path). */
+export async function openTeams(page: Page) {
+  if (await page.getByRole('navigation', { name: 'App views' }).isVisible()) {
+    await appLink(page, 'TEAMS').click();
+  } else {
+    if (await page.getByRole('heading', { name: 'Account & sync' }).isVisible()) await back(page);
+    if (await page.getByRole('heading', { name: 'Home', exact: true }).isVisible()) await tap(page, 'Start Quick Game');
+    await tap(page, 'Manage teams & rosters');
+  }
+  await expect(page.getByRole('heading', { name: 'Teams & rosters' })).toBeVisible();
+}
+/** v0.9.6: return a signed-in account from Account/dashboard/Home to the existing Game Setup flow. */
+export async function openSetupFromHome(page: Page) {
+  if (await page.getByRole('navigation', { name: 'App views' }).isVisible()) await appLink(page, 'HOME').click();
+  else if (await page.getByRole('heading', { name: 'Account & sync' }).isVisible()) await back(page);
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+  await tap(page, 'Start Quick Game');
+  await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
+}
 export async function openAccount(page: Page) {
-  if (await page.getByRole('navigation', { name: 'Game views' }).isVisible()) await gameTab(page, 'More').click();
-  await page.getByRole('button', { name: /^Account & sync/ }).click();
+  if (await page.getByRole('heading', { name: 'Account & sync' }).isVisible()) return;
+  const appNav = page.getByRole('navigation', { name: 'App views' });
+  if (await appNav.isVisible()) {
+    await appNav.getByRole('link', { name: 'ACCOUNT', exact: true }).click();
+  } else {
+    if (await page.getByRole('navigation', { name: 'Game views' }).isVisible()) await gameTab(page, 'More').click();
+    await page.getByRole('button', { name: /^Account & sync/ }).first().click();
+  }
   await expect(page.getByRole('heading', { name: 'Account & sync' })).toBeVisible();
 }
 export const back = (page: Page) => page.getByRole('region', { name: 'Account and sync' }).getByRole('button', { name: '← Back' }).click();
@@ -31,15 +58,31 @@ export async function signIn(page: Page, address: string) {
   await expect(page.getByText(`Signed in as ${address}`)).toBeVisible();
 }
 export async function makeTeam(page: Page, name: string) {
-  await back(page);
-  await tap(page, 'Manage teams & rosters');
+  const appNav = page.getByRole('navigation', { name: 'App views' });
+  if (await appNav.isVisible()) {
+    await appNav.getByRole('link', { name: 'TEAMS', exact: true }).click();
+  } else {
+    if (await page.getByRole('heading', { name: 'Account & sync' }).isVisible()) await back(page);
+    if (await page.getByRole('heading', { name: 'Home', exact: true }).isVisible()) await tap(page, 'Start Quick Game');
+    await tap(page, 'Manage teams & rosters');
+  }
   await page.getByLabel('New team name').fill(name); await tap(page, 'Create team');
   for (const [i, [n, no]] of [['Ann', '7'], ['Bo', '12'], ['Cy', '3']].entries()) { await tap(page, '+ Add player'); await page.getByLabel(`Player ${i + 1} name`).fill(n); await page.getByLabel(`Player ${i + 1} number`).fill(no); }
   await tap(page, 'Save team'); await expect(page.getByRole('region', { name: 'Teams and rosters' })).toBeVisible();
   await tap(page, '← Back to setup');
+  // Signed-in Back returns to Home; a guest returns to the existing Setup screen.
+  const home = page.getByRole('heading', { name: 'Home', exact: true });
+  const setup = page.getByRole('heading', { name: '1 · Game' });
+  await expect(home.or(setup)).toBeVisible();
+  if (await home.isVisible()) await tap(page, 'Start Quick Game');
+  await expect(setup).toBeVisible();
 }
 export async function startFor(page: Page, team: string) {
-  await page.goto('./'); await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
+  await page.goto('./');
+  // A signed-in bare launch lands on Home; wait for it instead of racing the local-data render.
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+  await tap(page, 'Start Quick Game');
+  await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
   const value = await page.getByLabel('Playing for').locator('option', { hasText: team }).getAttribute('value');
   await page.getByLabel('Playing for').selectOption(value!);
   await page.getByLabel('Opponent').fill('Northside Owls'); await page.getByLabel('Game date').fill('2026-11-29');

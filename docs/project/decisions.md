@@ -1,6 +1,6 @@
 # Decisions log
 Status: normative. Binding until Giovanni changes them. Append-only: a later entry wins over an earlier one, and IDs are never reused.
-To change a decision, add a new row that names the one it supersedes. Next ID: D-42.
+To change a decision, add a new row that names the one it supersedes. Next ID: D-54.
 Release mechanics (merge commits, typed phrases, baselines): `.kiro/steering/release-process.md`. Open questions: `backlog.md`.
 Entries D-01 to D-40 were moved from the retired handover pack (v9); "Handoff", "assessment" and "kit" sources refer to that archive.
 
@@ -46,3 +46,15 @@ Entries D-01 to D-40 were moved from the retired handover pack (v9); "Handoff", 
 | D-39 | 2026-12-15 | v0.9.5 merged as is ("Merge v0.9.5 as is"); merge commit 2984992, annotated tag v0.9.5; no production deploy | Chat |
 | D-40 | 2026-12-15 | Authorization and information-architecture redesign (B-205, B-206): Team Owner / account capability becomes **League Admin**; Captain is only a role within a team; Account & sync states the teams a user captains and, separately, whether they may create teams. Guest/offline lands on Game Setup; authenticated users land on a dashboard with bottom navigation HOME, TEAMS, STATS, ACCOUNT | Chat |
 | D-41 | 2026-12-15 | The handover pack is retired (v9 stays a frozen archive outside the repo). Project memory lives in the repo: `docs/project/` (decisions, backlog, domain rules) and `.kiro/steering/` (state, cost discipline, release process). One Kiro spec per release under `.kiro/specs/`. Long release workflows run as versioned `scripts/ops/` scripts that write one log | Chat |
+| D-42 | 2026-12-15 | Q-16 A: the accountable team Owner is stored in nullable `teams.owned_by`; the Owner always also holds the Captain Team_Role. `teams.created_by` never changes when the Owner changes (B-205) | Chat |
+| D-43 | 2026-12-15 | Q-17 A: a Captain who is not the Owner loses delete team, ownership transfer, and inviting, promoting, demoting or removing Captains; they keep every other Captain action, including managing Co-Captains, Scorers and Viewers. The former Captain powers move to the Owner only | Chat |
+| D-44 | 2026-12-15 | Q-18 A: ownership transfer is immediate and audited, by email to an Eligible_Recipient (active League Admin, other than the current Owner, below quota); there is no offer/accept step | Chat |
+| D-45 | 2026-12-15 | Q-19 A: `public.league_admins` is the one source of truth for League Admin. `app_metadata.can_create_teams` and `private.signup_allowlist` are migrated once and no longer read for this purpose; the allowlist only permits sign-up | Chat |
+| D-46 | 2026-12-15 | Q-20 A: a migrated League Admin's transitional Team_Quota is the greater of 5 and its Owned_Count after backfill | Chat |
+| D-47 | 2026-12-15 | Q-21 A: a signed-in launch with a bare address while a game is open on this device returns straight to that game's Score view, as today | Chat |
+| D-48 | 2026-12-15 | Q-22 A: team Access lives in the team dashboard's Access section; Account & sync links to it instead of embedding it | Chat |
+| D-49 | 2026-12-15 | Q-23 A: v0.9.5 devices keep working through the old RPC names as wrappers over the League Admin model; refusals for newly Owner-only actions are accepted on development (as D-33) | Chat |
+| D-50 | 2026-12-15 | Q-24 A: a revoked League Admin, or a League Admin whose Team_Quota falls below its Owned_Count, keeps every owned team and all Owner powers; only new team creation and incoming transfers stop; the App Admin ownership list flags these teams | Chat |
+| D-51 | 2026-12-15 | Q-25 A: add `fast-check` (dev dependency only) for property tests, and 2 new visual screens (Home dashboard, Team Overview) at both phone sizes: 30 baselines in total; this updates D-04 | Chat |
+| D-52 | 2026-12-16 | v0.9.6 Phase 1 retrospective: database work runs pgTAP locally (`scripts/ops/local-db-test.sh`) before review or push once the local stack is installed; CI stays the final judge (refines D-15). One agent owns a server rule with its pgTAP, fake-cloud and contract changes. Reviews get a severity rule and, before 1.0, at most two rounds before reporting to Giovanni. Lock-changing migrations carry a lock table covering triggers and cascades. Rules: `cost-discipline.md`, `specs.md`, `authorization.md` | Chat |
+| D-53 | 2026-12-17 | v0.9.6 visual approval: Giovanni typed `Approve v0.9.6 visual differences`; 30 stable baselines (15 per size) installed, adding `home-dashboard` and `team-overview` at 360x800 and 390x844 from baseline run 49983199119 after review of CI run 49960552736; updates D-04 (26, 13 per size) | Chat |

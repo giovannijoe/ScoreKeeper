@@ -3,7 +3,7 @@
 // stays the button path); F5 lineups made and edited in the team's Lineups section; F6 the batter's line in this game on the NOW line;
 // F8 only the current version of each rule profile.
 import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { openGame, rowAction, storedGame, storedProfiles, tap } from './support.ts';
 import { fixture, play } from './fixtures.ts';
 import { batters, bench, importTeams, names, openSetup, SLUGGERS, startGame, toConfirm, toLineup } from './setup-helpers.ts';
@@ -16,21 +16,21 @@ const storedTeams = (page: Page): Promise<Team[]> => page.evaluate(() => new Pro
   open.onsuccess = () => { const get = open.result.transaction('teams', 'readonly').objectStore('teams').getAll(); get.onsuccess = () => { open.result.close(); resolve(get.result as never); }; };
 }));
 const sideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-const grip = (page: Page, name: string) => page.getByRole('button', { name: `Drag ${name} to reorder (arrow keys also move it)` });
+const grip = (scope: Page | Locator, name: string) => scope.getByRole('button', { name: `Drag ${name} to reorder (arrow keys also move it)` });
 async function pickSluggers(page: Page, team: Team = SLUGGERS) {
   await openSetup(page); await importTeams(page, [team]);
   await page.getByLabel('Playing for').selectOption({ label: `${team.name} · 6 active` });
   await toLineup(page);
 }
-async function dragTo(page: Page, from: string, onto: string, where: 'above' | 'below') {
-  await grip(page, from).scrollIntoViewIfNeeded();
-  const a = (await grip(page, from).boundingBox())!;
+async function dragTo(page: Page, from: string, onto: string, where: 'above' | 'below', scope: Page | Locator = page) {
+  await grip(scope, from).scrollIntoViewIfNeeded();
+  const a = (await grip(scope, from).boundingBox())!;
   await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2); await page.mouse.down();
-  const row = (await page.locator('li.roster-row', { has: grip(page, onto) }).boundingBox())!;
+  const row = (await scope.locator('li.roster-row').filter({ hasText: onto }).first().boundingBox())!;
   await page.mouse.move(a.x + a.width / 2, where === 'above' ? row.y + row.height * 0.25 : row.y + row.height * 0.75, { steps: 12 });
-  await expect(page.locator('li.roster-row.dragging')).toHaveCount(1);
+  await expect(scope.locator('li.roster-row.dragging')).toHaveCount(1);
   await page.mouse.up();
-  await expect(page.locator('li.roster-row.dragging')).toHaveCount(0);
+  await expect(scope.locator('li.roster-row.dragging')).toHaveCount(0);
 }
 
 test.describe('Game setup lineup (v0.9.3)', () => {
@@ -87,7 +87,7 @@ test.describe('Team lineups (v0.9.3, F5)', () => {
   async function lineups(page: Page) {
     await openSetup(page); await importTeams(page, [SLUGGERS]);
     await tap(page, 'Manage teams & rosters'); await tap(page, 'Edit Sluggers');
-    await page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Lineups' }).click();
+    await page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Roster', exact: true }).click();
   }
   test('a new lineup is made from the roster, committed with Save team, and offered in game setup', async ({ page }) => {
     await lineups(page);
@@ -100,10 +100,12 @@ test.describe('Team lineups (v0.9.3, F5)', () => {
     await expect(page.getByRole('region', { name: 'Saved lineups' })).toContainText('Rain');
     await expect(page.getByRole('region', { name: 'Saved lineups' })).toContainText('Bats: Di, Bo, Cy, Ed, Flo. Bench: Ann.');
     await tap(page, 'Save team');
-    await expect(page.getByRole('region', { name: 'Edit team' })).toHaveCount(0);
+    await expect(page.getByText('Draft saved on this device only. Select Save team to commit these changes.')).toHaveCount(0);
+    await expect.poll(async () => (await storedTeams(page)).find(t => t.teamId === 'team-sluggers')?.presets?.find(x => x.name === 'Rain')).toMatchObject({ lineup: ['d', 'b', 'c', 'e', 'f'], bench: ['a'] });
     const saved = (await storedTeams(page)).find(t => t.teamId === 'team-sluggers')!;
     expect(saved.presets?.find(x => x.name === 'Rain')).toMatchObject({ lineup: ['d', 'b', 'c', 'e', 'f'], bench: ['a'] });
-    await tap(page, '← Back to setup');
+    await page.locator('a.brand').click();
+    await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
     await page.getByLabel('Playing for').selectOption({ label: 'Sluggers · 6 active' });
     await toLineup(page);
     await page.getByRole('combobox', { name: /^Lineup/ }).selectOption({ label: 'Rain' });
@@ -116,14 +118,15 @@ test.describe('Team lineups (v0.9.3, F5)', () => {
     await editor.getByLabel('Lineup name').fill('  ');
     await tap(page, 'Done'); await expect(editor.getByRole('alert')).toHaveText('Name this lineup first.');
     await editor.getByLabel('Lineup name').fill('Late');
-    await dragTo(page, 'Bo', 'Di', 'above');
+    await dragTo(page, 'Bo', 'Di', 'above', editor);
     await tap(page, 'Done');
     await tap(page, 'Edit default lineup');
     for (const who of ['Bo', 'Ann', 'Cy', 'Di']) await rowAction(page, `Move ${who} to bench`);
     await tap(page, 'Done'); await expect(page.getByRole('alert')).toHaveText('Put at least one player in the batting order.');
     await tap(page, 'Cancel');
     await tap(page, 'Save team');
-    await expect(page.getByRole('region', { name: 'Edit team' })).toHaveCount(0);
+    await expect(page.getByText('Draft saved on this device only. Select Save team to commit these changes.')).toHaveCount(0);
+    await expect.poll(async () => (await storedTeams(page)).find(t => t.teamId === 'team-sluggers')?.presets).toEqual([{ id: 'preset-night', name: 'Late', lineup: ['b', 'd', 'f', 'e', 'a'], bench: ['c'] }]);
     const saved = (await storedTeams(page)).find(t => t.teamId === 'team-sluggers')!;
     expect(saved.presets).toEqual([{ id: 'preset-night', name: 'Late', lineup: ['b', 'd', 'f', 'e', 'a'], bench: ['c'] }]);
     expect(saved.defaultLineup).toEqual(SLUGGERS.defaultLineup);

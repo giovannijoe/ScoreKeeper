@@ -4,7 +4,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(69);
+select plan(80);
 
 insert into auth.users (id, email, email_confirmed_at, aud, role, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
 values
@@ -13,11 +13,17 @@ values
   ('94000000-0000-4000-8000-000000000003', 'v94.scorer@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{}'::jsonb, '{}'::jsonb),
   ('94000000-0000-4000-8000-000000000004', 'v94.viewer@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{}'::jsonb, '{}'::jsonb),
   ('94000000-0000-4000-8000-000000000005', 'v94.other.captain@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{"can_create_teams": true}'::jsonb, '{}'::jsonb),
-  ('94000000-0000-4000-8000-000000000006', 'v94.scorer2@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{}'::jsonb, '{}'::jsonb);
+  ('94000000-0000-4000-8000-000000000006', 'v94.scorer2@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{}'::jsonb, '{}'::jsonb),
+  ('94000000-0000-4000-8000-000000000007', 'v94.nonowner.captain@test.local', now(), 'authenticated', 'authenticated', now(), now(), '{}'::jsonb, '{}'::jsonb);
 insert into public.teams (id, name, created_by) values ('t94', 'Nine Four', '94000000-0000-4000-8000-000000000001'), ('t94x', 'Other', '94000000-0000-4000-8000-000000000005');
 insert into public.team_members (team_id, user_id, role) values
   ('t94', '94000000-0000-4000-8000-000000000001', 'owner'), ('t94', '94000000-0000-4000-8000-000000000002', 'co_captain'), ('t94', '94000000-0000-4000-8000-000000000003', 'scorer'), ('t94', '94000000-0000-4000-8000-000000000004', 'viewer'), ('t94', '94000000-0000-4000-8000-000000000006', 'scorer'),
+  ('t94', '94000000-0000-4000-8000-000000000007', 'owner'),
   ('t94x', '94000000-0000-4000-8000-000000000005', 'owner');
+
+-- v0.9.6: migrate the legacy app_metadata grants to League Admin rows and set t94/t94x owned_by
+-- before any assertion. The non-owner Captain fixture deliberately has no legacy grant.
+do $$ begin perform private.v096_backfill(); end $$;
 
 -- ===== Ranks, role values and the Captain-account wrapper =====
 select is(array[private.role_rank('viewer'), private.role_rank('scorer'), private.role_rank('co_captain'), private.role_rank('owner'), private.role_rank('admin')], array[1, 2, 3, 4, 0], 'ranks: viewer 1, scorer 2, co_captain 3, owner (Captain) 4; anything else 0');
@@ -181,7 +187,30 @@ select throws_ok($$ select public.revoke_invitation(current_setting('t.inv94')::
 reset role;
 select set_config('request.jwt.claims', '{"sub":"94000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
 set local role authenticated;
-select throws_ok($$ select public.change_role('t94', '94000000-0000-4000-8000-000000000001', 'co_captain') $$, '55000', null, 'the last Captain cannot step down to Co-Captain');
+-- v0.9.5's last-Captain rule raised 55000 (LAST_OWNER). Since v0.9.6 the accountable Owner's
+-- membership is protected first: the guard raises 42501 OWNER_MEMBERSHIP (Requirement 5.3, Q-17).
+select throws_ok($$ select public.change_role('t94', '94000000-0000-4000-8000-000000000001', 'co_captain') $$, '42501', 'OWNER_MEMBERSHIP', 'the last Captain cannot step down to Co-Captain');
+
+-- ===== Q-17: a non-owner Captain cannot delete the team or manage Captains =====
+-- Q-17 / Requirements 9.3/9.4: ...007 holds the Captain team role in t94 but is neither the
+-- creator/owned_by nor a League Admin. Only the accountable Owner keeps delete and Captain management.
+reset role;
+select is(private.is_league_admin('94000000-0000-4000-8000-000000000007'), false, 'Q-17 a non-owner Captain is not automatically a League Admin');
+select set_config('request.jwt.claims', '{"sub":"94000000-0000-4000-8000-000000000007","role":"authenticated"}', true);
+set local role authenticated;
+select throws_ok($$ select public.delete_team('t94') $$, '42501', 'FORBIDDEN', 'Q-17 a non-owner Captain cannot delete the team');
+select throws_ok($$ select public.create_invitation('t94', 'v94.q17.owner@test.local', 'owner') $$, '42501', 'FORBIDDEN', 'Q-17 a non-owner Captain cannot invite a Captain');
+select throws_ok($$ select public.change_role('t94', '94000000-0000-4000-8000-000000000006', 'owner') $$, '42501', 'FORBIDDEN', 'Q-17 a non-owner Captain cannot promote to Captain');
+select throws_ok($$ select public.change_role('t94', '94000000-0000-4000-8000-000000000007', 'scorer') $$, '42501', 'FORBIDDEN', 'Q-17 a non-owner Captain cannot demote a Captain');
+select throws_ok($$ select public.remove_member('t94', '94000000-0000-4000-8000-000000000001') $$, '42501', 'FORBIDDEN', 'Q-17 a non-owner Captain cannot remove a Captain');
+reset role;
+select set_config('request.jwt.claims', '{"sub":"94000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+set local role authenticated;
+select is(public.create_invitation('t94', 'v94.q17.owner@test.local', 'owner') ->> 'ok', 'true', 'Q-17 the accountable Owner can invite a Captain');
+select is(public.change_role('t94', '94000000-0000-4000-8000-000000000006', 'owner') ->> 'ok', 'true', 'Q-17 the accountable Owner can promote to Captain');
+select is(public.change_role('t94', '94000000-0000-4000-8000-000000000006', 'scorer') ->> 'ok', 'true', 'Q-17 the accountable Owner can demote a Captain');
+select is(public.remove_member('t94', '94000000-0000-4000-8000-000000000007') ->> 'ok', 'true', 'Q-17 the accountable Owner can remove a non-owner Captain');
+select is(public.delete_team('t94') ->> 'ok', 'true', 'Q-17 the accountable Owner can delete the team');
 
 reset role;
 select * from finish();

@@ -2,7 +2,7 @@
 Status: advisory. Agent-maintained; Giovanni decides scheduling. IDs are never reused.
 - When an item is scheduled for a release, add it to that release's spec (`.kiro/specs/vX.Y.Z-<name>/requirements.md`) with the same ID and mark it here as `Scheduled vX.Y.Z`. Remove it from this file once the release is merged.
 - When a question is answered, write the decision into `decisions.md` with a new D- ID and delete the question here (the D- row names it).
-- Next IDs: B-207, Q-16, E-09.
+- Next IDs: B-207, Q-26, E-09.
 
 Types: Bug (observed wrong behaviour), Finding (new need), Design, Wording, Hardening, Planned, Investigation. Sizes: S / M / L.
 
@@ -24,8 +24,7 @@ Types: Bug (observed wrong behaviour), Finding (new need), Design, Wording, Hard
 | ID | Item | Question |
 |---|---|---|
 | Q-10 | B-101 | Now that team-wide discard has shipped, should the empty IHT/FT vs Buffaloes duplicate (`f8835d11-602e-4675-8363-cb805e1e9ecb`) and the H8 Us vs PGM game be discarded? Data change only through the app's discard, with his OK |
-
-Answered questions Q-01 to Q-09 and Q-11 to Q-15 are recorded as D-22 to D-36.
+Answered questions Q-01 to Q-09 and Q-11 to Q-25 are recorded as D-22 to D-36 and D-42 to D-51.
 
 ## Evidence requested from Giovanni
 

@@ -66,6 +66,7 @@ test('a concurrent saved roster never gets replaced by a stale draft; failed com
   await importTeams(page, [SLUGGERS]);
   await tap(page, 'Manage teams & rosters');
   await tap(page, 'Edit Sluggers');
+  await page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Roster', exact: true }).click();
   await page.getByLabel('Team name').fill('Uncommitted name');
   const anotherTab = await context.newPage();
   await anotherTab.goto(page.url());
@@ -83,11 +84,12 @@ test('a concurrent saved roster never gets replaced by a stale draft; failed com
   await expect(page.getByText('Team not saved. Your roster draft was kept.')).toBeVisible();
   expect((await storedTeams(page))[0].name).toBe('Other tab roster');
   await page.reload();
-  await tap(page, /Resume draft · Uncommitted name/);
   await expect(page.getByLabel('Team name')).toHaveValue('Uncommitted name');
   await expect(page.getByRole('button', { name: 'Save team' })).toBeDisabled();
   await page.once('dialog', d => void d.accept());
   await tap(page, 'Discard draft');
+  await page.locator('a.brand').click();
+  await tap(page, 'Manage teams & rosters');
   await expect(page.getByRole('button', { name: 'Edit Other tab roster' })).toBeVisible();
   await expect(page.getByRole('list', { name: 'Device roster drafts' })).toHaveCount(0);
   await anotherTab.close();

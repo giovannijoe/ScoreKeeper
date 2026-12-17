@@ -37,6 +37,7 @@ function spec(g: GameState = GAME, teamName = 'Mavs\tA\\B\nC'): Spec {
     'public.team_members': { columns: ['team_id', 'user_id', 'role'], rows: [['t1', U1, 'owner'], ['t1', U2, 'viewer'], ['t2', U3, 'owner']] },
     'public.team_invitations': empty(['id']), 'public.team_players': empty(['team_id', 'player_id']), 'public.lineup_presets': empty(['team_id']),
     'public.captain_account_requests': empty(['id']),
+    'public.league_admins': empty(['user_id', 'active', 'team_quota', 'granted_at', 'granted_by', 'revoked_at', 'revoked_by', 'updated_at']),
     'public.league_profiles': empty(['team_id']),
     'public.games': { columns: ['id', 'team_id', 'config', 'config_hash', 'version', 'head_hash', 'status', 'discarded_at'], rows: [['g1', 't1', JSON.stringify(config), configHash(config), String(events.length), chain[events.length], 'active', null]] },
     'public.scheduled_games': empty(['team_id', 'plan_id']),
@@ -74,6 +75,18 @@ test('the restore file keeps only app data and its users, in foreign-key order, 
   assert.deepEqual(compareDumps(parseDump(dumpText(spec())), again), []);
 });
 
+test('the test-stack wipe before a restore empties every restored app table (v0.9.6: captain_account_requests was left behind)', () => {
+  const script = readFileSync(fileURLToPath(new URL('../../scripts/backup/restore.sh', import.meta.url)), 'utf8');
+  const wipe = script.split('\n').find(l => l.includes('Wiping') === false && /\btruncate\b/.test(l));
+  assert.ok(wipe, 'restore.sh has a truncate statement for --test-stack');
+  assert.ok(wipe.includes('truncate public.teams cascade'), 'team tables are emptied through the cascade from public.teams');
+  // Restored tables with no foreign key to public.teams are not reached by that cascade, so the wipe must name each one.
+  const outsideTeamCascade = ['private.signup_allowlist', 'public.captain_account_requests', 'public.league_admins', 'public.client_mutations', 'public.audit_log', 'public.client_error_reports'];
+  for (const t of outsideTeamCascade) {
+    assert.ok((RESTORE_ORDER as readonly string[]).includes(t), `${t} is restored`);
+    assert.ok(wipe.includes(t), `the wipe names ${t}`);
+  }
+});
 test('a table a later migration adds is never silently left out of backups', () => {
   const s = spec(); s['public.new_feature'] = { columns: ['id'], rows: [['x']] };
   assert.throws(() => filterDump(parseDump(dumpText(s))), /public\.new_feature.*RESTORE_ORDER/);

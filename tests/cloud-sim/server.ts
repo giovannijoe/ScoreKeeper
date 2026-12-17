@@ -67,6 +67,16 @@ function rpc(fn: string, a: A, userId: string): Promise<unknown> {
     case 'create_team': return g.createTeam(a.p_team_id, a.p_name);
     case 'update_team': return g.updateTeam(a.p_team_id, a.p_expected_row_version, a.p_name, a.p_player_order, a.p_default_lineup, a.p_mutation_id ?? undefined, (a.p_team_type || undefined) as never);
     case 'can_create_teams': return g.canCreateTeams();
+    case 'account_status': return g.accountStatus();
+    case 'request_league_admin': return g.requestLeagueAdmin(a.p_note ?? '');
+    case 'transfer_team_ownership': return g.transferTeamOwnership(a.p_team_id, a.p_email);
+    case 'admin_list_league_admin_requests': return g.adminListLeagueAdminRequests();
+    case 'admin_decide_league_admin_request': return g.adminDecideLeagueAdminRequest(a.p_request_id, a.p_approve);
+    case 'admin_set_league_admin': return g.adminSetLeagueAdmin(a.p_email, a.p_grant);
+    case 'admin_set_team_quota': return g.adminSetTeamQuota(a.p_email, a.p_quota);
+    case 'admin_list_league_admins': return g.adminListLeagueAdmins();
+    case 'admin_list_team_ownership': return g.adminListTeamOwnership();
+    case 'admin_reassign_team_owner': return g.adminReassignTeamOwner(a.p_team_id, a.p_email);
     case 'request_captain_account': return g.requestCaptainAccount(a.p_note ?? '');
     case 'captain_account_request_status': return g.captainAccountRequestStatus();
     case 'admin_list_captain_account_requests': return g.adminListCaptainAccountRequests();

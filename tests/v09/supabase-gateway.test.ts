@@ -124,3 +124,43 @@ test('v0.9.2: any other 400 is still an error, not silently retried', async () =
   const { gw } = setup(() => ({ status: 400, body: { code: 'PGRST100', message: 'bad filter' } }));
   await assert.rejects(gw.listTeams(), (e: unknown) => isGatewayError(e, 'server'));
 });
+
+test('v0.9.6: League Admin and ownership calls use the SQL function names and exact parameter names', async () => {
+  const { calls, gw } = setup(() => ({ status: 200, body: { ok: true } }));
+  await gw.transferTeamOwnership('t 1', 'new@example.com');
+  assert.equal(calls[0].url, 'https://ref.supabase.co/rest/v1/rpc/transfer_team_ownership');
+  assert.equal(calls[0].init.body, '{"p_email":"new@example.com","p_team_id":"t 1"}');
+  await gw.adminSetTeamQuota('new@example.com', 7);
+  assert.equal(calls[1].url, 'https://ref.supabase.co/rest/v1/rpc/admin_set_team_quota');
+  assert.equal(calls[1].init.body, '{"p_email":"new@example.com","p_quota":7}');
+  await gw.requestLeagueAdmin('Please');
+  assert.equal(calls[2].url, 'https://ref.supabase.co/rest/v1/rpc/request_league_admin');
+  assert.equal(calls[2].init.body, '{"p_note":"Please"}');
+  await gw.accountStatus();
+  assert.equal(calls[3].url, 'https://ref.supabase.co/rest/v1/rpc/account_status');
+  assert.equal(calls[3].init.body, '{}');
+  await gw.adminReassignTeamOwner('t1', 'other@example.com');
+  assert.equal(calls[4].url, 'https://ref.supabase.co/rest/v1/rpc/admin_reassign_team_owner');
+  assert.equal(calls[4].init.body, '{"p_email":"other@example.com","p_team_id":"t1"}');
+  await gw.adminDecideLeagueAdminRequest(3, true);
+  assert.equal(calls[5].url, 'https://ref.supabase.co/rest/v1/rpc/admin_decide_league_admin_request');
+  assert.equal(calls[5].init.body, '{"p_approve":true,"p_request_id":3}');
+});
+
+test('v0.9.5: a server without owned_by still returns teams with team_type and owned_by undefined', async () => {
+  const seen: string[] = [];
+  const { gw } = setup(url => {
+    seen.push(url);
+    if (/select=[^&]*owned_by/.test(url)) return { status: 400, body: { code: '42703', message: 'column teams.owned_by does not exist' } };
+    if (url.includes('/teams?')) return { status: 200, body: [{ id: 't1', name: 'Mavs', player_order: [], default_lineup: null, team_type: 'mens', row_version: 1, created_at: 'x', updated_at: 'x' }] };
+    if (url.includes('/team_members?')) return { status: 200, body: [{ team_id: 't1', role: 'owner' }] };
+    return { status: 200, body: [] };
+  });
+  const teams = await gw.listTeams();
+  assert.equal(teams.length, 1);
+  assert.equal(teams[0].team_type, 'mens');
+  assert.equal(teams[0].owned_by, undefined);
+  const teamReads = seen.filter(u => u.includes('/teams?'));
+  assert.ok(teamReads.some(u => /select=[^&]*owned_by/.test(u)), 'the current v0.9.6 shape is tried first');
+  assert.ok(teamReads.some(u => /select=[^&]*team_type/.test(u) && !/select=[^&]*owned_by/.test(u)), 'the v0.9.5 shape is retried without owned_by');
+});
