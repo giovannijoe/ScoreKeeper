@@ -7,10 +7,10 @@ Normative. Changes only by Giovanni. These rules outrank convenience, speed and 
 ## Flow for a release vX.Y.Z
 1. **Plan.** Create the release spec `.kiro/specs/vX.Y.Z-<name>/` (see `specs.md`). Giovanni approves requirements, design and tasks. Confirm the branch name `feature/vX.Y.Z` before creating anything (D-05).
 2. **Build.** Work in a separate worktree from verified `origin/main`. Small commits; targeted local checks only.
-3. **PR.** Push the branch and open one draft PR to `main`; that is when CI first runs (D-37). Check it with `scripts/ops/ci-status.sh`.
+3. **PR.** Push the branch and open one draft PR to `main`. A draft skips every CI job; mark it ready for review (`gh pr ready <pr>`) when the work should be judged, and convert it back to draft to batch more work (D-55). Check it with `scripts/ops/ci-status.sh`.
 4. **Visual differences.** Expected visual failures are listed for Giovanni from the `ci-status.sh` log. Baselines change only after he types exactly **"Approve vX.Y.Z visual differences"**, then: `SK_APPROVAL="<his exact words>" scripts/ops/release-baselines.sh vX.Y.Z <ci-run-id>`.
 5. **Dev deploy.** With PR CI green: `scripts/ops/deploy-dev.sh` (normal fast-forward push to `deploy/development`; the workflow applies migrations before the site). Giovanni accepts on his devices.
-6. **Merge.** Only after he types exactly **"Merge vX.Y.Z"** (paraphrases such as "ready to merge" do not count): `SK_APPROVAL="<his exact words>" scripts/ops/merge-release.sh vX.Y.Z <pr> <head-sha>`. It merges with a merge commit, verifies parents and tree, pushes an annotated tag and waits for main CI.
+6. **Merge.** Only after he types exactly **"Merge vX.Y.Z"** (paraphrases such as "ready to merge" do not count): `SK_APPROVAL="<his exact words>" scripts/ops/merge-release.sh vX.Y.Z <pr> <head-sha>`. It merges with a merge commit, verifies parents and tree and pushes an annotated tag. Main does not run CI again: the merge tree equals the PR head tree that CI passed (D-55).
 7. **Close.** Mark the spec's tasks done, update `project-state.md`, record decisions in `docs/project/decisions.md`, move finished backlog items out of `backlog.md`. One small docs commit.
 
 ## Rules
@@ -25,12 +25,12 @@ Normative. Changes only by Giovanni. These rules outrank convenience, speed and 
 | Publishing | An artifact-storage or quota failure is a separate publishing blocker, never a test result |
 | Data | Preserve scoring history, frozen game formats, player identities, cloud data, permissions and offline-first behaviour. Migrations are additive (new columns or functions, `create or replace` with the same signature, widened constraints), each with a written plan in the spec |
 | Risky changes | Release scripts, anything that changes git state, destructive or recovery logic, data migrations and permission or security logic need executable tests including failure cases (pgTAP and contract tests for the database) plus an independent review by an agent or person that did not write the change, using the severity rule and the two-round limit in `cost-discipline.md`. Never a self-review. Wording and docs: CI only (D-15) |
-| Deploy | Production needs its own approval; migrations before the site. No production instance exists yet |
+| Deploy | `deploy/development` hosts the pilot site and counts as production until a separate production instance exists: deploy it only with `deploy-dev.sh`, which requires a green CI run with every job. Production needs its own approval; migrations before the site. No production instance exists yet |
 | Honesty | Ground every claim in what you ran or read; say "unproven" otherwise. Giovanni's Mac, GitHub CI and his devices are the judges |
 
 ## Scripts (`scripts/ops/`)
 All are bash 3.2-compatible, run from a clean worktree whose branch matches `origin`, stop on the first unexpected state, and write one log to `${SK_LOG_DIR:-/tmp/sk-ops}/<name>.log`. Read the log once when the script exits.
-- `ci-status.sh [ref]`: waits for `ci.yml` on a commit; logs job results, failing tests and the list of visual differences.
+- `ci-status.sh [ref]`: waits for `ci.yml` on a commit (the PR must be ready for review); logs job results, failing tests and the list of visual differences.
 - `release-baselines.sh <version> <ci-run-id>`: regenerates baselines, commits only the screenshots that differed in that run, pushes, waits for CI.
 - `deploy-dev.sh`: fast-forwards `deploy/development` to the current branch head and waits for the deploy.
-- `merge-release.sh <version> <pr> <head-sha>`: merge, verify, tag, wait for main CI. Never deploys production.
+- `merge-release.sh <version> <pr> <head-sha>`: merge, verify, tag. Never deploys production.

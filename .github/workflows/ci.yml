@@ -1,14 +1,26 @@
 name: Validate scorekeeper
-# v0.9.5: feature-branch commits do not each start a run. Work is bundled into one PR; CI runs for that PR and again on
-# main after the merge. workflow_dispatch is available for an explicit on-demand run.
+# D-55: CI runs only when a change is ready to be judged (README, "When CI runs").
+#   - pull requests to main that are ready for review; a draft PR starts a run whose jobs are all skipped
+#   - not for documentation-only pull requests (paths-ignore below)
+#   - not on pushes, including main: the release merge is verified to have the tree the PR CI passed
+#   - by hand: Actions -> Validate scorekeeper -> Run workflow (gh workflow run ci.yml --ref <branch>)
+# A newer push to the same pull request cancels the older, unfinished run.
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore:
+      - 'docs/**'
+      - '.kiro/**'
+      - '.agents/**'
+      - '**/*.md'
   workflow_dispatch:
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   validate:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,6 +32,8 @@ jobs:
           if [ -f package-lock.json ]; then npm ci; else npm install; fi
       - name: Typecheck
         run: npm run typecheck
+      - name: Release script helpers (draft runs never count as tested)
+        run: bash scripts/ops/test-lib.sh
       - name: Engine and storage tests
         run: npm test
       - name: Production build
@@ -71,6 +85,7 @@ jobs:
 
   # Visual comparison runs in the pinned Playwright image so fonts and rendering match the committed baselines exactly.
   visual:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     container: mcr.microsoft.com/playwright:v1.65.1-noble
     steps:
@@ -100,6 +115,7 @@ jobs:
   # v0.9.0 Milestone 2: database schema, Row Level Security and permission tests on a throwaway local
   # Supabase stack inside the runner. No hosted project, no secret and no paid service is used.
   database:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -139,6 +155,7 @@ jobs:
   # restores into the stack, compares every table, signs in as restored users (same ids, only their teams), encrypts with a key
   # made for this run and proves it decrypts. Then the encrypted file is recovered exactly as runbook B3 does it.
   backup:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

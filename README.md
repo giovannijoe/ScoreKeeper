@@ -79,7 +79,29 @@ The design rests on seven ideas:
 
 ## Quality gates
 
-GitHub Actions runs every gate on pull requests to `main`, pushes to `main`, and manual runs. Feature-branch commits are validated together in the release pull request. A test that is skipped or flaky counts as a failure.
+GitHub Actions (`ci.yml`) runs every gate below. A test that is skipped or flaky counts as a failure.
+
+### When CI runs
+CI runs only when a change is ready to be judged, so pushing work in progress costs nothing.
+
+| Event | CI |
+| --- | --- |
+| Push to any branch, including `main` | No run |
+| Draft pull request to `main` | A run appears, but every job is skipped |
+| Pull request to `main` marked **Ready for review** | Full run, then again on every push to it |
+| Another push to the same pull request | The older, unfinished run is cancelled |
+| Pull request that changes only `docs/**`, `.kiro/**`, `.agents/**` or `*.md` files | No run |
+| **Actions → Validate scorekeeper → Run workflow** (`gh workflow run ci.yml --ref <branch>`) | Full run on that branch |
+
+How to control it:
+- **Pause CI:** open the pull request as a draft, or convert it back to draft. Push as often as you like.
+- **Run CI:** select **Ready for review** (`gh pr ready <number>`). To test a branch without a pull request, or a docs-only change, run the workflow by hand.
+- **Do not use `[skip ci]`:** GitHub then skips every workflow for that push, including deploys.
+
+Merging to `main` does not run CI again. `scripts/ops/merge-release.sh` merges only a pull request that already contains the current `main`, and it checks that the merged tree is identical to the pull-request head that passed CI. Before merging any other pull request by hand, update it with `main` so CI has judged the result.
+
+### Deploying the pilot site
+`deploy/development` hosts the site the pilot teams use, so treat it as production until a separate production instance exists. It has no CI trigger of its own. Deploy only with `scripts/ops/deploy-dev.sh`, never by pushing to the branch yourself. The script deploys a commit only if its newest CI run passed with every job, so a draft's skipped run does not count. `deploy.yml` then runs the unit tests and build again, applies the database migrations and checks the live site.
 
 | Gate | Command | v0.9.5 count | Where it runs |
 | --- | --- | --- | --- |

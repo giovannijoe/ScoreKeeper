@@ -23,5 +23,5 @@ Update this file in the same commit that changes the state (release merged, rele
 
 ## Environment notes
 - Giovanni's checkout is on Google Drive and may hold a stash: never switch branches, stash, clean or reset there. Do release work in a separate `git worktree` from a verified `origin/...` ref.
-- CI (`ci.yml`) runs only on pull requests to `main`, pushes to `main` and manual dispatch (D-37). Feature-branch commits are validated in the release PR.
+- CI (`ci.yml`) runs only on ready-for-review PRs to `main` that change more than docs, and by hand; never on pushes, including `main` (D-55, README "When CI runs"). `deploy/development` is the live pilot: deploy only with `deploy-dev.sh`.
 - Local database stack installed (Colima, Docker CLI, Supabase CLI; no `psql`, scripts use the container's). `scripts/ops/local-db-test.sh --reset --contract` runs the database gates in about two minutes. System software installs are Giovanni's to run; Kiro blocks them.

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Deliver the current branch head to deploy/development as a normal fast-forward push (never a force push), then wait for
 # deploy.yml (migrations first, then the site) and log its outcome. Stops if deploy/development has commits the branch lacks.
+# deploy/development hosts the pilot site real teams use: this script is the only way to deploy it, and it deploys only a
+# commit whose newest CI run passed with every job (a draft PR's skipped run does not count).
 # Usage: scripts/ops/deploy-dev.sh     (on the release branch, clean worktree matching origin, PR CI green)
 set -uo pipefail
 . "$(dirname "$0")/lib.sh"
@@ -10,8 +12,8 @@ require_synced "$BR"
 git fetch -q origin deploy/development || die "fetch deploy/development"
 HEAD_SHA=$(git rev-parse HEAD); DEV=$(git rev-parse origin/deploy/development)
 log "BRANCH=$BR HEAD=${HEAD_SHA:0:7} DEPLOY_DEV_BEFORE=${DEV:0:7}"
-CI=$(gh run list --repo "$R" --workflow ci.yml --commit "$HEAD_SHA" --limit 5 --json conclusion --jq '.[0].conclusion // empty')
-[ "$CI" = success ] || die "CI on ${HEAD_SHA:0:7} is '${CI:-none}', not success"
+ci_green "$HEAD_SHA" || die "CI on ${HEAD_SHA:0:7} is '$CI_STATE', not success (mark the pull request ready for review, or run ci.yml by hand)"
+log "CI_OK run=$CI_RUN"
 if ! git merge-base --is-ancestor "$DEV" "$HEAD_SHA"; then
   log "DEV_ONLY_COMMITS:"; git log --oneline "$HEAD_SHA..$DEV" | head -20 >> "$SK_LOG"
   die "deploy/development is not an ancestor of $BR; a merge or force would be needed. Not pushing"
