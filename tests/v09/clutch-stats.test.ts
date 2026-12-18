@@ -2,12 +2,15 @@
 // Every situation is scripted through the Engine; the clutch module only reads view.plateAppearances.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addCounters, addRecord, clutchRates, formatPercent, isRisp, isSr3b, isThirdBaseOpportunity, zeroClutch } from '../../src/domain/clutch.ts';
+import { readFileSync } from 'node:fs';
+import { addCounters, addRecord, aggregateClutch, clutchRates, formatPercent, gameClutch, includedRecords, isRisp, isSr3b, isThirdBaseOpportunity, zeroClutch } from '../../src/domain/clutch.ts';
 import type { ClutchCounters } from '../../src/domain/clutch.ts';
-import { rates, zeroStats } from '../../src/domain/engine.ts';
+import { createGame, rates, zeroStats } from '../../src/domain/engine.ts';
+import { backupJson, importBackup } from '../../src/domain/export.ts';
+import { libraryGames, personKey } from '../../src/domain/library.ts';
 import { reviewCaughtOut, reviewDestination, reviewRuling } from '../../src/domain/review.ts';
 import type { ReviewDraft } from '../../src/domain/review.ts';
-import { draftFor, exec, game, outs, play, withBases } from '../v05/helpers.ts';
+import { draftFor, exec, finishOurHalf, game, makeConfig, outs, play, quick, withBases } from '../v05/helpers.ts';
 import type { Base, GameState, Outcome, PlateAppearanceRecord } from '../../src/domain/types.ts';
 
 type Draft = ReturnType<typeof draftFor>;
@@ -249,4 +252,101 @@ test('B-212 R4.8: SR3B% is 100 times SR3B over 3B OPP, formatted with one decima
   assert.equal(clutchRates({ ...zeroClutch(), opp3B: 4, sr3b: 0 }).SR3BPct, 0);
   assert.equal(clutchRates({ ...zeroClutch(), opp3B: 2, sr3b: 2 }).SR3BPct, 100);
   assert.equal(formatPercent(100 / 3), '33.3%'); assert.equal(formatPercent(0), '0.0%'); assert.equal(formatPercent(100), '100.0%'); assert.equal(formatPercent(200 / 3), '66.7%');
+});
+
+// ---- Requirements 6 to 8: included records, game, season and career aggregation, historical games (task 3.2) ----
+
+test('B-212 R6.1/R6.2: a reverted game counts only innings up to the official cutoff; the actual treatment counts every inning', () => {
+  let s = withBases(game(), 0b010); s = play(s, '1B'); s = finishOurHalf(s); s = quick(s, 0);
+  s = withBases(s, 0b100); s = play(s, 'K');
+  const k = last(s); assert.equal(k.inning, 2);
+  const reverted = exec(s, { type: 'endGame', reason: 'time', treatment: 'revert', note: 'test' });
+  assert.equal(reverted.view.control.ended!.officialCutoff, 1);
+  assert.ok(includedRecords(reverted).every(r => r.inning <= 1)); assert.ok(includedRecords(reverted).length < records(reverted).length);
+  assert.equal(gameClutch(reverted)[k.batterId], undefined, 'the inning-2 strikeout is not counted');
+  expectCounters(gameClutch(reverted).p1, { PA: 1, AB: 1, H: 1, TB: 1 });
+  const actual = exec(s, { type: 'endGame', reason: 'time', treatment: 'actual', note: 'test' });
+  assert.deepEqual(includedRecords(actual), records(actual));
+  expectCounters(gameClutch(actual)[k.batterId], { PA: 1, AB: 1, opp3B: 1, sr3b: 1 });
+  assert.deepEqual(includedRecords({ ...s, view: { ...s.view, plateAppearances: undefined } }), []);
+});
+
+test('B-212 R6.3: an XFR with pending AB, H and TB marks the player row pending until it is resolved', () => {
+  let s = game({ profile: 'seed-mls' }); s = withBases(s, 0b001); s = play(s, 'HR'); s = play(s, 'HR'); s = withBases(s, 0b010);
+  const d = draftFor(s, 'XFR');
+  const draft = reviewRuling(s, d.p, reviewRuling(s, d.p, d.d, { note: 'Over limit: batter out, runner returns' }), { countEffect: 'unresolved' });
+  const a = exec(s, draft.action, d.eventId), batter = last(a).batterId;
+  const row = gameClutch(a)[batter]; assert.equal(row.pending, true); assert.equal(row.PA, 1); assert.equal(row.AB, 0);
+  const resolved = exec(a, { type: 'statResolve', targetId: d.eventId, playerId: batter, values: { AB: 1, H: 0, TB: 0 }, basis: 'league office: counts as an out' });
+  const after = gameClutch(resolved)[batter]; assert.equal(after.pending, false); assert.equal(after.AB, 1);
+});
+
+/** One game: p1 singles with a runner on second, p2 strikes out with runners on first and third and none out. */
+const sample = () => play(play(withBases(game(), 0b010), '1B'), 'K');
+const renamed = (name: string) => { const c = makeConfig(), r = createGame({ ...c, roster: c.roster.map(p => p.id === 'p1' ? { ...p, name } : p) }); if (!r.ok) throw Error(r.error.message); return play(play(withBases(r.state, 0b010), '1B'), 'K'); };
+
+test('B-212 R7.1: one game: counters by roster player id', () => {
+  const g = gameClutch(sample());
+  expectCounters(g.p1, { PA: 1, AB: 1, H: 1, TB: 1 });
+  expectCounters(g.p2, { PA: 1, AB: 1, opp3B: 1, sr3b: 1 });
+  expectCounters(g.p0, {}); assert.equal(g.p5, undefined, 'a player with no plate appearance has no entry');
+});
+
+test('B-212 R7.2/R7.3/R3.7: a season of three games sums counters by Person_Key in any order, before any rate', () => {
+  const big = play(play(withBases(game(), 0b100), 'BB'), 'K'); // p1 walks with a runner on third; p2 strikes out, first and third, none out
+  const season = [sample(), sample(), big], m = aggregateClutch(season);
+  const p1 = m.get(personKey('P1', '1'))!;
+  expectCounters(p1, { PA: 3, AB: 2, H: 2, TB: 2, BB: 1, opp3B: 1 });
+  expectCounters(m.get(personKey('P2', '2'))!, { PA: 3, AB: 3, opp3B: 3, sr3b: 3 });
+  assert.deepEqual(aggregateClutch([...season].reverse()), m); assert.deepEqual(aggregateClutch([season[2], season[0], season[1]]), m);
+  assert.equal(clutchRates(p1).AVG, 1); assert.equal(clutchRates(p1).OBP, 1);
+  // A renamed player is another person (seasonView's rule), although the roster id is the same.
+  const r = aggregateClutch([sample(), renamed('Pat')]);
+  expectCounters(r.get(personKey('P1', '1'))!, { PA: 1, AB: 1, H: 1, TB: 1 }); expectCounters(r.get(personKey('Pat', '1'))!, { PA: 1, AB: 1, H: 1, TB: 1 });
+});
+
+test('B-212 R7.5: two seasons as a career use the same function and equal the sum of the season counters', () => {
+  const first = [sample(), sample()], second = [sample(), sample(), sample()], career = aggregateClutch([...first, ...second]);
+  const a = aggregateClutch(first), b = aggregateClutch(second);
+  for (const [k, c] of career) assert.deepEqual(c, addCounters(a.get(k) ?? zeroClutch(), b.get(k) ?? zeroClutch()), k);
+  expectCounters(career.get(personKey('P1', '1'))!, { PA: 5, AB: 5, H: 5, TB: 5 });
+  assert.equal(aggregateClutch([]).size, 0);
+});
+
+test('B-212 R8.1/R8.3: a hand-written schema-4 backup with a v0.5-era config (no sacFly, no courtesy) gains clutch figures on replay', () => {
+  const config = makeConfig(); // the frozen v0.8.0 built-in profile, as a v0.5 to v0.8.0 game was saved
+  assert.equal(config.league.gameplay.sacFly, undefined); assert.equal(config.league.gameplay.courtesy, undefined);
+  const at = '2025-06-01T19:00:00.000Z';
+  const events = [
+    { id: 'h-1', at, action: { type: 'play', outcome: '2B', batterId: 'p0', movements: [{ runnerId: 'h-1:b', to: 2, rbi: false }], scoringOrder: [], outOrder: [] } },
+    { id: 'h-2', at, action: { type: 'play', outcome: '1B', batterId: 'p1', movements: [{ runnerId: 'h-2:b', to: 1, rbi: false }, { runnerId: 'h-1:b', to: 3, advanceCause: 'batted-ball', rbi: false }], scoringOrder: [], outOrder: [] } },
+    { id: 'h-3', at, action: { type: 'play', outcome: 'K', batterId: 'p2', movements: [{ runnerId: 'h-3:b', to: 'out', outKind: 'strikeout', outAt: 1, rbi: false }, { runnerId: 'h-2:b', to: 1, rbi: false }, { runnerId: 'h-1:b', to: 3, rbi: false }], scoringOrder: [], outOrder: ['h-3:b'] } },
+  ];
+  const json = JSON.stringify({ schemaVersion: 4, engine: 'diamond-v4', exportVersion: 'v0.5', config, events });
+  const r = importBackup(json); assert.ok(r.ok);
+  const g = gameClutch(r.state);
+  expectCounters(g.p1, { PA: 1, AB: 1, H: 1, TB: 1 }); expectCounters(g.p2, { PA: 1, AB: 1, opp3B: 1, sr3b: 1 });
+  assert.equal(JSON.parse(backupJson(r.state)).events.length, 3); assert.equal('plateAppearances' in JSON.parse(backupJson(r.state)), false, 'nothing derived is stored');
+});
+
+test('B-212 R8.2: a schema-3 record is left out by libraryGames and contributes no clutch figures', () => {
+  const v3 = readFileSync(new URL('../fixtures/v04-schema3.json', import.meta.url), 'utf8');
+  assert.equal(importBackup(v3).ok, false);
+  const { games, unreadable } = libraryGames([{ gameId: 'old', json: v3, savedAt: '2024-01-01' }], null, importBackup);
+  assert.equal(aggregateClutch(games.map(x => x.state)).size, 0);
+  assert.equal(games.length, 0); assert.equal(unreadable, 1);
+});
+
+test('B-212 R8.4: zero counts, undefined rates and pending credit are distinguished', () => {
+  // Zero: a player who batted, never with a runner in scoring position, has zero counters and undefined rates.
+  const g = gameClutch(sample()); expectCounters(g.p0, {}); assert.deepEqual(clutchRates(g.p0), { AVG: null, OBP: null, SLG: null, OPS: null, SR3BPct: null });
+  // A zero rate is a number: 0 hits in 1 RISP at-bat is AVG 0, and SR3B% 100 is defined.
+  assert.equal(clutchRates(g.p2).AVG, 0); assert.equal(clutchRates(g.p2).SR3BPct, 100); assert.equal(g.p2.pending, false);
+  // Pending is a separate flag on the row, not a rate value.
+  let s = game({ players: 4, bench: 0, gameplay: x => ({ ...x, absence: { policy: 'auto-out', repeat: 'once', stat: 'pending' } }) });
+  s = withBases(s, 0b010);
+  const slot = s.config.lineup[s.view.cursor % s.config.lineup.length].slotId;
+  s = exec(exec(s, { type: 'availability', slotId: slot, available: false }), { type: 'absentOut', slotId: slot });
+  const row = gameClutch(s)[last(s).batterId];
+  expectCounters(row, { pending: true }); assert.deepEqual(clutchRates(row), { AVG: null, OBP: null, SLG: null, OPS: null, SR3BPct: null });
 });

@@ -1,7 +1,9 @@
 // B-212 (v1.0.0 clutch hitting analytics): RISP and SR3B statistics derived from the Engine's plate appearance records.
 // Pure domain module: no UI, storage or sync imports. Rules: docs/project/domain-rules.md, D-59.
+// Dependency is one-way: clutch.ts imports personKey from library.ts; library.ts never imports clutch.ts.
 import { rates, zeroStats } from './engine.ts';
-import type { PlateAppearanceRecord, PlayerStats } from './types.ts';
+import { personKey } from './library.ts';
+import type { GameState, PlateAppearanceRecord, PlayerStats } from './types.ts';
 
 /** null = undefined rate (zero denominator), shown as a dash. Pending is a separate row flag. */
 export type ClutchRate = number | null;
@@ -47,6 +49,36 @@ export function addCounters(a: ClutchCounters, b: ClutchCounters): ClutchCounter
   const next = { ...a, opp3B: a.opp3B + b.opp3B, sr3b: a.sr3b + b.sr3b, pending: a.pending || b.pending };
   for (const f of RISP_FIELDS) next[f] = a[f] + b[f];
   return next;
+}
+
+/** The records that count toward the official figures: a game ended with the revert treatment counts only innings up to its
+ *  official cut-off (like officialProjection); any other game counts every record. A state without records has none. */
+export function includedRecords(state: GameState): readonly PlateAppearanceRecord[] {
+  const all = state.view.plateAppearances ?? [], ended = state.view.control.ended;
+  return ended?.treatment === 'revert' ? all.filter(r => r.inning <= ended.officialCutoff) : all;
+}
+
+/** One game's counters by roster player id. Only players with at least one included record have an entry, so a missing entry
+ *  (no plate appearance) stays distinct from zero counters (plate appearances, none with a runner in scoring position). */
+export function gameClutch(state: GameState): Readonly<Record<string, ClutchCounters>> {
+  const out: Record<string, ClutchCounters> = {};
+  for (const r of includedRecords(state)) out[r.batterId] = addRecord(out[r.batterId] ?? zeroClutch(), r);
+  return out;
+}
+
+/** Counters for any set of games (one season or a career) by Person_Key, the same person rule as seasonView. Counters are summed
+ *  before any rate is computed, and addition is commutative, so the result does not depend on the order of the games. */
+export function aggregateClutch(states: readonly GameState[]): Map<string, ClutchCounters> {
+  const out = new Map<string, ClutchCounters>();
+  for (const state of states) {
+    const roster = new Map(state.config.roster.map(p => [p.id, p]));
+    for (const [playerId, counters] of Object.entries(gameClutch(state))) {
+      const p = roster.get(playerId); if (!p) continue;
+      const k = personKey(p.name, p.number);
+      out.set(k, addCounters(out.get(k) ?? zeroClutch(), counters));
+    }
+  }
+  return out;
 }
 
 /** Rates through the existing rates() (one OBP definition); null whenever a denominator is zero. */
