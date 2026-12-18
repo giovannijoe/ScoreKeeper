@@ -63,9 +63,9 @@ test('Playing for is the first field of the Game page; the team editor has the s
   await tap(page, 'Edit Sluggers');
   await page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Roster', exact: true }).click();
   await rowAction(page, 'Move player 6 to the top');
-  await expect(page.getByLabel('Player 1 name')).toHaveValue('Flo');
+  await expect(page.locator('.team-roster .player-summary strong').nth(0)).toHaveText('Flo');
   await page.getByRole('button', { name: 'Drag Flo to reorder (arrow keys also move it)' }).focus(); await page.keyboard.press('ArrowDown');
-  await expect(page.getByLabel('Player 2 name')).toHaveValue('Flo');
+  await expect(page.locator('.team-roster .player-summary strong').nth(1)).toHaveText('Flo');
   await tap(page, 'Save team');
   await page.evaluate(() => { window.location.hash = '#/setup'; });
   await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
@@ -97,7 +97,7 @@ test('a ⋮ action hands focus back to its row only when nobody has moved on; a 
     return held.length;
   });
   expect(queued).toBeGreaterThan(0); // the menu did schedule its focus return: the frame run below is the one under test, so this cannot pass by doing nothing
-  await expect(page.getByLabel('Player 1 name')).toHaveValue('Flo');
+  await expect(page.locator('.team-roster .player-summary strong').nth(0)).toHaveText('Flo');
   const flo = page.getByRole('button', { name: 'Drag Flo to reorder (arrow keys also move it)' });
   await flo.focus();
   await page.evaluate(() => { // the late frame arrives now, after the grip was reached
@@ -106,9 +106,9 @@ test('a ⋮ action hands focus back to its row only when nobody has moved on; a 
   });
   await expect(flo).toBeFocused();
   await page.keyboard.press('ArrowDown');
-  await expect(page.getByLabel('Player 2 name')).toHaveValue('Flo');
+  await expect(page.locator('.team-roster .player-summary strong').nth(1)).toHaveText('Flo');
   // Nobody moved focus: the row's ⋮ gets it back, as before.
-  const third = await page.getByLabel('Player 3 name').inputValue();
+  const third = await page.locator('.team-roster .player-summary strong').nth(2).innerText();
   await rowAction(page, 'Move player 3 up');
   await expect(page.locator('details.row-menu > summary:focus')).toHaveAttribute('aria-label', `${third}: move or remove`);
 });

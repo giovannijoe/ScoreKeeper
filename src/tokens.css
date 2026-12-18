@@ -117,6 +117,9 @@
   /* Scoring and play confirmation */
   --play-recap-size: .8125rem;
   --hit-line: #91bdff;
+  --jersey-size: 2rem;
+  --team-tab: 4.25rem;
+  --player-field: 8rem;
   --base-width: 4rem;
   --diamond-side: 4rem;
   --sheet-limit: 92dvh;

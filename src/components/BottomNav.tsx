@@ -13,10 +13,14 @@ const ICONS: Record<GameView | AppDestination, ReactElement> = {
   home: <path d="M3.5 11.5 12 4l8.5 7.5M5.5 10v9.5h13V10M9.5 19.5v-5h5v5" />,
   account: <path d="M12 11.5a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4.5 20.5c.8-3.5 3.8-5.5 7.5-5.5s6.7 2 7.5 5.5" />,
 };
+export function NavIcon({ name }: { name: keyof typeof ICONS }) {
+  return <svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" focusable="false">{ICONS[name]}</svg>;
+}
+
 const VIEWS: [GameView, string][] = [['score', 'Score'], ['stats', 'Stats'], ['book', 'Scorebook'], ['teams', 'Teams'], ['more', 'More']];
 export function BottomNav({ tab, onChange }: { tab: GameView; onChange: (view: GameView) => void }) {
   return <nav className="bottom-nav" aria-label="Game views">{VIEWS.map(([key, label]) => <button key={key} aria-pressed={tab === key} onClick={() => onChange(key)}>
-    <span className="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" focusable="false">{ICONS[key]}</svg></span>
+    <span className="nav-icon" aria-hidden="true"><NavIcon name={key} /></span>
     <span className="nav-label">{label}</span></button>)}</nav>;
 }
 
@@ -29,7 +33,7 @@ export function AppNav({ route, onNavigate }: { route: AppRoute; onNavigate: (ro
     const target = APP_ROUTE[key];
     return <a key={key} href={routeHref(target)} aria-current={active === key ? 'page' : undefined}
       onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); onNavigate(target); }}>
-      <span className="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" focusable="false">{ICONS[key]}</svg></span>
+      <span className="nav-icon" aria-hidden="true"><NavIcon name={key} /></span>
       <span className="nav-label">{label}</span></a>;
   })}</nav>;
 }

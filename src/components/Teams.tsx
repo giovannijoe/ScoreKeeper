@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog } from './Dialog.tsx';
-import { activePlayers, cleanTeam, createTeam, defaultCategory, keepInactive, MAX_PLAYERS, MAX_PRESETS, newRosterPlayer, pruneSpec, resolveLineup, ROSTER_STATUS_LABEL, ROSTER_STATUSES, rosterStatusOf, teamProblems, TEAM_TYPE_LABEL, TEAM_TYPES, upcomingPlans, withRosterStatus, withScheduledPlan, withScheduledPlanCancelled } from '../domain/teams.ts';
-import type { LineupSpec, RosterPlayer, RosterStatus, ScheduledPlan, Team, TeamType } from '../domain/teams.ts';
+import { activePlayers, cleanTeam, createTeam, keepInactive, MAX_PRESETS, pruneSpec, resolveLineup, teamProblems, TEAM_TYPE_LABEL, TEAM_TYPES, upcomingPlans, withScheduledPlan, withScheduledPlanCancelled } from '../domain/teams.ts';
+import type { LineupSpec, ScheduledPlan, Team, TeamType } from '../domain/teams.ts';
 import type { LeagueProfile } from '../domain/profiles.ts';
 import { profileKey } from '../domain/quickSetup.ts';
 import type { LibrarySummary } from '../domain/library.ts';
-import type { RuleCategory } from '../domain/types.ts';
+import { ReadOnlyRoster, SaveTeam, TeamRoster, TeamSettings, TeamTypeBadge } from './TeamRoster.tsx';
+import { ScheduledGame } from './ScheduledGame.tsx';
 import { newId } from '../newId.ts';
-import { Monogram, moveItem, RowMenu, useDragLists, useDragReorder } from './RosterParts.tsx';
+import { Monogram, moveItem, RowMenu, useDragLists } from './RosterParts.tsx';
 import { rosterDraftKey, rosterDraftStore, sameSavedTeam } from '../storage/rosterDrafts.ts';
 import type { DraftContext, RosterDraft } from '../storage/rosterDrafts.ts';
 
@@ -138,19 +139,15 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
       <div className="section-heading"><h2>{isNew ? 'New team' : 'Edit team'}</h2><button type="button" className="quiet small" disabled={saving} onClick={close}>{edit.dirty ? 'Keep draft & close' : 'Cancel'}</button></div>
       {edit.dirty && <p className="muted" role="status">{edit.problem ? `Draft not saved on this device. ${edit.problem} Do not refresh or close the browser.` : 'Draft saved on this device only. Select Save team to commit these changes.'}</p>}
       {stale && <p className="notice" role="status">The saved team changed since this draft began. You can review the draft, but it cannot replace the saved roster. To edit the latest roster, discard this draft and reopen the team.</p>}
-      <label>Team name<input value={team.name} maxLength={100} onChange={e => update({ name: e.target.value })} /></label>
-      <label>Team type<select value={team.teamType ?? ''} onChange={e => update({ teamType: (e.target.value || undefined) as TeamType | undefined })}>{!baseline?.teamType && <option value="">Not set</option>}{TEAM_TYPES.map(t => <option key={t} value={t}>{TEAM_TYPE_LABEL[t]}</option>)}</select></label>
-      <p className="muted">{team.teamType ? `New players start as ${defaultCategory(team.teamType)}${team.teamType === 'coed' ? ' (tap F to switch)' : ''}. Players already on the roster are never changed when you change the type.` : 'Choose a type to speed up roster entry: Men\u2019s teams start new players as M, Women\u2019s as F, Co-ed as M with one tap to F.'}</p>
-      <div className="seg side-pill stats-tabs" role="group" aria-label="Team sections">{(['roster', 'lineups', 'games'] as const).map(k => <button type="button" key={k} aria-pressed={section === k} onClick={() => setSection(k)}>{k === 'roster' ? 'Roster' : k === 'lineups' ? 'Lineups' : 'Games'}</button>)}</div>
+      <div className="team-title"><strong>{team.name || 'Unnamed team'}</strong><TeamTypeBadge type={team.teamType} /><TeamSettings team={team} allowUnset={!baseline?.teamType} update={update} /></div>
+      <div className="seg side-pill team-sections" role="group" aria-label="Team sections">{(['roster', 'lineups', 'games'] as const).map(k => <button type="button" key={k} aria-pressed={section === k} onClick={() => setSection(k)}>{k === 'roster' ? 'Roster' : k === 'lineups' ? 'Lineups' : 'Games'}</button>)}</div>
       {section === 'lineups' && <TeamLineups team={team} onChange={update} disabled={saving} />}
       {section === 'games' && <TeamGames team={team} games={games} onOpenStats={onOpenStats} profiles={profiles} onChange={update} canEdit={!saving} canStart={canStart?.(team) ?? false} onStartPlan={onStartPlan ? p => onStartPlan(team, p) : undefined} />}
       {section === 'roster' && <>
       <div className="section-heading"><h2>Roster</h2><span className="muted">{team.players.filter(p => p.active).length} active of {team.players.length}</span></div>
-      <p className="muted">Players are listed in default batting order. A <strong>Regular</strong> or <strong>Call-up</strong> can be put in a game lineup; an <strong>Inactive</strong> player stays on the roster, with their history, but is not loaded into a new game. Starter, bench and not attending are chosen when you set up each game. M / F is optional here and only used for coed games.</p>
-      <TeamRosterList players={team.players} onChange={players => update({ players })} />
-      <button type="button" className="secondary" disabled={saving || team.players.length >= MAX_PLAYERS} onClick={() => update({ players: [...team.players, newRosterPlayer(newId(), team.teamType)] })}>+ Add player</button></>}
+      <TeamRoster team={team} disabled={saving} onChange={players => update({ players })} /></>}
       {errors.length > 0 && <div className="error" role="alert"><ul className="summary-list">{errors.map(e => <li key={e}>{e}</li>)}</ul></div>}
-      <button type="button" className="primary full big" disabled={busy || saving || stale} onClick={() => void save()}>Save team</button>
+      <SaveTeam dirty={edit.dirty} problem={edit?.problem} stale={stale} disabled={busy || saving} onSave={save} />
       {edit.dirty && <button type="button" className="quiet" disabled={saving} onClick={discard}>Discard draft</button>}
     </section>;
   }
@@ -165,8 +162,23 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
   const open = (team: Team) => resume(drafts.find(e => e.draft.team.teamId === team.teamId) ?? { draft: { team: structuredClone(team), baseline: team }, token: null, dirty: false });
   const dashboard = !inGame ? onOpenTeam : undefined;
   const teamRow = (t: Team) => <li key={t.teamId} className="team-row">
-    <div className="team-card"><Monogram name={t.name} /><div><strong>{t.name}</strong><span className="muted"> · {activePlayers(t).length} active / {t.players.length} players</span>{cloudStatus && <p className="muted">{cloudStatus(t)}</p>}</div></div>
-    <div className="button-row">{(!canEdit || canEdit(t)) ? <button type="button" className="secondary small" aria-label={`Edit ${t.name}`} onClick={() => dashboard ? dashboard(t.teamId) : open(t)}>Edit</button> : <button type="button" className="secondary small" aria-expanded={dashboard ? undefined : viewId === t.teamId} onClick={() => dashboard ? dashboard(t.teamId) : setViewId(viewId === t.teamId ? null : t.teamId)}>View roster</button>}{canStart?.(t) && <button type="button" className="secondary small" aria-label={`Upcoming games for ${t.name}`} onClick={() => setScheduleTeamId(t.teamId)}>Upcoming</button>}{(!canDelete || canDelete(t)) && <button type="button" className="secondary small" aria-label={`Delete ${t.name}`} onClick={() => setConfirmDelete(t)}>Delete</button>}</div>{!dashboard && viewId === t.teamId && <div><p className="muted">Roster read-only</p><ol aria-label={`${t.name} roster`}>{t.players.map(player => <li key={player.id}>{player.name}{player.number ? ` · #${player.number}` : ''}{player.active ? '' : ' · Inactive'}</li>)}</ol></div>}</li>;
+    <div className="team-card">
+      <Monogram name={t.name} />
+      <div>
+        <strong>{t.name}</strong>
+        <div className="muted">{activePlayers(t).length} active / {t.players.length} players</div>
+        {cloudStatus && <div className="muted">{cloudStatus(t)}</div>}
+      </div>
+    </div>
+    <div className="button-row">
+      {(!canEdit || canEdit(t))
+        ? <button type="button" className="secondary small" aria-label={`Edit ${t.name}`} onClick={() => dashboard ? dashboard(t.teamId) : open(t)}>Edit</button>
+        : <button type="button" className="secondary small" aria-expanded={dashboard ? undefined : viewId === t.teamId} onClick={() => dashboard ? dashboard(t.teamId) : setViewId(viewId === t.teamId ? null : t.teamId)}>View roster</button>}
+      {canStart?.(t) && <button type="button" className="secondary small" aria-label={`Upcoming games for ${t.name}`} onClick={() => setScheduleTeamId(t.teamId)}>Upcoming</button>}
+      {(!canDelete || canDelete(t)) && <button type="button" className="danger small" aria-label={`Delete ${t.name}`} onClick={() => setConfirmDelete(t)}>Delete</button>}
+    </div>
+    {!dashboard && viewId === t.teamId && <div className="team-preview"><p className="muted">Roster read-only</p><ReadOnlyRoster team={t} /></div>}
+  </li>;
   const groupOf = teamGroup ?? (() => 'device' as const);
   const teamList = inGame ? <ul className="summary-list" aria-label="Saved teams">{teams.map(teamRow)}</ul>
     : <>{([['owned', 'Teams you own'], ['member', 'Your teams'], ['device', 'On this device']] as const).map(([key, label]) => {
@@ -174,20 +186,20 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
         return list.length ? <section key={key} aria-label={label}><h3>{label}</h3><ul className="summary-list" aria-label={label}>{list.map(teamRow)}</ul></section> : null;
       })}</>;
   const noAllocation = canCreate && allocationLeft !== null && allocationLeft <= 0;
-  return <section className="panel" aria-label="Teams and rosters">
+  return <section className="team-directory" aria-label="Teams and rosters">
     <div className="section-heading"><h2>Teams &amp; rosters</h2><button type="button" className="quiet small" onClick={onBack}>{backLabel}</button></div>
-    <p className="muted">{cloudStatus ? 'Team changes are saved on this device first. Each team shows its cloud status.' : 'Saved on this device only. Use export to move your teams to another browser.'}{inGame ? ' Changes here never change the game in progress: it keeps its own copy of the roster.' : ''}</p>
+    <p className="muted">{cloudStatus ? 'Team changes save on this device first.' : 'Device only. Export to move teams to another browser.'}{inGame ? ' The current game keeps its own roster.' : ''}</p>
     {message && <p className="info" role="status">{message}</p>}
     {drafts.length > 0 && <ul className="summary-list" aria-label="Device roster drafts">{drafts.map(e => <li key={e.draft.team.teamId}><button type="button" className="secondary" onClick={() => resume(e)}>Resume draft · {e.draft.team.name.trim() || 'Unnamed team'}</button></li>)}</ul>}
     {teams.length === 0 ? <p className="muted">No saved teams yet.</p> : teamList}
-    {canCreate ? <>
+    {canCreate ? <div className="panel new-team">
     <label>New team name<input value={newName} maxLength={100} placeholder="e.g. Sunday Sluggers" disabled={noAllocation} onChange={e => setNewName(e.target.value)} /></label>
     <label>Team type<select value={newType} disabled={noAllocation} onChange={e => setNewType(e.target.value as TeamType | '')}><option value="">Not set</option>{TEAM_TYPES.map(t => <option key={t} value={t}>{TEAM_TYPE_LABEL[t]}</option>)}</select></label>
     {noAllocation && <p className="muted" role="status">No team allocation left. Ask the App Admin for more.</p>}
     {!edit && errors.length > 0 && <div className="error" role="alert"><ul className="summary-list">{errors.map(e => <li key={e}>{e}</li>)}</ul></div>}
-    <button type="button" className="primary full" disabled={busy || noAllocation} onClick={() => void create()}>Create team</button></>
+    <button type="button" className="primary full" disabled={busy || noAllocation} onClick={() => void create()}>Create team</button></div>
       : <p className="muted" role="status">League Admins create cloud teams, and your teams on this device still work.</p>}
-    <div className="button-row">
+    <div className="button-row team-files">
       <button type="button" className="secondary" disabled={teams.length === 0} onClick={onExport}>Export teams (JSON)</button>
       <label className="secondary file-picker">Import teams (JSON)<input type="file" accept="application/json,.json" disabled={busy} onChange={e => { onImport(e.target.files?.[0]); e.target.value = ''; }} /></label>
     </div>
@@ -199,30 +211,6 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
       <TeamGames team={scheduleTeam} games={games} profiles={profiles} canEdit={false} canStart={canStart?.(scheduleTeam) ?? false} onStartPlan={onStartPlan ? p => onStartPlan(scheduleTeam, p) : undefined} />
     </Dialog>}
   </section>;
-}
-
-/** v0.8.1: the team editor's roster rows, with drag to reorder and Move to top / up / down / bottom. */
-export function TeamRosterList({ players, onChange }: { players: RosterPlayer[]; onChange: (players: RosterPlayer[]) => void }) {
-  const edit = (id: string, change: Partial<RosterPlayer>) => onChange(players.map(p => p.id === id ? { ...p, ...change } : p));
-  const move = (from: number, to: number) => onChange(moveItem(players, from, to));
-  const { listRef, handle, rowClass } = useDragReorder(players.length, move);
-  const last = players.length - 1;
-  return <ol className="roster-list" ref={listRef}>{players.map((p, i) => <li key={p.id} className={`roster-row has-grip${rowClass(i)}`}>
-        <button {...handle(i, p.name || `player ${i + 1}`)}><span aria-hidden="true">⠿</span></button>
-        <span className="order-number">{i + 1}</span>
-        <input className="jersey" aria-label={`Player ${i + 1} number`} value={p.number} maxLength={12} placeholder="#" onChange={e => edit(p.id, { number: e.target.value })} />
-        <input className="player-name" aria-label={`Player ${i + 1} name`} value={p.name} maxLength={100} placeholder="Name" onChange={e => edit(p.id, { name: e.target.value })} />
-        <RowMenu label={`${p.name || `Player ${i + 1}`}: move or remove`}>
-          <button type="button" aria-label={`Move player ${i + 1} to the top`} disabled={i === 0} onClick={() => move(i, 0)}><span aria-hidden="true">⤒</span> Move player {i + 1} to the top</button>
-          <button type="button" aria-label={`Move player ${i + 1} up`} disabled={i === 0} onClick={() => move(i, i - 1)}><span aria-hidden="true">↑</span> Move player {i + 1} up</button>
-          <button type="button" aria-label={`Move player ${i + 1} down`} disabled={i === last} onClick={() => move(i, i + 1)}><span aria-hidden="true">↓</span> Move player {i + 1} down</button>
-          <button type="button" aria-label={`Move player ${i + 1} to the bottom`} disabled={i === last} onClick={() => move(i, last)}><span aria-hidden="true">⤓</span> Move player {i + 1} to the bottom</button>
-          <button type="button" className="menu-danger" aria-label={`Remove player ${i + 1}`} onClick={() => onChange(players.filter(x => x.id !== p.id))}><span aria-hidden="true">✕</span> Remove player {i + 1}</button>
-        </RowMenu>
-        <div className="row-extra">
-          <span className="mf-toggle" role="group" aria-label={`Player ${i + 1}: male or female (coed rule)`}>{(['M', 'F'] as RuleCategory[]).map(cat => <button type="button" key={cat} className={`mf-btn${p.category === cat ? ' on' : ''}`} aria-pressed={p.category === cat} aria-label={`Player ${i + 1} ${cat === 'M' ? 'male' : 'female'}`} onClick={() => edit(p.id, p.category === cat ? { category: undefined } : { category: cat })}>{cat}</button>)}</span>
-          <select className="status-select" aria-label={`Player ${i + 1} roster status`} value={rosterStatusOf(p)} onChange={e => onChange(players.map(x => x.id === p.id ? withRosterStatus(x, e.target.value as RosterStatus) : x))}>{ROSTER_STATUSES.map(k => <option key={k} value={k}>{ROSTER_STATUS_LABEL[k]}</option>)}</select>
-        </div></li>)}</ol>;
 }
 
 /** v0.9.2 (SK-09): this team's saved batting orders. v0.9.3 (F5): they can also be made and changed here (committed with Save team, like the roster). */
@@ -247,9 +235,9 @@ export function TeamLineups({ team, onChange, disabled }: { team: Team; onChange
     return <LineupEditor key={editing.kind === 'default' ? 'default' : editing.id ?? 'new'} team={team} spec={spec} named={editing.kind === 'preset'} initialName={preset?.name ?? ''}
       title={editing.kind === 'default' ? 'Default lineup' : preset ? `Lineup “${preset.name}”` : 'New lineup'} disabled={disabled} onSave={save} onCancel={() => setEditing(null)} />;
   }
-  return <section aria-label="Saved lineups">
+  return <section className="saved-lineups" aria-label="Saved lineups">
     <div className="section-heading"><h2>Lineups</h2></div>
-    <p className="muted">Saved batting orders and benches for this team. Make or change one here, or in game setup (Lineup, then Save this lineup). Changes here are part of this team’s draft until you select Save team.</p>
+    <p className="muted">{disabled ? 'Saved batting orders and benches.' : 'Select Save team to keep changes to batting orders and benches.'}</p>
     <ul className="summary-list">
       <li><strong>Default lineup</strong>{team.defaultLineup ? <p className="muted">Bats: {list(team.defaultLineup.lineup)}. Bench: {list(team.defaultLineup.bench)}.</p> : <p className="muted">None saved: a new game starts with every active player in roster order.</p>}
         <div className="button-row"><button type="button" className="secondary small" disabled={disabled || !team.players.some(p => p.active)} onClick={() => setEditing({ kind: 'default' })}>{team.defaultLineup ? 'Edit default lineup' : 'Make a default lineup'}</button>
@@ -286,7 +274,7 @@ function LineupEditor({ team, spec, named, initialName, title, disabled, onSave,
       <ol className={`roster-list${d.listClass}`} ref={d.listRef} aria-label={heading}>{ids.map((id, i) => { const p = player(id), who = p?.name || 'Unnamed player'; return <li key={id} className={`roster-row has-grip lineup-edit-row${d.rowClass(i)}`}>
         <button {...d.handle(i, who)}><span aria-hidden="true">⠿</span></button>
         <span className="order-number">{key === 'bat' ? i + 1 : ''}</span>
-        <span className="who">{who}{p?.number ? <span className="muted"> #{p.number}</span> : null}{p?.rosterStatus === 'call_up' && <span className="badge call-up">Call-up</span>}</span>
+        <span className="who">{who}{p?.number ? <span className="team-tag">{p.number}</span> : null}{p?.rosterStatus === 'call_up' && <span className="badge call-up">Call-up</span>}</span>
         <RowMenu label={`${who}: move`}>
           <button type="button" aria-label={`Move ${who} to the top`} disabled={i === 0} onClick={() => moveTo({ list: key, index: i }, { list: key, index: 0 })}><span aria-hidden="true">⤒</span> Move {who} to the top</button>
           <button type="button" aria-label={`Move ${who} up`} disabled={i === 0} onClick={() => moveTo({ list: key, index: i }, { list: key, index: i - 1 })}><span aria-hidden="true">↑</span> Move {who} up</button>
@@ -299,7 +287,7 @@ function LineupEditor({ team, spec, named, initialName, title, disabled, onSave,
   return <section className="lineup-editor" aria-label={title}>
     <div className="section-heading"><h2>{title}</h2><button type="button" className="quiet small" onClick={onCancel}>Cancel</button></div>
     {named && <label>Lineup name<input value={label} maxLength={100} placeholder="e.g. vs lefty pitchers" onChange={e => setLabel(e.target.value)} /></label>}
-    <p className="muted">Regulars and Call-ups from the roster. Drag a grip to reorder or to move a player between the batting order and the bench; the ⋮ menu does the same. Anyone added to the roster later starts on the bench.</p>
+    <p className="muted">Drag or use ⋮ to move players. New roster additions start on the bench.</p>
     {group('bat', 'Batting order')}
     {group('bench', 'Bench')}
     {kept.length > 0 && <p className="muted">Inactive, keeping their saved place for when they return: {kept.join(', ')}.</p>}
@@ -330,22 +318,32 @@ export function TeamGames({ team, games, onOpenStats, profiles = [], onChange, c
       lineup: r.lineup.map(p => p.id), bench: r.bench.map(p => p.id), notAttending: [], status: 'scheduled' };
   };
   return <section aria-label="Team games">
-    <div className="section-heading"><h2>Games</h2></div>
-    <h3>Upcoming</h3>
+    <div className="section-heading plan-heading">
+      <h2>Upcoming games</h2>
+      {canEdit && onChange && <button type="button" className="secondary small" onClick={() => setEditing(newPlan())}>+ Schedule a game</button>}
+    </div>
     {upcoming.length === 0 ? <p className="muted">No upcoming games. {canEdit && onChange ? 'Schedule one so its lineup is ready before game time.' : 'A Captain or Co-Captain prepares them.'}</p>
-      : <ul className="summary-list" aria-label="Upcoming games">{upcoming.map(p => <li key={p.id}>
-        <strong>{p.side === 'home' ? 'vs' : '@'} {p.opponent}</strong>
-        <span className="muted"> · {p.date}{p.time ? ` · ${p.time}` : ''} · {p.lineup.length} batting · {p.bench.length} bench{p.notAttending.length ? ` · ${p.notAttending.length} not attending` : ''}</span>
-        {p.pendingStartGameId && <span className="badge">Start saved on this device · cloud link pending</span>}
-        <div className="button-row">
-          {canStart && onStartPlan && !p.pendingStartGameId && <button type="button" className="primary small" onClick={() => onStartPlan(p)}>Start scoring</button>}
-          {canEdit && onChange && <button type="button" className="secondary small" onClick={() => setEditing(p)}>Edit</button>}
-          {canEdit && onChange && <button type="button" className="quiet small" onClick={() => onChange(withScheduledPlanCancelled(team, p.id, new Date().toISOString()))}>Cancel</button>}
-        </div>
-      </li>)}</ul>}
-    {canEdit && onChange && <button type="button" className="secondary" onClick={() => setEditing(newPlan())}>+ Schedule a game</button>}
-    {started.length > 0 && <><h3>Started</h3><ul className="summary-list" aria-label="Started scheduled games">{started.map(p => <li key={p.id}><strong>{p.side === 'home' ? 'vs' : '@'} {p.opponent}</strong><span className="muted"> · {p.date}</span>
-      {canStart && onStartPlan && <div className="button-row"><button type="button" className="secondary small" onClick={() => onStartPlan(p)}>Open game</button></div>}</li>)}</ul></>}
+      : <ul className="plan-list" aria-label="Upcoming games">{upcoming.map(p => {
+        const start = canStart && onStartPlan && !p.pendingStartGameId
+          ? <button type="button" className="primary" onClick={() => onStartPlan(p)}>Start scoring</button> : null;
+        const prepare = !start || !p.lineup.length;
+        const edit = <button type="button" className="primary" onClick={() => setEditing(p)}>{p.lineup.length ? 'Edit lineup' : 'Prepare lineup'}</button>;
+        return <li key={p.id}>
+          <ScheduledGame plan={p} profiles={profiles}>
+            {canEdit && onChange ? <>
+              {prepare ? edit : start}
+              <RowMenu label={`Manage game against ${p.opponent} ${p.date} ${p.time}`}>
+                {prepare ? start : <button type="button" onClick={() => setEditing(p)}>Edit game and lineup</button>}
+                <button type="button" className="menu-danger" onClick={() => onChange(withScheduledPlanCancelled(team, p.id, new Date().toISOString()))}>Cancel game</button>
+              </RowMenu>
+            </> : start}
+          </ScheduledGame>
+        </li>;
+      })}</ul>}
+    {started.length > 0 && <><h3>Started</h3><ul className="plan-list" aria-label="Started scheduled games">{started.map(p => <li key={p.id}>
+      <ScheduledGame plan={p} profiles={profiles}>
+        {canStart && onStartPlan && <button type="button" className="secondary" onClick={() => onStartPlan(p)}>Open game</button>}
+      </ScheduledGame></li>)}</ul></>}
     <h3>Saved games</h3>
     {mine.length === 0 ? <p className="muted">No saved games for this team on this device yet.</p>
       : <ul className="summary-list">{mine.map(g => <li key={g.gameId}><strong>{g.side === 'home' ? 'vs' : '@'} {g.opponent}</strong><span className="muted"> · {g.date} · {text[g.result]} {g.us}–{g.them}</span></li>)}</ul>}
@@ -376,7 +374,7 @@ export function ScheduledPlanEditor({ team, plan, profiles, onCancel, onSave }: 
       {!chosen && <option value={`${draft.profileId}@${draft.profileVersion}`}>Profile version not on this device</option>}
       {profiles.map(p => <option key={profileKey(p)} value={profileKey(p)}>{p.name} · v{p.version}</option>)}
     </select></label>
-    <p className="muted">This game keeps its own batting order, bench and not-attending list. Changes here never change another scheduled game or the team roster.</p>
+    <p className="muted">Lineup changes apply only to this game.</p>
     <div className="button-row"><button type="button" className="secondary" onClick={() => setLineupOpen(true)}>Edit lineup · {draft.lineup.length} batting · {draft.bench.length} bench · {draft.notAttending.length} not attending</button></div>
     {problem && <p className="error" role="alert">{problem}</p>}
     <div className="button-row"><button type="button" className="secondary" onClick={onCancel}>Cancel</button>
@@ -415,7 +413,7 @@ function ScheduledLineupEditor({ team, spec, onCancel, onSave }: { team: Team; s
       <ol className={`roster-list${d.listClass}`} ref={d.listRef} aria-label={heading}>{list.map((id, i) => { const p = player(id), who = p?.name || 'Unnamed player'; return <li key={id} className={`roster-row has-grip lineup-edit-row${d.rowClass(i)}`}>
         <button {...d.handle(i, who)}><span aria-hidden="true">⠿</span></button>
         <span className="order-number">{key === 'bat' ? i + 1 : ''}</span>
-        <span className="who">{who}{p?.number ? <span className="muted"> #{p.number}</span> : null}{p?.rosterStatus === 'call_up' && <span className="badge call-up">Call-up</span>}</span>
+        <span className="who">{who}{p?.number ? <span className="team-tag">{p.number}</span> : null}{p?.rosterStatus === 'call_up' && <span className="badge call-up">Call-up</span>}</span>
         <RowMenu label={`${who}: move`}>
           <button type="button" aria-label={`Move ${who} to the top`} disabled={i === 0} onClick={() => moveTo({ list: key, index: i }, { list: key, index: 0 })}><span aria-hidden="true">⤒</span> Move {who} to the top</button>
           <button type="button" aria-label={`Move ${who} up`} disabled={i === 0} onClick={() => moveTo({ list: key, index: i }, { list: key, index: i - 1 })}><span aria-hidden="true">↑</span> Move {who} up</button>
@@ -427,7 +425,7 @@ function ScheduledLineupEditor({ team, spec, onCancel, onSave }: { team: Team; s
   };
   return <section className="lineup-editor" aria-label="Scheduled game lineup">
     <div className="section-heading"><h2>Scheduled game lineup</h2><button type="button" className="quiet small" onClick={onCancel}>Cancel</button></div>
-    <p className="muted">Regulars and Call-ups from the roster. This lineup is only for this scheduled game.</p>
+    <p className="muted">Drag or use ⋮ to move players for this game only.</p>
     {group('bat', 'Batting order')}
     {group('bench', 'Bench')}
     {group('out', 'Not attending')}

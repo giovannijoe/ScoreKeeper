@@ -169,6 +169,7 @@ test.describe('Default lineup and presets', () => {
     await expect(note(page).filter({ hasText: 'Saved as the default' })).toBeVisible();
     await tap(page, 'Manage teams & rosters'); await tap(page, 'Edit Sluggers');
     await page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Roster', exact: true }).click();
+    await tap(page, /^Edit player 1,/);
     await page.getByLabel('Player 1 name').fill('Annie');       // rename Ann
     await rowAction(page, 'Remove player 2'); // remove Bo
     await tap(page, '+ Add player');
@@ -219,6 +220,7 @@ test.describe('Games, substitutions and history', () => {
     await expect(note(page).filter({ hasText: 'Saved as the default' })).toBeVisible();
     await tap(page, 'Manage teams & rosters'); await tap(page, 'Edit Sluggers');
     await page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Roster', exact: true }).click();
+    await tap(page, /^Edit player 1,/);
     await page.getByLabel('Player 1 name').fill('Annie'); await page.getByLabel('Player 1 number').fill('77');
     await rowAction(page, 'Remove player 3');
     await tap(page, 'Save team');

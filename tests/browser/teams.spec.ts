@@ -17,7 +17,7 @@ const openTeams = async (page: Page) => {
   }
   await expect(list).toBeVisible();
 };
-const row = (page: Page, n: number) => page.locator('section[aria-labelledby="team-roster-heading"] ol.roster-list > li').nth(n - 1);
+const row = (page: Page, n: number) => page.locator('section[aria-labelledby="team-roster-heading"] ol.team-roster > li').nth(n - 1);
 async function createTeam(page: Page, name: string): Promise<void> {
   await page.getByLabel('New team name').fill(name);
   await tap(page, 'Create team');
@@ -84,10 +84,14 @@ test.describe('Team Management', () => {
     await openTeams(page);
     await expect(teamItem(page, 'Sluggers')).toContainText('2 active / 3 players');
     await openRosterEditor(page, 'Sluggers');
+    await page.getByText('Team settings', { exact: true }).click();
     await expect(page.getByLabel('Team name')).toHaveValue('Sluggers');
+    await tap(page, /^Edit player 1,/);
     await expect(page.getByLabel('Player 1 name')).toHaveValue('Ann');
-    await expect(page.getByLabel('Player 2 number')).toHaveValue('12');
     await expect(page.getByRole('button', { name: 'Player 1 female' })).toHaveAttribute('aria-pressed', 'true');
+    await tap(page, /^Edit player 2,/);
+    await expect(page.getByLabel('Player 2 number')).toHaveValue('12');
+    await tap(page, /^Edit player 3,/);
     await expect(page.getByLabel('Player 3 roster status')).toHaveValue('inactive');
   });
 
@@ -95,13 +99,15 @@ test.describe('Team Management', () => {
     await openSetup(page); await openTeams(page); await makeSluggers(page);
     const before = (await storedTeams(page))[0];
     await openRosterEditor(page, 'Sluggers');
+    await page.getByText('Team settings', { exact: true }).click();
     await page.getByLabel('Team name').fill('Sluggers 2');
+    await tap(page, /^Edit player 1,/);
     await page.getByLabel('Player 1 name').fill('Annie');
     await page.getByLabel('Player 1 number').fill('17');
     await page.getByRole('button', { name: 'Player 1 female' }).click(); // tap again clears M/F
     await rowAction(page, 'Move player 2 up');
     await rowAction(page, 'Remove player 3');
-    await expect(page.locator('section[aria-labelledby="team-roster-heading"] ol.roster-list > li')).toHaveCount(2);
+    await expect(page.locator('section[aria-labelledby="team-roster-heading"] ol.team-roster > li')).toHaveCount(2);
     await saveTeam(page);
     const after = (await storedTeams(page))[0];
     expect(after.teamId).toBe(before.teamId); expect(after.createdAt).toBe(before.createdAt);
@@ -112,6 +118,7 @@ test.describe('Team Management', () => {
     // Only explicit, confirmed discard throws the draft away.
     await backToTeamList(page);
     await openRosterEditor(page, 'Sluggers 2');
+    await page.getByText('Team settings', { exact: true }).click();
     await page.getByLabel('Team name').fill('Never saved');
     page.once('dialog', d => void d.accept());
     await tap(page, 'Discard draft');
@@ -163,7 +170,8 @@ test.describe('Team Management on small phones', () => {
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${label}: horizontal overflow`).toBe(true);
       };
       await small('team list');
-      await openRosterEditor(page, 'Sluggers'); await small('roster editor');
+      await openRosterEditor(page, 'Sluggers'); await small('roster list');
+      await tap(page, /^Edit player 1,/); await small('roster editor');
       const rowButtons = await row(page, 1).locator('button').evaluateAll(bs => bs.map(b => Math.round(b.getBoundingClientRect().width)));
       expect(Math.min(...rowButtons), 'row buttons at least 44px wide').toBeGreaterThanOrEqual(43);
     });
@@ -212,6 +220,7 @@ test.describe('Saved team in game setup', () => {
     await gameTab(page, 'More').click(); await tap(page, 'Set up a new game');
     await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
     await openTeams(page); await openRosterEditor(page, 'Sluggers');
+    await tap(page, /^Edit player 1,/);
     await page.getByLabel('Player 1 name').fill('Annie');
     await saveTeam(page); await backToSetupFromEditor(page);
     await page.getByLabel('Opponent').fill('Owls');

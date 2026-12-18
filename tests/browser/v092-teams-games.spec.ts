@@ -30,12 +30,14 @@ const pressed = (page: Page, n: number, sex: 'male' | 'female') => page.getByRol
 test.describe('Team type and roster status', () => {
   test('the team type decides what a new player starts as; changing it never rewrites a player already on the roster', async ({ page }) => {
     await openSetup(page); await newTeam(page, 'Pioneers', 'womens');
+    await page.getByText('Team settings', { exact: true }).click();
     await expect(page.getByLabel('Team type')).toHaveValue('womens');
     await addPlayer(page, 1, 'Ann', '7');
     await expect(pressed(page, 1, 'female')).toHaveAttribute('aria-pressed', 'true');
     await page.getByLabel('Team type').selectOption('mens');
     await addPlayer(page, 2, 'Bo', '12');
     await expect(pressed(page, 2, 'male')).toHaveAttribute('aria-pressed', 'true');
+    await tap(page, /^Edit player 1,/);
     await expect(pressed(page, 1, 'female'), 'Ann was not rewritten by the type change').toHaveAttribute('aria-pressed', 'true');
     await page.getByLabel('Team type').selectOption('coed');
     await addPlayer(page, 3, 'Cy', '3');
@@ -58,8 +60,11 @@ test.describe('Team type and roster status', () => {
   test('Regular, Call-up and Inactive are saved on the roster; a call-up is active, marked in game setup, and an untouched player keeps no status', async ({ page }) => {
     await openSetup(page); await newTeam(page, 'Pioneers', 'coed');
     await addPlayer(page, 1, 'Ann', '7'); await addPlayer(page, 2, 'Bo', '12'); await addPlayer(page, 3, 'Cy', '3');
+    await tap(page, /^Edit player 2,/);
     await page.getByLabel('Player 2 roster status').selectOption('call_up');
+    await tap(page, /^Edit player 3,/);
     await page.getByLabel('Player 3 roster status').selectOption('inactive');
+    await tap(page, /^Edit player 1,/);
     await expect(page.getByLabel('Player 1 roster status')).toHaveValue('regular');
     await tap(page, 'Save team'); await expect(page.getByRole('region', { name: 'Teams and rosters' })).toBeVisible();
     const [team] = await storedTeams(page);

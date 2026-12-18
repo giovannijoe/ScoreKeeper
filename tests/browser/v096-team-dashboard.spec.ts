@@ -274,6 +274,7 @@ test.describe('v0.9.6 Team dashboard', () => {
     await expect(page.getByRole('heading', { name: 'Quick links' })).toBeVisible();
 
     await section(page, 'Roster').click();
+    await tap(page, /^Edit player 1,/);
     await expect(page.getByLabel('Player 1 name')).toHaveValue('Ann');
     await expect(page.getByRole('button', { name: '+ Add player' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Saved lineups' })).toBeVisible();

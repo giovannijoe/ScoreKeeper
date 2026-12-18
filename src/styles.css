@@ -698,7 +698,7 @@ footer {
   overflow-wrap: anywhere;
 }
 .upcoming li {
-  padding: var(--space-1) var(--space-2);
+  padding: var(--space-half) var(--space-2);
 }
 .upcoming .slot-label {
   display: block;
@@ -716,6 +716,7 @@ footer {
   font-size: var(--text-md);
 }
 .upcoming li.now {
+  padding-block: var(--space-1);
   background: var(--tint);
   border: var(--hairline) solid var(--line-accent);
   border-radius: var(--radius-sm);
@@ -752,7 +753,7 @@ footer {
   line-height: var(--leading-snug);
 }
 .saved-play-bar ~ .scoring .play { min-height: var(--tap-min); }
-.saved-play-bar ~ .scoring .upcoming li { padding-block: var(--space-half); }
+.saved-play-bar ~ .scoring .upcoming li.now { padding-block: var(--space-half); }
 .play:nth-child(n+5) { grid-column: span 4; }
 .play small {
   display: block;
@@ -1510,8 +1511,23 @@ button,
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  margin-bottom: var(--space-3);
+  border-radius: var(--radius-md);
+  border: var(--hairline) solid var(--line);
+  background: var(--panel);
 }
+.team-directory .summary-list:has(> .team-row), .team-directory .summary-list[aria-label="Device roster drafts"] {
+  padding: 0;
+  list-style: none;
+}
+.team-directory h3 { margin-bottom: var(--space-2); }
+.team-directory .section-heading { margin-block: 0 var(--space-2); }
+.team-directory .new-team { display: grid; gap: var(--space-3); }
+.new-team .full, .team-row .button-row { margin: 0; }
+.team-preview { width: 100%; }
+.team-files > .file-picker { flex: 1 1 var(--player-field); justify-content: center; }
 /* v0.6 compact Confirm Game summary */
 .rule-summary {
   list-style: none;
@@ -2201,7 +2217,7 @@ html:has(.sticky-actions) {
   flex: 1 1 12rem;
 }
 .team-row .button-row > button {
-  flex: 0 0 auto;
+  flex: 1 1 auto;
 }
 .form-grid > .team-identity {
   grid-column: 1 / -1;
@@ -2750,4 +2766,195 @@ html:has(.sticky-actions) {
 .panel[aria-label="App Admin"] .button-row > label input {
   min-width: 0;
   max-width: 100%;
+}
+/* Team management. Rows and plan cards share status labels, but membership and game-day roles stay separate. */
+.team-dashboard, .team-roster, .scheduled-game, .team-title { overflow-wrap: anywhere; }
+.team-heading-row, .team-title, .team-meta, .game-when, .plan-actions, .player-tags, .player-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.team-heading-row, .home-heading { margin-top: 0; }
+.team-heading-row h1, .home-heading h1, .team-title h2 { margin: 0; }
+.team-heading-row > div { flex: 1 1 var(--identity-width); }
+.team-meta { font-size: var(--text-xs); color: var(--muted); margin-bottom: var(--space-1); }
+.team-meta .badge { font-size: inherit; }
+.seg.side-pill.team-sections {
+  gap: var(--space-2);
+  margin: 0 0 var(--space-2);
+  padding: var(--space-half);
+  border: var(--hairline) solid var(--line);
+  background: var(--soft);
+}
+.seg.side-pill.team-sections > button {
+  flex: 1 1 auto;
+  min-width: min-content;
+  padding-inline: var(--space-1);
+}
+.team-title { margin-block: var(--space-2); }
+.team-settings { margin-left: auto; }
+.team-settings[open] { flex-basis: 100%; }
+.team-settings summary {
+  display: flex;
+  align-items: center;
+  min-height: var(--tap-min);
+  color: var(--accent);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+.team-settings summary::after { content: "＋"; margin-left: var(--space-1); }
+.team-settings[open] summary::after { content: "−"; }
+.team-settings label { margin-bottom: var(--space-2); }
+.roster-note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  line-height: var(--leading-snug);
+  background: var(--tint);
+  color: var(--accent-2);
+  padding: var(--control-inset) var(--space-3);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  margin-bottom: var(--space-1);
+}
+.roster-note svg, .team-type svg {
+  width: var(--text-lg);
+  height: var(--text-lg);
+  flex: none;
+}
+.roster-note svg { color: var(--accent); }
+.team-roster, .plan-list { padding: 0; list-style: none; margin: var(--space-1) 0 var(--space-4); }
+.team-roster > li {
+  display: grid;
+  grid-template-columns: var(--tap-min) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--tap-lg);
+  padding-block: var(--space-2);
+  border-block-start: var(--hairline) solid var(--line);
+}
+.team-roster .drag-handle { height: auto; }
+.team-jersey {
+  justify-self: center;
+  display: grid;
+  place-items: center;
+  min-height: var(--jersey-size);
+  width: min(var(--jersey-size), var(--tap-min));
+  border-radius: var(--radius-sm);
+  font: var(--weight-bold) var(--text-lg)/var(--leading-tight) var(--font-display);
+  font-variant-numeric: tabular-nums;
+  color: var(--on-fill);
+  background: var(--accent-2);
+}
+.player-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  text-align: left;
+  padding: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--text-sm);
+}
+.player-summary strong { flex: 1 1 var(--team-tab); }
+.player-summary[aria-expanded="true"] strong { color: var(--accent); }
+.player-tags { margin-left: auto; }
+.team-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-xs);
+  font: var(--weight-bold) var(--text-xs)/var(--leading-snug) var(--font-body);
+  background: var(--sunken);
+  color: var(--muted);
+}
+.team-tag.team-type {
+  border: var(--hairline) solid var(--line-accent);
+  border-radius: var(--radius-pill);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--accent-2);
+}
+.team-tag.regular, .team-tag.started { background: var(--safe-bg); color: var(--safe-ink); }
+.team-tag.call_up, .team-tag.scheduled { background: var(--accent-soft); color: var(--accent-2); }
+.team-tag.empty-order { background: var(--amber-bg); color: var(--amber-ink); }
+.team-tag.category-M { color: var(--on-fill); background: var(--accent-2); }
+.team-tag.category-F { color: var(--cat-f-ink); background: var(--cat-f-bg); }
+.player-fields {
+  grid-column: 1 / -1;
+  align-items: end;
+  padding: var(--space-3);
+  background: var(--soft);
+  border-radius: var(--radius-md);
+}
+.player-fields .mf-toggle { gap: var(--space-2); }
+.player-fields label { min-width: 0; flex: 1 1 var(--player-field); }
+.player-fields > button { flex-grow: 1; }
+.saved-lineups { border-top: var(--hairline) solid var(--line); padding-top: var(--space-2); }
+.saved-lineups .summary-list > li { margin-block: var(--space-3); }
+.saved-lineups .muted { margin-block: var(--space-1); }
+.lineup-editor { display: grid; gap: var(--space-2); }
+.lineup-editor :is(h3, p, .button-row) { margin-block: 0; }
+.lineup-editor .roster-list, .saved-lineups .summary-list {
+  background: var(--panel);
+  padding: 0 var(--space-2);
+  list-style: none;
+  border-radius: var(--radius-md);
+  border: var(--hairline) solid var(--line);
+}
+.lineup-editor .section-heading { margin-bottom: var(--space-1); }
+.lineup-editor .lineup-edit-row { min-height: var(--tap-lg); }
+.saved-lineups .summary-list > li + li { border-top: var(--hairline) solid var(--line); padding-top: var(--space-3); }
+.plan-heading .secondary { background: var(--tint); color: var(--accent); padding-inline: var(--space-2); }
+.plan-list { display: grid; gap: var(--space-3); grid-template-columns: minmax(0, 1fr); }
+.scheduled-game { font-size: var(--text-sm); line-height: var(--leading-normal); color: var(--muted); }
+.plan-list .scheduled-game {
+  background: var(--panel);
+  border: var(--hairline) solid var(--line-accent);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  padding: var(--space-3);
+}
+.game-when { justify-content: space-between; font-weight: var(--weight-bold); color: var(--ink); }
+.game-when time { font-variant-numeric: tabular-nums; }
+.game-when svg { width: var(--icon-small); vertical-align: middle; margin-right: var(--space-2); }
+.game-opponent {
+  display: block;
+  font-size: var(--text-xl);
+  line-height: var(--leading-snug);
+  color: var(--ink);
+  margin-block: var(--space-1);
+}
+.plan-actions { margin-top: var(--space-3); }
+.plan-actions > button { flex: 1; }
+@media (hover: hover) {
+  button.player-summary:hover { background: var(--soft); }
+}
+/* A nested editor must finish its own changes before the team save is promoted. */
+.save-draft {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  background: var(--panel);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-nav);
+}
+.save-draft > button { flex: 1 1 auto; }
+@media (min-height: 32rem) {
+  :is(.team-content, .panel):not(:has(.lineup-editor)) > .save-draft {
+    position: sticky;
+    bottom: env(safe-area-inset-bottom);
+    z-index: 5;
+  }
+  .app.has-nav .save-draft {
+    bottom: calc(var(--nav-item) + var(--space-2) + env(safe-area-inset-bottom));
+  }
+  html:has(.save-draft) { scroll-padding-bottom: calc(var(--tap-lg) + var(--nav-item) + var(--space-8) + env(safe-area-inset-bottom)); }
 }

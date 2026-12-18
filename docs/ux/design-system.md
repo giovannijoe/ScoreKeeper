@@ -1,6 +1,6 @@
 # Scorekeeper design system: current implementation
 
-Status: descriptive, v0.9.8 live scoring and review checkpoint. The durable rules are in `.kiro/steering/design-system.md`; this file records what the app looks like and how it is built today, so a change can be planned against the real baseline. It is not a ban on improvement: an approved UX change updates this file in the same commit (D-56).
+Status: descriptive, v0.9.9 team management checkpoint. The durable rules are in `.kiro/steering/design-system.md`; this file records what the app looks like and how it is built today, so a change can be planned against the real baseline. It is not a ban on improvement: an approved UX change updates this file in the same commit (D-56).
 
 History: UX Phase 1 (v0.7.0) introduced the tokens and fonts, v0.7.1 the live scoreboard and bottom bar, v0.7.2 setup, rosters, Teams and More, v0.8.0 Stats and the game library, v0.8.1 the field-feedback layout, and v0.9.6 Home, App_Nav and the Team Dashboard. Per-release screenshot notes: `docs/ux/<release>-visual-changes.md`. Visual reference: `docs/ux/Diamond Ledger UI Design Study.png`.
 
@@ -16,6 +16,8 @@ History: UX Phase 1 (v0.7.0) introduced the tokens and fonts, v0.7.1 the live sc
 | `src/components/RosterParts.tsx` | `RowMenu` (⋮ menu on a `<details>`), `Monogram` (two-letter mark, `initials()`), `useDragReorder` (pointer and arrow-key reordering). |
 | `src/components/Dialog.tsx` | Modal card or bottom sheet: focus trap, Escape, inert background, scroll lock, focus return. |
 | `src/components/Home.tsx` | Signed-in Home dashboard. Sections come from the pure `homeSections` selector (`src/domain/teamActions.ts`). |
+| `src/components/TeamRoster.tsx` | Team settings, team type, editable and read-only team rows. |
+| `src/components/ScheduledGame.tsx` | The same saved plan summary on Home, Overview and Games. |
 | `src/components/TeamDashboard.tsx` | Team Dashboard: Overview (record, Primary_Action, next game, recent results), Roster, Games, Access. |
 | `src/components/StatsViews.tsx` | `StatsScreen`: This game, Season and Games, and a past game's detail. Figures come from `src/domain/library.ts`. |
 | `src/components/Cloud.tsx` | Account & sync, `TeamAccess`, `LeagueAdminPanel`, `AppAdminPanel`, the status pills. |
@@ -73,11 +75,15 @@ Route selection is pure (`src/appRoute.ts`: `resolveAppRoute`, `navFor`, `appDes
 
 **Team Dashboard.** Header with season eyebrow and badge, then the Team sections pill: Overview, Roster, Games, and Access only when the capability mirror allows it (never for a Device_Team). Overview shows the record, one Primary_Action (`primaryTeamAction`: Resume Scoring, Start Scoring, Prepare Lineup, Schedule Game or View Game Summary) inside the first screen, the next game and recent results. Roster and scheduling edits share one Save team action and a device-only draft.
 
+**Team management (v0.9.9).** Team settings holds the name and type. In Roster, tap a player to edit their details, drag the jersey or use its arrow keys to reorder, or use ⋮ to move or remove. Done closes the fields. Save team commits the draft. Regular, Call-up and Inactive describe the team relationship. Starter, Bench and Not attending apply to a single game. The signed-in Home schedule links to Games without starting play.
+
+**Differences from study screens 3 and 4.** B-206 keeps Overview and authorized Access in the dashboard, with saved lineups under Roster. The separate team editor retains its Lineups tab. The ⋮ controls preserve keyboard access and secondary actions. Games show the recorded date and local time, exact profile match and actual counts. Plans have no readiness flag or saved lineup name, so cards report Scheduled, Needs lineup, Started or the pending cloud link. Start scoring still opens Setup for a scheduled game. The role badge and navigation follow the signed-in, device or in-game context.
+
 **Account & sync.** Sign-in state and sync, `LeagueAdminPanel` (status, allocation, owned teams, transfer), `AppAdminPanel` (rendered only for an App Admin), conflicts, games and teams in the cloud, Join a team. `TeamAccess` offers Captain invitations and Captain role changes only to the team's Owner.
 
 **Setup.** Three stages on the `StepBar`: Game (cards: Team and league, This game, Format), Lineup (batting order, bench, not attending), League rules (Confirm Game). Game and Lineup are two pages of one form that stays mounted, so nothing typed is lost; Confirm Game is its own route. A returning user gets quick setup with a summary and Start game. Team configuration also happens outside Setup, on the Team Dashboard and in Teams.
 
-**Live scoring (v0.9.8).** Only the Score view shows the dark scoreboard. A single strip holds outs, runs this half and the cap. Call last inning stays one tap away in the header. Active fence limits, warnings and the running timer stay visible for game decisions. The inning table and routine fence information follow the controls. The opponent retains live and Quick Score entry.
+**Live scoring (v0.9.8).** Only the Score view shows the dark scoreboard. On Deck and In Hole use the compact saved-play padding even before a play, keeping the ordinary single-name rows below 40px (F6). A single strip holds outs, runs this half and the cap. Call last inning stays one tap away in the header. Active fence limits, warnings and the running timer stay visible for game decisions. The inning table and routine fence information follow the controls. The opponent retains live and Quick Score entry.
 
 The diamond shows the player who reached and a CR tag when applicable. Lineup & subs opens the existing lineup manager. Courtesy runner appears separately when permitted. The game line, coed indicators and absence markers remain in the batting order. When another device owns scoring, the read-only notice uses the existing claim and takeover rules.
 
@@ -89,7 +95,7 @@ The diamond shows the player who reached and a CR tag when applicable. Lineup & 
 
 **Stats outside a game.** App_Nav STATS and the Setup link open *Season stats and past games* (Season and Games only). `.season-card` (dark), leaders, chip filters and the games list.
 
-**Rosters.** A row is drag grip, order, jersey, name and a ⋮ `RowMenu` (move to the top / up / down / to the bottom, bench, remove, with names such as "Move Mike up"); M / F and call-up marks sit on a second line. One menu is open at a time; Escape or a tap outside closes it and focus returns to its ⋮.
+**Setup rosters.** A row is drag grip, order, jersey, name and a ⋮ `RowMenu` (move to the top / up / down / to the bottom, bench, remove, with names such as "Move Mike up"); M / F and call-up marks sit on a second line. One menu is open at a time; Escape or a tap outside closes it and focus returns to its ⋮.
 
 ## Large text
 - `.scoreboard`, `.scoring`, `.bottom-nav`, `.rule-summary`, `.leader-list` and the game list are size containers; their queries use em of the container's own text.
