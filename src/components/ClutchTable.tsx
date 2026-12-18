@@ -36,12 +36,12 @@ export function ClutchTable({ view, thresholds, setThresholds, sort, setSort }: 
     <p className="muted">{clutch.rows.length} of {total} player{total === 1 ? '' : 's'} · – = no qualifying opportunity or below the minimum</p>
     {clutch.rows.length === 0
       ? <p className="muted">No player has a qualifying opportunity for these filters.</p>
-      : <div className="table-scroll"><table className="season-table clutch-table">
+      : <div className="table-scroll batting-scroll" tabIndex={0} role="region" aria-label="Clutch results"><table className="season-table clutch-table">
         <caption className="sr-only">Clutch hitting, sorted by {COLUMNS.find(([c]) => c === sort.column)![1]}, {sort.direction === 'asc' ? 'ascending' : 'descending'}</caption>
         <thead><tr>{COLUMNS.map(([column, label]) => <th key={column} scope="col" aria-sort={sort.column === column ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}>
           <button type="button" className="sort-header" onClick={() => activate(column)}>{label}</button></th>)}</tr></thead>
         <tbody>{clutch.rows.map(r => <tr key={r.key}>
-          <th scope="row">{r.name} <span className="muted">#{r.number}</span>{r.pending ? ' …' : ''}</th>
+          <th scope="row">{r.name} {r.number.trim() && <span className="jersey-text">#{r.number}</span>}{r.pending ? ' …' : ''}</th>
           <td>{r.rispAB}</td><td><Cell cell={r.avg} format={formatRate} /></td><td><Cell cell={r.ops} format={formatRate} /></td>
           <td>{r.opp3B}</td><td>{r.sr3b}</td><td><Cell cell={r.sr3bPct} format={formatPercent} /></td></tr>)}</tbody>
       </table></div>}

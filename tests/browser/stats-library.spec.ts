@@ -68,6 +68,7 @@ test.describe('v0.8.0 Stats views', () => {
 
   test('Season batting: each player’s line is the sum of their games; AVG and OBP follow from it', async ({ page }) => {
     await library(page); await view(page, 'Season').click();
+    await page.getByRole('button', { name: 'More columns', exact: true }).click();
     for (const name of ['Mike', 'Giovanni', 'Chris']) {
       const want = seasonOf(ALL(), name), r = rates(want), row = await seasonRow(page, name);
       expect(row, name).toMatchObject({ G: String(want.G), PA: String(want.PA), AB: String(want.AB), R: String(want.R), H: String(want.H), '2B': String(want['2B']), '3B': String(want['3B']), HR: String(want.HR_F + want.HR_I), RBI: String(want.RBI), BB: String(want.BB), AVG: formatRate(r.AVG), OBP: formatRate(r.OBP) });
@@ -268,3 +269,32 @@ test.describe('v0.8.0 restoring an older copy of a saved game', () => {
   });
 });
 
+
+for (const width of [360, 390]) {
+  test(`Compact batting at ${width}px keeps priority rates visible and contains extra columns`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 360 ? 800 : 844 });
+    await library(page);
+    await tap(page, 'About batting statistics');
+    const help = page.getByRole('dialog', { name: 'About batting statistics' });
+    await expect(help).toContainText('BB2');
+    await page.keyboard.press('Escape');
+    await expect(help).toBeHidden();
+    for (const scope of ['Game', 'Season']) {
+      if (scope === 'Season') {
+        await view(page, 'Season').press('Enter');
+        await expect(view(page, 'Season')).toBeFocused();
+      }
+      const region = page.getByRole('region', { name: `${scope} batting totals` });
+      const headers = region.getByRole('columnheader');
+      const compact = ['Player', 'PA', 'H', 'R', 'RBI', 'OBP', 'OPS'];
+      await expect(headers).toHaveText(compact);
+      expect(await region.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+      await tap(page, 'More columns');
+      await expect(region.getByRole('columnheader', { name: 'AVG', exact: true })).toBeVisible();
+      expect(await region.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      await tap(page, 'Fewer columns');
+      await expect(headers).toHaveText(compact);
+    }
+  });
+}

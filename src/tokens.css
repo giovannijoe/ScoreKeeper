@@ -117,6 +117,11 @@
   /* Scoring and play confirmation */
   --play-recap-size: .8125rem;
   --hit-line: #91bdff;
+  --stat-name-min: 6.75rem;
+  --allocation-width: 5.5rem;
+  --stat-player: 8rem;
+  --stat-row: 2.5rem;
+  --kpi-width: 3.3rem;
   --jersey-size: 2rem;
   --team-tab: 4.25rem;
   --player-field: 8rem;

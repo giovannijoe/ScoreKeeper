@@ -31,7 +31,7 @@ Each spec builds a deterministic game with the real engine (`fixtures.ts`, fixed
 | `league-association` | v0.8.1: leagues based on NSA / SPN / USSSA and the rules they inherit; a new league saved from one |
 | `lineup-moves` | v0.8.1: Move to the top / bottom, drag to reorder (mouse and arrow keys), Playing for on the Game page, the team editor's moves |
 | `discard-backup` | v0.8.1: Discard (in progress and finished), all-games backup and import, the Export view, Save game file in the Game menu, the Team and season picker |
-| `stats-library` | v0.8.0 Stats: This game / Season / Games, season sums against each game's box score, leaders, filters, the game library (kept on new game and restore, remove, download), 200 % text |
+| `stats-library` | Compact batting at 360px and 390px, help and column expansion, This game / Season / Games, season sums against each game's box score, leaders, filters, the game library (kept on new game and restore, remove, download), 200 % text |
 | `export-restore` | Every CSV and the JSON backup (compared with the engine's own output), restore, replace confirmation, rejected files, read-only older backups |
 | `team-mobile` | v0.9.9 player expansion, focus and identity after reordering, plus a same-day doubleheader with independent times, rules and lineups |
 | `teams` | v0.6 Team Management: team and roster CRUD, persistence across reload, saved team into game setup (player ids, no slot ids on screen), JSON export / import between browsers, touch sizes, v0.5 database upgrade |
@@ -51,6 +51,8 @@ Each spec builds a deterministic game with the real engine (`fixtures.ts`, fixed
 
 * **v0.9.6 navigation in tests:** two bottom bars. Game_Nav (`Game views`, buttons with `aria-pressed`: Score, Stats, Scorebook, Teams, More) on every `game/*` route; App_Nav (`App views`, links with `aria-current`: HOME, TEAMS, STATS, ACCOUNT) for a signed-in account outside a game; none on Setup, Lineup and Confirm Game. App-level STATS opens *Season stats and past games*, not This game (`v096-navigation`). Home, Team Overview and App_Nav get touch, contrast and structural checks at normal text size in `touch-targets`; a 200 % check for them is deferred (B-207, D-58).
 * **v0.8.1 navigation in tests:** Setup has a Game page and a Lineup page in one form; `toLineup()` and `coedOn()` (setup-helpers.ts) move between them and `rowAction()` opens the Lineup page first. The scoreboard is on the Score view only: `score()` (support.ts) opens it. The game file is saved from Game ⋯ (*Save game file (JSON)*); CSVs are under More → Export.
+
+The v1.0.0 batting table starts with PA, H, R, RBI, OBP and OPS. Open More columns for full box score assertions. The shared `statsRow` helper does this for game stats.
 
 The v0.9.9 team roster mounts fields only for the expanded player. Use the Edit player button before reading or changing existing fields. Add player opens the new row. Team settings contains the name and type. Reordering assertions use the visible player summary so focus can stay on the grip or menu.
 

@@ -232,16 +232,16 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
       <div hidden={step !== 'game'}>
         <div className="section-heading"><h2>1 · Game</h2>{plan && <span className="badge">Quick setup</span>}</div>
         <StepBar at="game" />
-        <div className="setup-card"><p className="card-label">Team and league</p>
+        <div className="setup-card"><h3 className="card-label">Team and league</h3>
           {yourTeam}
           {teamField}
           {leagueField}
         </div>
-        <div className="setup-card"><p className="card-label">This game</p>
+        <div className="setup-card"><h3 className="card-label">This game</h3>
           <div className="form-grid">{primaryFields}</div>
           {sideField}
         </div>
-        <div className="setup-card"><p className="card-label">Format</p>
+        <div className="setup-card"><h3 className="card-label">Format</h3>
           <div className="stepper-grid">{basicsFields}</div>
           {openLastField}
           {coedField}
@@ -317,13 +317,13 @@ export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, 
   const summary = ruleRows(gameplay, status, `${resolved.stat.label.toUpperCase()} statistics`), unresolved = unresolvedRules(gameplay), assumed = assumedRules(gameplay, status);
   const roeControl = <><div className="seg" role="group" aria-label="ROE for this game"><button type="button" className="secondary" aria-pressed={roe === false} onClick={() => setRoe(false)}>ROE OFF</button><button type="button" className="secondary" aria-pressed={roe === true} onClick={() => setRoe(true)}>ROE ON</button></div>
     <p className="muted">{roe === null ? 'Not chosen yet: pick ON or OFF for this game. ' : preloaded !== null && roe === preloaded ? `Using the ROE choice saved in this profile (${preloaded ? 'ON' : 'OFF'}). Tap to change it for this game only. ` : 'Chosen for this game. Save these rules as a profile to remember it. '}When off, ROE is gray with a reason everywhere; throw/error advancement details stay available.</p></>;
-  return <div className="panel">
+  return <div className="panel rules-setup">
     <div className="section-heading"><h2>3 · League rules</h2><button className="quiet small" onClick={onBack}>← Lineup</button></div>
     <StepBar at="rules" />
     <label>League profile<select value={profileKey} onChange={e => choose(e.target.value)}>{currentProfiles(profiles).map(p => <option key={`${p.profileId}@${p.version}`} value={`${p.profileId}@${p.version}`}>{p.name} · v{p.version}{p.status === 'draft' ? ' · draft' : ' · partly confirmed'}</option>)}</select></label>
     <p className="info"><strong>{profile.status === 'draft' ? 'Draft' : 'Draft / partly confirmed'} — never an official rulebook.</strong> {profile.provenance}</p>
     <details><summary>What confirmed / proposed / unconfirmed mean</summary><p className="muted">How sure you are about each rule. The label never changes what the game does: the value shown is the value used. Mark a rule <em>confirmed</em> once your league has said so.</p></details>
-    {!editing && <section className="rule-field" aria-label="Effective rules"><header><h3>Rules for this game</h3><span className="badge">{resolved.league.hash}</span></header>
+    {!editing && <section className="rule-field" aria-label="Effective rules"><header><h3>Rules for this game</h3></header>
       <ul className="rule-summary"><li><span className="rule-name">Based on</span><strong>{basedOn ? ASSOCIATIONS[basedOn].name : 'No association'}</strong></li>{summary.map(r => <li key={r.field}><span className="rule-name">{r.label}</span><strong>{r.value}</strong><span className={`status-chip ${r.status}`}>{r.status}</span></li>)}
         <li><span className="rule-name">Courtesy runners</span><strong>{courtesyText(gameplay.courtesy)}</strong></li></ul></section>}
     {!editing && <section className="rule-field" aria-label="ROE availability"><header><h3>{FIELD_LABELS.roe}</h3><span className={`status-chip ${status.roe}`}>{status.roe}</span></header>{roeControl}</section>}

@@ -70,6 +70,7 @@ export async function storedEventCount(page: Page): Promise<number> {
 export async function statsRow(page: Page, name: string): Promise<Record<string, string>> {
   await gameTab(page, 'Stats').click();
   const table = page.locator('section.panel', { has: page.getByRole('heading', { name: 'Batting statistics' }) }).locator('table');
+  await page.getByRole('button', { name: 'More columns', exact: true }).click();
   const headers = await table.locator('thead th').allInnerTexts();
   const cells = await table.locator('tbody tr').filter({ has: page.locator('th', { hasText: new RegExp(`^${name}\\b`) }) }).first().locator('td').allInnerTexts();
   await gameTab(page, 'Score').click();

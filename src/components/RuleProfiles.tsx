@@ -69,11 +69,11 @@ export function RuleProfiles({ deviceProfiles, teamProfiles, ownerTeams, signedI
     if (!prior || entry.profile.version > prior.profile.version) currentByTeam.set(key, entry);
   }
   const reviewable = [...currentByTeam.values()].sort((a, b) => a.profile.name.localeCompare(b.profile.name));
-  return <section className="panel" aria-label="Rule profiles">
+  return <section className="panel profile-directory" aria-label="Rule profiles">
     <div className="section-heading"><h2>Rule profiles</h2><button type="button" className="quiet small" onClick={onBack}>← Back</button></div>
-    <p className="muted">The league rules a game follows. Each game keeps its own copy, so changing a profile never changes a game already played. The current version of each profile is shown.</p>
+    <p className="muted">Each game keeps its own rules. Only the latest profile versions appear here.</p>
     <h3>Built in</h3>
-    <p className="muted">Built into the app and protected: they cannot be edited or replaced. A newer version you saved is listed in place of the built-in one, which stays stored.</p>
+    <p className="muted">Built into the app and protected: they cannot be edited or replaced. Newer saved versions appear here in place of the originals.</p>
     <ul className="summary-list" aria-label="Built-in profiles">{currentProfiles(builtIn).map(p => { const id = profileId(p); return <li key={id}><strong>{p.name}</strong> · v{p.version} · {STATUS(p)}<p className="muted">{summary(p)}{isUserProfile(p) ? ' · your saved version' : ''}</p>
       {canShare && <div className="button-row">
         {ownerTeams.length > 1 && <label className="inline">Team<select aria-label={`Create a team copy of ${p.name} for`} value={target[id] ?? ownerTeams[0].teamId} onChange={e => setTarget({ ...target, [id]: e.target.value })}>{ownerTeams.map(t => <option key={t.teamId} value={t.teamId}>{t.name}</option>)}</select></label>}

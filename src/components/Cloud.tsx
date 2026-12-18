@@ -317,7 +317,7 @@ function LeagueAdminPanel({ gateway, busy, teams, onOpenTeam, onChanged }: {
         {active ? <p>This account is a <strong>League Admin</strong>.</p>
           : revoked ? <p>This account’s League Admin access is <strong>revoked</strong>. Teams it owns stay with it.</p>
           : <p>This account does not create its own cloud teams.</p>}
-        {status.league_admin && <ul className="summary-list" aria-label="Team allocation">
+        {status.league_admin && <ul className="team-allocation" aria-label="Team allocation">
           <li>Owned teams: <strong>{status.league_admin.owned_count}</strong></li>
           <li>Team quota: <strong>{status.league_admin.team_quota}</strong></li>
           <li>Remaining: <strong>{remaining}</strong>{remaining === 0 ? ' · No allocation left' : ''}</li>
@@ -503,7 +503,7 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
   // The text and the item it belongs to are set together when the action finishes, so overlapping actions can never show a result under the wrong item.
   const run = async (fn: () => Promise<string | null | void>, where: string | null = null) => { setWorking(true); setShown({ where: null, text: '' }); try { const r = await fn(); if (r) setShown({ where, text: r }); } catch (e) { setShown({ where, text: commandFailure(e) }); } finally { setWorking(false); } };
   const head = <div className="section-heading"><h2>Account &amp; sync</h2><button type="button" className="quiet small" onClick={onBack}>← Back</button></div>;
-  if (!session) return <>{<section className="panel" aria-label="Account and sync">{head}</section>}<SignIn auth={auth} /></>;
+  if (!session) return <>{<section className="panel account-panel" aria-label="Account and sync">{head}</section>}<SignIn auth={auth} /></>;
   const visibleTeam = (teamId: string | null) => !teamId || canReadTeam(teamId);
   const visibleGames = (snap?.games ?? []).filter(g => visibleTeam(g.teamId));
   const visibleConflicts = (snap?.conflicts ?? []).filter(c => visibleTeam(c.teamId));
@@ -579,10 +579,10 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
     return (await onOpenGame(r.state, r.source)) ? (r.c10 ? 'This device is the scorer. The cloud is missing plays this device had uploaded: see Conflicts.' : 'This device is now the scorer.') : 'Not opened.';
   }, g.gameId);
   return <>
-    <section className="panel" aria-label="Account and sync">{head}
-      <p>Signed in as <strong><EmailAddress address={session.email} /></strong></p>
+    <section className="panel account-panel" aria-label="Account and sync">{head}
+      <p className="signed-in"><span className="muted">Signed in as </span><strong><EmailAddress address={session.email} /></strong></p>
       <p className="muted" role="status">{phase}</p>
-      <div className="button-row"><button className="secondary" disabled={!engine || working} onClick={() => void run(async () => { await engine!.syncNow(); })}>Sync now</button><button className="quiet" onClick={signOut}>Sign out</button></div>
+      <div className="button-row"><button className="primary" disabled={!engine || working} onClick={() => void run(async () => { await engine!.syncNow(); })}>Sync now</button><button className="quiet" onClick={signOut}>Sign out</button></div>
       {shown.text && (shown.where === null || !(shown.where === 'join' || visibleConflicts.some(c => c.id === shown.where) || visibleGames.some(g => g.gameId === shown.where) || cloudTeams.some(t => t.teamId === shown.where) || localOnly.some(t => t.teamId === shown.where))) && <p className="info" role="status">{shown.text}</p>}
     </section>
     {gateway && <LeagueAdminPanel gateway={gateway} busy={working || busy} teams={snap?.teams ?? []} onOpenTeam={onOpenTeam} onChanged={() => engine?.nudge(0)} />}

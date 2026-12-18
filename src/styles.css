@@ -965,19 +965,34 @@ footer {
     background: var(--soft);
   }
 }
-/* Scorebook */
+/* Scorebook and exports */
+.exports > h2, .scorebook h2 { font-size: var(--display-sm); margin: 0; }
+.exports .export-heading {
+  font: var(--weight-bold) var(--text-2xl)/var(--leading-snug) var(--font-display);
+  margin: var(--space-3) 0 var(--space-2);
+}
+.exports .button-row { margin-top: var(--space-2); }
+.exports > .button-row:first-of-type > button:first-child { flex-basis: 100%; }
+.scorebook > .section-heading { margin-block: 0 var(--space-2); }
+.scorebook > .muted { margin: 0 0 var(--space-3); }
 .book-half {
-  margin: 14px 0;
+  margin: var(--space-3) 0;
+  background: var(--panel);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+  container: book / inline-size;
 }
 .book-half > h3 {
   display: flex;
   justify-content: space-between;
-  gap: 8px;
-  font-size: .95rem;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--accent-2);
   background: var(--soft);
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  margin: 0 0 6px;
+  padding: var(--space-3);
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  margin: 0;
 }
 .book-list {
   list-style: none;
@@ -986,11 +1001,14 @@ footer {
 }
 .book-list li {
   display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 8px;
-  padding: 10px 4px;
-  border-bottom: 1px solid var(--line);
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-top: var(--hairline) solid var(--line);
   align-items: start;
+}
+@container book (max-width: 19em) {
+  .book-list li { grid-template-columns: 1fr; }
 }
 .book-list li.control p {
   color: var(--muted);
@@ -1899,8 +1917,8 @@ button,
 .steps li.here::before {
   background: var(--accent);
 }
-/* The setup form itself is no longer a card: each stage is one (Game, Format, Lineup). */
-.panel.setup-form {
+/* These screens group their contents without another outer card. */
+.panel.setup-form, .panel.rules-setup, .panel.profile-directory, .panel.game-batting, .panel.scorebook {
   background: transparent;
   border: 0;
   box-shadow: none;
@@ -1924,12 +1942,54 @@ button,
 .setup-card > .form-grid:first-of-type {
   margin-top: var(--space-2);
 }
-.card-label {
+.setup-form > div > .section-heading h2, .rules-setup > .section-heading h2,
+.profile-directory h2, .account-panel h2 { font-size: var(--display-sm); }
+.card-label, .profile-directory h3, .rules-setup .rule-field h3,
+.account-panel ~ .panel > h3, .panel[aria-label="Sign in"] > h2 {
   margin: 0;
-  font-family: var(--font-display);
-  font-size: var(--text-sm);
-  letter-spacing: var(--tracking-label);
-  color: var(--muted);
+  font: var(--weight-bold) var(--text-2xl)/var(--leading-snug) var(--font-display);
+}
+.setup-card > .team-identity + label { display: block; margin-top: var(--space-3); }
+.rules-setup > .rule-field, .profile-directory > .summary-list {
+  background: var(--panel);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-lg);
+  margin-block: var(--space-3);
+  padding: var(--space-3);
+}
+.rules-setup > .info, .profile-directory > .muted { margin-block: var(--space-2) var(--space-3); }
+.profile-directory > .summary-list {
+  list-style: none;
+  padding-block: 0;
+  line-height: var(--leading-snug);
+}
+.profile-directory > .summary-list > li { padding-block: var(--space-3); }
+.profile-directory > .summary-list > li + li { border-top: var(--hairline) solid var(--line); }
+.profile-directory li > .muted { margin: var(--space-1) 0 0; }
+.profile-directory li > strong { font-size: var(--text-md); }
+.account-panel .section-heading { margin-block: 0 var(--space-2); }
+.account-panel .signed-in, .account-panel [role="status"] { margin-block: var(--space-1); }
+.signed-in > strong { display: block; font-size: var(--text-lg); }
+.team-allocation {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--allocation-width)), 1fr));
+  gap: var(--space-2);
+  padding: 0;
+  margin: var(--space-3) 0;
+}
+.team-allocation li {
+  padding: var(--space-2) var(--space-1);
+  background: var(--soft);
+  color: var(--accent-2);
+  border-radius: var(--radius-sm);
+  text-align: center;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+.team-allocation strong {
+  display: block;
+  font: var(--weight-bold) var(--display-sm)/var(--leading-snug) var(--font-display);
 }
 .stepper-field > label {
   display: block;
@@ -2024,6 +2084,7 @@ button,
 html:has(.sticky-actions) {
   scroll-padding-bottom: 7rem;
 }
+.rules-setup > .sticky-actions,
 .setup-form > .sticky-actions,
 .setup-form > div > .sticky-actions {
   margin: var(--space-3) 0 0;
@@ -2258,16 +2319,99 @@ html:has(.sticky-actions) {
   }
 }
 
-/* v0.8.0 Stats: This game / Season / Games views, the season summary on the dark feature surface, leaders and the game library. */
-.stats-tabs {
-  margin: 0 0 var(--space-3);
+/* Batting and season tables use the phone width, with overflow contained in the table. */
+.stats-screen .section-heading { flex-wrap: wrap; gap: var(--space-2); }
+.game-batting > .section-heading {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  margin: 0 0 var(--space-2);
 }
-/* Three views on one line at phone width (the side-pill default basis fits two). */
+.game-batting h2, .stats-screen > .section-heading h2 { font-size: var(--display-sm); }
+.stats-help {
+  display: grid;
+  place-items: center;
+  margin-inline-start: auto;
+  min-width: var(--tap-min);
+  padding: var(--space-2);
+  color: var(--accent-2);
+}
+.stats-help svg { width: var(--icon); height: var(--icon); }
+.season-name, .season-pick select {
+  margin: 0;
+  font-weight: var(--weight-bold);
+  background: var(--panel);
+  border: var(--hairline) solid var(--line-accent);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  overflow-wrap: anywhere;
+}
+.seg.side-pill.stats-tabs {
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+  padding: var(--space-half);
+  background: var(--soft);
+  border: var(--hairline) solid var(--line);
+}
 .seg.side-pill.stats-tabs > button {
-  flex-basis: 5.5rem;
+  flex: 1 1 auto;
+  min-width: min-content;
 }
-.season-pick select {
-  margin-top: var(--space-1);
+.batting-scroll {
+  position: relative;
+  background: var(--panel);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+}
+.batting-scroll table { border-collapse: separate; border-spacing: 0; }
+.batting-scroll :is(td, th) {
+  height: var(--stat-row);
+  padding: var(--space-2) var(--space-1);
+  line-height: var(--leading-snug);
+}
+.batting-scroll th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  padding-left: var(--space-2);
+  background: var(--panel);
+  min-width: min(var(--stat-name-min), 40vw);
+  max-width: min(var(--stat-player), 40vw);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.batting-scroll thead th { font-size: var(--text-xs); }
+.batting-scroll thead th:first-child { background: var(--soft); }
+.batting-scroll tr > :last-child { padding-right: var(--space-2); }
+.batting-scroll tbody tr:last-child > * { border-bottom: 0; }
+.batting-scroll .jersey-text { font-weight: var(--weight-medium); color: var(--muted); white-space: nowrap; }
+.column-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  margin: var(--space-2) 0;
+}
+.column-hint { margin: 0 0 var(--space-2); }
+.column-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+.column-toggle svg { width: var(--icon-small); height: var(--icon-small); }
+.column-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.season-players h2 { margin-bottom: 0; }
+.season-players, .games-view { margin-bottom: var(--space-3); }
+.season-players .filter-row > label:first-child { flex-basis: var(--player-field); }
+.season-players .filter-row { margin-block: var(--space-2); }
+.games-view .filter-row { margin-top: var(--space-2); }
+.games-view .game-list {
+  padding-inline: var(--space-2);
+  background: var(--panel);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
 }
 .season-card {
   background: var(--feature);
@@ -2289,7 +2433,7 @@ html:has(.sticky-actions) {
 }
 .season-kpis {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(4.5rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(var(--kpi-width), 1fr));
   gap: var(--space-2);
   margin: var(--space-2) 0 0;
 }
@@ -2302,16 +2446,15 @@ html:has(.sticky-actions) {
 .season-kpis dd {
   margin: 0;
   font-family: var(--font-display);
-  font-size: var(--display-sm);
+  font-size: var(--text-2xl);
   line-height: var(--leading-tight);
   font-variant-numeric: tabular-nums;
 }
 .season-kpis dt {
   order: 2;
   color: var(--feature-muted);
-  font-size: var(--text-3xs);
-  font-weight: var(--weight-heavy);
-  letter-spacing: var(--tracking-label);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-bold);
 }
 .season-card-foot {
   margin: var(--space-2) 0 0;
@@ -2519,12 +2662,15 @@ html:has(.sticky-actions) {
 
 /* v0.8.1 Setup pages: "Team" and Manage teams share the first row of the Game page; two actions stack in the sticky footer. */
 .your-team {
+  margin-top: var(--space-2);
   display: flex;
   flex-wrap: wrap;
   align-items: end;
   gap: var(--space-2) var(--space-3);
   margin-bottom: var(--space-3);
 }
+.your-team > button { padding-inline: var(--space-2); }
+.setup-card > .form-grid { gap: var(--space-2); }
 .your-team > label {
   flex: 1 1 12rem;
 }

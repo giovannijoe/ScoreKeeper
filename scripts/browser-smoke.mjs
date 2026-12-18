@@ -146,6 +146,7 @@ check('saved bar shows the opponent action with Undo', /Opponent \+1 run/.test(a
 // 7. Feedback #4: stats sheet has 2B / 3B, no LDP; SF / BB credited as expected.
 await page.getByRole('navigation', { name: 'Game views' }).getByRole('button', { name: 'Stats' }).click(); await page.waitForTimeout(200);
 const stats = page.locator('section.panel', { has: page.locator('h2', { hasText: 'Batting statistics' }) });
+await page.getByRole('button', { name: 'More columns', exact: true }).click();
 const headers = await stats.locator('table thead th').allInnerTexts();
 check('stats sheet columns include 2B and 3B; LDP removed', headers.includes('2B') && headers.includes('3B') && !headers.includes('LDP'), headers.join(' '));
 const row = async name => { const cells = await stats.locator('table tbody tr').filter({ has: page.locator('th', { hasText: new RegExp(`^${name}\\b`) }) }).first().locator('td').allInnerTexts(); return Object.fromEntries(headers.slice(1).map((h, i) => [h, cells[i]])); };

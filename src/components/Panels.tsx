@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
+import { BattingTable } from './BattingTable.tsx';
 import { isOurHalf, latestActiveEvent, mercyOffer, pendingFieldsFor, rates, undoneIds } from '../domain/engine.ts';
 import { isThirdToFirstDP } from '../domain/rules.ts';
 import { fencePreview, FIELD_LABELS, RULE_FIELDS, statusOf } from '../domain/profiles.ts';
@@ -7,7 +8,7 @@ import { unknownFenceHalves } from '../domain/fence.ts';
 import { playerById, playerName, upcoming } from '../domain/lineup.ts';
 import { courtesyAllowed } from '../domain/courtesy.ts';
 import { officialProjection, policyLine, STAT_FIELDS, STAT_LABELS } from '../domain/export.ts';
-import type { Action, CreditField, GameEndReason, GameState, PlayerStats } from '../domain/types.ts';
+import type { Action, CreditField, GameEndReason, GameState } from '../domain/types.ts';
 import type { GameState as FrozenState } from '../frozen/v03/domain/types.ts';
 import { rates as frozenRates } from '../frozen/v03/domain/engine.ts';
 import type { GameState as V3State } from '../frozen/v04/domain/types.ts';
@@ -97,8 +98,8 @@ export function Scorebook({ state, disabled, run }: { state: GameState; disabled
   for (const u of units) { const key = `${u.inning}-${u.half}`; let g = groups.at(-1); if (!g || g.key !== key) { g = { key, inning: u.inning, half: u.half, side: u.side, items: [] }; groups.push(g); } g.items.push(u); }
   // v0.8.1: an opponent fence HR is a scoring entry, not a control entry (it showed grey before).
   const isControl = (kind: string) => !['play', 'group', 'opponentRun', 'opponentOut', 'opponentFence', 'quickScore', 'absentOut', 'runnerOut'].includes(kind);
-  return <section className="panel"><div className="section-heading"><h2>Scorebook</h2><span className="badge">{state.config.stat.label.toUpperCase()} stats</span></div>
-    <p className="muted">Chronological, in plain terms. Only the latest active unit can be undone (reverse order); older units say “Undo later events first”. Undone entries stay in the history, struck through. No redo.</p>
+  return <section className="panel scorebook"><div className="section-heading"><h2>Scorebook</h2><span className="badge">{statPolicyLabel(state.config.stat.label)}</span></div>
+    <p className="muted">Newest first. Undo the latest entry first. Crossed-out entries stay in the history and can’t be redone.</p>
     {state.view.customLabels.length > 0 && <p className="info">Team scoring choices used in this game: {state.view.customLabels.join(', ')}.</p>}
     <PendingResolver state={state} disabled={disabled} run={run} />
     {[...groups].reverse().map(g => { const last = [...g.items].reverse().find(u => !undone.has(u.id));
@@ -109,14 +110,49 @@ export function Scorebook({ state, disabled, run }: { state: GameState; disabled
     {!units.length && <p>No plays yet.</p>}</section>;
 }
 const fmt = (n: number | null) => n === null ? 'pend.' : n.toFixed(3);
-export function StatsView({ state }: { state: GameState }) {
+// The picker and view buttons stay mounted so changing views preserves keyboard focus.
+export function StatsView({ state, controls }: { state: GameState | null; controls?: ReactNode }) {
+  const [help, setHelp] = useState(false);
+  return <section className="panel game-batting">
+    {state && <div className="section-heading">
+      <h2>Batting statistics</h2>
+      <button className="quiet stats-help" type="button" aria-label="About batting statistics" onClick={() => setHelp(true)}>
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+          <circle cx="12" cy="12" r="9" /><path d="M12 11v5m0-9v.2" />
+        </svg>
+      </button>
+    </div>}
+    {controls}
+    {state && <GameTotals state={state} help={help} closeHelp={() => setHelp(false)} />}
+  </section>;
+}
+
+function GameTotals({ state, help, closeHelp }: { state: GameState; help: boolean; closeHelp: () => void }) {
   const { stats, label } = officialProjection(state);
-  const cols: (keyof PlayerStats)[] = [...STAT_FIELDS];
-  return <section className="panel"><div className="section-heading"><h2>Batting statistics</h2><span className={`badge${state.config.stat.label === 'custom' ? ' amber' : ''}`}>{statPolicyLabel(state.config.stat.label)}</span></div>
-    <p className="muted">{label[0].toUpperCase() + label.slice(1)}. HR = HR(F) + HR(I). BB2 is the coed two-base walk (counted once in BB). SF = sacrifice fly (no at-bat). OBP = (H+BB)/(AB+BB+SF). “…” = credit still pending.</p>
+  const rows = state.config.roster.map(player => {
+    const line = stats[player.id], pending = pendingFieldsFor(state.view, player.id);
+    const r = rates(line, pending);
+    const values: Record<string, string | number> = { OBP: fmt(r.OBP), OPS: fmt(r.OPS), SLG: fmt(r.SLG), AVG: fmt(r.AVG) };
+    for (const field of STAT_FIELDS) {
+      values[STAT_LABELS[field]] = pending.has(field as CreditField) ? `${line[field]}…` : line[field];
+    }
+    return { key: player.id, name: player.name, number: player.number, pending: pending.size > 0, values };
+  });
+  return <>
+    {label !== 'all active events' && <p className="notice">{label[0].toUpperCase() + label.slice(1)}.</p>}
     {state.view.pending.length > 0 && <p className="notice">{state.view.pending.length} pending credit entr{state.view.pending.length === 1 ? 'y' : 'ies'}: box score is INCOMPLETE. Resolve in the Scorebook; strict CSV export is blocked until then.</p>}
-    <div className="table-scroll"><table><thead><tr><th>Player</th>{cols.map(c => <th key={c}>{STAT_LABELS[c as (typeof STAT_FIELDS)[number]]}</th>)}<th>OBP</th><th>OPS</th><th>SLG</th><th>AVG</th></tr></thead><tbody>{state.config.roster.map(p => { const s = stats[p.id], pend = pendingFieldsFor(state.view, p.id), r = rates(s, pend);
-      return <tr key={p.id}><th>{p.name} <span className="muted">#{p.number}</span></th>{cols.map(c => <td key={c}>{pend.has(c as CreditField) ? `${s[c]}…` : s[c]}</td>)}<td>{fmt(r.OBP)}</td><td>{fmt(r.OPS)}</td><td>{fmt(r.SLG)}</td><td>{fmt(r.AVG)}</td></tr>; })}</tbody></table></div></section>;
+    <BattingTable summary={<span className={`badge${state.config.stat.label === 'custom' ? ' amber' : ''}`}>{statPolicyLabel(state.config.stat.label)}</span>} rows={rows} columns={[...STAT_FIELDS.map(field => STAT_LABELS[field]), 'SLG', 'AVG']} />
+    {help && <Dialog title="About batting statistics" onClose={closeHelp}>
+      <p>{label[0].toUpperCase() + label.slice(1)}. An ellipsis (…) marks pending credit.</p>
+      <dl className="info-list">
+        <div><dt>OBP</dt><dd>(H + BB) / (AB + BB + SF)</dd></div>
+        <div><dt>OPS</dt><dd>OBP + SLG</dd></div>
+        <div><dt>HR</dt><dd>HR(F) + HR(I)</dd></div>
+        <div><dt>BB2</dt><dd>Coed two-base walk, counted once in BB</dd></div>
+        <div><dt>SF</dt><dd>Sacrifice fly, no at-bat</dd></div>
+      </dl>
+    </Dialog>}
+  </>;
 }
 /** Read-only view of an earlier version's game (schema 1/2 via frozen v0.3; schema 3 via frozen v0.4). Never rescored. */
 export function LegacyView({ schema, state, onClose, onDownload }: { schema: number; state: FrozenState | V3State; onClose: () => void; onDownload: (kind: 'json' | 'stats' | 'innings') => void }) {
