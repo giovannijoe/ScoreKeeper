@@ -6,6 +6,8 @@ import type { GamesFilter, LeaderMetric, LibraryGame, LibraryRecord, SeasonFilte
 import type { GameState } from '../domain/types.ts';
 import { StatsView } from './Panels.tsx';
 import { ClutchTable } from './ClutchTable.tsx';
+import { DEFAULT_CLUTCH_SORT, DEFAULT_CLUTCH_THRESHOLDS } from '../domain/clutch.ts';
+import type { ClutchSort, ClutchThresholds } from '../domain/clutch.ts';
 
 /** v0.8.0 Stats: This game (the box score, unchanged), Season (team summary, leaders, season batting) and Games (the game library). */
 export type StatsTab = 'game' | 'season' | 'games';
@@ -66,6 +68,9 @@ function Season({ games, seasonKey: key, onOpen, onAll, onDownloadCsv }: { games
   const [filter, setFilter] = useState<SeasonFilter>({ search: '', minPA: 0, women: false, lastN: null });
   const [metric, setMetric] = useState<LeaderMetric>('OBP');
   const [category, setCategory] = useState<'batting' | 'clutch'>('batting');
+  // B-212: held here, not in ClutchTable, so switching category keeps the minimums and sort while the Season view is open (Requirement 11.8).
+  const [clutchThresholds, setClutchThresholds] = useState<ClutchThresholds>(DEFAULT_CLUTCH_THRESHOLDS);
+  const [clutchSort, setClutchSort] = useState<ClutchSort>(DEFAULT_CLUTCH_SORT);
   const view = useMemo(() => seasonView(games, key, filter), [games, key, filter]);
   if (!view) return <section className="panel"><h2>Season</h2><p className="muted">No saved games yet. Every game you score is kept here.</p></section>;
   const shownMetric = leaderMetrics(view).includes(metric) ? metric : 'OBP';
@@ -100,7 +105,7 @@ function Season({ games, seasonKey: key, onOpen, onAll, onDownloadCsv }: { games
         : <ol className="leader-list">{top.map(({ line, value }, i) => <li key={line.key}><span className="leader-rank">{i + 1}</span><span className="jersey-badge" aria-hidden="true">{line.number || '–'}</span><span className="leader-name">{line.name}<span className="sr-only"> #{line.number}</span></span>
           <span className="leader-bar" aria-hidden="true"><span style={{ inlineSize: `${max ? Math.max(4, Math.round(value / max * 100)) : 0}%` }} /></span><strong className="leader-value">{formatLeader(value, shownMetric)}{line.pending ? '…' : ''}</strong></li>)}</ol>}
       <div className="seg side-pill stats-tabs" role="group" aria-label="Statistics category"><button type="button" aria-pressed={category === 'batting'} onClick={() => setCategory('batting')}>Batting</button><button type="button" aria-pressed={category === 'clutch'} onClick={() => setCategory('clutch')}>Clutch</button></div>
-      {category === 'clutch' ? <><h2>Clutch hitting</h2><ClutchTable view={view} /></> : <>
+      {category === 'clutch' ? <><h2>Clutch hitting</h2><ClutchTable view={view} thresholds={clutchThresholds} setThresholds={setClutchThresholds} sort={clutchSort} setSort={setClutchSort} /></> : <>
       <h2>Season batting</h2>
       <p className="muted">{view.players.length} of {view.allPlayers} player{view.allPlayers === 1 ? '' : 's'} · G = games with a plate appearance.</p>
       {view.players.length > 0 && <div className="table-scroll"><table className="season-table"><thead><tr><th>Player</th><th>G</th><th>PA</th><th>AB</th><th>R</th><th>H</th><th>2B</th><th>3B</th><th>HR</th><th>RBI</th><th>BB</th><th>SF</th><th>OBP</th><th>OPS</th><th>SLG</th><th>AVG</th>{view.hasCourtesy && <th>CR</th>}</tr></thead>

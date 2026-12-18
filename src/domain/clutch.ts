@@ -96,6 +96,7 @@ export function clutchRates(c: ClutchCounters): ClutchRates {
 // ---- Season table view (Requirements 10 and 11) ----
 /** Group minimums: rows below one keep their counts, but that group's rates are masked as below minimum (Q-32). */
 export interface ClutchThresholds { minRispAB: number; min3BOpp: number }
+export const DEFAULT_CLUTCH_THRESHOLDS: ClutchThresholds = { minRispAB: 0, min3BOpp: 0 };
 export const RISP_AB_OPTIONS = [0, 5, 10, 20] as const;
 export const OPP_3B_OPTIONS = [0, 3, 5, 10] as const;
 export type ClutchColumn = 'player' | 'rispAB' | 'avg' | 'ops' | 'opp3B' | 'sr3b' | 'sr3bPct';

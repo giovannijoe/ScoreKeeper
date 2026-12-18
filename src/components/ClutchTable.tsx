@@ -1,7 +1,8 @@
 // B-212 (v1.0.0 clutch hitting analytics): Season players panel, Clutch category. Presentation only: every value comes from
 // src/domain/clutch.ts (Requirement 9.9); this component computes no statistic.
-import { useMemo, useState } from 'react';
-import { clutchView, DEFAULT_CLUTCH_SORT, DEFAULT_DIRECTION, formatPercent, OPP_3B_OPTIONS, RISP_AB_OPTIONS } from '../domain/clutch.ts';
+import { useMemo } from 'react';
+import type { Dispatch, SetStateAction } from 'react';
+import { clutchView, DEFAULT_DIRECTION, formatPercent, OPP_3B_OPTIONS, RISP_AB_OPTIONS } from '../domain/clutch.ts';
 import type { ClutchCell, ClutchColumn, ClutchSort, ClutchThresholds } from '../domain/clutch.ts';
 import { formatRate } from '../domain/library.ts';
 import type { SeasonView } from '../domain/library.ts';
@@ -16,9 +17,10 @@ function Cell({ cell, format }: { cell: ClutchCell; format: (v: number) => strin
   return <><span aria-hidden="true">–</span><span className="sr-only">{cell.missing === 'below-minimum' ? 'below minimum' : 'not available'}</span></>;
 }
 
-export function ClutchTable({ view }: { view: SeasonView }) {
-  const [thresholds, setThresholds] = useState<ClutchThresholds>({ minRispAB: 0, min3BOpp: 0 });
-  const [sort, setSort] = useState<ClutchSort>(DEFAULT_CLUTCH_SORT);
+/** The minimums and sort are held by the Season view (Requirement 11.8), so switching to Batting and back keeps them. */
+export function ClutchTable({ view, thresholds, setThresholds, sort, setSort }: {
+  view: SeasonView; thresholds: ClutchThresholds; setThresholds: Dispatch<SetStateAction<ClutchThresholds>>; sort: ClutchSort; setSort: Dispatch<SetStateAction<ClutchSort>>;
+}) {
   const clutch = useMemo(() => clutchView(view, thresholds, sort), [view, thresholds, sort]);
   const activate = (column: ClutchColumn) => setSort(s => s.column === column
     ? { column, direction: s.direction === 'asc' ? 'desc' : 'asc' }

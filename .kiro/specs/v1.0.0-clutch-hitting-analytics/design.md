@@ -126,7 +126,7 @@ export function formatPercent(v: number): string;                         // 33.
 
 ### `src/components/ClutchTable.tsx` (new, presentation only)
 
-Props: `{ view: SeasonView }`. Local state: `thresholds` (default Any, Any) and `sort` (default OPS/RISP descending). Renders:
+Props: `{ view: SeasonView, thresholds, setThresholds, sort, setSort }`. `thresholds` (default `DEFAULT_CLUTCH_THRESHOLDS`, Any and Any) and `sort` (default OPS/RISP descending) are held in `Season`, so switching to Batting and back keeps them (Requirement 11.8; review round 1, M-1). Renders:
 
 1. `.filter-row` with two labelled selects, "Min RISP AB" and "Min 3B OPP".
 2. A muted line, "N of M players · – = no qualifying opportunity or below the minimum".
@@ -158,7 +158,7 @@ One block appended at the end, commented `/* B-212 clutch table: sortable header
 | Play and control events | Yes (unchanged) | Persistence_Layer, cloud | No new fields |
 | `ViewState.plateAppearances` | No, derived on every replay | Engine | Rebuilt from active events; undo removes records by replaying the remaining prefix |
 | `ClutchCounters`, `ClutchRates`, `ClutchRow` | No | `clutch.ts` | Recomputed per render through `useMemo` |
-| Threshold and sort choices | No | `ClutchTable` state | Reset when the Season view unmounts, like the Existing_Filters |
+| Threshold and sort choices | No | `Season` state, passed to `ClutchTable` | Kept across the Batting / Clutch switch; reset when the Season view unmounts, like the Existing_Filters |
 
 ### Edge-case treatments (to be copied into domain-rules after approval)
 

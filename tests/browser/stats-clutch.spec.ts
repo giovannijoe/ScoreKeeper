@@ -115,6 +115,21 @@ test.describe('v1.0.0 Season clutch category', () => {
     await expect(rowOf(page, 'Alex').getByRole('cell').nth(5).locator('.sr-only')).toHaveText('below minimum');
   });
 
+  test('R11.8 (review M-1): switching to Batting and back keeps the minimums, sort column and direction', async ({ page }) => {
+    await clutch(page);
+    await minRisp(page).selectOption('5');
+    await sortButton(page, 'SR3B').click();
+    await sortButton(page, 'SR3B').click();
+    await expect(header(page, 'SR3B')).toHaveAttribute('aria-sort', 'descending');
+    await category(page, 'Batting').click();
+    await expect(clutchTable(page)).toHaveCount(0);
+    await category(page, 'Clutch').click();
+    await expect(minRisp(page)).toHaveValue('5');
+    await expect(min3B(page)).toHaveValue('0');
+    await expect(header(page, 'SR3B')).toHaveAttribute('aria-sort', 'descending');
+    await expect.poll(() => shownRows(page)).toEqual(expected({ minRispAB: 5, min3BOpp: 0 }, { column: 'sr3b', direction: 'desc' }));
+  });
+
   test('About clutch stats starts collapsed and expands', async ({ page }) => {
     await clutch(page);
     const risp = page.getByText(/^Runners in scoring position:/);
