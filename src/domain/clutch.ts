@@ -3,6 +3,7 @@
 // Dependency is one-way: clutch.ts imports personKey from library.ts; library.ts never imports clutch.ts.
 import { rates, zeroStats } from './engine.ts';
 import { personKey } from './library.ts';
+import type { SeasonView } from './library.ts';
 import type { GameState, PlateAppearanceRecord, PlayerStats } from './types.ts';
 
 /** null = undefined rate (zero denominator), shown as a dash. Pending is a separate row flag. */
@@ -92,5 +93,53 @@ export function clutchRates(c: ClutchCounters): ClutchRates {
   return { AVG, OBP, SLG, OPS, SR3BPct: c.opp3B > 0 ? (100 * c.sr3b) / c.opp3B : null };
 }
 
+// ---- Season table view (Requirements 10 and 11) ----
+/** Group minimums: rows below one keep their counts, but that group's rates are masked as below minimum (Q-32). */
+export interface ClutchThresholds { minRispAB: number; min3BOpp: number }
+export const RISP_AB_OPTIONS = [0, 5, 10, 20] as const;
+export const OPP_3B_OPTIONS = [0, 3, 5, 10] as const;
+export type ClutchColumn = 'player' | 'rispAB' | 'avg' | 'ops' | 'opp3B' | 'sr3b' | 'sr3bPct';
+export interface ClutchSort { column: ClutchColumn; direction: 'asc' | 'desc' }
+/** Direction used when a column becomes the sort column: Player A to Z, SR3B and SR3B% lowest first, the others highest first. */
+export const DEFAULT_DIRECTION: Readonly<Record<ClutchColumn, 'asc' | 'desc'>> = { player: 'asc', rispAB: 'desc', avg: 'desc', ops: 'desc', opp3B: 'desc', sr3b: 'asc', sr3bPct: 'asc' };
+export const DEFAULT_CLUTCH_SORT: ClutchSort = { column: 'ops', direction: 'desc' };
+export type ClutchCell = { value: number } | { missing: 'undefined' | 'below-minimum' };
+export interface ClutchRow {
+  key: string; name: string; number: string; pending: boolean;
+  /** True values regardless of the minimums, for exports and Codex. */
+  counters: ClutchCounters; rates: ClutchRates;
+  /** What the table shows. */
+  rispAB: number; avg: ClutchCell; ops: ClutchCell; opp3B: number; sr3b: number; sr3bPct: ClutchCell;
+}
+export interface ClutchView { rows: ClutchRow[]; filteredPlayers: number }
+const cell = (v: ClutchRate, meets: boolean): ClutchCell => !meets ? { missing: 'below-minimum' } : v === null ? { missing: 'undefined' } : { value: v };
+/** Rows for the season's games (already limited by Last 5 games) and players (already filtered by search, Min 10 PA and Women).
+ *  A player is listed with a RISP PA meeting Min RISP AB, or a 3B opportunity meeting Min 3B OPP (Requirement 11.3). */
+export function clutchView(season: SeasonView, thresholds: ClutchThresholds, sort: ClutchSort): ClutchView {
+  const all = aggregateClutch(season.games.map(g => g.state)), rows: ClutchRow[] = [];
+  for (const p of season.players) {
+    const c = all.get(p.key); if (!c) continue;
+    const rispOk = c.AB >= thresholds.minRispAB, oppOk = c.opp3B >= thresholds.min3BOpp;
+    if (!((c.PA >= 1 && rispOk) || (c.opp3B >= 1 && oppOk))) continue;
+    const r = clutchRates(c);
+    rows.push({ key: p.key, name: p.name, number: p.number, pending: c.pending, counters: c, rates: r,
+      rispAB: c.AB, avg: cell(r.AVG, rispOk), ops: cell(r.OPS, rispOk), opp3B: c.opp3B, sr3b: c.sr3b, sr3bPct: cell(r.SR3BPct, oppOk) });
+  }
+  return { rows: sortClutchRows(rows, sort), filteredPlayers: season.players.length };
+}
+const byPerson = (a: ClutchRow, b: ClutchRow) => a.name.localeCompare(b.name) || a.number.localeCompare(b.number);
+const sortValue = (row: ClutchRow, column: Exclude<ClutchColumn, 'player'>): number | null => {
+  const v = row[column]; return typeof v === 'number' ? v : 'value' in v ? v.value : null;
+};
+/** Missing cells (undefined or below minimum) come after every value in either direction; ties order by name, then number. */
+export function sortClutchRows(rows: readonly ClutchRow[], sort: ClutchSort): ClutchRow[] {
+  const sign = sort.direction === 'asc' ? 1 : -1, column = sort.column;
+  if (column === 'player') return [...rows].sort((a, b) => sign * byPerson(a, b));
+  return [...rows].sort((a, b) => {
+    const x = sortValue(a, column), y = sortValue(b, column);
+    if (x === null || y === null) return x === y ? byPerson(a, b) : x === null ? 1 : -1;
+    return sign * (x - y) || byPerson(a, b);
+  });
+}
 /** One decimal and a percent sign, e.g. 33.3%. */
 export function formatPercent(v: number): string { return `${v.toFixed(1)}%`; }
