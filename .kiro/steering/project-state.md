@@ -5,7 +5,7 @@ Update this file in the same commit that changes the state (release merged, rele
 - Last release: **v0.9.6**, authorization + information-architecture redesign (B-205, B-206), merge commit `8757ca2` on `main`, annotated tag `v0.9.6`. Main CI green (run 49996995662).
 - Development site: https://scorekeeper-dev.pages.dev, deployed from `deploy/development` (v0.9.6 content, `48e8b0c`).
 - Production: no instance yet (D-14). `deploy/production` is never pushed without Giovanni's separate approval.
-- In progress: none. Next release not yet planned.
+- In progress: v1.0.0 mobile UX on `feature/v1.0-mobile-ux`. The first checkpoint covers v0.9.7 foundation and shell only.
 
 ## Pending approvals
 - None.

@@ -10,7 +10,6 @@
    8. v0.7.1 live game (end of file): game header, scoreboard, play area, large text. The bottom navigation sits at the end of section 3.
   Design tokens (custom properties) live in src/tokens.css, which src/main.tsx imports before this file.
 */
-/* v0.5 neutral shell (from v0.4): slate ink on off-white. Status colors always carry text/icons too. */
 :root {
   color-scheme: light;
   font-family: var(--font-body);
@@ -39,7 +38,7 @@ button {
   border: 0;
   border-radius: var(--radius-md);
   font-weight: var(--weight-bold);
-  padding: 10px 16px;
+  padding: var(--control-inset) var(--space-4);
 }
 button:disabled {
   cursor: not-allowed;
@@ -64,7 +63,7 @@ textarea {
   background: var(--control-bg);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-md);
-  padding: 10px 12px;
+  padding: var(--control-inset) var(--space-3);
   font-size: var(--text-md);
 }
 textarea {
@@ -73,8 +72,8 @@ textarea {
 }
 label {
   display: block;
-  font-size: .9rem;
-  font-weight: var(--weight-bold);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
 }
 label input,
 label select,
@@ -102,7 +101,7 @@ h2 {
   font-weight: var(--weight-bold);
   line-height: var(--leading-tight);
   letter-spacing: var(--tracking-display);
-  margin-bottom: 10px;
+  margin-bottom: var(--space-2);
 }
 h3 {
   font-size: var(--text-lg);
@@ -116,47 +115,69 @@ summary {
   min-height: 44px;
 }
 .app {
-  max-width: 1040px;
+  max-width: var(--page-width);
   margin: 0 auto;
   padding: 0 var(--space-3) calc(var(--space-6) + env(safe-area-inset-bottom));
 }
 .app-header {
-  min-height: 64px;
-  display: flex;
+  margin: 0 calc(-1 * var(--space-3)) var(--space-2);
+  padding: env(safe-area-inset-top) var(--space-4) var(--space-1);
+  background: var(--panel);
+  border-bottom: var(--hairline) solid var(--line);
+}
+.brand-row, .header-actions, .brand {
   align-items: center;
+  gap: var(--space-1);
+}
+.brand-row {
+  display: flex;
+  min-height: var(--tap);
   justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
 }
 .brand {
   position: relative;
   text-decoration: none;
   color: var(--ink);
-  letter-spacing: .1em;
-  font-size: .9rem;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  min-height: 33px;
-}
-/* v0.5.1 touch target: the 33px-high link keeps its look; an invisible 6px extension above and below makes the tappable area 45px high. */
-.brand::after {
-  content: "";
-  position: absolute;
-  inset: -6px 0;
-}
-.brand-mark {
-  color: var(--accent);
-  font-size: 1.7rem;
-  line-height: 1;
+  font-weight: var(--weight-medium);
+  letter-spacing: var(--brand-tracking);
+  font-size: var(--text-md);
+  min-height: var(--brand-height);
+  display: grid;
+  grid-template-columns: auto 1fr;
 }
 .header-actions {
   display: flex;
-  gap: 6px;
   flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.brand strong {
+  font-weight: var(--weight-heavy);
+}
+/* Extend the compact wordmark to a full touch target without shifting the row. */
+.brand::after {
+  content: "";
+  position: absolute;
+  inset: calc((var(--brand-height) - var(--tap)) / 2) 0;
+}
+.brand-mark, .game-menu svg {
+  width: var(--icon);
+  height: var(--icon);
+  color: var(--accent-2);
+}
+.brand-mark {
+  margin-right: var(--space-1);
+}
+.game-menu {
+  min-width: var(--tap-min);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  background: transparent;
+}
+@media (hover: hover) {
+  .game-menu:hover, .avatar-btn:hover {
+    background: var(--soft);
+  }
 }
 .badge {
   display: inline-block;
@@ -184,26 +205,51 @@ summary {
   color: var(--safe-ink);
   border-color: var(--safe-line);
 }
-.status-strip {
+.status-strip, .account-identity {
   display: flex;
-  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+.status-strip {
   flex-wrap: wrap;
-  gap: 8px;
+  min-height: var(--status-height);
   font-size: var(--text-xs);
-  padding: 4px 0 10px;
-  color: var(--muted);
+  line-height: var(--leading-snug);
+  color: var(--ink);
   font-weight: var(--weight-semibold);
+}
+.account-identity {
+  flex: 1 1 var(--identity-width);
+  text-wrap: balance;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.email-address {
+  overflow-wrap: anywhere;
+}
+.account-identity svg, .status-pill svg {
+  flex: none;
+  width: var(--icon-small);
+  height: var(--icon-small);
+}
+.account-identity svg {
+  color: var(--muted);
 }
 .status-bad {
   color: var(--out);
 }
-.panel {
+.panel, .setup-card {
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: var(--hairline) solid var(--line);
   border-radius: var(--radius-lg);
-  padding: var(--space-4);
-  margin-bottom: var(--space-4);
+  padding: var(--space-3);
+  margin-bottom: var(--space-3);
   box-shadow: var(--shadow-card);
+}
+.panel > .panel {
+  border: 0;
+  box-shadow: none;
+  padding-inline: 0;
 }
 .primary {
   background: var(--accent);
@@ -260,7 +306,7 @@ summary {
   margin: 8px 6px 0 0;
 }
 .info {
-  background: var(--soft);
+  background: var(--tint);
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   padding: var(--space-3) var(--space-4);
@@ -485,6 +531,7 @@ footer {
   border-color: var(--accent);
 }
 .summary-list {
+  overflow-wrap: anywhere;
   margin: 0;
   padding-left: 18px;
   line-height: 1.7;
@@ -880,7 +927,7 @@ footer {
 }
 /* v0.7.1 bottom navigation (game views). Fixed to the bottom edge; .app.has-nav reserves room so nothing ends up underneath it. */
 .app.has-nav {
-  padding-bottom: calc(48px + 1rem + var(--space-6) + env(safe-area-inset-bottom));
+  padding-bottom: calc(var(--nav-item) + var(--space-6) + env(safe-area-inset-bottom));
 }
 .bottom-nav {
   position: fixed;
@@ -891,7 +938,7 @@ footer {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: var(--space-1);
-  padding: var(--space-1) max(var(--space-3), calc((100% - 640px) / 2)) calc(var(--space-1) + env(safe-area-inset-bottom));
+  padding: var(--space-1) max(var(--space-2), calc((100% - var(--nav-width)) / 2)) calc(var(--space-1) + env(safe-area-inset-bottom));
   container: nav / inline-size;
   font-size: var(--text-2xs);
   background: var(--panel);
@@ -909,23 +956,19 @@ footer {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  min-height: var(--tap);
-  padding: 2px var(--space-1);
+  gap: var(--space-1);
+  min-height: var(--nav-item);
+  padding: var(--space-1) 0;
   background: transparent;
-  color: var(--muted);
+  color: var(--accent-2);
   border-radius: var(--radius-md);
   font-size: var(--text-2xs);
   font-weight: var(--weight-semibold);
-  letter-spacing: .02em;
   text-decoration: none;
 }
 .nav-icon {
   display: grid;
   place-items: center;
-  width: min(56px, 100%);
-  height: 26px;
-  border-radius: var(--radius-pill);
 }
 .nav-label {
   line-height: var(--leading-snug);
@@ -945,15 +988,15 @@ footer {
 .bottom-nav button[aria-pressed="true"],
 .bottom-nav a[aria-current="page"] {
   color: var(--accent);
-  font-weight: var(--weight-bold);
-}
-.bottom-nav button[aria-pressed="true"] .nav-icon,
-.bottom-nav a[aria-current="page"] .nav-icon {
   background: var(--accent-soft);
+  font-weight: var(--weight-heavy);
+}
+.bottom-nav :is([aria-pressed="true"], [aria-current="page"]) svg {
+  stroke-width: 2.5;
 }
 @media (hover: hover) {
-  .bottom-nav button:not([aria-pressed="true"]):hover .nav-icon,
-  .bottom-nav a:not([aria-current="page"]):hover .nav-icon {
+  .bottom-nav button:not([aria-pressed="true"]):hover,
+  .bottom-nav a:not([aria-current="page"]):hover {
     background: var(--soft);
   }
 }
@@ -1549,15 +1592,6 @@ button,
   }
 }
 
-/* v0.7.1 live game header: a slimmer app bar and status line while a game is open (Setup and Teams keep the v0.7.0 header). */
-.app.has-nav .app-header {
-  min-height: 48px;
-}
-.app.has-nav .status-strip {
-  font-size: var(--text-2xs);
-  line-height: var(--leading-snug);
-  padding: 0 0 var(--space-2);
-}
 /* v0.7.1 live scoreboard: the Score region on the dark feature surface. Values, labels and order are unchanged. */
 .scoreboard {
   container: scoreboard / inline-size;
@@ -1568,8 +1602,8 @@ button,
   background: var(--feature);
   color: var(--feature-ink);
   border-color: var(--feature);
-  padding: var(--space-3) var(--space-4) var(--space-1);
-  margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-3) var(--space-1);
+  margin-bottom: var(--space-2);
 }
 /* The score line's three parts and the inning line share one grid row: us · inning and Call last inning · them. DOM order is unchanged. */
 .scoreboard .scoreline {
@@ -1608,6 +1642,7 @@ button,
 .scoreboard .scoreline strong {
   color: var(--feature-ink);
   font-size: var(--display-md);
+  font-variant-numeric: tabular-nums;
   line-height: 1;
   margin-top: 2px;
 }
@@ -1633,7 +1668,7 @@ button,
 .scoreboard .half-summary > div {
   background: var(--feature-raised);
   border-color: var(--feature-line);
-  padding: var(--space-1) var(--space-2);
+  padding: var(--space-1);
 }
 .scoreboard .half-summary .value {
   font-size: var(--text-xl);
@@ -1770,7 +1805,7 @@ button,
   min-width: 64px;
   max-width: calc(50% - 3px);
   min-height: 40px;
-  padding: 3px var(--space-2);
+  padding: 3px var(--space-1);
 }
 .scoring .base-2 {
   left: 50%;
@@ -1895,10 +1930,10 @@ button,
 /* Saved play: one compact line with Edit and Undo. */
 .saved-play-bar {
   flex-wrap: nowrap;
-  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+  padding: 0 0 0 var(--space-3);
   font-size: var(--text-sm);
   line-height: var(--leading-snug);
-  margin-bottom: var(--space-3);
+  margin-bottom: var(--space-2);
 }
 .saved-play-bar > span:first-child {
   flex: 1 1 auto;
@@ -1935,20 +1970,19 @@ button,
   margin: var(--space-5) 0;
 }
 
-/* v0.7.2 status chips: the save state and the offline state as two compact chips (same words as before). */
-.status-strip {
-  justify-content: flex-start;
-  gap: var(--space-1) var(--space-2);
-}
 .status-pill {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
   max-width: 100%;
-  padding: 1px var(--space-2);
-  border: 1px solid var(--line);
+  min-height: var(--status-height);
+  padding: var(--space-half) var(--space-2);
+  border: var(--hairline) solid var(--line);
   border-radius: var(--radius-pill);
-  background: var(--panel);
+  background: var(--soft);
   color: var(--muted);
+  text-align: center;
 }
 .status-pill.is-ok {
   background: var(--safe-bg);
@@ -1965,28 +1999,13 @@ button,
   border-color: var(--out-line);
   color: var(--out);
 }
-/* v0.9.5 (B-113): the calm sync indicator keeps one footprint while text changes; the full text stays in the DOM and title. */
-.status-pill.calm-status {
-  inline-size: 14rem;
-  max-inline-size: 100%;
-  block-size: 1.75rem;
-  justify-content: center;
-  overflow: hidden;
-  text-align: center;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/* B-113: reserve a stable width for transient sync states. Long warnings may grow vertically. */
+.calm-status {
+  inline-size: var(--status-width);
 }
-/* During a game every pixel above the play buttons counts: the same two states as coloured text on one compact line, no chip chrome. */
-.app.has-nav .status-strip {
-  row-gap: 0;
-  padding-bottom: 0;
+.account-identity + .calm-status {
+  inline-size: var(--status-compact);
 }
-.app.has-nav .status-pill {
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
-
 /* v0.7.2 Setup in three stages: progress bar, cards, steppers, Away / Home pill, switches and a sticky primary action. */
 .steps {
   display: grid;
@@ -2026,14 +2045,6 @@ button,
 }
 .setup-form > h2 {
   margin: var(--space-2) 0 0;
-}
-.setup-card {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-card);
-  padding: var(--space-4) var(--space-3);
-  margin: 0 0 var(--space-3);
 }
 .setup-card > .rule-field {
   border: 0;
@@ -2109,11 +2120,12 @@ button,
   color: var(--muted);
 }
 .seg.side-pill > [aria-pressed="true"] {
-  background: var(--control-bg);
-  color: var(--ink);
+  background: var(--accent);
+  color: var(--on-fill);
   box-shadow: var(--shadow-thumb);
 }
 .check.switch {
+  min-height: var(--tap-min);
   justify-content: space-between;
   align-items: center;
   gap: var(--space-3);
@@ -2671,13 +2683,11 @@ html:has(.sticky-actions) {
   cursor: pointer;
 }
 .avatar-btn > .monogram {
+  background: var(--accent-soft);
+  color: var(--accent-2);
+  width: var(--display-sm);
+  height: var(--display-sm);
   border-radius: var(--radius-pill);
-}
-.identity-text {
-  flex: 1 1 100%;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  color: var(--muted);
 }
 .status-select {
   min-height: 44px;

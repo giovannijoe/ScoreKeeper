@@ -19,37 +19,37 @@
 }
 :root {
   /* Surfaces */
-  --bg: #f1f2f4;            /* app background */
+  --bg: #f8fafd;
   --panel: #ffffff;         /* cards, sheets, dialogs, rows and tiles that sit on a card */
-  --soft: #eceef1;          /* subtle fill: secondary buttons, tiles, table head, neutral badges */
-  --sunken: #e3e5e9;        /* recessed track: segmented-control track, diamond infield */
-  --tint: #e7edf5;          /* accent-tinted hero surface (Setup) */
-  --accent-soft: #e7edf5;   /* highlighted / selected surface: batter due now, coed card */
-  --highlight: #d8e2ef;     /* current-inning cells in the line score */
+  --soft: #eef2f7;
+  --sunken: #e9eef5;
+  --tint: #e6f3ff;
+  --accent-soft: #dcecff;   /* highlighted / selected surface: batter due now, coed card */
+  --highlight: #c6dfff;     /* current-inning cells in the line score */
   --panel-alt: #f7f8fa;     /* nested panel inside a card (fence HR picker) */
   --control-bg: #ffffff;    /* inputs, outline buttons, chips, segmented thumb */
   --scrim: #111216a3;       /* dialog backdrop (64 %) */
   /* Text */
-  --ink: #111216;           /* primary text: 18.7:1 on --panel, 16.7:1 on --bg */
-  --muted: #474e5a;         /* secondary text: 8.4:1 on --panel, 7.5:1 on --bg */
+  --ink: #0b1930;
+  --muted: #41516a;
   --ink-faint: #6b7280;     /* struck-through (undone) history only: 4.8:1 */
   --on-fill: #ffffff;       /* text and icons on --accent or --out fills */
   /* Lines */
-  --line: #dcdfe4;          /* decorative dividers and card borders */
-  --line-strong: #7b8494;   /* boundary of a control that has no fill (inputs, outline buttons, chips): 3.8:1 on --panel */
-  --line-accent: #c3ccd8;   /* secondary-button border, proposed chip, field graphics */
+  --line: #dce3ed;
+  --line-strong: #76869c;   /* boundary of a control that has no fill (inputs, outline buttons, chips): 3.8:1 on --panel */
+  --line-accent: #bbcbe0;   /* secondary-button border, proposed chip, field graphics */
   /* Accent */
-  --accent: #1e3a5f;        /* primary actions, selected state, links: 11.5:1 with white */
-  --accent-2: #142a47;      /* hover / strong accent, text on --soft */
+  --accent: #0756ce;
+  --accent-2: #0a274b;      /* hover / strong accent, text on --soft */
   /* Status: out / danger (red always means OUT or destructive) */
-  --out: #b42318;
-  --out-bg: #fee4e2;
+  --out: #b51e23;
+  --out-bg: #ffe2df;
   --out-line: #fda29b;
   /* Status: safe / success */
-  --safe: #12b76a;
+  --safe: #14b868;
   --safe-ink: #05603a;
-  --safe-bg: #d1fadf;
-  --safe-line: #6ce9a6;
+  --safe-bg: #dcfbe6;
+  --safe-line: #a3e9bc;
   /* Status: amber / warning, proposed, unconfirmed */
   --amber: #f79009;
   --amber-ink: #93370d;
@@ -65,13 +65,13 @@
   --cat-f-bg: #fdf2fa;
   --cat-f-line: #fcceee;
   --cat-f-ink: #9e165f;
-  /* Feature (dark) surface: the live scoreboard (v0.7.1). */
-  --feature: #16181d;
+  /* Feature (dark) surface: live scoreboard and season summary. */
+  --feature: #111923;
   --feature-ink: #ffffff;
-  --feature-muted: #b4bac4;     /* 9.1:1 on --feature, 7.8:1 on --feature-raised */
-  --feature-line: #2c3038;
-  --feature-raised: #23262d;    /* tiles on the scoreboard */
-  --feature-out: #f97066;       /* outs marks on the dark scoreboard: 6.4:1 on --feature, 5.4:1 on --feature-raised */
+  --feature-muted: #c3cdda;
+  --feature-line: #344153;
+  --feature-raised: #202c3a;    /* tiles on the scoreboard */
+  --feature-out: #f97066;       /* outs marks on the dark scoreboard */
   /* Elevation */
   --shadow-thumb: 0 1px 3px #1112161f;
   --shadow-overlay: 0 12px 32px #1112162e;
@@ -91,9 +91,24 @@
   --space-8: 32px;
   --space-10: 40px;
   /* Card elevation (added to the existing --shadow-thumb and --shadow-overlay) */
-  --shadow-card: 0 1px 2px #1112160d, 0 2px 8px #1112160a;
+  --shadow-card: 0 1px 2px #0a274b0a, 0 2px 6px #0a274b05;
   /* Bottom navigation (v0.7.1) */
-  --shadow-nav: 0 -1px 0 #1112160f, 0 -4px 16px #1112160d;
+  --shadow-nav: 0 -2px 10px #0a274b08;
+  /* Shell geometry. Safe-area insets are added at the viewport edges. */
+  --page-width: 1040px;
+  --nav-width: 640px;
+  --nav-item: 56px;
+  --brand-height: 2rem;
+  --brand-tracking: .04em;
+  --icon: 24px;
+  --icon-small: 1rem;
+  --status-height: 1.75rem;
+  --status-width: 10rem;
+  --status-compact: 8rem;
+  --identity-width: 9rem;
+  --hairline: 1px;
+  --space-half: 2px;
+  --control-inset: 10px;
   /* Touch targets */
   --tap-min: 44px;
   --tap: 48px;

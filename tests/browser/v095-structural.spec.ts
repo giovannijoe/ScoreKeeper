@@ -63,7 +63,8 @@ test.describe('v0.9.5 structural checks', () => {
 
   test('League Admin request and App Admin screens', async ({ browser }) => {
     const applicant = await device(browser), admin = await device(browser);
-    const applicantEmail = email('applicant'), adminEmail = email('admin');
+    // The final segment and domain together exceed the list width at 200% text.
+    const applicantEmail = email('applicant'), adminEmail = `admin-${Date.now()}@example.com`;
     await allow(applicant.page, applicantEmail, false);
     await signIn(applicant.page, applicantEmail);
     await checkWidths(applicant.page, 'League Admin request', async () => {

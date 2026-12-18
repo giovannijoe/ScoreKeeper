@@ -21,7 +21,11 @@ const shot = async (name, fullPage = false) => page.screenshot({ path: `${SHOTS}
 const button = (name, exact = false) => page.getByRole('button', { name, exact });
 const dialogOpen = () => page.locator('role=dialog').count().then(n => n > 0);
 const saved = () => page.locator('.saved-play-bar').innerText().catch(() => '');
-const tap = async name => { await page.getByRole('button', { name }).first().click(); await page.waitForTimeout(250); };
+// The app projects each scoring action only after IndexedDB settles. A fixed delay races these writes.
+const tap = async name => {
+  await button(name).first().click();
+  await page.getByText('◌ Saving locally…', { exact: true }).waitFor({ state: 'hidden' });
+};
 const seed = (db, json, revision) => page.evaluate(([db, json, revision]) => new Promise((resolve, reject) => { const r = indexedDB.open(db, 1); r.onupgradeneeded = () => r.result.createObjectStore('snapshots'); r.onsuccess = () => { const tx = r.result.transaction('snapshots', 'readwrite'); tx.objectStore('snapshots').put({ revision, json }, 'active'); tx.oncomplete = () => { r.result.close(); resolve(); }; tx.onerror = () => reject(tx.error); }; r.onerror = () => reject(r.error); }), [db, json, revision]);
 const readDb = db => page.evaluate(db => new Promise(resolve => { const r = indexedDB.open(db); r.onsuccess = () => { const d = r.result; const v = d.version; if (!d.objectStoreNames.contains('snapshots')) { d.close(); resolve({ v, rec: null }); return; } const tx = d.transaction('snapshots', 'readonly'); const g = tx.objectStore('snapshots').get('active'); g.onsuccess = () => { d.close(); resolve({ v, rec: g.result ?? null }); }; }; }), db);
 
@@ -72,7 +76,9 @@ await tap(/Giovanni bats/);
 check('the walked man is on second', await page.locator('.base-2').innerText().then(t => t.includes('Mike')));
 await tap(/^1B/); check('single with a runner on opens Review (runner advancement is a judgment)', await dialogOpen());
 check('runner moving on the hit is pre-marked “on hit” — Save is one tap', await page.getByRole('button', { name: /^Save single/ }).isEnabled());
-await page.getByRole('button', { name: /^Save single/ }).click(); await page.waitForTimeout(300);
+await page.getByRole('button', { name: /^Save single/ }).click();
+// The review stays open until the async local save completes. Check the resulting bases after that transition.
+await page.getByRole('dialog').waitFor({ state: 'hidden' });
 check('1st & 3rd after the single', await page.locator('.base-1').innerText().then(t => t.includes('Giovanni')) && await page.locator('.base-3').innerText().then(t => t.includes('Mike')));
 await tap(/^K/);
 check('strikeout with runners on: no confirm screen (dead ball, runners cannot move)', !(await dialogOpen()) && /strikeout/.test(await saved()), await saved());
@@ -90,7 +96,7 @@ check('footer shows SACRIFICE FLY with the RBI before saving', /SACRIFICE FLY/.t
 await shot('05-review-lineout-sacfly');
 await narrow('review sheet (caught ball with runner outs)');
 await page.getByRole('button', { name: /^Save sacrifice fly/ }).click(); await page.waitForSelector('text=Half complete — 3 outs');
-await page.getByRole('button', { name: /Confirm End Half/ }).click(); await page.waitForTimeout(300);
+await tap(/Confirm End Half/);
 
 // 4. Feedback #6: opponent half defaults to live, scoring above our lineup; fence HR adds runs; limit enforced.
 check('opponent half opens in LIVE tracking', await page.getByText(/LIVE · Northside Owls batting/).isVisible());
@@ -106,7 +112,7 @@ await tap(/^Fence HR…/);
 check('opponent at 2 must wait for us to reach 2: no HR choices, over-limit ball is an out', await page.getByRole('button', { name: /^Solo$/ }).count() === 0 && await button(/Over-limit HR → batter OUT/).isVisible());
 await shot('07-opponent-limit');
 await tap(/Over-limit HR → batter OUT/); await tap(/^\+ OUT/); await tap(/^\+ OUT/);
-await page.waitForSelector('text=Half complete — 3 outs'); await page.getByRole('button', { name: /Confirm End Half/ }).click(); await page.waitForTimeout(300);
+await page.waitForSelector('text=Half complete — 3 outs'); await tap(/Confirm End Half/);
 
 // 5. Edit a play that saved without Review: Cancel keeps it; Save replaces it.
 await tap(/^Ground out/);
@@ -115,7 +121,7 @@ await button('Edit', true).click(); await page.waitForSelector('role=dialog');
 check('Edit reopens the saved play in Review', await page.getByText('Editing the play you just saved').isVisible());
 await page.getByRole('button', { name: 'Cancel' }).first().click(); await page.waitForTimeout(250);
 check('Cancel after Edit keeps the saved play (still 1 out)', (await page.locator('.half-summary .value').first().innerText()).startsWith('1/3'));
-await button('Edit', true).click(); await page.waitForSelector('role=dialog'); await page.getByRole('button', { name: /^Save ground out/ }).click(); await page.waitForTimeout(300);
+await button('Edit', true).click(); await page.waitForSelector('role=dialog'); await tap(/^Save ground out/); await page.getByRole('dialog').waitFor({ state: 'hidden' });
 check('Save after Edit replaces the play (still 1 out, not 2)', (await page.locator('.half-summary .value').first().innerText()).startsWith('1/3'));
 // 6. Our half: two fence HRs to 2–2 (no confirm), then the opponent may go 3–2 but never 4–2 (feedback #2/#8).
 await tap(/^HR\(F\)/); check('fence HR saves with no confirm screen', !(await dialogOpen()));
@@ -127,7 +133,7 @@ await shot('08-last-inning');
 await tap(/Next inning \(3\) is the last/);
 check('last inning called in one tap from the header (no Game menu)', await page.getByText(/TOP 2 of 3 · OUR HALF · CALLED/).isVisible() && await page.getByRole('button', { name: /Last: inning 3 · change/ }).isVisible());
 for (let i = 0; i < 2; i++) await tap(/^K/);
-await page.getByRole('button', { name: /Confirm End Half/ }).click(); await page.waitForTimeout(300);
+await tap(/Confirm End Half/);
 await tap(/^Fence HR…/); await tap(/^Solo$/);
 check('opponent may go one ahead (3–2)', await page.getByText(/Fence HR · Us 2 \/ Northside Owls 3/).isVisible());
 await tap(/^Fence HR…/);

@@ -1,6 +1,6 @@
 # Scorekeeper design system: current implementation
 
-Status: descriptive, current as of v0.9.6. The durable rules are in `.kiro/steering/design-system.md`; this file records what the app looks like and how it is built today, so a change can be planned against the real baseline. It is not a ban on improvement: an approved UX change updates this file in the same commit (D-56).
+Status: descriptive, v0.9.7 foundation checkpoint. The durable rules are in `.kiro/steering/design-system.md`; this file records what the app looks like and how it is built today, so a change can be planned against the real baseline. It is not a ban on improvement: an approved UX change updates this file in the same commit (D-56).
 
 History: UX Phase 1 (v0.7.0) introduced the tokens and fonts, v0.7.1 the live scoreboard and bottom bar, v0.7.2 setup, rosters, Teams and More, v0.8.0 Stats and the game library, v0.8.1 the field-feedback layout, and v0.9.6 Home, App_Nav and the Team Dashboard. Per-release screenshot notes: `docs/ux/<release>-visual-changes.md`. Visual reference: `docs/ux/Diamond Ledger UI Design Study.png`.
 
@@ -10,6 +10,7 @@ History: UX Phase 1 (v0.7.0) introduced the tokens and fonts, v0.7.1 the live sc
 | `src/tokens.css` | Every design token (CSS custom properties) and the two `@font-face` rules. Imported by `src/main.tsx` before `styles.css`. |
 | `src/styles.css` | Every style rule. The cascade order matters (see Legacy exceptions). |
 | `src/assets/fonts/` | Self-hosted Inter (variable, Latin) and Barlow Condensed 700 (Latin), with OFL licences and provenance (`README.md`). A font change is a visual change. |
+| `src/components/AppHeader.tsx` | Shared brand, account identity, game controls and save status. |
 | `src/components/BottomNav.tsx` | `BottomNav` (Game_Nav) and `AppNav` (App_Nav), sharing the `.bottom-nav` classes and inline SVG icons. |
 | `src/components/SetupParts.tsx` | `StepBar` (Game · Lineup · League rules), `Stepper` (number field with −/+), `SidePicker` (Away / Home pill). |
 | `src/components/RosterParts.tsx` | `RowMenu` (⋮ menu on a `<details>`), `Monogram` (two-letter mark, `initials()`), `useDragReorder` (pointer and arrow-key reordering). |
@@ -37,14 +38,14 @@ History: UX Phase 1 (v0.7.0) introduced the tokens and fonts, v0.7.1 the live sc
 | Motion | `--dur-fast 120ms · --dur-base 200ms · --ease-standard` |
 | Type | `--font-body --font-display · --text-3xs (scoreboard tile labels only) --text-2xs … --text-2xl · --display-sm … --display-xl · --weight-* · --leading-* · --tracking-*` |
 
-Contrast: ink 18.7:1; muted 8.4:1 on panel, 7.5:1 on bg, 7.2:1 on soft, 7.1:1 on tint (never below 6.4:1 on any surface); accent 11.5:1 with white; unfilled-control borders 3.8:1. Scoreboard: feature-ink 17.8:1 and feature-muted 9.1:1 on `--feature` (15.1:1 and 7.8:1 on `--feature-raised`); outs marks (`--feature-out`) 6.4:1 and 5.4:1. New screens are checked against WCAG 2.1 AA by `tests/browser/structural.ts`.
+On a white panel, ink measures 17.6∶1, muted text 8.1∶1, blue primary actions 6.5∶1 and input borders 3.7∶1. The selected navigation item pairs a pale blue surface with a heavier icon and text (5.4∶1). Check rendered text against WCAG 2.1 AA using `tests/browser/structural.ts`.
 
 Typography: body Inter; h1, h2, `.eyebrow` and numeric displays in Barlow Condensed Bold with tabular numerals. Form inputs use `--text-md` (16px at default size) so iOS does not zoom on focus.
 
 ## Shared primitives
 | Kind | Classes and components |
 |---|---|
-| Containers | `.panel` (radius 16, card shadow), nested cards (radius 12), `.setup-card` with `.card-label`, `Dialog` |
+| Containers | `.panel` (radius 16, card shadow), direct child panels without a second border or shadow, `.setup-card` with `.card-label`, `Dialog` |
 | Buttons | `.primary .secondary .quiet .danger`; sizes `.small` (44) · default (48) · `.big` (64) · `.full`; `.file-picker`; `.avatar-btn` |
 | Choices | `.seg` option groups; `.seg.side-pill` segmented pill (also `.stats-tabs` for Stats views and Team sections); `.chip` toggles in `.chip-row`; `.check` and `.check.switch`; `Stepper` |
 | Status and labels | `.badge`, `.status-chip`, `.status-pill` (`.is-ok .is-warn .status-bad`, `.calm-status`), `.notice .info .error`, `.eyebrow`, `.section-heading` |
@@ -64,7 +65,9 @@ Invisible hit-area extensions (`::after`) keep compact controls at the 44px floo
 Route selection is pure (`src/appRoute.ts`: `resolveAppRoute`, `navFor`, `appDestinationFor`). A guest without an open game lands on Game Setup; a signed-in account lands on Home; a bare launch with an open game returns to Score. Hiding a navigation bar is presentation, never security.
 
 ## Screens
-**Header.** Brand link, account button (`Monogram`) or Sign in, and Game ⋯ during a game. The status strip shows the calm save/sync pill (fixed footprint), an Upload pending pill when needed, and the identity line (email, and the team and role while a cloud game is open).
+**Shell (v0.9.7).** The white header uses a 48px brand row above a 28px minimum status row. The account button still opens Account & sync. The ellipsis opens Game controls during play. Both navigation contexts share the 65px bar plus the bottom safe area. The selected tile includes the icon and label. Large text keeps accessible labels when the bar switches to icons.
+
+**Differences from the study.** SK-06 requires the actual signed-in email, plus team and role during cloud play. These can wrap and the account shortcut stays visible. The Captain role does not imply ownership. The local-only build omits account identity. B-113 reserves a consistent space for ordinary sync transitions, while long warnings and pending uploads can take extra lines to stay readable. D-06 and B-206 preserve both navigation contexts. The game keeps its 14 direct actions and the existing score and Undo content. Screen-specific redesigns are outside this checkpoint.
 
 **Home (signed in).** Start Quick Game (primary), then Upcoming games, Unfinished games (Resume only when the capability mirror allows scoring for a cloud-bound game; device games are always resumable), Recent scores, My Teams with Owner or Team_Role badges.
 

@@ -1,5 +1,6 @@
 // v0.9.0 Milestone 4: Account & sync (email-code sign-in, sync status, unsynced changes, conflicts, team access, joining a team)
 // and the scoring-authority notice. Shown only when the cloud is configured (src/sync/cloud.ts); otherwise the app is v0.8.1.
+import { EmailAddress } from './EmailAddress.tsx';
 import { installErrorReports } from '../sync/errorReports.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AuthClient, localSessionStorage, SESSION_KEY } from '../sync/auth.ts';
@@ -75,17 +76,19 @@ export function useCloud(config: CloudConfig | null, local: (userId: string, isC
 }
 
 const PILL: Record<SyncStatus, string> = { 'not-saved': '● NOT SAVED', conflict: '▲ Conflict', syncing: '◌ Syncing', 'local-saved': '● Local Saved', 'cloud-saved': '✓ Cloud Saved' };
+export type SavePill = { text: string; className: string; cloudSaved?: boolean };
+
 /** The first status pill in cloud mode (signed in, game in a cloud team). Null: show the v0.8.1 text. */
-export function cloudPill(cloud: CloudApi | null, gameId: string | null, localEvents?: number): { text: string; className: string } | null {
+export function cloudPill(cloud: CloudApi | null, gameId: string | null, localEvents?: number): SavePill | null {
   const g = gameId ? cloud?.snap?.games.find(x => x.gameId === gameId) : undefined;
   if (!g) return null;
   // The status was worked out for a different number of plays (one was just saved or undone): never claim Cloud Saved for it yet.
   const status = g.status === 'cloud-saved' && localEvents !== undefined && g.localEvents !== null && g.localEvents !== localEvents ? 'local-saved' : g.status;
-  return { text: PILL[status], className: status === 'cloud-saved' ? 'is-ok' : status === 'conflict' ? 'status-bad' : status === 'syncing' ? '' : 'is-warn' };
+  return { text: PILL[status], cloudSaved: status === 'cloud-saved', className: status === 'cloud-saved' ? 'is-ok' : status === 'conflict' ? 'status-bad' : status === 'syncing' ? '' : 'is-warn' };
 }
 
 /** v0.9.2 (SK-06): the sync state when no game is open (Setup, Teams, Home): the same words as a game's pill, worked out from the account's teams. */
-export function accountPill(cloud: CloudApi | null): { text: string; className: string } | null {
+export function accountPill(cloud: CloudApi | null): SavePill | null {
   if (!cloud?.session) return null;
   const s = cloud.snap;
   if (!s || s.phase === 'syncing') return { text: PILL.syncing, className: '' };
@@ -94,7 +97,7 @@ export function accountPill(cloud: CloudApi | null): { text: string; className: 
   if (s.phase === 'signed-out') return { text: '● Signed out · changes saved on this device', className: 'is-warn' };
   if (s.teams.length === 0) return { text: '● Signed in', className: '' };
   if (s.teams.some(t => t.status !== 'cloud-saved')) return { text: PILL['local-saved'], className: 'is-warn' };
-  return { text: PILL['cloud-saved'], className: 'is-ok' };
+  return { text: PILL['cloud-saved'], cloudSaved: true, className: 'is-ok' };
 }
 
 export const TEAM_STATUS_LABEL: Record<TeamStatus, string> = { 'cloud-saved': 'In the cloud', pending: 'Saved on this device · Upload pending', offline: 'Saved on this device · Offline, waiting to upload', unverified: 'Saved on this device · Cloud access not verified', conflict: 'Conflict · Changes kept on this device', blocked: 'Not uploading · Saved on this device' };
@@ -423,7 +426,7 @@ function AppAdminPanel({ gateway, busy }: { gateway: CloudGateway; busy: boolean
     <p className="muted">Approve League Admin requests, set team quotas, and review who owns each cloud team.</p>
     <h4>League Admin requests</h4>
     {requests.length === 0 ? <p className="muted">No League Admin requests.</p> : <ul className="summary-list" aria-label="League Admin requests">{requests.map(r => <li key={r.request_id}>
-      <strong>{r.email}</strong> · {r.status}{r.note ? ` · ${r.note}` : ''}{r.is_league_admin && r.status !== 'pending' ? ' · League Admin' : ''}
+      <strong><EmailAddress address={r.email} /></strong> · {r.status}{r.note ? ` · ${r.note}` : ''}{r.is_league_admin && r.status !== 'pending' ? ' · League Admin' : ''}
       <div className="button-row">
         {r.status === 'pending' && <>
           <button type="button" className="secondary small" aria-label={`Approve ${r.email}`} disabled={disabled} onClick={() => void act(async () => {
@@ -439,7 +442,7 @@ function AppAdminPanel({ gateway, busy }: { gateway: CloudGateway; busy: boolean
     </li>)}</ul>}
     <h4>League Admins</h4>
     {admins.length === 0 ? <p className="muted">No League Admins yet.</p> : <ul className="summary-list" aria-label="League Admins">{admins.map(a => <li key={a.user_id}>
-      <strong>{a.email}</strong> · {a.active ? 'Active' : 'Revoked'} · Owned teams: {a.owned_count} · Team quota: {a.team_quota}
+      <strong><EmailAddress address={a.email} /></strong> · {a.active ? 'Active' : 'Revoked'} · Owned teams: {a.owned_count} · Team quota: {a.team_quota}
       <div className="button-row">
         <label>Team quota<input type="number" min={0} max={50} aria-label={`Team quota for ${a.email}`} value={quotaDraft[a.email] ?? String(a.team_quota)} onChange={e => setQuotaDraft({ ...quotaDraft, [a.email]: e.target.value })} /></label>
         <button type="button" className="secondary small" disabled={disabled} onClick={() => void act(async () => {
@@ -466,7 +469,7 @@ function AppAdminPanel({ gateway, busy }: { gateway: CloudGateway; busy: boolean
       })}>Grant League Admin</button></div>
     <h4>Team ownership</h4>
     {ownership.length === 0 ? <p className="muted">No cloud teams yet.</p> : <ul className="summary-list" aria-label="Team ownership">{ownership.map(t => <li key={t.team_id}>
-      <strong>{t.name}</strong> · {t.owner_email ?? 'No owner'} · {t.member_count} {t.member_count === 1 ? 'member' : 'members'}
+      <strong>{t.name}</strong> · {t.owner_email != null ? <EmailAddress address={t.owner_email} /> : 'No owner'} · {t.member_count} {t.member_count === 1 ? 'member' : 'members'}
       {t.needs_review && <span className="badge">Needs review</span>}
       {!t.owner_is_league_admin && <span className="badge">Owner is not a League Admin</span>}
       <div className="button-row">
@@ -577,7 +580,7 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
   }, g.gameId);
   return <>
     <section className="panel" aria-label="Account and sync">{head}
-      <p>Signed in as <strong>{session.email}</strong></p>
+      <p>Signed in as <strong><EmailAddress address={session.email} /></strong></p>
       <p className="muted" role="status">{phase}</p>
       <div className="button-row"><button className="secondary" disabled={!engine || working} onClick={() => void run(async () => { await engine!.syncNow(); })}>Sync now</button><button className="quiet" onClick={signOut}>Sign out</button></div>
       {shown.text && (shown.where === null || !(shown.where === 'join' || visibleConflicts.some(c => c.id === shown.where) || visibleGames.some(g => g.gameId === shown.where) || cloudTeams.some(t => t.teamId === shown.where) || localOnly.some(t => t.teamId === shown.where))) && <p className="info" role="status">{shown.text}</p>}

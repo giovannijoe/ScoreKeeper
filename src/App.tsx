@@ -45,7 +45,7 @@ import type { AccountTeamCopy, GameTeamBinding } from './storage/persistence.ts'
 import { cloudConfig } from './sync/cloud.ts';
 import { readableGameTeam, readableTeam, SyncStore } from './sync/syncStore.ts';
 import { mergeProfiles, teamProfilesFrom } from './sync/teamProfiles.ts';
-import { Monogram } from './components/RosterParts.tsx';
+import { AppHeader } from './components/AppHeader.tsx';
 import { RuleProfiles } from './components/RuleProfiles.tsx';
 import { AccountSync, accountPill, cloudPill, ROLE_LABEL, ScoringElsewhere, TEAM_STATUS_LABEL, useCloud, useScorerRole } from './components/Cloud.tsx';
 import { captureArchive, CorruptStorageError, discardGame, importLibrary, importTeams, listLibrary, listProfiles, loadQuickPrefs, readGameCopy, releaseGameCopy, removeFromLibrary, saveQuickPrefs, loadGame, loadGlobals, saveGame, saveGlobals, saveProfileVersion, saveTeam, StaleStorageError } from './storage/persistence.ts';
@@ -64,7 +64,7 @@ import { newId } from './newId.ts';
 import { cloudLibrary, localGameWriteGuard, mayReadGame, readGameScope, readRosterShelf, saveCloudGame } from './storage/scopedAccess.ts';
 
 const id = (): string => newId();
-export const BUILD = 'v0.9.6';
+export const BUILD = 'v0.9.7';
 /** v0.9.0: null unless the build was given the public cloud settings; then the app is v0.8.1 exactly (src/sync/cloud.ts). */
 const CLOUD = cloudConfig();
 const privacyStore = new SyncStore();
@@ -785,10 +785,6 @@ export default function App() {
   const session = cloud?.session ?? null;
   const contextTeam = cloudGame ? cloud?.snap?.teams.find(t => t.teamId === cloudGame.teamId) : undefined;
   const contextRole = cloudGame ? cloud?.engine?.role(cloudGame.teamId) ?? null : null;
-  const identityText = CLOUD && cloud ? (session ? `Signed in: ${session.email}${contextTeam && contextRole ? ` · ${contextTeam.name} · ${ROLE_LABEL[contextRole]}` : ''}` : 'Not signed in · this device only') : null;
-  const accountButton = CLOUD && cloud && !accountOpen
-    ? (session ? <button type="button" className="avatar-btn" aria-label={`${identityText}. Open Account & sync`} onClick={() => go(gameRoute ? 'game/account' : 'account')}><Monogram name={session.email} /></button>
-      : <button type="button" className="secondary small" onClick={() => go(gameRoute ? 'game/account' : 'account')}>Sign in</button>) : null;
   /** The storage sentence follows the real state: never "this browser only" for a Cloud Saved game, never cloud recovery for a local-only one (observations 9 and 11). */
   const libraryNote = !CLOUD ? 'Games are saved on this device only. Back them up to one file now and then, and keep it somewhere safe.'
     : !session ? 'You are not signed in, so these games are saved on this device only. Back them up to one file now and then, and keep it somewhere safe.'
@@ -899,17 +895,27 @@ export default function App() {
   };
   // v0.9.5 (B-113): one fixed-size status pill; transient sync states replace it only after they persist.
   const rawStatusPill = pill && !stale && saveStatus === 'saved'
-    ? { text: pill.text, className: pill.className }
+    ? pill
     : { text: stale ? '◼ Read-only · storage conflict' : saveStatus === 'saving' ? '◌ Saving locally…' : saveStatus === 'failed' ? '● NOT SAVED' : gameVisible ? '● Saved on this device' : '● Local-only scorebook',
         className: saveStatus === 'failed' || stale ? 'status-bad' : gameVisible && saveStatus === 'saved' ? 'is-ok' : '' };
-  const stableStatusPill = useMemo(() => rawStatusPill, [rawStatusPill.text, rawStatusPill.className]);
+  const stableStatusPill = useMemo(() => rawStatusPill, [rawStatusPill.text, rawStatusPill.className, rawStatusPill.cloudSaved]);
   // B-113 calms cloud-sync transitions only. Local save progress and failures stay immediate so the status always tells the truth about this device.
   const syncStatusNeedsCalm = !!pill && !stale && saveStatus === 'saved';
   const statusUrgent = !syncStatusNeedsCalm || rawStatusPill.className.includes('status-bad');
   const shownStatusPill = useCalmValue(stableStatusPill, statusUrgent);
-  return <div className={`app${showNav ? ' has-nav' : ''}`}><header className="app-header"><a className="brand" href={routeHref('home')} onClick={e => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); setLegacyView(null); go('home'); } }}><span className="brand-mark" aria-hidden="true">◆</span> DIAMOND <strong>LEDGER</strong></a>
-      {gameVisible && gameRoute && !accountOpen ? <div className="header-actions">{accountButton}<button className="secondary small" onClick={() => { setEndPreset(undefined); setDialog('controls'); }}>Game ⋯</button></div> : accountButton ? <div className="header-actions">{accountButton}</div> : null}</header>
-    <div className="status-strip" role="status"><span className={`status-pill calm-status ${shownStatusPill.className}`} title={shownStatusPill.text}>{shownStatusPill.text}</span>{gameVisible && (cloudGame?.status === 'local-saved' || (!cloudGame && currentGameBinding && currentGameBinding.upload !== false)) && <span className="status-pill is-warn">{cloud?.snap?.phase === 'offline' ? 'Cloud unavailable · Upload pending' : 'Upload pending'}</span>}{identityText && <span className="identity-text">{identityText}</span>}</div>
+  const uploadPending = gameVisible && (cloudGame?.status === 'local-saved' || (!cloudGame && currentGameBinding && currentGameBinding.upload !== false));
+  return <div className={`app${showNav ? ' has-nav' : ''}`}>
+    <AppHeader
+      onHome={() => { setLegacyView(null); go('home'); }}
+      onControls={gameVisible && gameRoute && !accountOpen ? () => { setEndPreset(undefined); setDialog('controls'); } : undefined}
+      onAccount={CLOUD && cloud && !accountOpen ? () => go(gameRoute ? 'game/account' : 'account') : undefined}
+      account={CLOUD && cloud ? {
+        email: session?.email,
+        teamRole: contextTeam && contextRole ? `${contextTeam.name} · ${ROLE_LABEL[contextRole]}` : undefined,
+      } : null}
+      status={shownStatusPill}
+      pending={uploadPending ? (cloud?.snap?.phase === 'offline' ? 'Cloud unavailable · Upload pending' : 'Upload pending') : undefined}
+    />
     {offline.updateWaiting && <p className="notice" role="status"><strong>Update ready.</strong> A newer version of Diamond Ledger is downloaded but not in use yet, and your games are safe. {offline.updateWaiting && (canApplyUpdate || updateAction === 'working') && <button type="button" className="secondary small" disabled={updateAction === 'working'} onClick={applyUpdate}>{updateAction === 'working' ? 'Updating…' : 'Use the new version now'}</button>} {updateAction === 'timeout' ? 'The update did not take over. Close every Diamond Ledger tab or window and open it again.' : 'When you are between games, back up (More → Export), then close every Diamond Ledger tab or window and open it again. Never clear site data.'}</p>}
     {error && <div className="error banner" role="alert">{error}</div>}
     {info && <div className="info" role="status">{info} <button className="quiet small" onClick={() => setInfo('')}>Dismiss</button></div>}
