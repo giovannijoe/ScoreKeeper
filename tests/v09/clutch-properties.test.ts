@@ -1,0 +1,134 @@
+// B-212 (v1.0.0 clutch hitting analytics): Properties 1 to 3 over random legal games.
+// Property 1: Credit equals the standard statistics (Requirements 1.2, 1.6, 2.6, 6.1, 6.2, 6.4).
+// Property 2: Records match the pre-play state, reference model (Requirements 1.1, 1.3, 1.4, 4.4).
+// Property 3: Undo leaves no trace (Requirement 1.7).
+// Games are built only through the public Engine and the v0.5 test helpers; a transition the Engine rejects is skipped.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import fc from 'fast-check';
+import { latestActiveEvent, proposePlay, replay } from '../../src/domain/engine.ts';
+import { confirmationAction } from '../../src/domain/controller.ts';
+import { officialProjection } from '../../src/domain/export.ts';
+import { isOurHalf } from '../../src/domain/rules.ts';
+import { endHalf, exec, finishOurHalf, game, nextId, play, quick, withBases } from '../v05/helpers.ts';
+import type { ClutchCreditField, GameEvent, GameState, Outcome, PlateAppearanceRecord, PlayAction } from '../../src/domain/types.ts';
+
+const RUNS = 100;
+const FIELDS: readonly ClutchCreditField[] = ['PA', 'AB', 'H', '2B', '3B', 'HR_F', 'HR_I', 'TB', 'BB', 'SF', 'RBI', 'GIDP'];
+const OUTCOMES: readonly Outcome[] = ['1B', '2B', '3B', 'HRI', 'BB', 'K', 'groundout', 'airout', 'GIDP', 'FC'];
+const records = (s: GameState): readonly PlateAppearanceRecord[] => s.view.plateAppearances ?? [];
+const basesOf = (s: GameState) => Object.fromEntries(Object.entries(s.view.bases).map(([b, r]) => [b, { runnerId: r!.id, playerId: r!.playerId }]));
+
+type Step =
+  | { t: 'play'; o: Outcome; opp: number }
+  | { t: 'undo'; opp: number }
+  | { t: 'pair'; opp: number }               // coed male walk + female elected walk as one atomic group
+  | { t: 'bases'; mask: number; opp: number } // withBases: hits that hold earlier runners
+  | { t: 'finish'; opp: number };            // finishOurHalf
+interface Script { side: 'home' | 'away'; coed: boolean; steps: Step[]; ending: 'none' | 'actual' | 'revert' }
+
+const opp = fc.integer({ min: 0, max: 3 });
+const step: fc.Arbitrary<Step> = fc.oneof(
+  { weight: 12, arbitrary: fc.record({ t: fc.constant('play' as const), o: fc.constantFrom(...OUTCOMES), opp }) },
+  { weight: 3, arbitrary: fc.record({ t: fc.constant('undo' as const), opp }) },
+  { weight: 1, arbitrary: fc.record({ t: fc.constant('pair' as const), opp }) },
+  { weight: 1, arbitrary: fc.record({ t: fc.constant('bases' as const), mask: fc.integer({ min: 1, max: 7 }), opp }) },
+  { weight: 1, arbitrary: fc.record({ t: fc.constant('finish' as const), opp }) },
+);
+const script: fc.Arbitrary<Script> = fc.record({
+  side: fc.constantFrom('home' as const, 'away' as const), coed: fc.boolean(),
+  steps: fc.array(step, { minLength: 1, maxLength: 60, size: 'max' }), ending: fc.constantFrom('none' as const, 'actual' as const, 'revert' as const),
+});
+
+const attempt = (s: GameState, f: (s: GameState) => GameState): GameState => { try { return f(s); } catch { return s; } };
+/** Bring the game to our half with no stopped half pending; null when the game is over or cannot move on. */
+function toOurTurn(s: GameState, runs: number): GameState | null {
+  for (let guard = 0; guard < 4; guard++) {
+    if (s.view.status !== 'active') return null;
+    if (s.view.stopReason) { const n = attempt(s, endHalf); if (n === s) return null; s = n; continue; }
+    if (isOurHalf(s.config, s.view)) return s;
+    let n = attempt(s, x => quick(x, runs));
+    if (n === s) n = attempt(s, endHalf);
+    if (n === s) return null;
+    s = n;
+  }
+  return s.view.status === 'active' && isOurHalf(s.config, s.view) && !s.view.stopReason ? s : null;
+}
+function coedPair(s: GameState): GameState {
+  const maleId = nextId(), male = confirmationAction(proposePlay(s, 'BB', maleId)), afterMale = exec(s, male, maleId);
+  const femaleId = nextId(), female = confirmationAction(proposePlay(afterMale, 'BB', femaleId, { elected: true }));
+  return exec(s, { type: 'group', label: 'Coed walk pair', children: [{ id: maleId, action: male }, { id: femaleId, action: female }] }, nextId('grp'));
+}
+/** Play a script; every rejected transition is skipped. */
+function build(sc: Script): GameState {
+  let s = game({ side: sc.side, ...(sc.coed ? { categories: Array.from({ length: 12 }, (_, i) => (i % 2 ? 'F' : 'M') as 'M' | 'F'), gameplay: g => ({ ...g, coed: { enabled: true, trigger: 'male-before-female', femaleOptionOuts: [0, 1, 2] }, absence: { ...g.absence, policy: 'skip' } }) } : {}) });
+  for (const st of sc.steps) {
+    if (st.t === 'undo') { const last = latestActiveEvent(s); if (last) s = attempt(s, x => exec(x, { type: 'undo', targetId: last.id })); continue; }
+    const ours = toOurTurn(s, st.opp); if (!ours) break; s = ours;
+    if (st.t === 'play') s = attempt(s, x => play(x, st.o));
+    else if (st.t === 'pair') s = attempt(s, coedPair);
+    else if (st.t === 'bases') s = attempt(s, x => withBases(x, st.mask));
+    else s = attempt(s, finishOurHalf);
+  }
+  if (sc.ending !== 'none' && s.view.status === 'active') s = attempt(s, x => exec(x, { type: 'endGame', reason: 'time', treatment: sc.ending as 'actual' | 'revert', note: 'test' }));
+  return s;
+}
+/** The active events: each undo removes the latest active unit (mirrors the Engine's LIFO rule). */
+function activeOnly(events: readonly GameEvent[]): GameEvent[] {
+  const active: GameEvent[] = [];
+  for (const e of events) { if (e.action.type === 'undo') active.pop(); else active.push(e); }
+  return active;
+}
+/** Design: a reverted game includes records with inning <= officialCutoff; otherwise all records. */
+function includedInline(s: GameState): readonly PlateAppearanceRecord[] {
+  const ended = s.view.control.ended;
+  return ended?.treatment === 'revert' ? records(s).filter(r => r.inning <= ended.officialCutoff) : records(s);
+}
+const sumBy = (rs: readonly PlateAppearanceRecord[], player: string, f: ClutchCreditField) => rs.reduce((t, r) => t + (r.batterId === player ? r.credit[f] : 0), 0);
+
+test('B-212 Property 1: Credit equals the standard statistics (all records and the official projection)', () => {
+  // **Validates: Requirements 1.2, 1.6, 2.6, 6.1, 6.2, 6.4**
+  fc.assert(fc.property(script, sc => {
+    const s = build(sc), official = officialProjection(s).stats, included = includedInline(s);
+    for (const player of s.config.roster.map(p => p.id)) for (const f of FIELDS) {
+      assert.equal(sumBy(records(s), player, f), s.view.stats[player][f], `${player} ${f}: records vs view.stats`);
+      assert.equal(sumBy(included, player, f), official[player][f], `${player} ${f}: included records vs official projection`);
+    }
+  }), { numRuns: RUNS });
+});
+
+test('B-212 Property 2: Records match the pre-play state (reference model)', () => {
+  // **Validates: Requirements 1.1, 1.3, 1.4, 4.4**
+  fc.assert(fc.property(script, sc => {
+    const s = build(sc), active = activeOnly(s.events);
+    // Reference: every active play of our team, group children in order, with the events that precede it.
+    const expected: { id: string; action: PlayAction; before: GameEvent[] }[] = [];
+    active.forEach((e, i) => {
+      if (e.action.type === 'play') expected.push({ id: e.id, action: e.action, before: active.slice(0, i) });
+      else if (e.action.type === 'group') e.action.children.forEach((c, k) => {
+        if (c.action.type !== 'play') return;
+        const earlier = e.action.type === 'group' ? e.action.children.slice(0, k).map(x => ({ id: x.id, at: e.at, action: x.action })) : [];
+        expected.push({ id: c.id, action: c.action, before: [...active.slice(0, i), ...earlier] });
+      });
+    });
+    const plays = records(s).filter(r => r.kind === 'play');
+    assert.deepEqual(plays.map(r => r.unitId), expected.map(x => x.id), 'one record per active play, in order');
+    plays.forEach((r, i) => {
+      const x = expected[i], pre = replay(s.config, x.before);
+      assert.ok(pre.ok, 'the prefix before a play replays');
+      assert.equal(r.batterId, x.action.batterId); assert.equal(r.outcome, x.action.outcome);
+      assert.equal(r.outsBefore, pre.state.view.outs ?? 0, `${r.unitId} outsBefore`);
+      assert.deepEqual(r.basesBefore, basesOf(pre.state), `${r.unitId} basesBefore`);
+      assert.deepEqual(r.countedRunIds, s.view.creditedRuns[r.unitId], `${r.unitId} countedRunIds`);
+    });
+  }), { numRuns: RUNS });
+});
+
+test('B-212 Property 3: Undo leaves no trace', () => {
+  // **Validates: Requirements 1.7**
+  fc.assert(fc.property(script, sc => {
+    const s = build(sc), full = replay(s.config, s.events), clean = replay(s.config, activeOnly(s.events));
+    assert.ok(full.ok && clean.ok);
+    assert.deepEqual(full.state.view.plateAppearances, clean.state.view.plateAppearances);
+  }), { numRuns: RUNS });
+});
