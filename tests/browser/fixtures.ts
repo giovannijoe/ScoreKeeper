@@ -43,6 +43,14 @@ export function pendingGame(): GameState {
   return execAction(s, ruled.action, d.eventId);
 }
 
+/** B-212: like pendingGame, but the over-limit ruling comes with a runner on second, so that batter's (Taylor's) RISP line is PENDING. */
+export function pendingRispGame(): GameState {
+  let s = withBases(fixture({ profile: 'seed-mls' }), 0b001);
+  s = playOutcome(s, 'HR'); s = playOutcome(s, 'HR'); s = withBases(s, 0b010);
+  const d = draftFor(s, 'XFR');
+  const ruled = reviewRuling(s, d.p, reviewRuling(s, d.p, d.d, { note: 'Over limit: batter out, runner returns' }), { countEffect: 'unresolved' });
+  return execAction(s, ruled.action, d.eventId);
+}
 /** v0.8.0 game library: a finished game with fixed id, opponent, date and side. Each inning: our listed plays then strikeouts to three outs; the opponent's runs by Quick Score. */
 export interface SeasonGameSpec { id: string; opponent: string; date: string; side: 'home' | 'away'; ours: Outcome[][]; theirs: number[]; build?: Build }
 export function seasonGame(spec: SeasonGameSpec): GameState {
