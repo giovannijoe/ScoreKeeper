@@ -8,7 +8,7 @@ Update this file in the same commit that changes the state (release merged, rele
 - In progress: v1.0.0 mobile UX on `feature/v1.0-mobile-ux`. The first checkpoint covers v0.9.7 foundation and shell only.
 
 ## Pending approvals
-- None.
+- v1.0 visual approval, deferred to the v1.0 release (D-58). Until then `feature/v1.0-mobile-ux` is not deployed to `deploy/development`.
 
 ## Open items waiting on Giovanni
 - Q-10 (discard two duplicate games), evidence E-02 to E-05. Detail: `docs/project/backlog.md`.

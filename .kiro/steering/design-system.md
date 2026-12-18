@@ -58,7 +58,9 @@ Read before changing:
 - At 200% text, affected screens have no word broken inside itself and no page-level sideways scroll. Whole words may wrap; long user-entered values wrap or stay contained.
 - Use intrinsic layouts, relative units and container queries where they help. Do not design around one screen size, an exact button count or a fixed column count.
 - A component may scroll internally (a data table) when the page itself does not.
-- Verify every affected role, workflow and state at a small and a large phone size, and tablet when the design supports it. `delivery.md` and `tests/browser/README.md` hold the current matrix.
+- Validation priority (D-58): 360px and 390px phone layouts at normal text size, for scoring speed and visual fidelity. `delivery.md` and `tests/browser/README.md` hold the current matrix.
+- 200% text is a safeguard, not a layout target. Vertical scrolling and stacked controls are acceptable at enlarged sizes. Never compromise the normal-size scoring interface only to keep the 200% layout compact.
+- The existing accessibility, touch-target and 200% suites keep running and must pass. Extend them to new screens, viewports or checks only after an observed usability failure, and then with a regression test for that failure.
 
 ## 9. Hover and motion
 - Hover styles only inside `@media (hover: hover)`.
@@ -80,4 +82,5 @@ Read before changing:
 - `docs/ux/design-system.md` describes the current inventory, navigation contexts, setup, scoring, roster and Stats layouts and the known legacy exceptions. Keep it current and descriptive; it is not a permanent ban on improvement.
 - Until an approved change replaces them, these are regression baselines: Game_Nav and App_Nav, the Stats default views, and the live scoreboard on the Score view only.
 - Intentional visual changes follow `release-process.md`. Never self-approve screenshot baselines or change comparison thresholds.
+- Visual re-baselining is deferred to v1.0 (D-58). Interim checkpoints on `feature/v1.0-mobile-ux` do not regenerate baselines; the CI visual job reports their differences for information only.
 - A UX change updates its requirements, tests, `docs/ux/design-system.md` and its expected visual differences together.

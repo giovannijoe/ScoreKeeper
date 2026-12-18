@@ -1,0 +1,210 @@
+# AGENTS.md — Diamond Ledger
+
+## Project
+
+Diamond Ledger is an existing, working, offline-first slowpitch
+softball scorekeeping application.
+
+Maintain it incrementally. Preserve working functionality, historical
+data, scoring behaviour and the current visual baseline.
+
+Do not regenerate the application or undertake unrelated redesigns,
+rewrites, dependency upgrades or refactors.
+
+## Existing development instructions
+
+The instructions in .kiro/steering/ remain applicable to Codex.
+
+At the start of a task, read:
+
+- .kiro/steering/agents.md
+- .kiro/steering/project-state.md
+- .kiro/steering/cost-discipline.md
+
+Read the relevant additional instructions before working:
+
+| Work | Required guidance |
+| --- | --- |
+| Scoring, rules, statistics, domain tests | docs/project/domain-rules.md |
+| Permissions, authentication, cloud teams | .kiro/steering/authorization.md |
+| UI, CSS, components, browser tests | .kiro/steering/design-system.md and docs/ux/design-system.md |
+| Database and synchronization | docs/cloud/ and .kiro/steering/authorization.md |
+| Specifications | .kiro/steering/specs.md |
+| Releases, merges, deployments, baselines | .kiro/steering/release-process.md |
+| Completion reports | .kiro/steering/delivery.md |
+
+Follow referenced documents directly. Resolve Kiro file inclusions
+by reading their referenced files.
+
+Preserve .kiro/ and its shipped specifications.
+
+## Sources of truth
+
+- Decisions: docs/project/decisions.md
+- Backlog and open questions: docs/project/backlog.md
+- Scoring requirements: docs/project/domain-rules.md
+- Current development state: .kiro/steering/project-state.md
+- Release specifications: .kiro/specs/
+- Design implementation: docs/ux/design-system.md
+
+Decisions are append-only. Never reuse backlog or decision IDs.
+Historical documents describe their respective versions.
+
+If requirements conflict, identify the conflict and obtain
+clarification before changing protected behaviour.
+
+## Architecture and product invariants
+
+- Keep scoring and statistics in src/domain/.
+- Keep persistence and game-library writes in src/storage/.
+- Keep synchronization and capability mirrors in src/sync/.
+- Keep React screens focused on presentation and interaction.
+- Preserve src/frozen/ and read-only historical replay.
+- Preserve offline scoring and local-first saves.
+- Distinguish local and cloud save status.
+- Preserve append-only, hash-chained cloud history.
+- Derive statistics from plays. Never store derived statistics.
+- Preserve player identities, imported records and team independence.
+- Maintain one official scorer per team-owned game.
+- Use additive database migrations and free-tier infrastructure.
+
+Do not change persisted formats or data structures without approval.
+
+Changing scoring, credit or counting behaviour requires Giovanni's
+approval and a recorded decision. Clarifying already-tested behaviour
+does not require a new behavioural approval.
+
+## Authorization
+
+The database is the permission authority.
+
+Use src/sync/permissions.ts to mirror server capabilities.
+Never implement independent permission rules in components.
+
+Distinguish:
+
+- Captain: database team role `owner`
+- Owner: teams.owned_by
+- League Admin: account-level team creation eligibility
+- App Admin: global application administration
+
+Follow the complete authorization matrix in the steering documents.
+
+Keep a server rule, its pgTAP tests, fake gateway implementation and
+contract tests together in the same task.
+
+## UI and accessibility
+
+Preserve the existing application as the visual baseline.
+
+Use src/tokens.css, existing components and established CSS patterns.
+Respect cascade ordering and avoid unrelated visual cleanup.
+
+Maintain mobile-first interactions, accessible names, keyboard
+operation, focus behaviour, contrast and 200% text reflow.
+
+Use 48px default and 44px minimum touch targets with at least 8px
+between scoring targets.
+
+Prioritize 360px and 390px at normal text size. Keep the existing
+200% and accessibility tests passing, but do not extend them without
+an observed usability failure (D-58).
+
+Navigation and major workflow restructuring require an approved spec.
+Never change screenshot baselines or tolerances without approval.
+Visual re-baselining is deferred to the v1.0 release (D-58).
+
+## Development workflow
+
+Before editing:
+
+1. Inspect Git status and preserve existing work.
+2. Identify the responsible files, functions and existing tests.
+3. Read the applicable steering documents and decisions.
+4. Establish the smallest change that satisfies the request.
+
+For bug fixes, add a reproducing regression test first where practical.
+For features, cover the main workflow and important edge cases.
+
+Never delete, skip, weaken or loosen tests to make them pass.
+Investigate flaky tests instead of retrying them to obtain green.
+
+Use one specification per release. Minor maintenance does not require
+a full specification workflow.
+
+## Environment and validation
+
+Use Node.js >=22.13, preferably Node 22 to match CI.
+
+Install dependencies with npm ci.
+
+Standard commands:
+
+    npm run dev
+    npm run typecheck
+    npm test
+    npm run build
+    npm run preview
+
+Additional checks when applicable:
+
+    bash scripts/ops/test-lib.sh
+    node scripts/check-no-secrets.mjs
+    node scripts/check-db-conventions.mjs
+    bash scripts/ops/local-db-test.sh --reset --contract
+
+Database work requires real-stack validation when available.
+Rollback changes require their corresponding proof.
+
+Follow cost-discipline.md for local versus CI validation.
+Browser walkthroughs and functional and visual regression suites
+normally run in CI. Visual baselines require the pinned CI image.
+
+Report unavailable infrastructure and unexecuted checks explicitly.
+
+A local-only build requires no cloud credentials.
+Optional cloud builds use VITE_SK_CLOUD_URL and VITE_SK_CLOUD_KEY.
+
+Never commit credentials, privileged keys or database passwords.
+
+## Git, CI and release safety
+
+Follow .kiro/steering/release-process.md in full.
+
+Protect existing worktrees and stashes. Never clean, reset, switch
+or overwrite Giovanni's checkout.
+
+Use separate verified worktrees for release work.
+
+Confirm release branch names before creation.
+Use the established scripts in scripts/ops/.
+
+CI runs on eligible ready-for-review pull requests to main and
+manual dispatch. Draft and skipped runs do not count as tested.
+
+Never merge, tag, deploy or update visual baselines without the
+required explicit approvals and successful gates.
+
+Preserve the exact approval phrases defined in release-process.md.
+
+Never force-push, squash or rebase-merge releases.
+
+The development deployment is a live pilot.
+Production requires separate approval.
+
+## Delivery
+
+Read .kiro/steering/delivery.md before reporting completion.
+
+Report:
+
+- What changed.
+- Files modified and why.
+- Tests added, modified, removed, passed or failed.
+- Important uncovered behaviour.
+- Possible regressions and unverified checks.
+- Relevant branch, commit, PR and CI references.
+
+Explain why no test changes were needed when applicable.
+
+Never claim validation that was not performed.

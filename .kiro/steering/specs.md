@@ -17,7 +17,7 @@ One Kiro spec per release; it replaces the old plan and feature-status files.
 
 ## design.md
 - Name the files, functions, migrations and screens that change, and the expected visual baseline changes (which screens, both phone sizes).
-- A UI change also names the roles, states, text sizes (default and 200%) and viewports it affects, and the `docs/ux/design-system.md` sections it updates (`design-system.md`).
+- A UI change also names the roles, states, text sizes (normal first; 200% only where existing suites cover it) and viewports it affects, and the `docs/ux/design-system.md` sections it updates (`design-system.md`).
 - Any migration or permission change: the additive plan, its pgTAP or contract tests, and who does the independent review.
 - A migration that replaces existing functions or triggers lists every replaced object, including triggers it changes indirectly, and the rollback restores each one.
 - A migration that adds or reorders row locks has a lock table: every path that locks the affected tables, in order, including existing triggers and foreign-key cascades (for example an `auth.users` deletion). One global order for the whole release.
