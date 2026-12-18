@@ -203,3 +203,40 @@ test('B-212 Property 6: Rates agree with the existing rate rules', () => {
     assert.equal(got.SR3BPct, c.opp3B > 0 ? (100 * c.sr3b) / c.opp3B : null, 'SR3B%');
   }), { numRuns: RUNS });
 });
+// Property 7: aggregation over 1 to 4 random legal games (task 3.7). Every game uses the helpers' roster (P0#0, P1#1, ...), so
+// Person_Keys repeat across games and summation is exercised; a game may be renamed to give it Person_Keys of its own.
+import { aggregateClutch, gameClutch } from '../../src/domain/clutch.ts';
+import { personKey } from '../../src/domain/library.ts';
+const COUNTER_KEYS = [...RISP_KEYS, 'opp3B', 'sr3b'] as const;
+const shortScript: fc.Arbitrary<Script> = fc.record({
+  side: fc.constantFrom('home' as const, 'away' as const), coed: fc.boolean(),
+  steps: fc.array(step, { minLength: 1, maxLength: 25 }), ending: fc.constantFrom('none' as const, 'actual' as const, 'revert' as const),
+});
+const gameList = fc.array(fc.record({ sc: shortScript, renamed: fc.boolean() }), { minLength: 1, maxLength: 4 }).chain(gs =>
+  fc.tuple(fc.constant(gs), fc.shuffledSubarray(gs.map((_, i) => i), { minLength: gs.length, maxLength: gs.length })));
+/** Reference: per-game gameClutch counters keyed by Person_Key and summed field by field, without addCounters. */
+function summedByPerson(states: readonly GameState[]): Map<string, ClutchCounters> {
+  const out = new Map<string, ClutchCounters>();
+  for (const s of states) for (const [playerId, c] of Object.entries(gameClutch(s))) {
+    const p = s.config.roster.find(x => x.id === playerId)!, k = personKey(p.name, p.number);
+    const acc = out.get(k) ?? zeroClutch();
+    for (const f of COUNTER_KEYS) acc[f] += c[f];
+    acc.pending = acc.pending || c.pending;
+    out.set(k, acc);
+  }
+  return out;
+}
+const sorted = (m: Map<string, ClutchCounters>) => [...m.entries()].sort(([a], [b]) => a.localeCompare(b));
+test('B-212 Property 7: Aggregation sums before rating and ignores order', () => {
+  // **Validates: Requirements 3.7, 7.2, 7.3, 7.5**
+  fc.assert(fc.property(gameList, ([gs, order]) => {
+    const states = gs.map(({ sc, renamed }, i) => {
+      const s = build(sc);
+      return renamed ? { ...s, config: { ...s.config, roster: s.config.roster.map(p => ({ ...p, name: `G${i} ${p.name}` })) } } : s;
+    });
+    const agg = aggregateClutch(states), expected = summedByPerson(states);
+    assert.deepEqual(sorted(agg), sorted(expected), 'aggregate equals the field-wise sum by Person_Key');
+    assert.deepEqual(sorted(aggregateClutch(order.map(i => states[i]))), sorted(agg), 'the same map for a permutation of the games');
+    for (const [k, c] of expected) assert.deepEqual(clutchRates(agg.get(k)!), clutchRates(c), `${k}: rates of the aggregate equal rates of the sum`);
+  }), { numRuns: RUNS });
+});
