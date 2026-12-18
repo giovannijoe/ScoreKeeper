@@ -48,17 +48,26 @@ No existing test was deleted, skipped or loosened.
 ## Not changed
 No migration. `git diff 50a9b85..HEAD` is empty for `src/frozen/`, `src/storage/`, `src/sync/` and `supabase/`. No navigation, token or shared primitive change.
 
-## Expected visual differences
-`stats-season` at 360×800 and 390×844 only (the new category control above the players table). Baselines are not updated here; re-baselining is deferred to the v1.0 release (D-58).
-
+## Visual differences (task 9, D-58)
+The spec expected only `stats-season` to differ. CI run 50359945162 (`d145013`) reported 30 differing screenshots: 15 names at both 360×800 and 390×844. All 30 already differ on the base branch, so none is caused by this PR except the change inside `stats-season`.
+- Baselines were last committed in `c2182df` ("v0.9.6 new screen baselines"), an ancestor of `0c47e91` (v0.9.7). No baseline changed in `50a9b85..HEAD`. D-58 defers re-baselining to the v1.0 release.
+- No CI run exists on `50a9b85`. The latest base run is 50215523252 on `feature/v1.0-mobile-ux` @ `0c47e91` (v0.9.7). Its visual job failed on the same 30 screenshots, by name and viewport.
+- Pixel counts that match the base run exactly: `cloud-sign-in`, `more`, `scorebook`, `setup` and `setup-text200`. The cloud screens (`cloud-account-unsynced`, `cloud-conflict`, `cloud-scoring-elsewhere`, `cloud-sign-in-text200`, `home-dashboard`, `team-overview`) differ in both runs.
+- Pixel counts that moved: `score-our-half-runners`, `score-our-half-empty-text200` and `teams`. These come from v0.9.8 (`bd9c2eb`, live scoring) and v0.9.9 (`50a9b85`, team management), which changed `Scoring.tsx`, `Teams.tsx`, `TeamRoster.tsx` and `styles.css` after `0c47e91`. This PR does not touch those components. Its CSS adds only new classes (`.sort-header`, `.clutch-table`, `.clutch-help`), which are used only in `ClutchTable.tsx`.
+- `stats-season` changes because of this PR: the page grows from 2038px to 2090px at 360×800 (the Batting / Clutch control), and the pixel diff goes from 67963 to 74126. This is the expected difference.
+- Per screen: `stats-season` already differs on the base, and this PR adds the Batting / Clutch control to it. The other 14 screens already differ on the base and are not new in this PR. No artifact download was needed.
+Baselines are not updated here.
 ## Notes for reviewers
 - The jersey-number tie-break compares numbers as text, so "10" sorts before "9".
 - Sorting the Player column descending also reverses the number tie-break (the whole name-then-number comparison is negated).
 - `aggregateClutch` omits players with no included plate appearance, so such players have no Clutch row.
 
 ## CI
-- Run: _TBD_
-
+CI was started by hand (workflow_dispatch). The pushes after `d145013` are docs-only, so they have no new CI run.
+- Run 50357852987 on `b9d6387`: database, backup pass. Validate fails: `stats-clutch.spec.ts:181` at 360×800 and 390×844 (page-level sideways scroll from the clutch screen-reader text). This was fixed in `d145013`. Visual fails: base differences, see above.
+- Run 50359945162 on `d145013`: database, backup pass. Validate: 417 passed, 1 failed, `tests/browser/cloud.spec.ts:143` (two devices, offline take-over becomes a conflict). That test does not cover the clutch screens. It is logged as flaky B-213 and was not investigated or re-run (Giovanni's decision). Visual fails: 30 differences, see Visual differences.
+## Local preview
+From `/Users/giovanni.gravesandecarr/dev/sk-worktrees/clutch-hitting-analytics`: `npm run build && npm run preview`, then open http://localhost:4173. You need saved games: score one or more games, or use Stats → Games → Import games (JSON). Then open Stats → Season, scroll to the players table and choose Clutch.
 ## Review
 - Round 1 (`67f6071`, `.agents/clutch-hitting-analytics-review-round1.md`): Engine edit confirmed purely additive; credit diff, XFR and absent-out resolution, group children, SR3B (Q-27 to Q-29), official cut-off and Person_Key aggregation match the spec. Blocking: none. Major: M-1, clutch minimums and sort reset on the Batting / Clutch switch (Requirement 11.8). Minor: six, listed.
 - Round 2 (`aee2c9d`, `.agents/clutch-hitting-analytics-review-round2.md`): M-1 fixed (state held in `Season`) with a browser regression test (runs in CI). Local checks pass (typecheck, 583 unit tests, build, secrets). Minor m-1 to m-5 left for Giovanni with recommendations (leave as is); m-6 (this description) fixed.
