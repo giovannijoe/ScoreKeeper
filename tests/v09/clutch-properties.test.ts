@@ -132,3 +132,74 @@ test('B-212 Property 3: Undo leaves no trace', () => {
     assert.deepEqual(full.state.view.plateAppearances, clean.state.view.plateAppearances);
   }), { numRuns: RUNS });
 });
+// Properties 4 to 6: classification, counters and rates over generated PA_Records and counters (task 3.4 to 3.6).
+import { addRecord, clutchRates, isRisp, isSr3b, isThirdBaseOpportunity, zeroClutch } from '../../src/domain/clutch.ts';
+import type { ClutchCounters } from '../../src/domain/clutch.ts';
+import { rates, zeroStats } from '../../src/domain/engine.ts';
+import type { Base, CreditField } from '../../src/domain/types.ts';
+const ALL_OUTCOMES: readonly Outcome[] = ['1B', '2B', '3B', 'HR', 'HRI', 'BB', 'airout', 'groundout', 'K', 'GIDP', 'IFF', 'FC', 'ROE', 'XFR'];
+const PENDING_FIELDS: readonly CreditField[] = ['PA', 'AB', 'H', 'TB', 'RBI'];
+const small = fc.nat({ max: 4 });
+const credit: fc.Arbitrary<Record<ClutchCreditField, number>> = fc.record({
+  PA: fc.nat({ max: 1 }), AB: fc.nat({ max: 1 }), H: small, '2B': small, '3B': small, HR_F: small, HR_I: small,
+  TB: small, BB: small, SF: small, RBI: small, GIDP: small,
+});
+const paRecord: fc.Arbitrary<PlateAppearanceRecord> = fc.record({
+  mask: fc.integer({ min: 0, max: 7 }), tag: fc.nat({ max: 999 }), outs: fc.integer({ min: 0, max: 2 }),
+  kind: fc.constantFrom('play' as const, 'absent-out' as const), outcome: fc.constantFrom(...ALL_OUTCOMES), batterOut: fc.boolean(),
+  credit, thirdCounted: fc.boolean(), otherCounted: fc.subarray(['r1', 'r2', 'batter']), pending: fc.subarray([...PENDING_FIELDS]),
+}).map(g => {
+  const basesBefore: Partial<Record<Base, { runnerId: string; playerId: string }>> = {};
+  for (const b of [1, 2, 3] as const) if (g.mask & (1 << (b - 1))) basesBefore[b] = { runnerId: `run${b}-${g.tag}`, playerId: `p${b}` };
+  const countedRunIds = [...g.otherCounted.map(x => `${x}-${g.tag}`), ...(g.thirdCounted && basesBefore[3] ? [basesBefore[3].runnerId] : [])];
+  return {
+    unitId: `u${g.tag}`, kind: g.kind, ...(g.kind === 'play' ? { outcome: g.outcome } : {}), batterId: 'batter', inning: 1, half: 'top' as const,
+    outsBefore: g.outs, basesBefore, batterOut: g.kind === 'absent-out' ? true : g.batterOut, countedRunIds, credit: g.credit, pending: g.pending,
+  };
+});
+const RISP_KEYS = ['PA', 'AB', 'H', '2B', '3B', 'HR', 'TB', 'BB', 'SF', 'RBI', 'GIDP'] as const;
+const creditOf = (r: PlateAppearanceRecord, k: typeof RISP_KEYS[number]) => k === 'HR' ? r.credit.HR_F + r.credit.HR_I : r.credit[k];
+test('B-212 Property 4: Classification predicates match the definitions', () => {
+  // **Validates: Requirements 2.1, 2.3, 2.5, 4.1, 4.3, 4.5**
+  fc.assert(fc.property(paRecord, r => {
+    const b = r.basesBefore, risp = b[2] !== undefined || b[3] !== undefined;
+    const opp = r.kind === 'play' && b[3] !== undefined && r.outsBefore <= 1;
+    const sr = opp && r.credit.H === 0 && !r.countedRunIds.includes(b[3]!.runnerId) && (r.batterOut || r.outcome === 'FC' || r.outcome === 'ROE');
+    assert.equal(isRisp(r), risp, 'isRisp');
+    assert.equal(isThirdBaseOpportunity(r), opp, 'isThirdBaseOpportunity');
+    assert.equal(isSr3b(r), sr, 'isSr3b');
+    const c = addRecord(zeroClutch(), r);
+    assert.ok(c.PA <= 1 && c.opp3B <= 1 && c.sr3b <= 1, 'one record adds at most 1 to RISP PA, 3B OPP and SR3B');
+    assert.equal(c.PA, risp ? r.credit.PA : 0); assert.equal(c.opp3B, opp ? 1 : 0); assert.equal(c.sr3b, sr ? 1 : 0);
+  }), { numRuns: RUNS });
+});
+test('B-212 Property 5: Counters are filtered sums and stay bounded', () => {
+  // **Validates: Requirements 2.4, 2.6, 4.5**
+  fc.assert(fc.property(fc.array(paRecord, { maxLength: 40 }), rs => {
+    const c = rs.reduce(addRecord, zeroClutch()), risp = rs.filter(r => r.basesBefore[2] !== undefined || r.basesBefore[3] !== undefined);
+    for (const k of RISP_KEYS) {
+      const sum = risp.reduce((t, r) => t + creditOf(r, k), 0), total = rs.reduce((t, r) => t + creditOf(r, k), 0);
+      assert.equal(c[k], sum, `RISP ${k} is the credit sum over RISP records`);
+      assert.ok(c[k] <= total, `RISP ${k} <= standard total`);
+    }
+    assert.equal(c.pending, risp.some(r => r.pending.length > 0), 'pending iff a RISP record holds pending fields');
+    assert.ok(c.sr3b <= c.opp3B && c.opp3B <= rs.filter(r => r.kind === 'play').length, 'SR3B <= 3B OPP <= play records');
+  }), { numRuns: RUNS });
+});
+const counters: fc.Arbitrary<ClutchCounters> = fc.record({
+  PA: fc.nat({ max: 50 }), AB: fc.nat({ max: 50 }), H: fc.nat({ max: 50 }), '2B': fc.nat({ max: 20 }), '3B': fc.nat({ max: 20 }), HR: fc.nat({ max: 20 }),
+  TB: fc.nat({ max: 200 }), BB: fc.nat({ max: 20 }), SF: fc.nat({ max: 10 }), RBI: fc.nat({ max: 50 }), GIDP: fc.nat({ max: 10 }),
+  opp3B: fc.nat({ max: 30 }), sr3b: fc.nat({ max: 30 }), pending: fc.boolean(),
+});
+test('B-212 Property 6: Rates agree with the existing rate rules', () => {
+  // **Validates: Requirements 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 4.8, 4.9**
+  fc.assert(fc.property(counters, c => {
+    const std = rates({ ...zeroStats(), PA: c.PA, AB: c.AB, H: c.H, '2B': c['2B'], '3B': c['3B'], HR_F: c.HR, TB: c.TB, BB: c.BB, SF: c.SF, RBI: c.RBI, GIDP: c.GIDP });
+    const got = clutchRates(c);
+    assert.equal(got.AVG, c.AB > 0 ? std.AVG : null, 'AVG');
+    assert.equal(got.OBP, c.AB + c.BB + c.SF > 0 ? std.OBP : null, 'OBP');
+    assert.equal(got.SLG, c.AB > 0 ? std.SLG : null, 'SLG');
+    assert.equal(got.OPS, c.AB > 0 ? got.OBP! + got.SLG! : null, 'OPS');
+    assert.equal(got.SR3BPct, c.opp3B > 0 ? (100 * c.sr3b) / c.opp3B : null, 'SR3B%');
+  }), { numRuns: RUNS });
+});
