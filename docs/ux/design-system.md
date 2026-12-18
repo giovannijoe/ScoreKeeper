@@ -20,6 +20,7 @@ History: UX Phase 1 (v0.7.0) introduced the tokens and fonts, v0.7.1 the live sc
 | `src/components/ScheduledGame.tsx` | The same saved plan summary on Home, Overview and Games. |
 | `src/components/TeamDashboard.tsx` | Team Dashboard: Overview (record, Primary_Action, next game, recent results), Roster, Games, Access. |
 | `src/components/StatsViews.tsx` | `StatsScreen`: This game, Season and Games, and a past game's detail. Figures come from `src/domain/library.ts`. |
+| `src/components/ClutchTable.tsx` | `ClutchTable` (B-212): the Season players panel's Clutch category. Min RISP AB and Min 3B OPP selects, the sortable clutch table and the *About clutch stats* help. Presentation only: rows, cells, thresholds and sorting come from `src/domain/clutch.ts`. |
 | `src/components/Cloud.tsx` | Account & sync, `TeamAccess`, `LeagueAdminPanel`, `AppAdminPanel`, the status pills. |
 
 ## Tokens
@@ -51,11 +52,13 @@ Typography: body Inter; h1, h2, `.eyebrow` and numeric displays in Barlow Conden
 | Buttons | `.primary .secondary .quiet .danger`; sizes `.small` (44) · default (48) · `.big` (64) · `.full`; `.file-picker`; `.avatar-btn` |
 | Choices | `.seg` option groups; `.seg.side-pill` segmented pill (also `.stats-tabs` for Stats views and Team sections); `.chip` toggles in `.chip-row`; `.check` and `.check.switch`; `Stepper` |
 | Status and labels | `.badge`, `.status-chip`, `.status-pill` (`.is-ok .is-warn .status-bad`, `.calm-status`), `.notice .info .error`, `.eyebrow`, `.section-heading` |
-| Lists and data | `.roster-row`, `.home-list`, `.info-list`, `.summary-list`, `.leader-list`, `.game-list`/`.game-row`, `table.line-score`, `table.season-table`, `.table-scroll` |
+| Lists and data | `.roster-row`, `.home-list`, `.info-list`, `.summary-list`, `.leader-list`, `.game-list`/`.game-row`, `table.line-score`, `table.season-table`, `.table-scroll`, `.sort-header` sortable column headers |
 | Layout | `.button-row`, `.form-grid`, `.stepper-grid`, `.sticky-actions`, `.filter-row` |
 | Identity | `Monogram`, `.team-identity`, `.team-card`, `.team-heading` |
 
 Invisible hit-area extensions (`::after`) keep compact controls at the 44px floor: `.brand`, `.check`, `.last-inning`.
+
+Sortable table header (B-212, `table.clutch-table`): each column header is `<th scope="col" aria-sort="ascending | descending | none">` containing `<button type="button" class="sort-header">` with the column label; activating it sorts by that column, and activating the current column reverses the direction. `.sort-header` inherits the header's font and colour, has no border or background, and keeps `min-block-size` and `min-inline-size` at `--tap-min` (44px). Focus is a 3px `--focus` outline at `:focus-visible`; the `--sunken` hover background sits inside `@media (hover: hover)` so touch screens show no sticky hover. A visually hidden `<caption>` names the current sort. The rules are the B-212 block at the end of `styles.css`.
 
 ## Navigation contexts (v0.9.6)
 | Context | Navigation | Notes |
@@ -94,6 +97,8 @@ The diamond shows the player who reached and a CR tag when applicable. Lineup & 
 **Other game views.** Stats (opens on This game, heading *Batting statistics*), Scorebook, Teams (roster editing that never changes the game in progress), More (Export: this game, season, every game; Account entry; Set up a new game; Restore).
 
 **Stats outside a game.** App_Nav STATS and the Setup link open *Season stats and past games* (Season and Games only). `.season-card` (dark), leaders, chip filters and the games list.
+
+**Season players: Batting / Clutch (B-212).** Below Leaders, the Season players table is headed by a `Statistics category` control, a `.seg.side-pill.stats-tabs` group of two `aria-pressed` buttons: Batting (default, the existing players table) and Clutch. Clutch shows the heading *Clutch hitting* and `ClutchTable`: Min RISP AB (Any, 5, 10, 20) and Min 3B OPP (Any, 3, 5, 10) selects in a `.filter-row`, a "N of M players" count, then Player, RISP AB, AVG/RISP, OPS/RISP, 3B OPP, SR3B and SR3B% in `table.season-table.clutch-table` inside `.table-scroll`, sorted by OPS/RISP descending at first. An undefined or below-minimum rate shows a dash with a visually hidden reason. A `<details class="clutch-help">` defines each term. The category, selects and sort are component state only and are never saved. The season card and Leaders do not change (D-59).
 
 **Setup rosters.** A row is drag grip, order, jersey, name and a ⋮ `RowMenu` (move to the top / up / down / to the bottom, bench, remove, with names such as "Move Mike up"); M / F and call-up marks sit on a second line. One menu is open at a time; Escape or a tap outside closes it and focus returns to its ⋮.
 
