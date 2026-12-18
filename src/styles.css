@@ -2974,6 +2974,11 @@ html:has(.sticky-actions) {
   outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
+/* The screen-reader text in dash cells and the caption is absolutely positioned (.sr-only). Without a positioned
+   ancestor inside .table-scroll it is not clipped by the scroller and widens the page past the phone viewport. */
+.clutch-table {
+  position: relative;
+}
 .clutch-table th[scope="col"] {
   padding-block: 0;
 }
