@@ -240,3 +240,82 @@ test('B-212 Property 7: Aggregation sums before rating and ignores order', () =>
     for (const [k, c] of expected) assert.deepEqual(clutchRates(agg.get(k)!), clutchRates(c), `${k}: rates of the aggregate equal rates of the sum`);
   }), { numRuns: RUNS });
 });
+// Property 8: listing and sorting rules (task 3.8). Listing drives clutchView itself with a synthetic SeasonView: clutchView reads
+// only season.games[].state (config.roster, view.plateAppearances, view.control) and season.players, so each game is a minimal
+// state holding generated PA_Records (paRecord above) for a generated roster. Expected counters come from addRecord (Property 5).
+import { clutchView, sortClutchRows, OPP_3B_OPTIONS, RISP_AB_OPTIONS } from '../../src/domain/clutch.ts';
+import type { ClutchCell, ClutchColumn, ClutchRow, ClutchSort } from '../../src/domain/clutch.ts';
+import type { SeasonView } from '../../src/domain/library.ts';
+const DEFAULT_SORT: ClutchSort = { column: 'ops', direction: 'desc' };
+const COLUMNS: readonly ClutchColumn[] = ['player', 'rispAB', 'avg', 'ops', 'opp3B', 'sr3b', 'sr3bPct'];
+const NAMES = ['Ana', 'ana', 'Bea', 'Cy', 'Dee'], NUMBERS = ['1', '2', '10', '9'];
+const people = fc.uniqueArray(fc.record({ name: fc.constantFrom(...NAMES), number: fc.constantFrom(...NUMBERS) }), { maxLength: 8, selector: p => personKey(p.name, p.number) });
+const listingCase = fc.record({
+  people, minRispAB: fc.constantFrom(...RISP_AB_OPTIONS), min3BOpp: fc.constantFrom(...OPP_3B_OPTIONS),
+  games: fc.array(fc.array(fc.record({ who: fc.nat({ max: 9 }), r: paRecord }), { maxLength: 30 }), { minLength: 1, maxLength: 3 }),
+  listedOnly: fc.array(fc.boolean(), { minLength: 8, maxLength: 8 }), // false: the person is filtered out of season.players
+});
+test('B-212 Property 8a: clutchView lists exactly the rows meeting a minimum and masks the groups below it', () => {
+  // **Validates: Requirements 11.3, 11.4, 11.5**
+  fc.assert(fc.property(listingCase, ({ people: ps, minRispAB, min3BOpp, games, listedOnly }) => {
+    const roster = ps.map((p, i) => ({ id: `pl${i}`, name: p.name, number: p.number }));
+    const states = games.map(g => ({
+      config: { roster },
+      view: { plateAppearances: ps.length === 0 ? [] : g.map(({ who, r }) => ({ ...r, batterId: `pl${who % ps.length}` })), control: {} },
+    }));
+    const players = ps.filter((_, i) => listedOnly[i]).map(p => ({ key: personKey(p.name, p.number), name: p.name, number: p.number }));
+    const season = { games: states.map(state => ({ state })), players } as unknown as SeasonView;
+    const view = clutchView(season, { minRispAB, min3BOpp }, DEFAULT_SORT);
+    const expected = new Map<string, ClutchCounters>();
+    for (const s of states) for (const r of s.view.plateAppearances) {
+      const p = roster.find(x => x.id === r.batterId)!, k = personKey(p.name, p.number);
+      expected.set(k, addRecord(expected.get(k) ?? zeroClutch(), r));
+    }
+    const listed = players.filter(p => {
+      const c = expected.get(p.key); if (!c) return false;
+      return (c.PA >= 1 && c.AB >= minRispAB) || (c.opp3B >= 1 && c.opp3B >= min3BOpp);
+    }).map(p => p.key).sort();
+    assert.deepEqual(view.rows.map(r => r.key).sort(), listed, 'listed rows are exactly those meeting Requirement 11.3');
+    assert.equal(view.filteredPlayers, players.length);
+    const below: ClutchCell = { missing: 'below-minimum' };
+    for (const row of view.rows) {
+      const c = expected.get(row.key)!, rt = clutchRates(c);
+      assert.deepEqual(row.counters, c, `${row.key}: true counters`);
+      assert.equal(row.rispAB, c.AB); assert.equal(row.opp3B, c.opp3B); assert.equal(row.sr3b, c.sr3b);
+      const show = (v: number | null, meets: boolean): ClutchCell => !meets ? below : v === null ? { missing: 'undefined' } : { value: v };
+      assert.deepEqual(row.avg, show(rt.AVG, c.AB >= minRispAB), `${row.key}: AVG/RISP cell`);
+      assert.deepEqual(row.ops, show(rt.OPS, c.AB >= minRispAB), `${row.key}: OPS/RISP cell`);
+      assert.deepEqual(row.sr3bPct, show(rt.SR3BPct, c.opp3B >= min3BOpp), `${row.key}: SR3B% cell`);
+    }
+  }), { numRuns: RUNS });
+});
+const cellArb: fc.Arbitrary<ClutchCell> = fc.oneof(
+  fc.integer({ min: 0, max: 4 }).map(v => ({ value: v / 4 })),
+  fc.constantFrom({ missing: 'undefined' as const }, { missing: 'below-minimum' as const }),
+);
+const rowsArb: fc.Arbitrary<ClutchRow[]> = fc.array(fc.record({
+  name: fc.constantFrom(...NAMES), number: fc.constantFrom(...NUMBERS), avg: cellArb, ops: cellArb, sr3bPct: cellArb,
+  rispAB: fc.nat({ max: 3 }), opp3B: fc.nat({ max: 3 }), sr3b: fc.nat({ max: 3 }),
+}), { maxLength: 20 }).map(rs => rs.map((r, i) => ({ ...r, key: `row${i}`, pending: false, counters: zeroClutch(), rates: clutchRates(zeroClutch()) })));
+const sortArb: fc.Arbitrary<ClutchSort> = fc.record({ column: fc.constantFrom(...COLUMNS), direction: fc.constantFrom('asc' as const, 'desc' as const) });
+const valueOf = (row: ClutchRow, column: Exclude<ClutchColumn, 'player'>): number | null => {
+  const v = row[column]; return typeof v === 'number' ? v : 'value' in v ? v.value : null;
+};
+const person = (a: ClutchRow, b: ClutchRow) => a.name.localeCompare(b.name) || a.number.localeCompare(b.number);
+test('B-212 Property 8b: sortClutchRows is a permutation with missing cells last and ties by name then number', () => {
+  // **Validates: Requirements 10.4, 10.5**
+  fc.assert(fc.property(rowsArb, sortArb, (rows, sort) => {
+    const out = sortClutchRows(rows, sort), sign = sort.direction === 'asc' ? 1 : -1;
+    assert.deepEqual(out.map(r => r.key).sort(), rows.map(r => r.key).sort(), 'a permutation');
+    for (let i = 1; i < out.length; i++) {
+      const a = out[i - 1], b = out[i];
+      if (sort.column === 'player') { assert.ok(sign * person(a, b) <= 0, `${a.key} before ${b.key}: player ${sort.direction}`); continue; }
+      const x = valueOf(a, sort.column), y = valueOf(b, sort.column);
+      assert.ok(!(x === null && y !== null), `${a.key} (missing) before ${b.key} (value)`);
+      if (x !== null && y !== null) {
+        assert.ok(sign * (x - y) <= 0, `${a.key} before ${b.key}: ${sort.column} ${sort.direction}`);
+        if (x === y) assert.ok(person(a, b) <= 0, `${a.key} before ${b.key}: equal values by name then number`);
+      } else if (x === null && y === null) assert.ok(person(a, b) <= 0, `${a.key} before ${b.key}: missing cells by name then number`);
+    }
+  }), { numRuns: RUNS });
+});
