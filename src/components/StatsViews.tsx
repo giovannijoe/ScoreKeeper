@@ -5,6 +5,7 @@ import { seasonStatsLabel } from '../domain/statLabels.ts';
 import type { GamesFilter, LeaderMetric, LibraryGame, LibraryRecord, SeasonFilter } from '../domain/library.ts';
 import type { GameState } from '../domain/types.ts';
 import { StatsView } from './Panels.tsx';
+import { ClutchTable } from './ClutchTable.tsx';
 
 /** v0.8.0 Stats: This game (the box score, unchanged), Season (team summary, leaders, season batting) and Games (the game library). */
 export type StatsTab = 'game' | 'season' | 'games';
@@ -64,6 +65,7 @@ export function StatsScreen({ game, slotId = null, records, busy, onRemove, onDo
 function Season({ games, seasonKey: key, onOpen, onAll, onDownloadCsv }: { games: LibraryGame[]; seasonKey: string; onOpen: (id: string) => void; onAll: () => void; onDownloadCsv?: (name: string, csv: string) => void }) {
   const [filter, setFilter] = useState<SeasonFilter>({ search: '', minPA: 0, women: false, lastN: null });
   const [metric, setMetric] = useState<LeaderMetric>('OBP');
+  const [category, setCategory] = useState<'batting' | 'clutch'>('batting');
   const view = useMemo(() => seasonView(games, key, filter), [games, key, filter]);
   if (!view) return <section className="panel"><h2>Season</h2><p className="muted">No saved games yet. Every game you score is kept here.</p></section>;
   const shownMetric = leaderMetrics(view).includes(metric) ? metric : 'OBP';
@@ -97,10 +99,13 @@ function Season({ games, seasonKey: key, onOpen, onAll, onDownloadCsv }: { games
       {top.length === 0 ? <p className="muted">No player matches these filters yet.</p>
         : <ol className="leader-list">{top.map(({ line, value }, i) => <li key={line.key}><span className="leader-rank">{i + 1}</span><span className="jersey-badge" aria-hidden="true">{line.number || '–'}</span><span className="leader-name">{line.name}<span className="sr-only"> #{line.number}</span></span>
           <span className="leader-bar" aria-hidden="true"><span style={{ inlineSize: `${max ? Math.max(4, Math.round(value / max * 100)) : 0}%` }} /></span><strong className="leader-value">{formatLeader(value, shownMetric)}{line.pending ? '…' : ''}</strong></li>)}</ol>}
+      <div className="seg side-pill stats-tabs" role="group" aria-label="Statistics category"><button type="button" aria-pressed={category === 'batting'} onClick={() => setCategory('batting')}>Batting</button><button type="button" aria-pressed={category === 'clutch'} onClick={() => setCategory('clutch')}>Clutch</button></div>
+      {category === 'clutch' ? <><h2>Clutch hitting</h2><ClutchTable view={view} /></> : <>
       <h2>Season batting</h2>
       <p className="muted">{view.players.length} of {view.allPlayers} player{view.allPlayers === 1 ? '' : 's'} · G = games with a plate appearance.</p>
       {view.players.length > 0 && <div className="table-scroll"><table className="season-table"><thead><tr><th>Player</th><th>G</th><th>PA</th><th>AB</th><th>R</th><th>H</th><th>2B</th><th>3B</th><th>HR</th><th>RBI</th><th>BB</th><th>SF</th><th>OBP</th><th>OPS</th><th>SLG</th><th>AVG</th>{view.hasCourtesy && <th>CR</th>}</tr></thead>
         <tbody>{view.players.map(l => <tr key={l.key}><th>{l.name} <span className="muted">#{l.number}</span>{l.pending ? ' …' : ''}</th><td>{l.games}</td><td>{l.stats.PA}</td><td>{l.stats.AB}</td><td>{l.stats.R}</td><td>{l.stats.H}</td><td>{l.stats['2B']}</td><td>{l.stats['3B']}</td><td>{l.HR}</td><td>{l.stats.RBI}</td><td>{l.stats.BB}</td><td>{l.stats.SF}</td><td>{formatRate(l.OBP)}</td><td>{formatRate(l.OPS)}</td><td>{formatRate(l.SLG)}</td><td>{formatRate(l.AVG)}</td>{view.hasCourtesy && <td>{l.CR}</td>}</tr>)}</tbody></table></div>}
+      </>}
       {onDownloadCsv && <div className="button-row"><button className="secondary" onClick={() => onDownloadCsv(`season-stats-${view.season.teamName.replace(/[^A-Za-z0-9]+/gu, '-').replace(/^-|-$/gu, '') || 'team'}-${view.season.year}.csv`, seasonCsv(seasonView(games, key)!))}>Season stats CSV</button></div>}
     </section>
     <section className="panel" aria-labelledby="recent-games-heading"><div className="section-heading"><h2 id="recent-games-heading">Recent games</h2><button className="quiet small" onClick={onAll}>All games →</button></div>
