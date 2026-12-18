@@ -24,9 +24,33 @@ patch before merge.)
 | Who confirms rules | The **Captain confirms the team's copy**. League-level ownership comes later (B-201) |
 | Statistics source | Game and season figures are recomputed by replaying the plays (`officialProjection` in `src/domain/export.ts`, `seasonView` in `src/domain/library.ts`). They are never stored and never computed in screen code |
 | Season and season player | A season is one team name in one calendar year. A season player is one name plus jersey number, because player ids are reused by Setup's sample rows; a renamed or renumbered player starts a new season line |
+| RISP statistics | A plate appearance is RISP when a runner was on second or third immediately before it, with 0, 1 or 2 outs; it counts once however many runners were in scoring position. RISP PA, AB, H, 2B, 3B, HR (HR(F) + HR(I)), TB, BB, SF, RBI and GIDP are the player's normal credit summed over RISP plate appearances only. AVG/RISP = H/AB, OBP/RISP = (H+BB)/(AB+BB+SF), SLG/RISP = TB/AB, OPS/RISP = OBP/RISP + SLG/RISP; a zero denominator shows a dash, and OPS/RISP shows a dash when RISP AB is 0 (D-59). Rates come from counters summed over all included games, never averaged per game. Derived from replay, never stored |
+| SR3B | A third-base opportunity (3B OPP) is a play plate appearance with a runner on third and 0 or 1 out before it. SR3B (stranded runner on third) is a 3B OPP where the batter is credited no hit, the original third-base runner's run does not count on that play, and either the batter is out or the play is a fielder's choice or reached on error (D-59, Q-27). "Scores" means the run counted for the team. SR3B% = SR3B / 3B OPP × 100. Treatments are in the edge-case table below |
 | Finished games | A finished game never appears as in progress and cannot be taken over or handed off; viewing it again is fine |
 | Take-over | A Captain can take over any game; a scorer only games they started; handoff works for everyone |
 | Coed | M/F categories; walk options per association; a last-out CR uses the same category |
+
+SR3B and RISP edge cases (D-59; runner on third and 0 or 1 out before, unless the row says otherwise):
+
+| Situation (runner on third, 0 or 1 out before) | 3B OPP | SR3B | RISP effect |
+|---|---|---|---|
+| Strikeout, infield fly, dead-ball out (XFR penalty), runner holds | 1 | 1 | PA, AB |
+| Ground out or caught ball, runner scores and the run counts | 1 | 0 | PA, AB (SF instead of AB when the sacrifice-fly rule applies) |
+| Sacrifice fly scores the runner | 1 | 0 | PA, SF |
+| Caught ball, runner doubled off or out on appeal | 1 | 1 | PA, AB |
+| Double play, 1 out before: batter out, runner crosses but the run does not count (Q-29) | 1 | 1 | PA, AB, GIDP when a ground force DP |
+| Double play, 0 out before: batter out, runner's run counts | 1 | 0 | PA, AB, GIDP when a ground force DP |
+| Fielder's choice, batter safe, runner out at home or held, run does not count (Q-27) | 1 | 1 | PA, AB |
+| Reached on error, runner's run does not count (Q-27) | 1 | 1 | PA, AB |
+| Fielder's choice or reached on error, runner's run counts | 1 | 0 | PA, AB |
+| Hit (any), including a batter put out stretching (Q-28) | 1 | 0 | PA, AB, H, TB |
+| Walk, BB2, authorized walk | 1 | 0 | PA, BB |
+| XFR with pending AB, H, TB | 1 | by movements | PA now; AB, H, TB after statResolve; row pending meanwhile |
+| Absent-slot auto-out (Q-30) | 0 | 0 | Only the resolved PA and AB credit |
+| Runner out between plays ends the half before the PA | no record | no record | none |
+| Courtesy runner on third | same runner id | same rule | same rule |
+| Two outs before | 0 | 0 | RISP still counts when 2B or 3B is occupied |
+| Run cap or walk-off limit reached mid-play | Handled by "run counted"; with the cap, a play is only allowed while at least one run can count, and the runner from third crosses first in normal scoring orders | | |
 
 Invariants that make rule fixes safe: scoring history is immutable, frozen game formats replay exactly, and statistics
 come from replay, so a corrected engine rule fixes old games without any data change.
