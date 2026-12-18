@@ -149,16 +149,16 @@ export function ScoringElsewhere({ game, role, isMe, scorerRole, busy, onBecome,
   const canTake = !final && game.scorer === 'other-device' && hasRole(role, 'scorer') && (role === 'owner' || isMe);
   const follower = !hasRole(role, 'scorer');
   // v0.9.4 (B-104): say who is scoring, and why there is no take-over button when there is none.
-  const why = follower ? 'You can follow it here; plays cannot be recorded on this device.'
+  const why = follower ? 'Following only.'
     : final ? 'This game is Final. To change it, a Captain or Co-Captain reopens it in Game info.'
     : game.scorer === 'other-device' && !canTake ? 'Ask them to hand off scoring on their device, or ask the Captain to take over.'
-    : 'Plays cannot be recorded here unless this device becomes the scorer.';
-  return <div className="notice" role="status" aria-label="Scoring authority">
-    <strong>{game.scorer === 'nobody' ? 'Nobody is scoring this game.' : `Scoring: ${scorerName(isMe, scorerRole)}, on another device.`}</strong> {why}
+    : '';
+  return <div className="notice scoring-authority" role="status" aria-label="Scoring authority">
+    <strong>Read-only · {game.scorer === 'nobody' ? 'Nobody is scoring this game.' : `Scoring: ${scorerName(isMe, scorerRole)}, on another device.`}</strong> {why}
     <div className="button-row">
       {canClaim && <button className="secondary small" disabled={busy} onClick={() => onBecome('claim')}>Score this game</button>}
       {canTake && <button className="secondary small" disabled={busy} onClick={() => { if (window.confirm('Take over scoring on this device? Plays the other device has not uploaded yet will not be added automatically; they stay on that device as a conflict copy.')) onBecome('take-over'); }}>Take over scoring</button>}
-      {onLoadNewer && <button className="secondary small" disabled={busy} onClick={onLoadNewer}>A newer copy is in the cloud: Load it</button>}
+      {onLoadNewer && <button className="secondary small" disabled={busy} onClick={onLoadNewer}>Load newer copy</button>}
     </div></div>;
 }
 

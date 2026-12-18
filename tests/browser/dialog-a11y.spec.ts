@@ -93,6 +93,7 @@ test.describe('Review play · nested detail panels', () => {
   test('Details for a runner opens a panel whose Done button returns focus to that runner\'s Details button', async ({ page }) => {
     await openGame(page, withBases(fixture(), 0b010));
     await page.getByRole('button', { name: /^1B/ }).click();
+    await dialog(page).getByRole('button', { name: /^Edit runners/ }).click();
     const details = dialog(page).getByRole('button', { name: /^Details and Why unavailable\? for Mike/ });
     await details.click();
     await expect(dialog(page).getByRole('button', { name: 'Done' })).toBeVisible();

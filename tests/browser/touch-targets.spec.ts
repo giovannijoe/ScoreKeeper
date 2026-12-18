@@ -108,6 +108,7 @@ for (const viewport of VIEWPORTS) {
       await reach(page, withBases(fixture(), 0b110));
       await tap(page, /^1B/);
       await expect(dialog(page)).toBeVisible();
+      await dialog(page).getByRole('button', { name: /^Edit runners/ }).click();
       const hits = await expectTouchable(page, '.review-sheet');
       expect(hits.filter(h => h.label.includes('SAFE')).length).toBeGreaterThanOrEqual(12);
       const save = hits.find(h => h.label.includes('Save single'))!;
@@ -118,6 +119,7 @@ for (const viewport of VIEWPORTS) {
       await reach(page, withBases(fixture(), 0b011));
       await tap(page, /^GIDP/);
       await expect(dialog(page)).toBeVisible();
+      await dialog(page).getByRole('button', { name: /^Edit runners/ }).click();
       await expectTouchable(page, '.review-sheet');
       const out = page.locator('.review-destinations button.dest-out[aria-pressed="true"]').first();
       const edit = page.getByRole('button', { name: /^Edit out for/ }).first();
@@ -126,12 +128,16 @@ for (const viewport of VIEWPORTS) {
       expect(e!.y - (o!.y + o!.height), 'gap between the OUT destination and Edit').toBeGreaterThanOrEqual(5.5);
     });
 
-    test('Play Confirmation sheet keeps its footprint: still a full-height sheet with its Save row on screen', async ({ page }) => {
+    test('Play Confirmation fits its contents at the bottom with Cancel and Save on screen', async ({ page }) => {
       await reach(page, withBases(fixture(), 0b110));
       await tap(page, /^1B/);
       const sheet = page.locator('.review-sheet');
       const box = (await sheet.boundingBox())!;
-      expect(Math.round(box.height)).toBe(viewport.height);
+      expect(Math.round(box.y + box.height)).toBe(viewport.height);
+      expect(box.height).toBeLessThan(viewport.height * 0.9);
+      await expect(sheet.getByRole('button', { name: 'Cancel' })).toBeInViewport({ ratio: 1 });
+      await expect(sheet.getByRole('button', { name: /^Save single/ })).toBeInViewport({ ratio: 1 });
+      await expectTouchable(page, '.review-sheet');
       await expect(page.getByRole('button', { name: /^Save single/ })).toBeInViewport();
     });
 

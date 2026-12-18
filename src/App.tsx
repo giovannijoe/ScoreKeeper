@@ -28,7 +28,7 @@ import type { Basics } from './components/Setup.tsx';
 import { CourtesyDialog } from './components/Courtesy.tsx';
 import { courtesyText } from './domain/courtesy.ts';
 import { statPolicyLabel } from './domain/statLabels.ts';
-import { CoedPrompt, CompletionPanel, DueTurnCard, DueUp, FieldAndLineup, InertGrid, OpponentHalf, PlayGrid, ScoreHeader, timeOffer, useClock } from './components/Scoring.tsx';
+import { CoedPrompt, CompletionPanel, DueTurnCard, DueUp, FieldAndLineup, InertGrid, OpponentHalf, PlayGrid, ScoreDetails, ScoreHeader, timeOffer, useClock } from './components/Scoring.tsx';
 import { GameControls, LegacyView, LineupManager, Scorebook } from './components/Panels.tsx';
 import { StatsScreen } from './components/StatsViews.tsx';
 import { isContinuation, libraryExportJson, libraryGames, matchup, parseLibraryImport, seasonCsv, seasonKey, seasonView, summarize } from './domain/library.ts';
@@ -64,7 +64,7 @@ import { newId } from './newId.ts';
 import { cloudLibrary, localGameWriteGuard, mayReadGame, readGameScope, readRosterShelf, saveCloudGame } from './storage/scopedAccess.ts';
 
 const id = (): string => newId();
-export const BUILD = 'v0.9.7';
+export const BUILD = 'v0.9.8';
 /** v0.9.0: null unless the build was given the public cloud settings; then the app is v0.8.1 exactly (src/sync/cloud.ts). */
 const CLOUD = cloudConfig();
 const privacyStore = new SyncStore();
@@ -978,7 +978,7 @@ export default function App() {
         {tab === 'score' && activeGame && <section className="panel scoring" aria-label="Scoring">
           {(mercy || time?.reached) && !stopped && <div className="offer-card" role="status"><strong>{mercy ?? time?.text}</strong>{(mercy || time?.offer) && <button className="primary full" disabled={scoringDisabled} onClick={() => { setEndPreset(mercy ? 'mercy' : 'time'); setDialog('controls'); }}>End Game — {mercy ? 'mercy' : 'time'}</button>}{!mercy && time && !time.offer && <p className="muted">No automatic end: the umpire decides.</p>}</div>}
           {ours ? <>
-            <FieldAndLineup state={game} onManage={() => setDialog('lineup')} onCourtesy={() => setDialog('courtesy')} />
+            <FieldAndLineup state={game} onManage={() => setDialog('lineup')} onCourtesy={scoringDisabled ? undefined : () => setDialog('courtesy')} />
             <CoedPrompt state={game} disabled={scoringDisabled} run={run} onWalk={() => pickPlay('BB', { elected: true })} />
             {dueUnavailable ? <DueTurnCard state={game} disabled={scoringDisabled} run={run} /> : <div className="grid-stack">
               <InertGrid inert={stopped}><PlayGrid state={game} disabled={scoringDisabled || stopped} onPick={pickPlay} onOverLimit={overLimit} extra={<div className="button-row">{Object.values(game.view.bases).map(r => r && <button key={r.id} className="danger small" disabled={scoringDisabled || stopped} onClick={() => void run({ type: 'runnerOut', runnerId: r.id })}>{game.config.roster.find(p => p.id === r.playerId)?.name} · tagged OUT between plays</button>)}</div>} /></InertGrid>
@@ -990,6 +990,7 @@ export default function App() {
         </section>}
         {tab === 'stats' && <StatsScreen libraryNote={libraryNote} game={game} records={library} busy={disabled} onRemove={removeGame} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onDownloadCsv={downloadStatsCsv} />}
         {tab === 'book' && <Scorebook state={game} disabled={scoringDisabled} run={run} />}
+        {tab === 'score' && <ScoreDetails state={game} />}
         {/* v0.9.2: the scattered game labels (date, side, rules, statistics, ROE) are one quiet "Game info" line; the full rules are in Game ⋯ → Rules. */}
         {tab === 'score' && <details className="game-info"><summary>Game info</summary>
           <dl className="info-list">

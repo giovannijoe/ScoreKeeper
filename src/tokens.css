@@ -114,6 +114,15 @@
   --tap: 48px;
   --tap-lg: 64px;
   --tap-xl: 84px;
+  /* Scoring and play confirmation */
+  --play-recap-size: .8125rem;
+  --hit-line: #91bdff;
+  --base-width: 4rem;
+  --diamond-side: 4rem;
+  --sheet-limit: 92dvh;
+  --sheet-scrim: #0a274b55;
+  --sheet-blur: 3px;
+  --radius-sheet: 22px;
   /* Motion */
   --dur-fast: 120ms;
   --dur-base: 200ms;

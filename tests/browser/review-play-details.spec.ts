@@ -15,6 +15,7 @@ test.describe('Review · error details', () => {
   test('choosing "On error" for a runner offers Error details; the saved play keeps the cause and the out the error saved him from', async ({ page }) => {
     await openGame(page, withBases(fixture(), ON_2B_3B));
     await tap(page, /^1B/);
+    await dialog(page).getByRole('button', { name: /^Edit runners/ }).click();
     const mike = actor(page, /Mike #10/);
     await expect(mike.getByRole('button', { name: 'Error details' }), 'no error cause chosen yet').toHaveCount(0);
     await mike.getByRole('button', { name: 'On error' }).click();
@@ -40,6 +41,7 @@ test.describe('Review · error details', () => {
   test('without a "saved out" choice the cause alone is saved; switching the cause away drops the saved-out choice', async ({ page }) => {
     await openGame(page, withBases(fixture(), ON_2B_3B));
     await tap(page, /^1B/);
+    await dialog(page).getByRole('button', { name: /^Edit runners/ }).click();
     const mike = actor(page, /Mike #10/);
     await mike.getByRole('button', { name: 'On error' }).click();
     await mike.getByRole('button', { name: 'Error details' }).click();
@@ -56,6 +58,7 @@ test.describe('Review · error details', () => {
     await openGame(page, withBases(fixture(), ON_2B_3B));
     const before = await storedEventCount(page);
     await tap(page, /^1B/);
+    await dialog(page).getByRole('button', { name: /^Edit runners/ }).click();
     await actor(page, /Mike #10/).getByRole('button', { name: 'On error' }).click();
     await actor(page, /Mike #10/).getByRole('button', { name: 'Error details' }).click();
     await dialog(page).locator('select').selectOption({ label: '3B' });

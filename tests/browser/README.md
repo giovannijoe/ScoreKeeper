@@ -25,7 +25,7 @@ Each spec builds a deterministic game with the real engine (`fixtures.ts`, fixed
 | `lineup` | Manage Lineup: substitutions, re-entry rules, unavailable batters, skip / auto-out |
 | `game-controls` | Last inning, timer (start / pause / resume / adjust / expiry), End Game (actual, revert, mercy), rules summary |
 | `end-half-early` | End Half Early dialog and its effects |
-| `review-play` | Fielder's choice, double plays and out sequencing, runner movement, RBI and hit credit |
+| `review-play` | Compact review and expanded runner editing, fielder’s choice, double plays and out sequencing, runner movement, RBI and hit credit |
 | `scorebook` | Last-in-first-out undo, UNDONE history, resolving pending statistical credit |
 | `scoring-v081` | v0.8.1: HR(F) never locked (automatic out, or the umpire ruling), the regrouped play buttons, the scoreboard on the Score view only, opponent fence HR in the Scorebook |
 | `league-association` | v0.8.1: leagues based on NSA / SPN / USSSA and the rules they inherit; a new league saved from one |
@@ -44,12 +44,14 @@ Each spec builds a deterministic game with the real engine (`fixtures.ts`, fixed
 | `more-drawer` | More drawer: declared infield fly, umpire-confirmed legal fence HR, runner tagged out between plays |
 | `fence-reconcile` | Game controls → Fence counts: reconciling an unknown count, validation, effect on the matching rule, Undo |
 | `review-play-details` | Review Play: error details, scorer note, over-limit fence ruling (every count effect, pending credit, dead-ball-out profile) and the opponent's over-limit HR |
-| `scoring-layout` | v0.7.1 live scoring layout: at 390×844 all 14 play buttons sit above the bottom bar without scrolling, including after a saved play (Undo bar showing); at 360×800 with 200 % text no word is broken across lines and nothing scrolls sideways on 13 scoring screens and dialogs |
+| `scoring-layout` | v0.9.8 live scoring layout: at 360×800 and 390×844 all 14 play buttons sit above the bottom bar without scrolling, including after a saved play (Undo bar showing); at 360×800 with 200 % text no word is broken across lines and nothing scrolls sideways on 13 scoring screens and dialogs |
 | `setup-layout` | v0.7.2 setup and lineup layout (16 tests): progress bar, Away / Home pill, clamped steppers and coed switch start a real game; sticky Next stays on screen; roster ⋮ menus (actions, focus back on ⋮, one open at a time, Escape / tap outside); five-view bottom bar with exports, new game and restore in More, and a link to More from a finished game; Teams during a game never changes the game; no broken word or sideways scroll at 200 % text on 7 setup, teams and More screens |
 | `touch-targets` | Mobile touch targets at 360×800, 390×844 and 412×915: probes `elementFromPoint` to measure the real tappable area (about 44 × 44) of every control on the Score, Opponent, Review, dialog and Setup screens, and that no control is overlapped. v0.9.6 adds Home, Team Overview and App_Nav structure, AA text contrast and first-screen Primary_Action checks at 360×800 and 390×844 |
 
 * **v0.9.6 navigation in tests:** two bottom bars. Game_Nav (`Game views`, buttons with `aria-pressed`: Score, Stats, Scorebook, Teams, More) on every `game/*` route; App_Nav (`App views`, links with `aria-current`: HOME, TEAMS, STATS, ACCOUNT) for a signed-in account outside a game; none on Setup, Lineup and Confirm Game. App-level STATS opens *Season stats and past games*, not This game (`v096-navigation`). Home, Team Overview and App_Nav get touch, contrast and structural checks at normal text size in `touch-targets`; a 200 % check for them is deferred (B-207, D-58).
 * **v0.8.1 navigation in tests:** Setup has a Game page and a Lineup page in one form; `toLineup()` and `coedOn()` (setup-helpers.ts) move between them and `rowAction()` opens the Lineup page first. The scoreboard is on the Score view only: `score()` (support.ts) opens it. The game file is saved from Game ⋯ (*Save game file (JSON)*); CSVs are under More → Export.
+
+The v0.9.8 review is a bottom sheet sized to its content. The touch suite checks its bottom edge, compact height and fully visible Cancel and Save actions. Tests that change destinations, causes or out order first open **Edit runners & outs**. The same workflow and saved-state assertions apply.
 
 ## Visual regression (`visual.spec.ts`)
 

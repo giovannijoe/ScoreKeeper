@@ -1,3 +1,4 @@
+import { PlayIcon } from './PlayIcon.tsx';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { availableActions, capFor, isOurHalf, mercyOffer, opponentWalkoffMargin } from '../domain/engine.ts';
@@ -38,7 +39,7 @@ export function timeOffer(state: GameState, now: number): TimeOffer {
 }
 export function ScoreHeader({ state, now, clockSuspect, onWhyFence, onLastInning, disabled = false }: { state: GameState; now: number; clockSuspect: boolean; onWhyFence: () => void; onLastInning?: () => void; disabled?: boolean }) {
   const v = state.view, c = state.config, ours = isOurHalf(c, v), cap = capFor(c, v);
-  const fenceOn = c.league.gameplay.fence.mode !== 'none', gate = fenceGate(c, v, ours ? 'us' : 'opponent');
+  const fenceOn = !['none', 'unlimited'].includes(c.league.gameplay.fence.mode), gate = fenceGate(c, v, ours ? 'us' : 'opponent');
   const remaining = timerRemainingMs(v.control.timer, now);
   const final = v.inning >= v.control.finalInning;
   return <section className="panel scoreboard" aria-label="Score">
@@ -50,13 +51,21 @@ export function ScoreHeader({ state, now, clockSuspect, onWhyFence, onLastInning
       <div><span className="value">{cap === null ? 'OPEN' : cap}</span><span className="label">{cap === null ? 'NO RUN CAP' : 'RUN CAP'}</span></div></div>}
     <div className="board-foot">
     {fenceOn && <div className={`rule-row${['review', 'unconfirmed', 'wait', 'blocked'].includes(gate.status) ? ' amber' : ''}`}><span><strong>Fence HR</strong> · Us {allowanceCount(c, v, 'us') ?? '?'} / {c.opponent} {allowanceCount(c, v, 'opponent') ?? '?'} · {ours ? '' : `${c.opponent}: `}{gate.short}</span>{gate.reason && <button className="quiet small" onClick={onWhyFence}>Why?</button>}</div>}
-    {!fenceOn && <div className="rule-row"><span><strong>Fence HR</strong> · No fence (N/A) · HR(I) available</span></div>}
     {remaining !== null && <div className={`rule-row${remaining <= 0 || clockSuspect ? ' amber' : ''}`} role="timer"><span><strong>Timer</strong> · {remaining > 0 ? `${clock(remaining)} remaining${v.control.timer.pausedAt ? ' · PAUSED' : ''}` : 'Time reached — umpire decision required'}</span>{clockSuspect && <span className="badge amber">Timer needs review (device clock changed)</span>}</div>}
+    </div>
+  </section>;
+}
+/** Secondary information stays reachable below the play controls. Limited budgets stay live on the board. */
+export function ScoreDetails({ state }: { state: GameState }) {
+  const { config: c, view: v } = state;
+  const mode = c.league.gameplay.fence.mode;
+  return <div className="score-details">
+    {mode === 'none' && <div className="rule-row">Fence HR · No fence (N/A) · HR(I) available</div>}
+    {mode === 'unlimited' && <div className="rule-row">Fence HR · Us {allowanceCount(c, v, 'us') ?? '?'} / {c.opponent} {allowanceCount(c, v, 'opponent') ?? '?'} · Unlimited</div>}
     <details><summary>Line score</summary><div className="table-scroll"><table className="inning-table"><caption className="sr-only">Runs by inning</caption><thead><tr><th>Team</th>{v.innings.map((_, i) => <th key={i} className={i + 1 === v.inning ? 'current-inning' : ''}>{i + 1}</th>)}<th>R</th></tr></thead><tbody>
       <tr><th>{c.teamName}</th>{v.innings.map((r, i) => <td key={i}>{r.us ?? '—'}{r.us !== null && !r.usEnded ? '*' : ''}</td>)}<td><strong>{v.score.us}</strong></td></tr>
       <tr><th>{c.opponent}</th>{v.innings.map((r, i) => <td key={i}>{r.opponent ?? '—'}{r.opponent !== null && !r.opponentEnded ? '*' : ''}</td>)}<td><strong>{v.score.opponent}</strong></td></tr></tbody></table></div><p className="muted">* half in progress · — not played</p></details>
-    </div>
-  </section>;
+  </div>;
 }
 export function FieldAndLineup({ state, onManage, onCourtesy }: { state: GameState; onManage: () => void; /** v0.9.3 (SK-11): shown only when the league allows courtesy runners and someone is on base in our half. */ onCourtesy?: () => void }) {
   const v = state.view, c = state.config;
@@ -66,10 +75,12 @@ export function FieldAndLineup({ state, onManage, onCourtesy }: { state: GameSta
     <div className="field" aria-label="Bases">
       <div className="diamond" aria-hidden="true" />{([1, 2, 3] as const).map(base => { const r = v.bases[base]; const p = r && playerById(c, r.playerId), cr = r?.runBy ? playerById(c, r.runBy) : undefined;
         // v0.9.3 (SK-11): the base keeps showing the player who reached; a courtesy runner adds a small CR tag (the name is read out).
-        return <div className={`base base-${base}${r ? ' occupied' : ''}`} key={base}><span>{base}B</span><strong>{p ? p.name : 'Empty'}{cr && <> <span className="cr-tag" aria-hidden="true">CR</span><span className="sr-only">, courtesy runner {cr.name}</span></>}</strong></div>; })}<div className="home-plate" aria-hidden="true">⌂</div></div>
-    <div><ol className="upcoming" aria-label="Batting order: now, on deck, in the hole">{strip.map((u, i) => { const p = playerById(c, u.playerId); return <li key={u.slotId + i} className={cls[i]}><span className="slot-label">{labels[i]}{i === 0 && <span className="game-line"> · {gameLine(v.stats[u.playerId])}</span>}</span><span className="who">{p?.name} <span className="muted">#{p?.number}</span>{c.league.gameplay.coed.enabled && p?.category && <span className={`mf mf-${p.category}`} aria-label={p.category === 'F' ? 'female' : 'male'}>{p.category}</span>}</span>{u.marker && <span className="marker">{u.marker}</span>}</li>; })}</ol>
-      <button className="secondary full" onClick={onManage}>Manage lineup / substitutes</button>
-      {courtesy && <button className="secondary full" onClick={onCourtesy}>Courtesy runner…</button>}</div>
+        return <div className={`base base-${base}${r ? ' occupied' : ''}`} key={base}><span>{base}B</span><strong>{p ? p.name : 'Empty'}{cr && <> <span className="cr-tag" aria-hidden="true">CR</span><span className="sr-only">, courtesy runner {cr.name}</span></>}</strong></div>; })}<div className="home-plate" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M3 17V8l7-6 7 6v9Z" fill="none" stroke="currentColor" strokeWidth="2" /></svg></div></div>
+    <ol className="upcoming" aria-label="Batting order: now, on deck, in the hole">{strip.map((u, i) => { const p = playerById(c, u.playerId); return <li key={u.slotId + i} className={cls[i]}><span className="slot-label">{labels[i]}{i === 0 && <span className="game-line"> · {gameLine(v.stats[u.playerId])}</span>}</span><span className="who">{p?.name}{p?.number?.trim() && <> <span className="muted">#{p.number}</span></>}{c.league.gameplay.coed.enabled && p?.category && <span className={`mf mf-${p.category}`} aria-label={p.category === 'F' ? 'female' : 'male'}>{p.category}</span>}</span>{u.marker && <span className="marker">{u.marker}</span>}</li>; })}</ol>
+    <div className="runner-controls">
+      <button className="secondary" onClick={onManage} aria-label="Manage lineup / substitutes">Manage lineup</button>
+      {courtesy && <button className="secondary courtesy-action" onClick={onCourtesy} aria-label="Courtesy runner…"><PlayIcon />Courtesy runner</button>}
+    </div>
   </div>;
 }
 /** Opponent half: our lineup is secondary information, shown compactly BELOW the opponent scoring panel. */
@@ -98,7 +109,7 @@ export function PlayGrid({ state, disabled, onPick, onOverLimit, extra }: { stat
     const gate = o === 'HR' ? fenceGate(state.config, state.view) : null;
     const note = over ? (tap?.kind === 'out' ? 'Over limit · out' : gate && (gate.status === 'blocked' || gate.status === 'wait') ? 'Over limit · umpire' : gate?.short ?? '') : e.enabled ? long : SHORT_WHY[o]?.(state) ?? 'Unavailable';
     // v0.8.1: the full name ("Single", "Caught fly") is read out but not shown, so the buttons stay small; a reason or an over-limit note is shown.
-    return <button key={k} className={`play${['1B', '2B', '3B', 'HR', 'HRI', 'BB'].includes(o) ? ' hit' : OUTISH.includes(o) ? ' outish' : ''}${over ? ' over-limit' : ''}`} disabled={disabled || !enabled} aria-describedby={`why-${k}`} onClick={() => over ? onOverLimit?.() : onPick(o, o === 'airout' ? { caught: k as CaughtKind } : {})}><strong>{short}{!enabled ? ' 🔒' : ''}</strong><small id={`why-${k}`} className={e.enabled && !over ? 'sr-only' : undefined}>{note}</small></button>; };
+    return <button key={k} className={`play${['1B', '2B', '3B', 'HR', 'HRI', 'BB'].includes(o) ? ' hit' : OUTISH.includes(o) ? ' outish' : ''}${over ? ' over-limit' : ''}`} disabled={disabled || !enabled} aria-describedby={`why-${k}`} onClick={() => over ? onOverLimit?.() : onPick(o, o === 'airout' ? { caught: k as CaughtKind } : {})}><strong>{short}</strong><small id={`why-${k}`} className={e.enabled && !over ? 'sr-only' : undefined}>{note}</small></button>; };
   return <div>
     {GROUPS.map(([title, keys], i) => <div key={title} className="play-group" role="group" aria-labelledby={`${groupId}-${i}`}><p className="play-group-label" id={`${groupId}-${i}`}>{title}</p>
       <div className="play-grid">{GRID.filter(g => keys.includes(g[0])).map(button)}</div></div>)}

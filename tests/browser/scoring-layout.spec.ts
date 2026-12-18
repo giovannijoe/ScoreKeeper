@@ -1,5 +1,5 @@
 // v0.7.1 scoring layout (UX Phase 2). Pins the two promises of the release on real screens, loaded through the real Restore control:
-//  1. At 390 x 844 (the reference phone) the 14 hit and out buttons are on screen, above the bottom bar, without scrolling.
+//  1. At 390 x 844 and 360 x 800 the 14 hit and out buttons are on screen, above the bottom bar, without scrolling.
 //  2. At 360 x 800 with 200 % text, no word is broken across two lines and the page never scrolls sideways, on every scoring screen
 //     and the dialogs opened from it. (A word may still wrap whole to the next line; only a break INSIDE a word fails.)
 import { expect, test } from '@playwright/test';
@@ -46,8 +46,8 @@ const SCREENS: Screen[] = [
 ];
 
 test.describe('v0.7.1 scoring layout', () => {
-  test.describe('at 390 x 844', () => {
-    test.use({ viewport: { width: 390, height: 844 } });
+  for (const viewport of [{ width: 390, height: 844 }, { width: 360, height: 800 }]) test.describe(`at ${viewport.width} x ${viewport.height}`, () => {
+    test.use({ viewport });
     test('the 14 hit and out buttons are on screen above the bottom bar, without scrolling', async ({ page }) => {
       await freezeClock(page);
       await openGame(page, withBases(fixture({ innings: 5 }), 0b101));
@@ -55,7 +55,7 @@ test.describe('v0.7.1 scoring layout', () => {
       await page.evaluate(() => window.scrollTo(0, 0));
       const nav = page.getByRole('navigation', { name: 'Game views' });
       const bar = (await nav.boundingBox())!;
-      expect(Math.round(bar.y + bar.height), 'the bottom bar sits on the bottom edge').toBe(844);
+      expect(Math.round(bar.y + bar.height), 'the bottom bar sits on the bottom edge').toBe(viewport.height);
       const plays = page.locator('button.play');
       await expect(plays).toHaveCount(14);
       for (let i = 0; i < 14; i++) {

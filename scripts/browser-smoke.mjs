@@ -86,6 +86,7 @@ check('strikeout with runners on: no confirm screen (dead ball, runners cannot m
 // 3. Feedback #1 + #5: line out, runner from 3rd scores, runner from 1st thrown out advancing → sacrifice fly; no LDP button.
 check('no LDP or SF buttons on the grid', await page.getByRole('button', { name: /^LDP|^SF/ }).count() === 0);
 await tap(/^Line out/); await page.waitForSelector('role=dialog');
+await tap(/^Edit runners/);
 check('caught-ball Review offers plain jargon for runner outs', await page.getByRole('button', { name: /Thrown out advancing/ }).count() === 2 && await page.getByRole('button', { name: /Doubled off/ }).count() === 2 && await page.getByRole('button', { name: /Left early · appeal/ }).count() === 2);
 await page.getByRole('region', { name: /Mike.*on 3B/ }).getByRole('button', { name: /SAFE Home/ }).click();
 await page.getByRole('region', { name: /Giovanni.*on 1B/ }).getByRole('button', { name: /Thrown out advancing/ }).click();

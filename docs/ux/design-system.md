@@ -1,6 +1,6 @@
 # Scorekeeper design system: current implementation
 
-Status: descriptive, v0.9.7 foundation checkpoint. The durable rules are in `.kiro/steering/design-system.md`; this file records what the app looks like and how it is built today, so a change can be planned against the real baseline. It is not a ban on improvement: an approved UX change updates this file in the same commit (D-56).
+Status: descriptive, v0.9.8 live scoring and review checkpoint. The durable rules are in `.kiro/steering/design-system.md`; this file records what the app looks like and how it is built today, so a change can be planned against the real baseline. It is not a ban on improvement: an approved UX change updates this file in the same commit (D-56).
 
 History: UX Phase 1 (v0.7.0) introduced the tokens and fonts, v0.7.1 the live scoreboard and bottom bar, v0.7.2 setup, rosters, Teams and More, v0.8.0 Stats and the game library, v0.8.1 the field-feedback layout, and v0.9.6 Home, App_Nav and the Team Dashboard. Per-release screenshot notes: `docs/ux/<release>-visual-changes.md`. Visual reference: `docs/ux/Diamond Ledger UI Design Study.png`.
 
@@ -14,7 +14,7 @@ History: UX Phase 1 (v0.7.0) introduced the tokens and fonts, v0.7.1 the live sc
 | `src/components/BottomNav.tsx` | `BottomNav` (Game_Nav) and `AppNav` (App_Nav), sharing the `.bottom-nav` classes and inline SVG icons. |
 | `src/components/SetupParts.tsx` | `StepBar` (Game · Lineup · League rules), `Stepper` (number field with −/+), `SidePicker` (Away / Home pill). |
 | `src/components/RosterParts.tsx` | `RowMenu` (⋮ menu on a `<details>`), `Monogram` (two-letter mark, `initials()`), `useDragReorder` (pointer and arrow-key reordering). |
-| `src/components/Dialog.tsx` | Modal card or full-height sheet: focus trap, Escape, inert background, scroll lock, focus return. |
+| `src/components/Dialog.tsx` | Modal card or bottom sheet: focus trap, Escape, inert background, scroll lock, focus return. |
 | `src/components/Home.tsx` | Signed-in Home dashboard. Sections come from the pure `homeSections` selector (`src/domain/teamActions.ts`). |
 | `src/components/TeamDashboard.tsx` | Team Dashboard: Overview (record, Primary_Action, next game, recent results), Roster, Games, Access. |
 | `src/components/StatsViews.tsx` | `StatsScreen`: This game, Season and Games, and a past game's detail. Figures come from `src/domain/library.ts`. |
@@ -77,7 +77,13 @@ Route selection is pure (`src/appRoute.ts`: `resolveAppRoute`, `navFor`, `appDes
 
 **Setup.** Three stages on the `StepBar`: Game (cards: Team and league, This game, Format), Lineup (batting order, bench, not attending), League rules (Confirm Game). Game and Lineup are two pages of one form that stays mounted, so nothing typed is lost; Confirm Game is its own route. A returning user gets quick setup with a summary and Start game. Team configuration also happens outside Setup, on the Team Dashboard and in Teams.
 
-**Live scoring (Score view).** The live scoreboard on the dark feature surface is drawn on the Score view only. Below it, the `.scoring` panel: field and batter strip, then 14 play buttons in two labelled groups of seven (Hits, walks & errors; Outs), four columns normally and two at large text. The More disclosure holds declared infield fly, over-limit or umpire rulings and runner-out actions. A saved play shows one compact Edit / Undo line. The opponent half has live and Quick Score entry. Game info is one quiet disclosure.
+**Live scoring (v0.9.8).** Only the Score view shows the dark scoreboard. A single strip holds outs, runs this half and the cap. Call last inning stays one tap away in the header. Active fence limits, warnings and the running timer stay visible for game decisions. The inning table and routine fence information follow the controls. The opponent retains live and Quick Score entry.
+
+The diamond shows the player who reached and a CR tag when applicable. Lineup & subs opens the existing lineup manager. Courtesy runner appears separately when permitted. The game line, coed indicators and absence markers remain in the batting order. When another device owns scoring, the read-only notice uses the existing claim and takeover rules.
+
+**Differences from the study.** Both play groups use four then three buttons so all 14 outcomes remain directly available, including both home runs and all three catches. More retains explanations, umpire rulings and between-play outs. The saved-play bar retains Edit where supported and Undo. On a normal active turn at 360×800 and 390×844 the last scoring row must clear the fixed navigation, including after a strikeout. The saved state uses the 44px touch minimum. Large text, longer names and exceptional game prompts can increase height.
+
+**Play confirmation (v0.9.8).** Plays that need review open a content-sized bottom sheet. Each row gives the player, origin, destination and SAFE or OUT. Multiple outs appear in recorded order in the summary. Edit runners & outs opens the complete editor with stable player order, including any available double-play presets. Required decisions stay exposed. The footer shows resulting outs, official credit and any pending statistics. The save button names the play so the scorer can verify what will be recorded. Cancel keeps the existing nested-panel and edit behavior. The sheet allows vertical scrolling for complex plays and enlarged text. Direct-save plays still bypass review.
 
 **Other game views.** Stats (opens on This game, heading *Batting statistics*), Scorebook, Teams (roster editing that never changes the game in progress), More (Export: this game, season, every game; Account entry; Set up a new game; Restore).
 
@@ -92,7 +98,7 @@ Route selection is pure (`src/appRoute.ts`: `resolveAppRoute`, `navFor`, `appDes
 
 ## Legacy exceptions (known, not to be copied)
 - **Literals.** Older sections (shell, Setup and Confirm, scoring, Scorebook, Review) still hold font-size and spacing literals with no exact token (for example `.9rem`, `1.05rem`, 6 / 10 / 14px). Scoring field geometry and its 2 / 3 / 6px half-steps are intentional and commented. Shared tables keep their v0.6 padding. Convert them only as part of a planned change to that screen.
-- **Cascade.** Later rules override earlier ones on purpose, for example `.button-row > button` (140px, then 8.75rem), `.upcoming li`, `.roster-list li`, `.review-destinations` and the `.scoring` play-grid overrides. The index at the top of `styles.css` lists eight sections; later releases appended their own sections after it.
+- **Cascade.** Later rules override earlier ones on purpose, for example `.button-row > button` (140px, then 8.75rem), `.roster-list li` and the `.scoring` grid spacing. The index at the top of `styles.css` lists eight sections; later releases appended their own sections after it.
 - **Unused primitive.** `.tabs` still has CSS but no current component uses it; tabs are `.seg.side-pill.stats-tabs`.
 - **Text transformation.** `.eyebrow` and `.status-chip` use `text-transform: uppercase`. Tests should not depend on the transformed `innerText`.
 - **Comment drift.** The `--feature*` comment in `tokens.css` names only the scoreboard; the season summary also uses it.
