@@ -106,10 +106,13 @@ operation, focus behaviour, contrast and 200% text reflow.
 Use 48px default and 44px minimum touch targets with at least 8px
 between scoring targets.
 
-Verify affected roles, states, viewports and long content.
+Prioritize 360px and 390px at normal text size. Keep the existing
+200% and accessibility tests passing, but do not extend them without
+an observed usability failure (D-58).
 
 Navigation and major workflow restructuring require an approved spec.
 Never change screenshot baselines or tolerances without approval.
+Visual re-baselining is deferred to the v1.0 release (D-58).
 
 ## Development workflow
 
