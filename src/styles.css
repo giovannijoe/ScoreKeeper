@@ -2958,3 +2958,47 @@ html:has(.sticky-actions) {
   }
   html:has(.save-draft) { scroll-padding-bottom: calc(var(--tap-lg) + var(--nav-item) + var(--space-8) + env(safe-area-inset-bottom)); }
 }
+/* B-212 clutch table: sortable headers and help */
+.sort-header {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-xs);
+  padding: 0 var(--space-1);
+  min-block-size: var(--tap-min);
+  min-inline-size: var(--tap-min);
+  cursor: pointer;
+}
+.sort-header:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+.clutch-table th[scope="col"] {
+  padding-block: 0;
+}
+.clutch-table td {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.clutch-table th[scope="col"]:not(:first-child) {
+  text-align: end;
+}
+.clutch-help {
+  margin-block-start: var(--space-4);
+}
+.clutch-help dl {
+  margin: 0;
+}
+.clutch-help dt {
+  font-weight: var(--weight-bold);
+  margin-block-start: var(--space-2);
+}
+.clutch-help dd {
+  margin: 0;
+}
+@media (hover: hover) {
+  .sort-header:hover {
+    background: var(--sunken);
+  }
+}
