@@ -181,7 +181,7 @@ test.describe('Review · over-limit fence HR ruling (More → umpire ruling)', (
       expect(saved.view.stats.p3).toMatchObject({ HR_F: 0, H: 0 });
       expect(saved.view.pending).toHaveLength(1);
       expect(saved.view.pending[0]).toMatchObject({ playerId: 'p3', fields: ['AB', 'H', 'TB'] });
-      await gameTab(page, 'Stats').click();
+      await gameTab(page, 'Box Score').click();
       await expect(page.getByText(/1 pending credit entry: box score is INCOMPLETE/)).toBeVisible();
       await gameTab(page, 'Scorebook').click();
       const entry = page.locator('.book-list li').filter({ hasText: 'Alex — umpire fence ruling.' }).first();

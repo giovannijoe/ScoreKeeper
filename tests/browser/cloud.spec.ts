@@ -3,7 +3,7 @@
 // rules behind Supabase's HTTP endpoints; see playwright.config.ts). Sign-in codes are read from the simulator instead of an inbox.
 // Covers definition-of-done items 1-8; item 9 (v0.8.1 unchanged) is every other spec, which runs the build without cloud settings.
 import { expect, test } from '@playwright/test';
-import { gameTab, tap } from './support.ts';
+import { gameTab, openGameStats, tap } from './support.ts';
 
 import { activeId, allow, appLink, back, cloudEvents, CLOUD_URL, device, email, LOCAL_URL, makeTeam, nextSeq, openAccount, openSetupFromHome, openTeams, pill, signIn, SIM_URL, startFor, strikeout } from './cloud-support.ts';
 
@@ -245,7 +245,7 @@ test.describe('Two devices', () => {
       const peer = await b.context.newPage();
       // Only the first tab can confirm removal online; the second must react without navigation or a server answer.
       await peer.route(`${SIM_URL}/**`, route => route.abort());
-      await peer.goto('./'); await gameTab(peer, 'Stats').click();
+      await peer.goto('./'); await openGameStats(peer);
       await peer.getByLabel('Team and season').selectOption({ label: `${team} · 2026 (1 game)` });
       const gamesTab = peer.getByRole('group', { name: 'Stats views' }).getByRole('button', { name: 'Games', exact: true });
       const sharedGame = peer.getByRole('heading', { name: /Northside Owls/ });

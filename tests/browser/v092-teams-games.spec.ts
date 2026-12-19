@@ -4,7 +4,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { fixture, play, SEASON_GAMES, seasonGame } from './fixtures.ts';
-import { freezeClock, gameTab, openWithLibrary, tap } from './support.ts';
+import { freezeClock, openGameStats, openWithLibrary, tap } from './support.ts';
 import { importTeams, openSetup, toLineup } from './setup-helpers.ts';
 import { withBases } from '../v05/helpers.ts';
 import type { Team } from '../../src/domain/teams.ts';
@@ -129,7 +129,7 @@ test.describe('Games library filters', () => {
   const PAST = SEASON_GAMES.map(seasonGame);
   const current = () => play(play(withBases(fixture(), 0b001), 'HRI'), 'K');
   test('pick an opponent from a list, or a date range, instead of typing; Clear filters resets', async ({ page }) => {
-    await freezeClock(page); await openWithLibrary(page, PAST, current()); await gameTab(page, 'Stats').click();
+    await freezeClock(page); await openWithLibrary(page, PAST, current()); await openGameStats(page);
     await page.getByRole('group', { name: 'Stats views' }).getByRole('button', { name: 'Games', exact: true }).click();
     const rows = page.locator('.game-list .game-row'); await expect(rows).toHaveCount(4);
     const opponent = page.getByLabel('Opponent');

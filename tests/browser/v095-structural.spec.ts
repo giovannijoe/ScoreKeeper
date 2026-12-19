@@ -2,7 +2,7 @@
 import { expect, test } from '@playwright/test';
 import { at200Percent, atNormalText, expectStructural } from './structural.ts';
 import { openSetup, importTeams, SLUGGERS } from './setup-helpers.ts';
-import { gameTab, openGame, tap } from './support.ts';
+import { openGame, openGameStats, tap } from './support.ts';
 import { fixture, play } from './fixtures.ts';
 import { allow, back, device, email, makeAppAdmin, makeTeam, openAccount, signIn } from './cloud-support.ts';
 
@@ -52,7 +52,7 @@ test.describe('v0.9.5 structural checks', () => {
 
   test('Season leads with OBP and OPS', async ({ page }) => {
     await openGame(page, play(fixture(), 'K'));
-    await gameTab(page, 'Stats').click();
+    await openGameStats(page);
     await page.getByRole('button', { name: 'Season', exact: true }).click();
     await checkWidths(page, 'season stats', async () => {
       await expect(page.getByText('Team OPS')).toBeVisible();

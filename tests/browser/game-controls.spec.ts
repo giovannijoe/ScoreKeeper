@@ -155,7 +155,11 @@ test.describe('Game controls · End Game', () => {
     await expect(page.getByText('Official score 1–1 (reverted to inning 1; observed 2–1).')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Time ruling' })).toBeVisible();
     // Official statistics exclude the reverted inning: the inning-2 homer is not in the official stats.
-    await gameTab(page, 'Stats').click();
+    await gameTab(page, 'Box Score').click();
+    await expect(page.getByText('Final · Tie 1–1')).toBeVisible();
+    await expect(page.getByText('Observed runs before reversion to inning 1.')).toBeVisible();
+    const innings = page.getByRole('region', { name: 'Score by inning' });
+    await expect(innings.getByRole('row', { name: /Sunday Sluggers/ }).getByRole('cell')).toHaveText(['1', '1', '', '2']);
     await expect(page.getByText('Official projection: reverted to completed inning 1.')).toBeVisible();
   });
 

@@ -75,7 +75,7 @@ test.describe('Scorebook undo', () => {
 test.describe('Scorebook correction of pending statistical credit', () => {
   test('a pending credit is listed, blocks strict stats, and is resolved with a recorded basis; Undo reverses it', async ({ page }) => {
     await openGame(page, pendingGame());
-    await gameTab(page, 'Stats').click();
+    await gameTab(page, 'Box Score').click();
     await expect(page.getByText(/1 pending credit entry: box score is INCOMPLETE/)).toBeVisible();
     await gameTab(page, 'Scorebook').click();
     const section = page.getByRole('region', { name: 'Pending statistical credit' });
@@ -95,7 +95,7 @@ test.describe('Scorebook correction of pending statistical credit', () => {
     await resolve.click();
     await expect(section).toHaveCount(0);
     await expect(page.getByText(/Statistical credit resolved for .*AB 1, H 0, TB 0\. Basis: league office\./)).toBeVisible();
-    await gameTab(page, 'Stats').click();
+    await gameTab(page, 'Box Score').click();
     await expect(page.getByText(/pending credit entr/)).toHaveCount(0);
     // The resolution is the latest unit, so it can be undone: the credit becomes pending again.
     await gameTab(page, 'Scorebook').click();

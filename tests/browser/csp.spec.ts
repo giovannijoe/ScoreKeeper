@@ -48,7 +48,7 @@ test('the local-only build runs under the production Content Security Policy wit
   await page.getByLabel('Opponent').fill('Owls'); await tap(page, 'Next · lineup →'); await tap(page, 'Next · confirm league rules →');
   await page.getByRole('group', { name: 'ROE for this game' }).getByRole('button', { name: 'ROE OFF' }).click(); await tap(page, 'Start game →');
   await strikeout(page); await expect(pill(page)).toHaveText('● Saved on this device');
-  await gameTab(page, 'Stats').click(); await gameTab(page, 'More').click();
+  await gameTab(page, 'Box Score').click(); await gameTab(page, 'More').click();
   expect(await violations()).toEqual([]);
   await context.close(); await csp.close();
 });

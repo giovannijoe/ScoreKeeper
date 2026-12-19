@@ -31,15 +31,15 @@ test('fresh browser history follows Setup steps, Teams and Home without losing t
   await expect(page).toHaveURL(path('home'));
 });
 
-test('established browser history follows Score, Teams, Stats and More; Home reload and reopen never change saved games', async ({ page, context }) => {
+test('established browser history follows Score, Teams, Box Score and More; Home reload and reopen never change saved games', async ({ page, context }) => {
   await openWithLibrary(page, [seasonGame(SEASON_GAMES[0])], play(fixture(), 'HRI'));
   const count = await storedEventCount(page);
   await gameTab(page, 'Teams').click();
-  await gameTab(page, 'Stats').click();
+  await gameTab(page, 'Box Score').click();
   await gameTab(page, 'More').click();
   await expect(page).toHaveURL(path('game/more'));
   await page.goBack();
-  await expect(gameTab(page, 'Stats')).toHaveAttribute('aria-pressed', 'true');
+  await expect(gameTab(page, 'Box Score')).toHaveAttribute('aria-pressed', 'true');
   await page.goBack();
   await expect(page.getByRole('heading', { name: 'Teams & rosters' })).toBeVisible();
   await page.goBack();
@@ -47,7 +47,7 @@ test('established browser history follows Score, Teams, Stats and More; Home rel
   await page.goForward();
   await expect(page).toHaveURL(path('game/teams'));
   await page.goForward();
-  await expect(page).toHaveURL(path('game/stats'));
+  await expect(page).toHaveURL(path('game/box-score'));
   await page.goForward();
   await expect(page).toHaveURL(path('game/more'));
   await page.locator('a.brand').click();

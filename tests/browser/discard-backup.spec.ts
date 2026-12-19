@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { exec, fixture, play, SEASON_GAMES, seasonGame } from './fixtures.ts';
-import { dialog, freezeClock, gameTab, openGame, openWithLibrary, tap } from './support.ts';
+import { dialog, freezeClock, gameTab, openGame, openGameStats, openWithLibrary, tap } from './support.ts';
 
 const snapshotKeys = (page: Page): Promise<string[]> => page.evaluate(() => new Promise<string[]>((resolve, reject) => {
   const open = indexedDB.open('diamond-ledger-v4');
@@ -48,7 +48,7 @@ test.describe('All games in one file', () => {
   test('Back up all games writes one file with every saved game; importing it on a fresh device brings them all back', async ({ page, browser }) => {
     await freezeClock(page);
     await openWithLibrary(page, SEASON_GAMES.slice(0, 2).map(seasonGame), play(fixture(), 'K'));
-    await gameTab(page, 'Stats').click(); await view(page, 'Games').click();
+    await openGameStats(page); await view(page, 'Games').click();
     const [download] = await Promise.all([page.waitForEvent('download'), tap(page, 'Back up all games')]);
     expect(download.suggestedFilename()).toMatch(/^diamond-ledger-games-\d{4}-\d{2}-\d{2}\.json$/);
     const file = JSON.parse(readFileSync((await download.path())!, 'utf8'));
@@ -57,7 +57,7 @@ test.describe('All games in one file', () => {
 
     const fresh = await browser.newPage();
     await freezeClock(fresh); await openGame(fresh, play(fixture(), 'K')); // the same game is in progress there
-    await gameTab(fresh, 'Stats').click(); await view(fresh, 'Games').click();
+    await openGameStats(fresh); await view(fresh, 'Games').click();
     await fresh.getByLabel('Import games (JSON)').setInputFiles({ name: 'games.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
     await expect(fresh.getByRole('status').filter({ hasText: 'Imported 2 new games' })).toContainText('The game in progress was left as it is');
     await expect(fresh.locator('.game-list .game-row')).toHaveCount(3);
@@ -89,15 +89,15 @@ test.describe('v0.8.1 Export and Game menu', () => {
     await expect(page.getByText(/schema 4|v0\.5 uses its own database/)).toHaveCount(0);
   });
 
-  test('Stats: one Team and season picker for every view; choosing another team from This game opens its Season', async ({ page }) => {
+  test('Stats: one Team and season picker for every view; choosing another team opens its Season', async ({ page }) => {
     await freezeClock(page);
     const base = seasonGame(SEASON_GAMES[0]), otherTeam = { ...base, config: { ...base.config, id: 'other-team', teamName: 'Thursday Owls' } };
     await openWithLibrary(page, [seasonGame(SEASON_GAMES[0]), otherTeam], play(fixture(), 'K'));
-    await gameTab(page, 'Stats').click();
+    await openGameStats(page);
     const picker = page.getByLabel('Team and season');
     await expect(picker.locator('option')).toHaveText([/^Sunday Sluggers · 2026/, /^Thursday Owls · 2026/]);
     await expect(picker.locator('option:checked')).toHaveText(/^Sunday Sluggers/, { useInnerText: true });
-    await expect(view(page, 'This game')).toHaveAttribute('aria-pressed', 'true');
+    await expect(view(page, 'Season')).toHaveAttribute('aria-pressed', 'true');
     await picker.selectOption({ label: 'Thursday Owls · 2026 (1 game)' });
     await expect(view(page, 'Season')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('region', { name: 'Season summary' })).toContainText('Thursday Owls · 2026 season');

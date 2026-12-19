@@ -19,7 +19,8 @@ History: UX Phase 1 (v0.7.0) introduced the tokens and fonts, v0.7.1 the live sc
 | `src/components/TeamRoster.tsx` | Team settings, team type, editable and read-only team rows. |
 | `src/components/ScheduledGame.tsx` | The same saved plan summary on Home, Overview and Games. |
 | `src/components/TeamDashboard.tsx` | Team Dashboard: Overview (record, Primary_Action, next game, recent results), Roster, Games, Access. |
-| `src/components/StatsViews.tsx` | `StatsScreen`: This game, Season and Games, and a past game's detail. Figures come from `src/domain/library.ts`. |
+| `src/components/StatsViews.tsx` | `StatsScreen` opens Season and Games. Figures come from `src/domain/library.ts`. |
+| `src/components/BoxScore.tsx` | Shared matchup, line score and batting details for current, finished and saved games. |
 | `src/domain/boxScore.ts` | Official game totals, extra-base summary and game and season strikeouts from replay. |
 | `src/components/BattingTable.tsx` | Shared game and season box scores. Receives formatted values and pending flags from the owning view. |
 | `src/components/ClutchTable.tsx` | `ClutchTable` (B-212): the Season players panel's Clutch category. Min RISP AB and Min 3B OPP selects, the sortable clutch table and the *About clutch stats* help. Presentation only: rows, cells, thresholds and sorting come from `src/domain/clutch.ts`. |
@@ -65,7 +66,7 @@ Sortable table header (B-212, `table.clutch-table`): each column header is `<th 
 ## Navigation contexts (v0.9.6)
 | Context | Navigation | Notes |
 |---|---|---|
-| Any `game/*` route | **Game_Nav** (`Game views`): Score · Stats · Scorebook · Teams · More | Buttons with `aria-pressed`. Fixed to the bottom edge; `.app.has-nav` reserves its height. Below 28em of its own text the labels are visually hidden and stay the accessible names |
+| Any `game/*` route | **Game_Nav** (`Game views`): Score · Box Score · Scorebook · Teams · More | Buttons with `aria-pressed`. Fixed to the bottom edge; `.app.has-nav` reserves its height. Below 28em of its own text the labels are visually hidden and stay the accessible names |
 | Signed in, outside a game | **App_Nav** (`App views`): HOME · TEAMS · STATS · ACCOUNT | Links with `aria-current="page"`. A Team Dashboard keeps TEAMS current; Rule profiles sits under ACCOUNT |
 | Setup, Lineup, Confirm Game | None | Guest and signed-in alike |
 
@@ -98,11 +99,11 @@ The diamond shows the player who reached and a CR tag when applicable. Lineup & 
 
 **Supporting screens (v1.0.0).** Setup groups fields under display headings. The rules step keeps proposed and unconfirmed fields visible and shows the hashes together in the game snapshot. Rule profiles group current versions by source. Account shows the session email, real sync phase and the returned allocation when available. Scorebook groups plays by half inning with the latest entry first.
 
-**Other game views.** Stats (opens on This game, heading *Batting statistics*), Scorebook, Teams (roster editing that never changes the game in progress), More (Export: this game, season, every game; Account entry; Set up a new game; Restore).
+**Game navigation (D-61).** Box Score opens the current or just-finished game directly at `#/game/box-score`. Show the matchup, date, status, inning scores and batting totals together. Scorebook and Teams retain their existing roles. More includes *Season stats & past games*, exports, Account, new game setup and Restore.
 
-**Batting statistics (v1.0.0).** This game shows the current team and year. A selector appears when multiple team seasons are available. The info sheet holds explanations. Reverted projections, the scoring policy and pending credit remain visible. D-60 sets separate defaults. This game shows AB, R, H, RBI, BB and SO, a team total and a compact summary of doubles, triples, homers and total bases by player. The breakdown retains PA, BB2 and each home run type. Season shows GP, H, R, RBI, OBP and OPS. More columns sits above the list so full rosters cannot push it off the first screen at normal text size. It adds 2B, 3B, HR, SF, GIDP and TB for a game. Season groups AVG, OBP, SLG and OPS after the counting stats. The table scrolls independently with player names pinned.
+**Batting statistics (v1.0.0).** The info sheet holds explanations. Reverted projections, the scoring policy and pending credit remain visible. D-60 sets separate defaults. Box Score shows AB, R, H, RBI, BB and SO, a team total and a compact summary of doubles, triples, homers and total bases by player. The breakdown retains PA, BB2 and each home run type. Season shows GP, H, R, RBI, OBP and OPS. More columns sits above the list so full rosters cannot push it off the first screen at normal text size. It adds 2B, 3B, HR, SF, GIDP and TB for a game. Season groups AVG, OBP, SLG and OPS after the counting stats. The table scrolls independently with player names pinned.
 
-**Stats outside a game.** App_Nav STATS and the Setup link open *Season stats and past games* (Season and Games only). `.season-card` (dark), leaders, chip filters and the games list.
+**Stats (D-61).** App_Nav STATS, the Setup link and More → Season stats & past games open Season by default. Games is the only other tab. Show a selector when multiple team seasons are available. In a game, `#/game/stats` keeps More selected and defaults to the active team and year. A saved game opens a read-only Box Score with *All games*, backup and discard actions. Viewing it never replaces the active game.
 
 **Season players: Batting / Clutch (B-212).** Above Leaders, the Season players table is headed by a `Statistics category` control, a `.seg.side-pill.stats-tabs` group of two `aria-pressed` buttons: Batting (default, the existing players table) and Clutch. Clutch shows the heading *Clutch hitting* and `ClutchTable`: Min RISP AB (Any, 5, 10, 20) and Min 3B OPP (Any, 3, 5, 10) selects in a `.filter-row`, a "N of M players" count, then Player, RISP AB, AVG/RISP, OPS/RISP, 3B OPP, SR3B and SR3B% in `table.season-table.clutch-table` inside `.table-scroll`, sorted by OPS/RISP descending at first. An undefined or below-minimum rate shows a dash with a visually hidden reason. A `<details class="clutch-help">` defines each term. The category, selects and sort are component state only and are never saved. The season card and Leaders do not change (D-59).
 

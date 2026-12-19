@@ -144,12 +144,13 @@ await tap(/^\+1 Run/);
 check('saved bar shows the opponent action with Undo', /Opponent \+1 run/.test(await saved()), await saved());
 
 // 7. Feedback #4: stats sheet has 2B / 3B, no LDP; SF / BB credited as expected.
-await page.getByRole('navigation', { name: 'Game views' }).getByRole('button', { name: 'Stats' }).click(); await page.waitForTimeout(200);
-const stats = page.locator('section.panel', { has: page.locator('h2', { hasText: 'Batting statistics' }) });
+await page.getByRole('navigation', { name: 'Game views' }).getByRole('button', { name: 'Box Score' }).click(); await page.waitForTimeout(200);
+const stats = page.getByRole('region', { name: 'Box Score', exact: true });
 await page.getByRole('button', { name: 'More columns', exact: true }).click();
 await stats.getByText('Plate appearances, BB2 and HR breakdown', { exact: true }).click();
-const tables = await stats.getByRole('table').all();
-const headers = await stats.getByRole('columnheader').allInnerTexts();
+const batting = stats.getByRole('region', { name: /^Game batting/ });
+const tables = await batting.getByRole('table').all();
+const headers = await batting.getByRole('columnheader').allInnerTexts();
 check('stats sheet columns include 2B and 3B; LDP removed', headers.includes('2B') && headers.includes('3B') && !headers.includes('LDP'), headers.join(' '));
 const row = async name => {
   const result = {};

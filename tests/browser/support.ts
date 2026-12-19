@@ -56,7 +56,12 @@ export async function rowAction(page: Page, name: string): Promise<void> {
   if (!(await menu.evaluate(d => (d as HTMLDetailsElement).open))) await menu.locator('summary').click();
   await page.getByRole('button', { name, exact: true }).click();
 }
-export const gameTab = (page: Page, name: 'Score' | 'Stats' | 'Scorebook' | 'Teams' | 'More') => page.getByRole('navigation', { name: 'Game views' }).getByRole('button', { name, exact: true });
+export const gameTab = (page: Page, name: 'Score' | 'Box Score' | 'Scorebook' | 'Teams' | 'More') => page.getByRole('navigation', { name: 'Game views' }).getByRole('button', { name, exact: true });
+export async function openGameStats(page: Page) {
+  await gameTab(page, 'More').click();
+  await page.getByRole('button', { name: 'Season stats & past games', exact: true }).click();
+}
+
 /** Read the persisted active game straight from IndexedDB (proves a change was saved, not only displayed). */
 export async function storedEventCount(page: Page): Promise<number> {
   return page.evaluate(() => new Promise<number>((resolve, reject) => {
@@ -66,9 +71,9 @@ export async function storedEventCount(page: Page): Promise<number> {
   }));
 }
 
-/** One player's row from the Stats tab, keyed by column header (PA, AB, H, 2B, RBI, ...). Returns to the Score tab afterwards. */
+/** One player's row from Box Score, keyed by column header (PA, AB, H, 2B, RBI, ...). Returns to the Score tab afterwards. */
 export async function statsRow(page: Page, name: string): Promise<Record<string, string>> {
-  await gameTab(page, 'Stats').click();
+  await gameTab(page, 'Box Score').click();
   await page.getByRole('button', { name: 'More columns', exact: true }).click();
   await page.getByText('Plate appearances, BB2 and HR breakdown', { exact: true }).click();
   const result: Record<string, string> = {};

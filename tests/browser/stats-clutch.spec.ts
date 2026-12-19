@@ -5,7 +5,7 @@
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 import { pendingRispGame, SEASON_GAMES, seasonGame } from './fixtures.ts';
-import { freezeClock, gameTab, openWithLibrary } from './support.ts';
+import { freezeClock, openGameStats, openWithLibrary } from './support.ts';
 import { clutchView, DEFAULT_CLUTCH_SORT, formatPercent } from '../../src/domain/clutch.ts';
 import type { ClutchCell, ClutchSort, ClutchThresholds } from '../../src/domain/clutch.ts';
 import { formatRate, seasonKey, seasonView, summarize } from '../../src/domain/library.ts';
@@ -41,7 +41,7 @@ const rowOf = (page: Page, name: string) => clutchTable(page).getByRole('row').f
 
 async function season(page: Page) {
   await freezeClock(page); await openWithLibrary(page, PAST, ACTIVE);
-  await gameTab(page, 'Stats').click();
+  await openGameStats(page);
   await page.getByRole('group', { name: 'Stats views' }).getByRole('button', { name: 'Season', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Season batting' })).toBeVisible();
 }

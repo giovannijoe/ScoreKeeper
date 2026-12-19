@@ -7,7 +7,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { fixture, play, SEASON_GAMES, seasonGame } from './fixtures.ts';
-import { freezeClock, gameTab, openGame, restoreDuringGame, START, tap } from './support.ts';
+import { START, freezeClock, gameTab, openGame, openGameStats, restoreDuringGame, tap } from './support.ts';
 import { withBases } from '../v05/helpers.ts';
 import { OWLS, returningUser, SLUGGERS } from './setup-helpers.ts';
 import { teamsExportJson } from '../../src/domain/teams.ts';
@@ -41,7 +41,7 @@ async function teamsScreen(page: Page) {
 /** v0.8.0: three finished games in the library and an in-progress game in the active slot (the "stats" screen's game), restored in turn. */
 async function statsLibrary(page: Page, view: 'Season' | 'Games') {
   for (const g of [...SEASON_GAMES.slice(1).map(seasonGame), play(play(withBases(fixture(), 0b001), 'HRI'), 'K')]) await restoreDuringGame(page, g);
-  await gameTab(page, 'Stats').click();
+  await openGameStats(page);
   await page.getByRole('group', { name: 'Stats views' }).getByRole('button', { name: view, exact: true }).click();
   await expect(page.locator(view === 'Season' ? '.season-card' : '.game-list')).toBeVisible();
 }

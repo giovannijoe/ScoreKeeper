@@ -94,7 +94,7 @@ test.describe('v0.9.6 navigation', () => {
       await expect(d.page).toHaveURL(path('game/score'));
       await expect(d.page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
       await expect(appNav(d.page)).toHaveCount(0);
-      await expect(gameNav(d.page).getByRole('button')).toHaveText(['Score', 'Stats', 'Scorebook', 'Teams', 'More']);
+      await expect(gameNav(d.page).getByRole('button')).toHaveText(['Score', 'Box Score', 'Scorebook', 'Teams', 'More']);
 
       await gameTab(d.page, 'Score').click();
       await expect(d.page).toHaveURL(path('game/score'));
@@ -102,10 +102,10 @@ test.describe('v0.9.6 navigation', () => {
       await expect(gameTab(d.page, 'Score')).toHaveAttribute('aria-pressed', 'true');
       await expect(appNav(d.page)).toHaveCount(0);
 
-      await gameTab(d.page, 'Stats').click();
-      await expect(d.page).toHaveURL(path('game/stats'));
-      await expect(d.page.getByRole('heading', { name: 'Batting statistics' })).toBeVisible();
-      await expect(gameTab(d.page, 'Stats')).toHaveAttribute('aria-pressed', 'true');
+      await gameTab(d.page, 'Box Score').click();
+      await expect(d.page).toHaveURL(path('game/box-score'));
+      await expect(d.page.getByRole('heading', { name: 'Box Score' })).toBeVisible();
+      await expect(gameTab(d.page, 'Box Score')).toHaveAttribute('aria-pressed', 'true');
       await expect(appNav(d.page)).toHaveCount(0);
 
       await gameTab(d.page, 'Scorebook').click();
@@ -124,6 +124,12 @@ test.describe('v0.9.6 navigation', () => {
       await expect(d.page).toHaveURL(path('game/more'));
       await expect(d.page.getByRole('region', { name: 'Export' })).toBeVisible();
       await expect(gameTab(d.page, 'More')).toHaveAttribute('aria-pressed', 'true');
+      await expect(appNav(d.page)).toHaveCount(0);
+
+      await d.page.getByRole('button', { name: 'Season stats & past games' }).click();
+      await expect(d.page).toHaveURL(path('game/stats'));
+      await expect(gameTab(d.page, 'More')).toHaveAttribute('aria-pressed', 'true');
+      await expect(d.page.getByRole('group', { name: 'Stats views' }).getByRole('button')).toHaveText(['Season', 'Games']);
       await expect(appNav(d.page)).toHaveCount(0);
     } finally {
       await d.context.close();
@@ -147,6 +153,8 @@ test.describe('v0.9.6 navigation', () => {
       await expect(d.page).toHaveURL(path('stats'));
       await expect(d.page.getByRole('heading', { name: 'Season stats and past games' })).toBeVisible();
       await expectAppNav(d.page, 'STATS');
+      await expect(d.page.getByRole('group', { name: 'Stats views' }).getByRole('button')).toHaveText(['Season', 'Games']);
+      await expect(d.page.getByRole('button', { name: 'Season', exact: true })).toHaveAttribute('aria-pressed', 'true');
 
       await appLink(d.page, 'ACCOUNT').click();
       await expect(d.page).toHaveURL(path('account'));

@@ -53,7 +53,7 @@ test('the scoreboard shows on the Score view only', async ({ page }) => {
   await openGame(page, play(fixture(), 'K'));
   const board = page.getByRole('region', { name: 'Score', exact: true });
   await expect(board).toBeVisible();
-  for (const view of ['Stats', 'Scorebook', 'Teams', 'More'] as const) {
+  for (const view of ['Box Score', 'Scorebook', 'Teams', 'More'] as const) {
     await gameTab(page, view).click();
     await expect(board, view).toHaveCount(0);
   }

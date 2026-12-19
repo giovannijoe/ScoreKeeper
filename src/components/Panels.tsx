@@ -1,5 +1,4 @@
-import { useState, type ReactNode } from 'react';
-import { BattingGrid, BattingTable } from './BattingTable.tsx';
+import { useState } from 'react';
 import { isOurHalf, latestActiveEvent, mercyOffer, undoneIds } from '../domain/engine.ts';
 import { isThirdToFirstDP } from '../domain/rules.ts';
 import { fencePreview, FIELD_LABELS, RULE_FIELDS, statusOf } from '../domain/profiles.ts';
@@ -7,7 +6,6 @@ import { statPolicyLabel } from '../domain/statLabels.ts';
 import { unknownFenceHalves } from '../domain/fence.ts';
 import { playerById, playerName, upcoming } from '../domain/lineup.ts';
 import { courtesyAllowed } from '../domain/courtesy.ts';
-import { boxScore } from '../domain/boxScore.ts';
 import { policyLine } from '../domain/export.ts';
 import type { Action, CreditField, GameEndReason, GameState } from '../domain/types.ts';
 import type { GameState as FrozenState } from '../frozen/v03/domain/types.ts';
@@ -109,61 +107,6 @@ export function Scorebook({ state, disabled, run }: { state: GameState; disabled
           return <li key={u.id} className={`${isUndone ? 'undone' : ''} ${isControl(u.kind) ? 'control' : ''}`}><div><p>{u.text}{thirdToFirst.has(u.id) && ' Batter out before 1B.'}</p>{(u.labels.length > 0 || isUndone) && <div className="labels">{isUndone && <span className="badge">UNDONE</span>}{u.labels.map(l => <span key={l} className={`badge${/custom|pending|umpire/.test(l) ? ' amber' : ''}`}>{l}</span>)}</div>}{u.detail && <details><summary>Details</summary><p>{u.detail}</p></details>}</div>
             {!isUndone && <button className={isLatest ? 'secondary small' : 'quiet small'} disabled={disabled || !isLatest} title={isLatest ? 'Undo this unit' : 'Undo later events first'} aria-label={isLatest ? `Undo: ${u.text}` : 'Undo later events first'} onClick={() => void run({ type: 'undo', targetId: u.id })}>{isLatest ? (u.kind === 'endGame' ? 'Reopen' : 'Undo') : 'Undo later first'}</button>}</li>; })}</ol></div>; })}
     {!units.length && <p>No plays yet.</p>}</section>;
-}
-// The picker and view buttons stay mounted so changing views preserves keyboard focus.
-export function StatsView({ state, controls }: { state: GameState | null; controls?: ReactNode }) {
-  const [help, setHelp] = useState(false);
-  return <section className="panel game-batting">
-    {state && <div className="section-heading">
-      <h2>Batting statistics</h2>
-      <button className="quiet stats-help" type="button" aria-label="About batting statistics" onClick={() => setHelp(true)}>
-        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-          <circle cx="12" cy="12" r="9" /><path d="M12 11v5m0-9v.2" />
-        </svg>
-      </button>
-    </div>}
-    {controls}
-    {state && <GameTotals state={state} help={help} closeHelp={() => setHelp(false)} />}
-  </section>;
-}
-
-function displayCounts(counts: ReturnType<typeof boxScore>['totals'], pending: ReadonlySet<CreditField>) {
-  const values: Record<string, string | number> = { ...counts, 'HR(F)': counts.HR_F, 'HR(I)': counts.HR_I };
-  for (const field of pending) values[field] = `${counts[field]}…`;
-  return values;
-}
-
-function GameTotals({ state, help, closeHelp }: { state: GameState; help: boolean; closeHelp: () => void }) {
-  const { label, players, totals, fields, pendingCount, highlights } = boxScore(state);
-  const rows = players.map(p => ({
-    key: p.id, name: p.name, number: p.number, pending: p.fields.size > 0, values: displayCounts(p.values, p.fields),
-  }));
-  const team = displayCounts(totals, fields);
-  return <>
-    {label !== 'all active events' && <p className="notice">{label[0].toUpperCase() + label.slice(1)}.</p>}
-    {pendingCount > 0 && <p className="notice">{pendingCount} pending credit entr{pendingCount === 1 ? 'y' : 'ies'}: box score is INCOMPLETE. Resolve in the Scorebook; strict CSV export is blocked until then.</p>}
-    <BattingTable summary={<span className={`badge${state.config.stat.label === 'custom' ? ' amber' : ''}`}>{statPolicyLabel(state.config.stat.label)}</span>} rows={rows} totals={team} />
-    {highlights.length > 0 && <dl className="box-highlights" aria-label="Batting summary">
-      {highlights.map(({ field, entries }) => <div key={field}>
-        <dt>{field}</dt>
-        <dd>{entries.map((p, i) => <span key={p.id}>{i > 0 && ', '}{p.name}{p.number.trim() && ` #${p.number}`}&nbsp;<strong>{p.count}{p.pending && '…'}</strong></span>)}</dd>
-      </div>)}
-    </dl>}
-    <details className="box-breakdown">
-      <summary>Plate appearances, BB2 and HR breakdown</summary>
-      <BattingGrid rows={rows} totals={team} label="Game batting breakdown" columns={['PA', 'BB2', 'HR(F)', 'HR(I)']} />
-    </details>
-    {help && <Dialog title="About batting statistics" onClose={closeHelp}>
-      <p>{label[0].toUpperCase() + label.slice(1)}. An ellipsis (…) marks pending credit.</p>
-      <dl className="info-list">
-        <div><dt>SO</dt><dd>Strikeouts</dd></div>
-        <div><dt>TB</dt><dd>Total bases from hits</dd></div>
-        <div><dt>HR</dt><dd>HR(F) + HR(I)</dd></div>
-        <div><dt>BB2</dt><dd>Coed two-base walk, counted once in BB</dd></div>
-        <div><dt>SF</dt><dd>Sacrifice fly, no at-bat</dd></div>
-      </dl>
-    </Dialog>}
-  </>;
 }
 /** Read-only view of an earlier version's game (schema 1/2 via frozen v0.3; schema 3 via frozen v0.4). Never rescored. */
 export function LegacyView({ schema, state, onClose, onDownload }: { schema: number; state: FrozenState | V3State; onClose: () => void; onDownload: (kind: 'json' | 'stats' | 'innings') => void }) {

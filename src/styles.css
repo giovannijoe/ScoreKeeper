@@ -2322,15 +2322,15 @@ html:has(.sticky-actions) {
 /* Batting and season tables use the phone width, with overflow contained in the table. */
 .stats-screen .section-heading { flex-wrap: wrap; gap: var(--space-2); }
 .game-batting > .section-heading {
-  display: grid;
-  grid-template-columns: 1fr auto;
+  flex-wrap: wrap;
+  gap: var(--space-2);
   margin: 0 0 var(--space-2);
 }
+.game-batting h2 { margin-right: auto; }
 .game-batting h2, .stats-screen > .section-heading h2 { font-size: var(--display-sm); }
 .stats-help {
   display: grid;
   place-items: center;
-  margin-inline-start: auto;
   min-width: var(--tap-min);
   padding: var(--space-2);
   color: var(--accent-2);
@@ -2664,7 +2664,23 @@ html:has(.sticky-actions) {
   border-color: var(--amber-line);
   color: var(--amber-ink);
 }
+.box-matchup {
+  background: var(--panel);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+}
+.box-matchup h3 { margin: var(--space-1) 0 var(--space-2); }
+.box-matchup p { margin-block: var(--space-2); }
+.box-matchup .line-score :is(th, td) {
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-xs);
+}
+.box-matchup .line-score tbody tr:last-child > * { border-bottom: 0; }
 .game-detail-line {
+  justify-content: space-between;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
   display: flex;
   flex-wrap: wrap;
   align-items: center;

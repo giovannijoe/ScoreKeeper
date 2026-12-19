@@ -365,10 +365,10 @@ test('Property 9: Primary action follows state and permission (Requirements 19.1
 // ---------------------------------------------------------------------------
 const ROUTE_LIST = [
   'home', 'setup', 'lineup', 'confirm', 'teams', 'rules', 'stats', 'account',
-  'game/score', 'game/teams', 'game/stats', 'game/book', 'game/more', 'game/account', 'team',
+  'game/score', 'game/box-score', 'game/teams', 'game/stats', 'game/book', 'game/more', 'game/account', 'team',
 ] as const;
 const GAME_ROUTES = [
-  'game/score', 'game/teams', 'game/stats', 'game/book', 'game/more', 'game/account',
+  'game/score', 'game/box-score', 'game/teams', 'game/stats', 'game/book', 'game/more', 'game/account',
 ] as const;
 const APP_NAV_ROUTES = ['home', 'teams', 'team', 'stats', 'account', 'rules'] as const;
 const ROUTE_SET = new Set<AppRoute>(ROUTE_LIST);

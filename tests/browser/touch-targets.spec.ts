@@ -4,7 +4,7 @@
 import { expect, test } from '@playwright/test';
 import type { Browser, Page } from '@playwright/test';
 import { finishOurHalf, fixture, play, SEASON_GAMES, seasonGame } from './fixtures.ts';
-import { dialog, freezeClock, openGame, openWithLibrary, tap } from './support.ts';
+import { dialog, freezeClock, gameTab, openGame, openGameStats, openWithLibrary, tap } from './support.ts';
 import { withBases } from '../v05/helpers.ts';
 import type { GameState } from '../../src/domain/types.ts';
 import { allow, device, email, signIn } from './cloud-support.ts';
@@ -211,10 +211,13 @@ for (const viewport of VIEWPORTS) {
     test('Stats: Season and Games views, and a past game', async ({ page }) => {
       await freezeClock(page);
       await openWithLibrary(page, SEASON_GAMES.map(seasonGame), play(fixture(), 'K'));
-      await page.getByRole('navigation', { name: 'Game views' }).getByRole('button', { name: 'Stats', exact: true }).click();
+      await gameTab(page, 'Box Score').click();
+      const box = await expectTouchable(page, 'main');
+      expect(box.some(h => h.label.includes('More columns'))).toBe(true);
+      await openGameStats(page);
       await tap(page, 'Season', { exact: true });
       const season = await expectTouchable(page, 'main');
-      for (const name of ['This game', 'Games', 'Name or number', 'All players', 'Min 10 PA', 'Last 5 games', 'AVG', 'RBI', 'All games →']) expect(season.some(h => h.label.includes(name)), name).toBe(true);
+      for (const name of ['Season', 'Games', 'Name or number', 'All players', 'Min 10 PA', 'Last 5 games', 'AVG', 'RBI', 'All games →']) expect(season.some(h => h.label.includes(name)), name).toBe(true);
       expect(season.filter(h => h.label.startsWith('button.game-row')).length, 'three recent games').toBe(3);
       await tap(page, 'Games', { exact: true });
       const games = await expectTouchable(page, 'main');

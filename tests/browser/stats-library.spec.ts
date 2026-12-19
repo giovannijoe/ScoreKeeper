@@ -5,7 +5,7 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { backup, fixture, play, SEASON_GAMES, seasonGame } from './fixtures.ts';
-import { freezeClock, gameTab, openGame, openWithLibrary, statsRow, storedActiveId, tap } from './support.ts';
+import { freezeClock, gameTab, openGame, openGameStats, openWithLibrary, statsRow, storedActiveId, storedGame, tap } from './support.ts';
 import { withBases } from '../v05/helpers.ts';
 import { officialProjection } from '../../src/domain/export.ts';
 import { currentBatter, rates } from '../../src/domain/engine.ts';
@@ -15,8 +15,8 @@ import type { GameState, PlayerStats } from '../../src/domain/types.ts';
 const PAST = SEASON_GAMES.map(seasonGame);
 const current = (): GameState => play(play(withBases(fixture(), 0b001), 'HRI'), 'K');
 const ALL = (): GameState[] => [...PAST, current()];
-const view = (page: Page, name: 'This game' | 'Season' | 'Games') => page.getByRole('group', { name: 'Stats views' }).getByRole('button', { name, exact: true });
-async function library(page: Page) { await freezeClock(page); await openWithLibrary(page, PAST, current()); await gameTab(page, 'Stats').click(); }
+const view = (page: Page, name: 'Season' | 'Games') => page.getByRole('group', { name: 'Stats views' }).getByRole('button', { name, exact: true });
+async function library(page: Page) { await freezeClock(page); await openWithLibrary(page, PAST, current()); await openGameStats(page); }
 /** Sum of one player's official stats over the given games (by name: the fixtures keep one name per person). */
 function seasonOf(games: GameState[], name: string): PlayerStats & { G: number } {
   const total = { PA: 0, AB: 0, H: 0, '2B': 0, '3B': 0, BB: 0, TB: 0, R: 0, RBI: 0, SF: 0, GIDP: 0, HR_F: 0, HR_I: 0, BB2: 0, G: 0 };
@@ -40,14 +40,30 @@ const idbLibrary = (page: Page): Promise<string[]> => page.evaluate(() => new Pr
 }));
 
 test.describe('v0.8.0 Stats views', () => {
-  test('Stats opens on This game with the same box score as before; Season and Games sit beside it', async ({ page }) => {
+  test('Box Score follows the active game and More opens the separate Season and Games views', async ({ page }) => {
     await freezeClock(page); await openGame(page, current());
-    await gameTab(page, 'Stats').click();
-    await expect(view(page, 'This game')).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByRole('heading', { name: 'Batting statistics' })).toBeVisible();
-    await expect(view(page, 'Season')).toHaveAttribute('aria-pressed', 'false');
-    await expect(view(page, 'Games')).toBeVisible();
+    await gameTab(page, 'Box Score').click();
+    await expect(gameTab(page, 'Box Score')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('heading', { name: 'Box Score' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Sunday Sluggers @ Northside Owls' })).toBeVisible();
+    await expect(page.locator('.game-detail-line')).toContainText('In progress');
+    await expect(page.getByRole('group', { name: 'Stats views' })).toHaveCount(0);
+    await expect(page.getByLabel('Team and season')).toHaveCount(0);
     expect((await statsRow(page, 'Mike')).R).toBe('1');
+    await openGameStats(page);
+    await expect(page.getByRole('group', { name: 'Stats views' }).getByRole('button')).toHaveText(['Season', 'Games']);
+    await expect(view(page, 'Season')).toHaveAttribute('aria-pressed', 'true');
+    await expect(view(page, 'Games')).toBeVisible();
+  });
+
+  test('a finished game keeps its final Box Score on the game navigation', async ({ page }) => {
+    await freezeClock(page); await openGame(page, PAST[2]);
+    await gameTab(page, 'Box Score').click();
+    await expect(page.getByRole('heading', { name: 'Box Score' })).toBeVisible();
+    await expect(page.locator('.game-detail-line')).toContainText('Nov 12, 2026');
+    await expect(page.locator('.game-detail-line')).toContainText('Final · Loss 2–6');
+    await expect(page.getByRole('region', { name: 'Game batting totals' })).toBeVisible();
+    await expect(page.getByRole('group', { name: 'Stats views' })).toHaveCount(0);
   });
 
   test('Season: games, record, runs per game and team OBP from every saved game of this team and year', async ({ page }) => {
@@ -124,15 +140,23 @@ test.describe('v0.8.0 Stats views', () => {
 
   test('a past game opens read-only with its line score and box score; its JSON backup restores the same game', async ({ page }) => {
     await library(page); await view(page, 'Games').click();
+    const before = await storedGame(page);
     await tap(page, /^vs Harbour Hawks/);
     await expect(page.getByRole('heading', { name: 'vs Harbour Hawks' })).toBeVisible();
     await expect(page.locator('.game-detail-line')).toContainText('Loss 2–6');
     await expect(page.locator('table.line-score tbody tr').nth(0)).toContainText('Harbour Hawks');
-    await expect(page.getByRole('heading', { name: 'Batting statistics' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Box Score' })).toBeVisible();
     const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download JSON backup' }).click()]);
     expect(d.suggestedFilename()).toBe('diamond-ledger-2026-11-12-Harbour-Hawks.json');
     expect(readFileSync(await d.path(), 'utf8')).toBe(backup(PAST[2]));
     await expect(page.getByRole('button', { name: 'Record' })).toHaveCount(0); // nothing to score here
+    await expect(page.getByRole('button', { name: 'Game ⋯' })).toHaveCount(0);
+    await tap(page, '← All games');
+    await expect(view(page, 'Games')).toHaveAttribute('aria-pressed', 'true');
+    await gameTab(page, 'Box Score').click();
+    await expect(page.getByRole('heading', { name: /Northside Owls/ })).toBeVisible();
+    expect(await storedActiveId(page)).toBe(current().config.id);
+    expect(await storedGame(page)).toEqual(before);
   });
 
   test('Discard game asks first; declining keeps it, accepting removes it for good (v0.8.1: renamed from Remove from library)', async ({ page }) => {
@@ -146,20 +170,20 @@ test.describe('v0.8.0 Stats views', () => {
     await tap(page, 'Discard game');
     await expect(page.locator('.game-list .game-row')).toHaveCount(3);
     expect(await idbLibrary(page)).not.toContain('game:season-1');
-    await page.reload(); await gameTab(page, 'Stats').click(); await view(page, 'Games').click();
+    await page.reload(); await openGameStats(page); await view(page, 'Games').click();
     await expect(page.locator('.game-list .game-row')).toHaveCount(3);
     await tap(page, /^@ Northside Owls/);
     page.once('dialog', d => { expect(d.message()).toContain('not counted in your stats'); void d.dismiss(); }); // v0.8.1: the current game can be discarded too
     await tap(page, 'Discard game');
     expect(await idbLibrary(page)).toContain(`game:${current().config.id}`);
-    await tap(page, 'Open in This game');
-    await expect(view(page, 'This game')).toHaveAttribute('aria-pressed', 'true');
+    await gameTab(page, 'Box Score').click();
+    await expect(gameTab(page, 'Box Score')).toHaveAttribute('aria-pressed', 'true');
   });
 
   test('the game being scored stays current: a new play shows in Season at once', async ({ page }) => {
     await library(page);
     await gameTab(page, 'Score').click(); await tap(page, /^1B/); await expect(page.getByText('● Saved on this device')).toBeVisible();
-    await gameTab(page, 'Stats').click(); await view(page, 'Season').click();
+    await openGameStats(page); await view(page, 'Season').click();
     const now = current(), batter = now.config.roster.find(p => p.id === currentBatter(now))!.name;
     const other = now.config.roster.find(p => p.name !== batter && seasonOf(ALL(), p.name).PA > 0)!.name;
     expect((await seasonRow(page, batter)).H, `${batter} hit the single`).toBe(String(seasonOf(ALL(), batter).H + 1));
@@ -273,7 +297,8 @@ test.describe('v0.8.0 restoring an older copy of a saved game', () => {
 for (const width of [360, 390]) {
   test(`Compact batting at ${width}px keeps game counts and season rates visible and contains extra columns`, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 360 ? 800 : 844 });
-    await library(page);
+    await freezeClock(page); await openWithLibrary(page, PAST, current());
+    await gameTab(page, 'Box Score').click();
     await tap(page, 'About batting statistics');
     const help = page.getByRole('dialog', { name: 'About batting statistics' });
     await expect(help).toContainText('BB2');
@@ -281,6 +306,7 @@ for (const width of [360, 390]) {
     await expect(help).toBeHidden();
     for (const scope of ['Game', 'Season']) {
       if (scope === 'Season') {
+        await openGameStats(page); await view(page, 'Games').click();
         await view(page, 'Season').press('Enter');
         await expect(view(page, 'Season')).toBeFocused();
       }
