@@ -40,6 +40,7 @@ test.describe('Courtesy runners (v0.9.3)', () => {
     await pat.click();
     await expect(dialog(page).getByRole('alert')).toContainText('The last out was made by Giovanni, not Pat (last-out rule).');
     await tap(page, 'Pick someone else'); await expect(dialog(page).getByRole('alert')).toHaveCount(0);
+    await expect(pat).toBeFocused();
     await pat.click(); await tap(page, 'Record anyway');
     await expect(dialog(page)).toHaveCount(0);
     expect((await storedGame(page)).view.courtesy?.[0]).toMatchObject({ byPlayerId: 'p10', checks: ['The last out was made by Giovanni, not Pat (last-out rule).'] });
@@ -77,4 +78,49 @@ test.describe('Courtesy runners (v0.9.3)', () => {
       expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(size.width + 0.5);
     });
   }
+});
+
+test('on-base players and the batter are excluded, and Cancel leaves the lineup and score intact', async ({ page }) => {
+  await openGame(page, play(allow('unlimited'), '1B'));
+  const before = await storedGame(page);
+  const trigger = page.getByRole('button', { name: 'Courtesy runner…' });
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+  const list = dialog(page).getByRole('list', { name: 'Who runs' });
+  await expect(list.getByRole('button', { name: /^(Mike|Giovanni) / })).toHaveCount(0);
+  await expect(list.getByRole('button', { name: 'Chris #12 · Active' })).toBeEnabled();
+  await expect(list.getByRole('button', { name: 'Pat #20 · Bench' })).toBeEnabled();
+  await dialog(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(trigger).toBeFocused();
+  expect(await storedGame(page)).toEqual(before);
+});
+
+test('a warning is tied to its base and changing bases clears the override before a one-tap save', async ({ page }) => {
+  await openGame(page, play(play(play(allow('last-out'), '1B'), '1B'), 'K'));
+  const before = await storedGame(page);
+  await tap(page, 'Courtesy runner…');
+  await expect(dialog(page).getByRole('list', { name: 'Who runs' })).toHaveCount(0);
+  await tap(page, /^2B · Mike/);
+  await tap(page, /^Pat #20/);
+  await expect(dialog(page).getByRole('alert')).toContainText('Chris');
+  await tap(page, /^1B · Giovanni/);
+  await expect(dialog(page).getByRole('button', { name: 'Record anyway' })).toHaveCount(0);
+  await tap(page, /^Chris #12/);
+  await expect(dialog(page)).toHaveCount(0);
+  const saved = await storedGame(page);
+  expect(saved.view.membership).toEqual(before.view.membership);
+  expect(saved.view.bases[2]).toEqual(before.view.bases[2]);
+  expect(saved.view.bases[1]).toMatchObject({ playerId: 'p1', runBy: 'p2' });
+  expect(saved.events).toHaveLength(before.events.length + 1);
+});
+
+test('no free player explains the physical restriction and offers no runner action', async ({ page }) => {
+  await openGame(page, play(fixture({ players: 2, bench: 0, gameplay: g => ({
+    ...g, courtesy: { policy: 'unlimited', sameBatterOnce: false },
+  }) }), '1B'));
+  await tap(page, 'Courtesy runner…');
+  await expect(dialog(page)).toContainText('Nobody else in today’s game is free to run');
+  await expect(dialog(page).getByRole('list', { name: 'Who runs' })).toHaveCount(0);
+  await tap(page, 'Cancel and close');
+  await expect(dialog(page)).toHaveCount(0);
 });

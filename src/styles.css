@@ -2880,33 +2880,112 @@ html:has(.sticky-actions) {
   letter-spacing: var(--tracking-label);
   vertical-align: middle;
 }
-.cr-list {
+.cr-header .review-title {
   display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.cr-header h2 { font-size: var(--display-sm); }
+.cr-header button { color: var(--ink); }
+.cr-scroll { container: courtesy / inline-size; }
+.cr-runner, .cr-rule {
+  border: var(--hairline) solid var(--line-accent);
+  border-radius: var(--radius-md);
+  margin-bottom: var(--space-2);
+  font-size: var(--text-sm);
+}
+.cr-runner {
+  padding: var(--space-3);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+}
+.cr-scroll p { margin: var(--space-2) 0; }
+.cr-current, .cr-rule summary {
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
-  margin: 0 0 var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+}
+.cr-current {
+  background: var(--accent-soft);
+  margin-top: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-lg);
+}
+.cr-scroll .badge {
+  border-radius: var(--radius-xs);
+  letter-spacing: normal;
+  font-size: var(--text-xs);
+}
+.cr-current .badge { color: var(--on-fill); background: var(--accent); border-color: var(--accent); }
+.cr-rule { padding-inline: var(--space-3); }
+.cr-rule summary {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  padding-block: var(--space-2);
+}
+.cr-rule summary::-webkit-details-marker { display: none; }
+.cr-rule .badge { margin-left: auto; background: var(--accent-soft); color: var(--accent-2); }
+.cr-rule summary::after {
+  content: "";
+  width: var(--space-2);
+  height: var(--space-2);
+  border: solid currentColor;
+  border-width: var(--space-half) var(--space-half) 0 0;
+  transform: rotate(45deg);
+}
+.cr-rule[open] summary::after { transform: rotate(135deg); }
+.cr-scroll h3 { margin: var(--space-4) 0 var(--space-2); }
+.cr-list {
+  margin: 0;
   padding: 0;
   list-style: none;
 }
-.cr-pick {
+.cr-list > li { border-top: var(--hairline) solid var(--line); }
+.cr-list .cr-pick {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  background: transparent;
+  color: var(--ink);
+  width: 100%;
+  min-height: var(--nav-item);
+  padding: var(--space-2) var(--space-1);
+  border-radius: var(--radius-xs);
+  text-align: left;
+}
+.cr-pick[aria-expanded="true"], .cr-pick:focus-visible { background: var(--tint); }
+.cr-pick .team-jersey {
+  color: var(--ink);
+  background: var(--soft);
+  border-radius: var(--radius-pill);
+  font: inherit;
+}
+.cr-pick svg { width: var(--icon-small); height: var(--icon-small); color: var(--muted); }
+.cr-pick small { grid-column: 2 / -1; font-size: var(--text-xs); font-weight: var(--weight-semibold); }
+.cr-check { color: var(--amber-ink); }
+.cr-footer {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: flex-start;
-  gap: var(--space-1) var(--space-2);
-  min-width: 0;
-  text-align: left;
-  overflow-wrap: anywhere;
+  gap: var(--space-2);
+  border-top: var(--hairline) solid var(--line);
+  padding-top: var(--space-3);
 }
-.cr-pick > span {
-  flex: 1 1 8rem;
-  min-width: 0;
-}
-.cr-check {
-  color: var(--amber-ink);
-  font-weight: var(--weight-heavy);
-}
-.cr-bases {
-  flex-wrap: wrap;
+.cr-footer strong { flex-basis: 100%; font-size: var(--text-sm); }
+.cr-footer button { flex: 1 1 7em; min-height: var(--tap); }
+.cr-footer .primary { flex-grow: 2; }
+@container courtesy (max-width: 19em) {
+  .cr-runner { display: block; }
+  .cr-runner .play-icon { display: none; }
+  .cr-list .cr-pick { grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-2); }
+  .cr-pick .badge { grid-column: 1 / -1; justify-self: start; }
+  .cr-pick svg { grid-area: 1 / 3; }
+  .cr-pick small { grid-column: 1 / -1; }
+  .cr-rule .badge { margin-left: 0; }
 }
 
 /* v0.9.6 Home dashboard: local-first sections. Rows wrap on phone widths instead of widening the page. */
