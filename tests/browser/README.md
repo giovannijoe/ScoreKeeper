@@ -52,7 +52,7 @@ Each spec builds a deterministic game with the real engine (`fixtures.ts`, fixed
 * **v0.9.6 navigation in tests:** two bottom bars. Game_Nav (`Game views`, buttons with `aria-pressed`: Score, Stats, Scorebook, Teams, More) on every `game/*` route; App_Nav (`App views`, links with `aria-current`: HOME, TEAMS, STATS, ACCOUNT) for a signed-in account outside a game; none on Setup, Lineup and Confirm Game. App-level STATS opens *Season stats and past games*, not This game (`v096-navigation`). Home, Team Overview and App_Nav get touch, contrast and structural checks at normal text size in `touch-targets`; a 200 % check for them is deferred (B-207, D-58).
 * **v0.8.1 navigation in tests:** Setup has a Game page and a Lineup page in one form; `toLineup()` and `coedOn()` (setup-helpers.ts) move between them and `rowAction()` opens the Lineup page first. The scoreboard is on the Score view only: `score()` (support.ts) opens it. The game file is saved from Game ⋯ (*Save game file (JSON)*); CSVs are under More → Export.
 
-The v1.0.0 batting table starts with PA, H, R, RBI, OBP and OPS. Open More columns for full box score assertions. The shared `statsRow` helper does this for game stats.
+The game box score starts with AB, R, H, RBI, BB and SO. Season starts with GP, H, R, RBI, OBP and OPS. The shared `statsRow` helper opens More columns and the PA, BB2 and home run breakdown for full game assertions.
 
 The v0.9.9 team roster mounts fields only for the expanded player. Use the Edit player button before reading or changing existing fields. Add player opens the new row. Team settings contains the name and type. Reordering assertions use the visible player summary so focus can stay on the grip or menu.
 

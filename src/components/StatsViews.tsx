@@ -4,6 +4,7 @@ import { filterGames, opponentsOf, formatLeader, formatRate, leaderMetrics, lead
 import { seasonStatsLabel } from '../domain/statLabels.ts';
 import type { GamesFilter, LeaderMetric, LibraryGame, LibraryRecord, SeasonFilter } from '../domain/library.ts';
 import type { GameState } from '../domain/types.ts';
+import { seasonBatting } from '../domain/boxScore.ts';
 import { BattingTable } from './BattingTable.tsx';
 import { StatsView } from './Panels.tsx';
 import { ClutchTable } from './ClutchTable.tsx';
@@ -108,10 +109,10 @@ function Season({ games, seasonKey: key, onOpen, onAll, onDownloadCsv }: { games
       {category === 'clutch' ? <><h2>Clutch hitting</h2><ClutchTable view={view} thresholds={clutchThresholds} setThresholds={setClutchThresholds} sort={clutchSort} setSort={setClutchSort} /></> : <>
       <h2>Season batting</h2>
       {view.players.length === 0 && <p className="muted">0 of {view.allPlayers} player{view.allPlayers === 1 ? '' : 's'}</p>}
-      {view.players.length > 0 && <BattingTable season summary={<span className="muted">{view.players.length} of {view.allPlayers} player{view.allPlayers === 1 ? '' : 's'}</span>} columns={['G', 'AB', '2B', '3B', 'HR', 'BB', 'SF', 'SLG', 'AVG', ...(view.hasCourtesy ? ['CR'] : [])]}
-        rows={view.players.map(l => ({
+      {view.players.length > 0 && <BattingTable season summary={<span className="muted">{view.players.length} of {view.allPlayers} player{view.allPlayers === 1 ? '' : 's'}</span>} hasCourtesy={view.hasCourtesy}
+        rows={seasonBatting(view).map(l => ({
           key: l.key, name: l.name, number: l.number, pending: l.pending,
-          values: { ...l.stats, G: l.games, HR: l.HR, CR: l.CR, OBP: formatRate(l.OBP), OPS: formatRate(l.OPS), SLG: formatRate(l.SLG), AVG: formatRate(l.AVG) },
+          values: { ...l.stats, GP: l.games, SO: l.SO, HR: l.HR, 'HR(F)': l.stats.HR_F, 'HR(I)': l.stats.HR_I, CR: l.CR, OBP: formatRate(l.OBP), OPS: formatRate(l.OPS), SLG: formatRate(l.SLG), AVG: formatRate(l.AVG) },
         }))} />}
       </>}
       {onDownloadCsv && <div className="button-row"><button className="secondary" onClick={() => onDownloadCsv(`season-stats-${view.season.teamName.replace(/[^A-Za-z0-9]+/gu, '-').replace(/^-|-$/gu, '') || 'team'}-${view.season.year}.csv`, seasonCsv(seasonView(games, key)!))}>Season stats CSV</button></div>}

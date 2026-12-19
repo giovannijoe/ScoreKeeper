@@ -85,7 +85,7 @@ export interface SeasonView {
 }
 
 /** Pending credit that counts toward the official figures (a reverted game ignores pending entries after its cut-off inning). */
-function pendingFor(state: GameState): ReadonlyArray<{ playerId: string }> {
+export function pendingFor(state: GameState) {
   const ended = state.view.control.ended;
   return ended?.treatment === 'revert' ? state.view.pending.filter(p => p.inning <= ended.officialCutoff) : state.view.pending;
 }

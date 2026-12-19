@@ -2380,10 +2380,32 @@ html:has(.sticky-actions) {
   overflow-wrap: anywhere;
 }
 .batting-scroll thead th { font-size: var(--text-xs); }
-.batting-scroll thead th:first-child { background: var(--soft); }
+.batting-scroll :is(thead, tfoot) th:first-child { background: var(--soft); }
 .batting-scroll tr > :last-child { padding-right: var(--space-2); }
 .batting-scroll tbody tr:last-child > * { border-bottom: 0; }
 .batting-scroll .jersey-text { font-weight: var(--weight-medium); color: var(--muted); white-space: nowrap; }
+.batting-scroll tfoot :is(th, td) {
+  background: var(--soft);
+  font-weight: var(--weight-bold);
+  border-top: var(--hairline) solid var(--line-accent);
+  border-bottom: 0;
+}
+.box-highlights {
+  margin: var(--space-3) var(--space-2);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--leading-snug);
+}
+.box-highlights > div {
+  display: grid;
+  grid-template-columns: 3ch 1fr;
+  gap: var(--space-2);
+  margin-block: var(--space-1);
+}
+.box-highlights dt { font-weight: var(--weight-bold); }
+.box-highlights dd { margin: 0; overflow-wrap: anywhere; }
+.box-breakdown { font-size: var(--text-sm); }
+.box-breakdown summary { color: var(--accent); font-weight: var(--weight-semibold); }
 .column-controls {
   display: flex;
   align-items: center;

@@ -147,9 +147,19 @@ check('saved bar shows the opponent action with Undo', /Opponent \+1 run/.test(a
 await page.getByRole('navigation', { name: 'Game views' }).getByRole('button', { name: 'Stats' }).click(); await page.waitForTimeout(200);
 const stats = page.locator('section.panel', { has: page.locator('h2', { hasText: 'Batting statistics' }) });
 await page.getByRole('button', { name: 'More columns', exact: true }).click();
-const headers = await stats.locator('table thead th').allInnerTexts();
+await stats.getByText('Plate appearances, BB2 and HR breakdown', { exact: true }).click();
+const tables = await stats.getByRole('table').all();
+const headers = await stats.getByRole('columnheader').allInnerTexts();
 check('stats sheet columns include 2B and 3B; LDP removed', headers.includes('2B') && headers.includes('3B') && !headers.includes('LDP'), headers.join(' '));
-const row = async name => { const cells = await stats.locator('table tbody tr').filter({ has: page.locator('th', { hasText: new RegExp(`^${name}\\b`) }) }).first().locator('td').allInnerTexts(); return Object.fromEntries(headers.slice(1).map((h, i) => [h, cells[i]])); };
+const row = async name => {
+  const result = {};
+  for (const table of tables) {
+    const columns = await table.getByRole('columnheader').allInnerTexts();
+    const cells = await table.getByRole('row', { name: new RegExp(`^${name}\\b`) }).getByRole('cell').allInnerTexts();
+    columns.slice(1).forEach((field, i) => { result[field] = cells[i]; });
+  }
+  return result;
+};
 const alex = await row('Alex'), mike = await row('Mike');
 check('line-out batter: PA 1, AB 0, SF 1, RBI 1', alex.PA === '1' && alex.AB === '0' && alex.SF === '1' && alex.RBI === '1', JSON.stringify(alex));
 check('walked man: BB 1, BB2 1, AB 0', mike.BB === '1' && mike.BB2 === '1' && mike.AB === '0', JSON.stringify(mike));

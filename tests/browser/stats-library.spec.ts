@@ -71,7 +71,7 @@ test.describe('v0.8.0 Stats views', () => {
     await page.getByRole('button', { name: 'More columns', exact: true }).click();
     for (const name of ['Mike', 'Giovanni', 'Chris']) {
       const want = seasonOf(ALL(), name), r = rates(want), row = await seasonRow(page, name);
-      expect(row, name).toMatchObject({ G: String(want.G), PA: String(want.PA), AB: String(want.AB), R: String(want.R), H: String(want.H), '2B': String(want['2B']), '3B': String(want['3B']), HR: String(want.HR_F + want.HR_I), RBI: String(want.RBI), BB: String(want.BB), AVG: formatRate(r.AVG), OBP: formatRate(r.OBP) });
+      expect(row, name).toMatchObject({ GP: String(want.G), PA: String(want.PA), AB: String(want.AB), R: String(want.R), H: String(want.H), '2B': String(want['2B']), '3B': String(want['3B']), HR: String(want.HR_F + want.HR_I), RBI: String(want.RBI), BB: String(want.BB), AVG: formatRate(r.AVG), OBP: formatRate(r.OBP) });
     }
   });
 
@@ -271,7 +271,7 @@ test.describe('v0.8.0 restoring an older copy of a saved game', () => {
 
 
 for (const width of [360, 390]) {
-  test(`Compact batting at ${width}px keeps priority rates visible and contains extra columns`, async ({ page }) => {
+  test(`Compact batting at ${width}px keeps game counts and season rates visible and contains extra columns`, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 360 ? 800 : 844 });
     await library(page);
     await tap(page, 'About batting statistics');
@@ -286,11 +286,24 @@ for (const width of [360, 390]) {
       }
       const region = page.getByRole('region', { name: `${scope} batting totals` });
       const headers = region.getByRole('columnheader');
-      const compact = ['Player', 'PA', 'H', 'R', 'RBI', 'OBP', 'OPS'];
+      const compact = scope === 'Game'
+        ? ['Player', 'AB', 'R', 'H', 'RBI', 'BB', 'SO']
+        : ['Player', 'GP', 'H', 'R', 'RBI', 'OBP', 'OPS'];
       await expect(headers).toHaveText(compact);
       expect(await region.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
       await tap(page, 'More columns');
-      await expect(region.getByRole('columnheader', { name: 'AVG', exact: true })).toBeVisible();
+      if (scope === 'Game') {
+        await expect(headers).toHaveText([...compact, '2B', '3B', 'HR', 'SF', 'GIDP', 'TB']);
+        await expect(region.getByRole('row', { name: /^TEAM/ }).getByRole('cell')).toHaveText(
+          ['3', '2', '2', '2', '0', '1', '0', '0', '1', '0', '0', '5']);
+        const summary = page.getByLabel('Batting summary');
+        await expect(summary).toContainText('Giovanni 1');
+        await expect(summary).toContainText('Giovanni 4, Mike 1');
+      } else {
+        await expect(region.getByRole('columnheader', { name: 'AVG', exact: true })).toBeVisible();
+        await expect(headers).toHaveText(['Player', 'GP', 'PA', 'AB', 'R', 'H', '2B', '3B', 'HR', 'RBI', 'BB', 'SO',
+          'SF', 'GIDP', 'TB', 'BB2', 'HR(F)', 'HR(I)', 'AVG', 'OBP', 'SLG', 'OPS']);
+      }
       expect(await region.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
       await tap(page, 'Fewer columns');

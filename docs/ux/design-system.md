@@ -20,6 +20,7 @@ History: UX Phase 1 (v0.7.0) introduced the tokens and fonts, v0.7.1 the live sc
 | `src/components/ScheduledGame.tsx` | The same saved plan summary on Home, Overview and Games. |
 | `src/components/TeamDashboard.tsx` | Team Dashboard: Overview (record, Primary_Action, next game, recent results), Roster, Games, Access. |
 | `src/components/StatsViews.tsx` | `StatsScreen`: This game, Season and Games, and a past game's detail. Figures come from `src/domain/library.ts`. |
+| `src/domain/boxScore.ts` | Official game totals, extra-base summary and game and season strikeouts from replay. |
 | `src/components/BattingTable.tsx` | Shared game and season box scores. Receives formatted values and pending flags from the owning view. |
 | `src/components/ClutchTable.tsx` | `ClutchTable` (B-212): the Season players panel's Clutch category. Min RISP AB and Min 3B OPP selects, the sortable clutch table and the *About clutch stats* help. Presentation only: rows, cells, thresholds and sorting come from `src/domain/clutch.ts`. |
 | `src/components/Cloud.tsx` | Account & sync, `TeamAccess`, `LeagueAdminPanel`, `AppAdminPanel`, the status pills. |
@@ -99,7 +100,7 @@ The diamond shows the player who reached and a CR tag when applicable. Lineup & 
 
 **Other game views.** Stats (opens on This game, heading *Batting statistics*), Scorebook, Teams (roster editing that never changes the game in progress), More (Export: this game, season, every game; Account entry; Set up a new game; Restore).
 
-**Batting statistics (v1.0.0).** This game shows the current team and year. A selector appears when multiple team seasons are available. The info sheet holds explanations. Reverted projections, the scoring policy and pending credit remain visible. D-20 gives OBP and OPS priority alongside PA, H, R and RBI. More columns sits above the list so full rosters cannot push it off the first screen at normal text size. It reveals AVG and the remaining fields. The table scrolls independently with player names pinned.
+**Batting statistics (v1.0.0).** This game shows the current team and year. A selector appears when multiple team seasons are available. The info sheet holds explanations. Reverted projections, the scoring policy and pending credit remain visible. D-60 sets separate defaults. This game shows AB, R, H, RBI, BB and SO, a team total and a compact summary of doubles, triples, homers and total bases by player. The breakdown retains PA, BB2 and each home run type. Season shows GP, H, R, RBI, OBP and OPS. More columns sits above the list so full rosters cannot push it off the first screen at normal text size. It adds 2B, 3B, HR, SF, GIDP and TB for a game. Season groups AVG, OBP, SLG and OPS after the counting stats. The table scrolls independently with player names pinned.
 
 **Stats outside a game.** App_Nav STATS and the Setup link open *Season stats and past games* (Season and Games only). `.season-card` (dark), leaders, chip filters and the games list.
 
