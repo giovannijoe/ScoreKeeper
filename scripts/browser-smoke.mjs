@@ -83,9 +83,9 @@ check('1st & 3rd after the single', await page.locator('.base-1').innerText().th
 await tap(/^K/);
 check('strikeout with runners on: no confirm screen (dead ball, runners cannot move)', !(await dialogOpen()) && /strikeout/.test(await saved()), await saved());
 
-// 3. Feedback #1 + #5: line out, runner from 3rd scores, runner from 1st thrown out advancing → sacrifice fly; no LDP button.
+// 3. Feedback #1 + #5: caught out, runner from 3rd scores, runner from 1st thrown out advancing → sacrifice fly; no LDP button.
 check('no LDP or SF buttons on the grid', await page.getByRole('button', { name: /^LDP|^SF/ }).count() === 0);
-await tap(/^Line out/); await page.waitForSelector('role=dialog');
+await tap(/^Caught/); await page.waitForSelector('role=dialog');
 await tap(/^Edit runners/);
 check('caught-ball Review offers plain jargon for runner outs', await page.getByRole('button', { name: /Thrown out advancing/ }).count() === 2 && await page.getByRole('button', { name: /Doubled off/ }).count() === 2 && await page.getByRole('button', { name: /Left early · appeal/ }).count() === 2);
 await page.getByRole('region', { name: /Mike.*on 3B/ }).getByRole('button', { name: /SAFE Home/ }).click();
@@ -94,7 +94,7 @@ check('third-out time play asks whether the run crossed first', await page.getBy
 await page.getByRole('button', { name: 'Before out' }).click();
 const footer = await page.locator('.review-credit').innerText();
 check('footer shows SACRIFICE FLY with the RBI before saving', /SACRIFICE FLY/.test(footer) && /RBI 1/.test(footer), footer);
-await shot('05-review-lineout-sacfly');
+await shot('05-review-caught-sacfly');
 await narrow('review sheet (caught ball with runner outs)');
 await page.getByRole('button', { name: /^Save sacrifice fly/ }).click(); await page.waitForSelector('text=Half complete — 3 outs');
 await tap(/Confirm End Half/);
@@ -166,7 +166,7 @@ check('line-out batter: PA 1, AB 0, SF 1, RBI 1', alex.PA === '1' && alex.AB ===
 check('walked man: BB 1, BB2 1, AB 0', mike.BB === '1' && mike.BB2 === '1' && mike.AB === '0', JSON.stringify(mike));
 await shot('09-stats', true);
 await page.getByRole('navigation', { name: 'Game views' }).getByRole('button', { name: 'Scorebook' }).click(); await page.waitForTimeout(200);
-check('scorebook narrative uses plain softball terms', await page.getByText(/line out — sacrifice fly\. Mike scores on tag-up; Giovanni thrown out advancing to 2B/).isVisible());
+check('scorebook narrative uses plain softball terms', await page.getByText(/caught out — sacrifice fly\. Mike scores on tag-up; Giovanni thrown out advancing to 2B/).isVisible());
 await shot('10-scorebook', true);
 await page.getByRole('navigation', { name: 'Game views' }).getByRole('button', { name: 'Score', exact: true }).click();
 

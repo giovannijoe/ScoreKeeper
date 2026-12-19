@@ -5,16 +5,15 @@ import { bbAward } from '../domain/coed.ts';
 import { canReorderOut, causeChoices, destinationOptions, fixedRbi, groundForceDP, hitCreditOptions, HIT_BASES, isCaught, outAtOptions, outKindOptions, sacFlyEligible, sacFlyRuleOf } from '../domain/rules.ts';
 import { acceptProposedCauses, reviewFromSaved, CAUGHT_OUT_LABELS, caughtOutOptions, causeLabel, createReview, destinationLabel, dpChoices, fcStatement, fixedAppealNullification, fixedDestinationRepair, kindLabel, needsCause, needsReachedObservation, proposedCause, reviewCause, reviewCaught, reviewCaughtOut, reviewControls, reviewDestination, reviewError, reviewHit, reviewMovement, reviewNote, reviewOutcome, reviewOverride, reviewPreview, reviewProposal, reviewRows, reviewRuling, reviewSequence, reviewTarget, reviewTiming, reviewTimingOptions, selectDP, timingKey, unconfirmedCauses } from '../domain/review.ts';
 import type { ReviewDraft } from '../domain/review.ts';
-import type { Action, CaughtKind, CountEffect, Eligibility, GameState, Movement, Outcome, Participant, PlayAction, PlayProposal } from '../domain/types.ts';
+import type { Action, CountEffect, Eligibility, GameState, Movement, Outcome, Participant, PlayAction, PlayProposal } from '../domain/types.ts';
 import { Dialog } from './Dialog.tsx';
 import { resolveFocusTarget } from './focusTarget.ts';
 import type { ReviewFocusTarget } from './focusTarget.ts';
 
 export interface PendingPlay { proposal: PlayProposal; eventId: string; version: number; before: GameState; /** v0.5 Edit: the saved play this review replaces (undo + replacement are saved together only when Save is pressed). */ editOf?: { id: string; action: PlayAction } }
 type Panel = { kind: 'out' | 'cause' | 'actor'; runnerId: string } | { kind: 'change' | 'sequence' | 'details' } | null;
-export const OUTCOME_LABELS: Record<Outcome, string> = { '1B': 'Single', '2B': 'Double', '3B': 'Triple', HR: 'Fence HR · HR(F)', HRI: 'Inside-the-park HR · HR(I)', BB: 'Walk', airout: 'Fly / line / pop out', groundout: 'Ground out', K: 'Strikeout', GIDP: 'Ground force DP', IFF: 'Declared infield fly', FC: 'Fielder’s choice', ROE: 'Ground ROE', XFR: 'Umpire fence ruling' };
-const CAUGHT_LABELS: Record<CaughtKind, string> = { fly: 'Fly out', line: 'Line out', pop: 'Pop out' };
-export const playLabel = (a: Pick<PlayAction, 'outcome' | 'caughtKind'>) => a.outcome === 'airout' ? CAUGHT_LABELS[a.caughtKind ?? 'fly'] : OUTCOME_LABELS[a.outcome];
+export const OUTCOME_LABELS: Record<Outcome, string> = { '1B': 'Single', '2B': 'Double', '3B': 'Triple', HR: 'Fence HR · HR(F)', HRI: 'Inside-the-park HR · HR(I)', BB: 'Walk', airout: 'Caught out', groundout: 'Ground out', K: 'Strikeout', GIDP: 'Ground force DP', IFF: 'Declared infield fly', FC: 'Fielder’s choice', ROE: 'Ground ROE', XFR: 'Umpire fence ruling' };
+
 const EFFECTS: [CountEffect, string][] = [['none', 'No count change'], ['allowance', 'Counts toward the allowance'], ['contact', 'Contact only (penalty ledger)'], ['unresolved', 'Unresolved — reconcile later']];
 import { newId } from '../newId.ts';
 
@@ -105,7 +104,7 @@ export function ReviewPlay({ pending, busy, acceptedId, stale, failure, onConfir
       <span className="muted">{extra ? state.config.stat.extraErrorRbi ? 'Custom policy: extra throw/error run RBI-eligible.' : `Strict: RBI only if ${label(actor.runner.id)} would have scored without the ${m.advanceCause}.` : 'Eligible counted run · editable judgment'}</span></>}
       {credited === false && <span className="badge amber">crossing not credited</span>}</div>;
   };
-  const title = playLabel({ ...action, outcome: shownOutcome });
+  const title = OUTCOME_LABELS[shownOutcome];
   const resultingOuts = preview && state.view.outs !== null ? state.view.outs + preview.outs : null;
   // Keep required decisions in reach, even when a reclassification invalidates the previous destinations.
   const editing = expanded || !!error || action.outcome === 'XFR';
@@ -153,9 +152,6 @@ export function ReviewPlay({ pending, busy, acceptedId, stale, failure, onConfir
         {action.outcome === 'XFR' && <section className="review-section"><h3>Over-limit / uncertain fence ball · observed facts</h3><label>Umpire’s decision (required)<textarea maxLength={300} disabled={locked} value={action.ruling?.note ?? ''} onChange={e => setDraft(old => reviewRuling(state, pending.proposal, old, { note: e.target.value }))} placeholder="e.g. Over the limit: batter out, runners return" /></label>
           <p><strong>Fence-count effect</strong></p><div className="seg" role="group" aria-label="Fence count effect">{EFFECTS.map(([v, t]) => <button key={v} className="secondary" disabled={locked} aria-pressed={action.ruling?.countEffect === v} onClick={() => setDraft(old => reviewRuling(state, pending.proposal, old, { countEffect: v }))}>{t}</button>)}</div>
           <p className="muted">Record each participant’s actual destination below. This is not a K, HR, hit or ROE. {state.config.league.gameplay.fence.penalty === 'dead-ball-out' ? 'Profile penalty: dead-ball out (AB charged).' : 'AB / H / TB (and RBI if runs count) stay PENDING until resolved in the Scorebook.'}</p></section>}
-        {isCaught(action.outcome) && <section className="review-section caught-facts" aria-label="Catch"><div className="seg" role="group" aria-label="Kind of catch">{(['fly', 'line', 'pop'] as const).map(k => <button key={k} className="secondary" disabled={locked} aria-pressed={action.caughtKind === k} onClick={() => setDraft(old => reviewCaught(state, pending.proposal, old, { caughtKind: k }))}>{CAUGHT_LABELS[k]}</button>)}</div>
-          <div className="seg" role="group" aria-label="Caught by"><button className="secondary" disabled={locked} aria-pressed={action.caughtBy === 'outfield'} onClick={() => setDraft(old => reviewCaught(state, pending.proposal, old, { caughtBy: 'outfield' }))}>Outfielder caught it</button><button className="secondary" disabled={locked} aria-pressed={action.caughtBy === 'infield'} onClick={() => setDraft(old => reviewCaught(state, pending.proposal, old, { caughtBy: 'infield' }))}>Infielder caught it</button></div>
-          <p className="muted">{(state.view.outs ?? 0) >= 2 ? 'The catch is the third out.' : sacFly ? 'A run scoring after this catch makes it a sacrifice fly (no at-bat, RBI) — even if another runner is retired on the play.' : 'Infield catch: a run scoring after it is an RBI but not a sacrifice fly.'}</p></section>}
         {!error && action.outcome !== 'XFR' && <button type="button" className="review-toggle secondary" aria-expanded={expanded} disabled={locked}
           onClick={() => setExpanded(value => !value)}>{expanded ? 'Hide edits' : 'Edit runners & outs'} <span aria-hidden="true">{expanded ? '−' : '+'}</span></button>}
         {editing && sequences.length > 0 && <section className="review-section review-presets"><h3>Complete double-play sequence</h3>{sequences.map(choice => {
@@ -199,6 +195,15 @@ export function ReviewPlay({ pending, busy, acceptedId, stale, failure, onConfir
             </>}
           </section>;
         })}</div>
+        {isCaught(action.outcome) && homes.length > 0 && (state.view.outs ?? 0) < 2 && sacFlyRuleOf(state.config) === 'outfield' &&
+          <section className="review-section" aria-label="Sacrifice fly credit">
+            <h3>Who caught it?</h3>
+            <div className="seg" role="group" aria-label="Caught by">
+              <button className="secondary" disabled={locked} aria-pressed={action.caughtBy === 'outfield'} onClick={() => setDraft(old => reviewCaught(state, pending.proposal, old, { caughtBy: 'outfield' }))}>Outfielder</button>
+              <button className="secondary" disabled={locked} aria-pressed={action.caughtBy === 'infield'} onClick={() => setDraft(old => reviewCaught(state, pending.proposal, old, { caughtBy: 'infield' }))}>Infielder</button>
+            </div>
+            <p className="muted">Only an outfield catch qualifies for a sacrifice fly in this league.</p>
+          </section>}
         {action.outcome === 'FC' && <section className="review-section">{p.participants.filter(p => p.from > 0).length === 1 ? <p>Defense target: <strong>{label(action.fcAttempt!.runnerId)}</strong></p> : <label>Defense target<select value={action.fcAttempt?.runnerId} disabled={locked} onChange={e => setDraft(old => reviewTarget(state, pending.proposal, old, e.target.value))}>{reviewRows(p).filter(p => p.from > 0).map(actor => <option key={actor.runner.id} value={actor.runner.id}>{actor.label}</option>)}</select></label>}<p>{fcStatement(p, action)}</p></section>}
         {third && <section className="review-section">{timingRequired ? <><h3>Crossings and third out · actual timing</h3>{action.scoringOrder.length === 1 ? <><p>{label(action.scoringOrder[0])} crossed…</p><div className="review-options">{[{ value: 1, title: 'Before out' }, { value: 0, title: 'After out' }].map(o => <button key={o.value} className="secondary" disabled={locked || !reviewTimingOptions(p, action).find(t => t.value === o.value)!.enabled} aria-pressed={timingAnswered && action.observedBeforeThirdOutIds?.length === o.value} onClick={() => setDraft(old => reviewTiming(state, pending.proposal, old, o.value))}>{o.title}</button>)}</div></> : <><ol>{action.scoringOrder.map(runnerId => <li key={runnerId}>{label(runnerId)} crosses</li>)}</ol><h4>Place third out: {label(third.runnerId)}</h4><div className="review-options">{reviewTimingOptions(p, action).map(o => <button key={o.value} className="secondary" disabled={locked || !o.enabled} aria-pressed={timingAnswered && action.observedBeforeThirdOutIds?.length === o.value} onClick={() => setDraft(old => reviewTiming(state, pending.proposal, old, o.value))}>{o.value === 0 ? 'Before all crossings' : `After ${label(action.scoringOrder[o.value - 1])}${o.value < action.scoringOrder.length ? ` · before ${label(action.scoringOrder[o.value])}` : ''}`}</button>)}</div></>}</> : <p><strong>0 runs count</strong> · {fixedAppealNullification(p, action) ? 'preceding runner retouch appeal nullifies following runs, even if they crossed first.' : `third out ${kindLabel(third.outKind).toLowerCase()}.`}</p>}</section>}
         <button data-review-control="play-details" className="quiet" disabled={locked} onClick={() => open({ kind: 'details' })}>Details · note{homes.length ? ' / crossings' : ''}</button>

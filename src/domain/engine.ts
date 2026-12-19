@@ -198,7 +198,8 @@ export function proposePlay(state: GameState, outcome: Outcome, eventId: string,
 }
 // ---------- narrative ----------
 const OUTCOME_TEXT: Record<Outcome, string> = { '1B': 'single', '2B': 'double', '3B': 'triple', HR: 'fence HR', HRI: 'inside-the-park HR', BB: 'walk', airout: 'caught out', groundout: 'ground out', K: 'strikeout', GIDP: 'ground force DP', IFF: 'infield fly', FC: 'fielder’s choice', ROE: 'reached on error', XFR: 'umpire fence ruling' };
-const CAUGHT_TEXT = { fly: 'fly out', line: 'line out', pop: 'pop out' } as const;
+// The existing default 'fly' code also represents unclassified catches from the Caught button.
+const CAUGHT_TEXT = { fly: 'caught out', line: 'line out', pop: 'pop out' } as const;
 const KIND_TEXT: Record<string, string> = { force: 'force', tag: 'tag', appeal: 'appeal', ruling: 'umpire ruling', caught: 'caught', strikeout: 'strikeout', 'infield-fly': 'infield fly', 'batter-before-first': 'out at 1B' };
 const CAUSE_TEXT: Record<string, string> = { 'batted-ball': 'on the hit', 'tag-up': 'on tag-up', throw: 'on throw', error: 'on error', award: 'on umpire award' };
 const destText = (to: Movement['to'] | Movement['outAt']) => to === 'home' ? 'home' : `${to}B`;

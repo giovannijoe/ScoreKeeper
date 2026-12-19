@@ -51,32 +51,58 @@ test('D-62: four fixed rows with optional league actions last in each group', as
   await expect(page.getByRole('group', { name: 'Other plays', exact: true })).toHaveCount(0);
 });
 
-for (const [name, kind] of [['Fly out', 'fly'], ['Line out', 'line'], ['Pop out', 'pop']]) {
-  test(`Caught → ${name} saves the selected catch once, Cancel saves nothing`, async ({ page }) => {
-    await openGame(page, fixture());
-    const before = (await storedGame(page)).events.length;
-    await tap(page, 'Caught');
-    await tap(page, 'Cancel');
-    expect((await storedGame(page)).events).toHaveLength(before);
-    await tap(page, 'Caught');
-    await dialog(page).getByRole('button', { name, exact: true }).click();
+test('Caught with empty bases saves one out immediately and Undo restores the batter', async ({ page }) => {
+  await openGame(page, fixture());
+  await tap(page, /^Caught/);
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(savedBar(page)).toContainText('Mike — caught out');
+  const saved = await storedGame(page);
+  expect(saved.events).toHaveLength(1);
+  expect(saved.view.outs).toBe(1);
+  expect(saved.events[0].action).toMatchObject({ outcome: 'airout' });
+  await savedBar(page).getByRole('button', { name: /Undo/ }).click();
+  await expect.poll(async () => (await storedGame(page)).view.outs).toBe(0);
+  await expect(page.locator('.upcoming .now')).toContainText('Mike');
+});
+
+test('Caught with a runner goes directly to review, allows Cancel and records a double-up', async ({ page }) => {
+  const game = play(fixture(), '1B');
+  await openGame(page, game);
+  await tap(page, /^Caught/);
+  await expect(dialog(page).getByRole('heading', { name: 'Review: Caught out' })).toBeVisible();
+  await expect(dialog(page).getByRole('group', { name: /Kind of catch|Caught by/ })).toHaveCount(0);
+  await tap(page, 'Cancel');
+  expect((await storedGame(page)).events).toHaveLength(game.events.length);
+  await tap(page, /^Caught/);
+  await tap(page, /^Edit runners/);
+  await tap(page, 'Doubled off');
+  await tap(page, /^Save caught out/);
+  await expect(savedBar(page)).toBeVisible();
+  const saved = await storedGame(page);
+  expect(saved.events).toHaveLength(game.events.length + 1);
+  expect(saved.view.outs).toBe(2);
+  expect(saved.events.at(-1)!.action).toMatchObject({ outcome: 'airout', movements: expect.arrayContaining([
+    expect.objectContaining({ outKind: 'appeal', appealKind: 'doubled-off' }),
+  ]) });
+});
+
+for (const sacFly of ['outfield', 'any-fielder'] as const) {
+  test(`Caught tag-up: only show the fielder if it affects credit (${sacFly})`, async ({ page }) => {
+    await openGame(page, play(fixture({ gameplay: g => ({ ...g, sacFly }) }), '3B'));
+    await tap(page, /^Caught/);
+    await tap(page, /^Edit runners/);
+    const fielder = dialog(page).getByRole('group', { name: 'Caught by' });
+    await expect(fielder).toHaveCount(0);
+    await tap(page, /Mike.*SAFE Home/);
+    await expect(dialog(page).getByRole('button', { name: 'Save sacrifice fly' })).toBeEnabled();
+    if (sacFly === 'outfield') await fielder.getByRole('button', { name: 'Infielder' }).click();
+    else await expect(fielder).toHaveCount(0);
+    await tap(page, sacFly === 'outfield' ? 'Save caught out' : 'Save sacrifice fly');
     await expect(savedBar(page)).toBeVisible();
     const saved = await storedGame(page);
-    expect(saved.events).toHaveLength(before + 1);
-    expect(saved.events.at(-1)!.action).toMatchObject({ outcome: 'airout', caughtKind: kind, caughtBy: kind === 'pop' ? 'infield' : 'outfield' });
+    expect(saved.view.stats.p1).toMatchObject({ SF: sacFly === 'outfield' ? 0 : 1, AB: sacFly === 'outfield' ? 1 : 0, RBI: 1 });
   });
 }
-
-test('Caught with a runner goes straight to editable review', async ({ page }) => {
-  await openGame(page, play(fixture(), '1B'));
-  await tap(page, 'Caught');
-  const kinds = dialog(page).getByRole('group', { name: 'Kind of catch' });
-  await kinds.getByRole('button', { name: 'Pop out' }).click();
-  await expect(dialog(page).getByRole('button', { name: 'Infielder caught it' })).toHaveAttribute('aria-pressed', 'true');
-  await tap(page, /^Save pop out/i);
-  await expect(savedBar(page)).toBeVisible();
-  expect((await storedGame(page)).events.at(-1)!.action).toMatchObject({ outcome: 'airout', caughtKind: 'pop', caughtBy: 'infield' });
-});
 
 test('the scoreboard shows on the Score view only', async ({ page }) => {
   await openGame(page, play(fixture(), 'K'));

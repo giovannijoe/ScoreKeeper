@@ -33,6 +33,12 @@ const SCREENS: Screen[] = [
   { name: 'our half, runners on', build: () => withBases(fixture({ innings: 5 }), 0b101) },
   { name: 'our half, after a saved play (Undo bar)', build: () => fixture({ innings: 5 }), prepare: async p => { await tap(p, /^K/); await expect(p.locator('.saved-play-bar')).toBeVisible(); } },
   { name: 'fence league, runner on 3B, More open', build: () => withBases(fixture({ profile: 'seed-mls' }), 0b001), prepare: async p => { await p.locator('details.more > summary').click(); } },
+  { name: 'caught out with a tag-up and sacrifice fly credit', build: () => play(fixture({ gameplay: g => ({ ...g, sacFly: 'outfield' }) }), '3B'), prepare: async p => {
+    await tap(p, /^Caught/);
+    await tap(p, /^Edit runners/);
+    await tap(p, /Mike.*SAFE Home/);
+    await expect(dialog(p).getByRole('button', { name: 'Outfielder' })).toBeVisible();
+  } },
   { name: 'absent batter due', build: () => exec(fixture(), { type: 'availability', slotId: 's0', available: false, reason: 'late' }) },
   { name: 'half complete', build: () => play(play(play(withBases(fixture(), 0b010), 'K'), 'K'), 'K') },
   { name: 'mercy offer', build: mercyGame },

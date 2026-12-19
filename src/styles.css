@@ -1303,13 +1303,6 @@ footer {
   gap: var(--space-2);
 }
 .review-presets h3, .review-presets .full { margin: 0; }
-.catch-choices {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  padding-bottom: max(var(--space-4), env(safe-area-inset-bottom));
-}
-.catch-choices button { flex: 1 1 auto; min-height: var(--tap); }
 .review-footer {
   color: var(--ink);
   font-size: var(--text-md);
@@ -1511,9 +1504,6 @@ button,
 }
 .live-buttons button.active {
   outline: 3px solid var(--accent);
-}
-.caught-facts .seg > button {
-  flex: 1 1 90px;
 }
 .caught-outs {
   display: flex;

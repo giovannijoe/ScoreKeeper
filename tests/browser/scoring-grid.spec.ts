@@ -33,15 +33,14 @@ for (const width of [360, 390]) {
   });
 }
 
-test('with two outs and a runner, Caught waits for the type before saving the third out', async ({ page }) => {
+test('with two outs and a runner, Caught immediately saves the third out', async ({ page }) => {
   const game = play(play(play(fixture(), '1B'), 'K'), 'K');
   await openGame(page, game);
   await tap(page, /^Caught/);
-  await expect(dialog(page)).toHaveAccessibleName('Caught out');
-  expect((await storedGame(page)).events).toHaveLength(game.events.length);
-  await tap(page, 'Line out');
+  await expect(dialog(page)).toHaveCount(0);
   await expect(savedBar(page)).toBeVisible();
   const saved = await storedGame(page);
+  expect(saved.events).toHaveLength(game.events.length + 1);
   expect(saved.view.outs).toBe(3);
-  expect(saved.events.at(-1)!.action).toMatchObject({ outcome: 'airout', caughtKind: 'line' });
+  expect(saved.events.at(-1)!.action).toMatchObject({ outcome: 'airout' });
 });

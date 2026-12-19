@@ -13,7 +13,7 @@ import type { ReadOnlyLoaded } from './domain/dispatch.ts';
 import type { GameState as V3State } from './frozen/v04/domain/types.ts';
 import type { GameState as FrozenState } from './frozen/v03/domain/types.ts';
 import { dueSlot, isAvailable } from './domain/lineup.ts';
-import type { Action, CaughtKind, GameConfig, GameEndReason, GameState, Outcome, RuleField } from './domain/types.ts';
+import type { Action, GameConfig, GameEndReason, GameState, Outcome, RuleField } from './domain/types.ts';
 import { Dialog } from './components/Dialog.tsx';
 import { ReviewPlay } from './components/ReviewPlay.tsx';
 import type { PendingPlay } from './components/ReviewPlay.tsx';
@@ -507,7 +507,7 @@ export default function App() {
       catch (e) { setError(e instanceof Error ? e.message : 'That game could not be opened.'); }
     }
   };
-  const pickPlay = (outcome: Outcome, options: { umpireOverride?: boolean; elected?: boolean; caught?: CaughtKind } = {}) => {
+  const pickPlay = (outcome: Outcome, options: { umpireOverride?: boolean; elected?: boolean } = {}) => {
     if (!gameRef.current || busyRef.current.locked || staleRef.current || saves.current.pending || saveStatus === 'failed') return;
     try {
       const eventId = id(); const proposal = proposePlay(gameRef.current, outcome, eventId, options);
