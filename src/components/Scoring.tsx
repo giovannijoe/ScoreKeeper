@@ -1,7 +1,7 @@
 import { PlayIcon } from './PlayIcon.tsx';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { availableActions, capFor, isOurHalf, mercyOffer } from '../domain/engine.ts';
+import { availableActions, capFor, isOurHalf } from '../domain/engine.ts';
 import { allowanceCount, fenceGate, fenceHalf, fenceHeadroom } from '../domain/fence.ts';
 import { absenceTreatment, allUnavailable, dueSlot, gameLine, playerById, playerName, upcoming } from '../domain/lineup.ts';
 import { fenceTap } from '../domain/overLimit.ts';
@@ -55,9 +55,10 @@ export function ScoreHeader({ state, now, clockSuspect, onWhyFence, onLastInning
   const fenceOn = !['none', 'unlimited'].includes(c.league.gameplay.fence.mode), gate = fenceGate(c, v, ours ? 'us' : 'opponent');
   const remaining = timerRemainingMs(v.control.timer, now);
   const final = v.inning >= v.control.finalInning;
+  const score = v.status === 'complete' ? v.control.ended?.official ?? v.score : v.score;
   const inningLabel = <>{v.half === 'top' ? '▲ TOP' : '▼ BOTTOM'} {v.inning}{final ? ' · LAST INNING' : ` of ${v.control.finalInning}`}</>;
   const called = v.control.declared ? ' · CALLED' : '';
-  const opponent = !compact && !ours && v.status === 'active';
+  const opponent = !compact && !ours && !v.stopReason && v.status === 'active';
   return <section className={`panel scoreboard${opponent ? ' opponent-board' : ''}`} aria-label="Score">
     {opponent ? <div className="scoreline">
       <div className="their-inning">
@@ -66,8 +67,10 @@ export function ScoreHeader({ state, now, clockSuspect, onWhyFence, onLastInning
       </div>
       <div className="their-score"><span className="team">{c.opponent}</span><strong>{v.score.opponent}</strong></div>
     </div> : <>
-      <div className="scoreline"><div><span className="team">{c.teamName}</span><strong>{v.score.us}</strong></div><span className="muted">vs</span><div><span className="team">{c.opponent}</span><strong>{v.score.opponent}</strong></div></div>
-      {v.status === 'active' && <div className="half-row"><p className="half-label">{inningLabel}{!compact && ' · OUR HALF'}{called}</p>{onLastInning && !final && <button className="secondary small last-inning" disabled={disabled} onClick={onLastInning}>{v.control.declared ? `Last: inning ${v.control.finalInning} · change` : 'Call last inning'}</button>}</div>}
+      <div className="scoreline"><div><span className="team">{c.teamName}</span><strong>{score.us}</strong></div>
+        {v.status === 'complete' ? <span className="half-row final-label">Final</span> : <span className="muted">vs</span>}
+        <div><span className="team">{c.opponent}</span><strong>{score.opponent}</strong></div></div>
+      {v.status === 'active' && <div className="half-row"><p className="half-label">{inningLabel}{!compact && ours && ' · OUR HALF'}{called}</p>{onLastInning && !final && <button className="secondary small last-inning" disabled={disabled} onClick={onLastInning}>{v.control.declared ? `Last: inning ${v.control.finalInning} · change` : 'Call last inning'}</button>}</div>}
     </>}
     {v.status === 'active' && <div className="half-summary">
       <div><span className="value" aria-label={`Outs ${v.outs ?? 'untracked'}`}>{v.outs === null ? '—' : `${v.outs}/3`}{v.outs !== null && <span className="outs-dots" aria-hidden="true">{[0, 1, 2].map(i => <i key={i} className={i < (v.outs ?? 0) ? 'on' : ''} />)}</span>}</span><span className="label">{v.outs === null ? 'OUTS UNTRACKED' : 'OUTS'}</span></div>
@@ -166,26 +169,6 @@ export function PlayGrid({ state, disabled, onPick, onOverLimit, extra }: { stat
       {runners.length > 0 && extra}
       <p className="muted">Not supported: interference, obstruction and appeals. Record the umpire’s ruling in a note.{courtesyAllowed(state.config) ? '' : ' Courtesy runners are not allowed by this game’s league rules.'}</p></details>
   </div>;
-}
-/** Grid stays visible but gray and inert underneath the large completion panel. */
-export function InertGrid({ inert, children }: { inert: boolean; children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (ref.current) (ref.current as HTMLDivElement & { inert: boolean }).inert = inert; }, [inert]);
-  return <div ref={ref} className={inert ? 'inert-grid' : ''} aria-hidden={inert || undefined}>{children}</div>;
-}
-export function CompletionPanel({ state, disabled, onConfirm, onUndo, onEndGame }: { state: GameState; disabled: boolean; onConfirm: () => void; onUndo: () => void; onEndGame: (reason: 'mercy') => void }) {
-  const v = state.view, c = state.config, heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => { heading.current?.focus(); }, [v.stopReason]);
-  const reason = v.stopReason === 'three-outs' ? '3 outs' : v.stopReason === 'run-cap' ? 'run cap reached' : v.stopReason === 'walkoff' ? 'winning run scored' : 'opponent total confirmed';
-  const fence = fenceHalf(v, v.inning, v.half), endsGame = v.inning >= v.control.finalInning && (v.half === 'bottom' || (c.side === 'home' ? v.score.us > v.score.opponent : v.score.opponent > v.score.us));
-  const mercy = mercyOffer(c, v);
-  return <section className="completion" role="region" aria-labelledby="completion-title">
-    <h2 id="completion-title" ref={heading} tabIndex={-1}>Half complete — {reason}</h2>
-    <div className="facts"><div><span>THIS HALF</span>{v.halfRuns} run{v.halfRuns === 1 ? '' : 's'}</div><div><span>OUTS</span>{v.outs === null ? 'UNTRACKED' : `${v.outs}/3`}</div><div><span>SCORE</span>{v.score.us}–{v.score.opponent}</div>{fence && <div><span>FENCE HR</span>{fence.credited === null ? 'NOT RECORDED' : fence.credited}</div>}</div>
-    {mercy && <div className="offer-card"><strong>{mercy}</strong><button className="primary full" disabled={disabled} onClick={() => onEndGame('mercy')}>End Game — mercy</button></div>}
-    <button className="primary full big" disabled={disabled} onClick={onConfirm}>Confirm End Half{endsGame ? ' · ends the game' : ''} →</button>
-    <button className="secondary full" disabled={disabled} onClick={onUndo}>↶ Undo latest action unit</button>
-  </section>;
 }
 export function DueTurnCard({ state, disabled, run }: { state: GameState; disabled: boolean; run: (a: Action) => Promise<boolean> }) {
   const c = state.config, v = state.view, slot = dueSlot(c, v), name = playerName(c, v.membership[slot.slotId]);

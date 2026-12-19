@@ -37,7 +37,7 @@ const icons = {
   next: 'm9 6 6 6-6 6',
   back: 'M21 12H3m7-7-7 7 7 7',
 };
-function Icon({ name }: { name: keyof typeof icons }) {
+export function ControlIcon({ name }: { name: keyof typeof icons }) {
   return <svg aria-hidden="true" viewBox="0 0 24 24">
     <path d={icons[name]} />
     {name === 'end' && <path fill="currentColor" stroke="none" d="M4 4q2-1.5 5-1v5q-3-.5-5 1ZM9 8l7 2v5l-7-2ZM16 5q3 1 5-1v5q-2 2-5 1Z" />}
@@ -78,26 +78,26 @@ export function GameControls({ state, disabled, readOnly, run, now, initialEnd, 
         {panel === 'menu' ? <>
           <div className="control-stack">
             {active && <button disabled={disabled} onClick={() => setPanel('last')}>
-              <Icon name="last" />Call last inning
+              <ControlIcon name="last" />Call last inning
               {v.control.declared && <span className="badge">Inning {v.control.declared.inning}</span>}
             </button>}
-            {active && onEarly && <button disabled={disabled} onClick={onEarly}><Icon name="early" />End half early</button>}
+            {active && onEarly && <button disabled={disabled} onClick={onEarly}><ControlIcon name="early" />End half early</button>}
             {active && <button onClick={() => setPanel('timer')}>
-              <Icon name="timer" />Timer<span className="badge">{timerStatus}</span><Icon name="next" />
+              <ControlIcon name="timer" />Timer<span className="badge">{timerStatus}</span><ControlIcon name="next" />
             </button>}
             <button onClick={() => setPanel('rules')}>
-              <Icon name="rules" />Rules summary<Icon name="next" />
+              <ControlIcon name="rules" />Rules summary<ControlIcon name="next" />
             </button>
             {unknown.length > 0 && <button onClick={() => setPanel('fence')}>
-              <Icon name="end" />Fence counts<span className="badge amber">{unknown.length} unknown</span>
+              <ControlIcon name="end" />Fence counts<span className="badge amber">{unknown.length} unknown</span>
             </button>}
             {active && <button className="control-undo" disabled={disabled || !latest}
               onClick={() => latest && void run({ type: 'undo', targetId: latest.id }).then(ok => { if (ok) onClose(); })}>
-              <Icon name="undo" />Undo last action
+              <ControlIcon name="undo" />Undo last action
             </button>}
-            {active && onScorer && <button onClick={onScorer}><Icon name="scorer" />Switch scorer<Icon name="next" /></button>}
+            {active && onScorer && <button onClick={onScorer}><ControlIcon name="scorer" />Switch scorer<ControlIcon name="next" /></button>}
             {active && <button className="control-end" disabled={disabled} onClick={() => setPanel('end')}>
-              <Icon name="end" />End game{mercy && <span className="badge safe">Mercy offered</span>}
+              <ControlIcon name="end" />End game{mercy && <span className="badge safe">Mercy offered</span>}
             </button>}
           </div>
           <div className="control-files">
@@ -105,7 +105,7 @@ export function GameControls({ state, disabled, readOnly, run, now, initialEnd, 
             <button className="quiet small" disabled={disabled} onClick={onDiscard}>Discard this game</button>
           </div>
         </> : <>
-          <button className="quiet small control-back" onClick={() => setPanel('menu')}><Icon name="back" />Back to game controls</button>
+          <button className="quiet small control-back" onClick={() => setPanel('menu')}><ControlIcon name="back" />Back to game controls</button>
           {panel === 'rules' && <section className="rule-field">
             <h3>Rules for this game</h3>
             <p><strong>{c.league.profileName} v{c.league.profileVersion}</strong></p>

@@ -13,6 +13,7 @@ import type { ClutchSort, ClutchThresholds } from '../domain/clutch.ts';
 
 type StatsTab = 'season' | 'games';
 interface Props {
+  initialTab?: StatsTab;
   game: GameState | null; records: LibraryRecord[] | null; busy: boolean;
   /** v0.8.1: Discard (asks first): deletes the game from this device, whichever game it is. */
   onRemove: (gameId: string, label: string) => Promise<boolean>; onDownload: (state: GameState) => void; onBack?: () => void;
@@ -36,8 +37,8 @@ function GameRow({ g, onOpen }: { g: LibraryGame; onOpen: () => void }) {
     <span className="game-row-score">{s.us}–{s.them}</span></button></li>;
 }
 
-export function StatsScreen({ game, records, busy, onRemove, onDownload, onBack, onExportAll, onImportAll, onDownloadCsv, libraryNote }: Props) {
-  const [tab, setTab] = useState<StatsTab>('season');
+export function StatsScreen({ initialTab = 'season', game, records, busy, onRemove, onDownload, onBack, onExportAll, onImportAll, onDownloadCsv, libraryNote }: Props) {
+  const [tab, setTab] = useState<StatsTab>(initialTab);
   const [openId, setOpenId] = useState<string | null>(null);
   /** Replay each saved game once. The game in the active slot always comes from memory, so it is never behind the screen. */
   const { games, unreadable } = useMemo(() => libraryGames(records, game, importBackup), [records, game]);

@@ -157,6 +157,7 @@ test.describe('Game controls · End Game', () => {
     await dialog(page).getByLabel(/Reason \/ umpire decision \(required\)/).fill('Time expired');
     await tap(page, 'End Game');
     await expect(page.getByText('Official score 1–1 (reverted to inning 1; observed 2–1).')).toBeVisible();
+    expect(await score(page)).toEqual({ us: '1', them: '1' });
     await expect(page.getByRole('heading', { name: 'Time ruling' })).toBeVisible();
     // Official statistics exclude the reverted inning: the inning-2 homer is not in the official stats.
     await gameTab(page, 'Box Score').click();

@@ -28,7 +28,8 @@ import type { Basics } from './components/Setup.tsx';
 import { CourtesyDialog } from './components/Courtesy.tsx';
 import { courtesyText } from './domain/courtesy.ts';
 import { statPolicyLabel } from './domain/statLabels.ts';
-import { CoedPrompt, CompletionPanel, DueTurnCard, DueUp, FieldAndLineup, InertGrid, OpponentHalf, OpponentHeading, PlayGrid, ScoreDetails, ScoreHeader, timeOffer, useClock } from './components/Scoring.tsx';
+import { CompletionPanel, EarlyEndSheet, FinalPanel } from './components/GameEnding.tsx';
+import { CoedPrompt, DueTurnCard, DueUp, FieldAndLineup, OpponentHalf, OpponentHeading, PlayGrid, ScoreDetails, ScoreHeader, timeOffer, useClock } from './components/Scoring.tsx';
 import { LineupManager } from './components/LineupManager.tsx';
 import { GameControls } from './components/GameControls.tsx';
 import { LegacyView, Scorebook } from './components/Panels.tsx';
@@ -284,6 +285,8 @@ export default function App() {
   const accountOpen = route === 'account' || route === 'game/account';
   const gameRoute = route.startsWith('game/');
   const tab = gameRoute && !accountOpen ? route.slice(5) as GameView | 'stats' : null;
+  const [showGames, setShowGames] = useState(false);
+  useEffect(() => { if (tab !== 'stats') setShowGames(false); }, [tab]);
   const setTab = (view: GameView) => go(`game/${view}`);
   const setupShown = route === 'setup' || route === 'lineup' || (route === 'home' && !accountId && !game);
   const setupTools = route === 'setup' || route === 'lineup' || route === 'confirm' || route === 'teams' || (route === 'home' && !accountId);
@@ -984,28 +987,34 @@ export default function App() {
       </div>{legacyBanner}</section>
       : game && gameVisible && tab ? <>
         {/* v0.8.1: the scoreboard belongs to the Score view only; the other views use the whole screen. */}
-        {tab === 'score' && activeGame && !ours && <OpponentHeading state={game} disabled={scoringDisabled} run={run} />}
-        {tab === 'score' && <ScoreHeader state={game} now={now} clockSuspect={suspect} disabled={scoringDisabled} onLastInning={activeGame ? () => setDialog('last') : undefined} onWhyFence={() => setInfo(fenceGate(game.config, game.view, ours ? 'us' : 'opponent').reason)} />}
-        {tab === 'score' && !activeGame && <section className="panel"><span className="eyebrow">Final</span><h2>{game.view.completionReason}</h2>{game.view.control.ended && <p>Official score {game.view.control.ended.official.us}–{game.view.control.ended.official.opponent}{game.view.control.ended.treatment === 'revert' ? ` (reverted to inning ${game.view.control.ended.officialCutoff}; observed ${game.view.score.us}–${game.view.score.opponent})` : ''}.</p>}<div className="button-row"><button className="secondary" disabled={scoringDisabled || !latest} onClick={() => latest && void run({ type: 'undo', targetId: latest.id })}>↶ Reopen / undo latest</button><button className="secondary" onClick={() => setTab('more')}>Export or start a new game →</button></div></section>}
-        {tab === 'score' && !opponentLive && savedPlay && latest?.id === savedPlay && game.units[savedPlay] && <div className="saved-play-bar" role="status"><span>{game.units[savedPlay].text}</span><span className="saved-actions">{latest.action.type === 'play' && !['K', 'BB', 'HR'].includes(latest.action.outcome) && <button className="secondary small" disabled={scoringDisabled} onClick={() => editSaved(savedPlay)}>Edit</button>}<button className="secondary small" disabled={scoringDisabled} onClick={() => void run({ type: 'undo', targetId: savedPlay })}>↶ Undo</button></span></div>}
+        {tab === 'score' && activeGame && !ours && !stopped && <OpponentHeading state={game} disabled={scoringDisabled} run={run} />}
+        {tab === 'score' && <ScoreHeader state={game} now={now} clockSuspect={suspect} disabled={scoringDisabled} onLastInning={activeGame && ours ? () => setDialog('last') : undefined} onWhyFence={() => setInfo(fenceGate(game.config, game.view, ours ? 'us' : 'opponent').reason)} />}
+        {tab === 'score' && !activeGame && <FinalPanel state={game} disabled={scoringDisabled || !latest}
+          onUndo={() => latest && void run({ type: 'undo', targetId: latest.id })}
+          onBox={() => setTab('box-score')} onBook={() => setTab('book')} onMore={() => setTab('more')}
+          onGames={() => { setShowGames(true); go('game/stats'); }} />}
+        {tab === 'score' && !opponentLive && savedPlay && latest?.id === savedPlay && game.units[savedPlay] && <div className="saved-play-bar" role="status"><span>{game.units[savedPlay].text}</span><span className="saved-actions">{latest.action.type === 'play' && !['K', 'BB', 'HR'].includes(latest.action.outcome) && <button className="secondary small" disabled={scoringDisabled} onClick={() => editSaved(savedPlay)}>Edit</button>}{!stopped && <button className="secondary small" disabled={scoringDisabled} onClick={() => void run({ type: 'undo', targetId: savedPlay })}>↶ Undo</button>}</span></div>}
         {tab === 'score' && notScorer && !wrongGameAccount && cloudGame && <ScoringElsewhere game={cloudGame} role={cloud?.engine?.role(cloudGame.teamId) ?? null} isMe={cloudGame.row?.scorer_user_id === cloud?.session?.userId} scorerRole={scorerRole} busy={disabled} onBecome={mode => void become(mode)} onLoadNewer={cloudGame.row && cloudGame.row.version > game.events.length && cloudGame.unsynced === 0 && !cloudGame.conflict ? () => void cloud!.engine!.latest(game.config.id).then(s => { if (s) void openGame(s.state, s.source); }).catch(e => setError(e instanceof Error ? e.message : 'Not loaded.')) : null} />}
+        {tab === 'score' && activeGame && stopped && <CompletionPanel state={game} disabled={scoringDisabled}
+          onConfirm={() => void run({ type: 'endHalf', reason: suggestedEndReason(game) })}
+          onUndo={() => latest && void run({ type: 'undo', targetId: latest.id })}
+          onBook={() => setTab('book')} onEndGame={reason => { setEndPreset(reason); setDialog('controls'); }} />}
         {tab === 'score' && activeGame && <section className={ours ? "panel scoring" : "scoring opponent-panel"} aria-label="Scoring">
           {(mercy || time?.reached) && !stopped && <div className="offer-card" role="status"><strong>{mercy ?? time?.text}</strong>{(mercy || time?.offer) && <button className="primary full" disabled={scoringDisabled} onClick={() => { setEndPreset(mercy ? 'mercy' : 'time'); setDialog('controls'); }}>End Game — {mercy ? 'mercy' : 'time'}</button>}{!mercy && time && !time.offer && <p className="muted">No automatic end: the umpire decides.</p>}</div>}
           {ours ? <>
             <FieldAndLineup state={game} onManage={() => setDialog('lineup')} onCourtesy={scoringDisabled ? undefined : () => setDialog('courtesy')} />
             <CoedPrompt state={game} disabled={scoringDisabled} run={run} onWalk={() => pickPlay('BB', { elected: true })} />
-            {dueUnavailable ? <DueTurnCard state={game} disabled={scoringDisabled} run={run} /> : <div className="grid-stack">
-              <InertGrid inert={stopped}><PlayGrid state={game} disabled={scoringDisabled || stopped} onPick={pickPlay} onOverLimit={overLimit} extra={<div className="button-row">{Object.values(game.view.bases).map(r => r && <button key={r.id} className="danger small" disabled={scoringDisabled || stopped} onClick={() => void run({ type: 'runnerOut', runnerId: r.id })}>{game.config.roster.find(p => p.id === r.playerId)?.name} · tagged OUT between plays</button>)}</div>} /></InertGrid>
-              {stopped && <CompletionPanel state={game} disabled={scoringDisabled} onConfirm={() => void run({ type: 'endHalf', reason: suggestedEndReason(game) })} onUndo={() => latest && void run({ type: 'undo', targetId: latest.id })} onEndGame={() => { setEndPreset('mercy'); setDialog('controls'); }} />}
+            {dueUnavailable ? <DueTurnCard state={game} disabled={scoringDisabled} run={run} /> : !stopped && <div className="grid-stack">
+              <PlayGrid state={game} disabled={scoringDisabled || stopped} onPick={pickPlay} onOverLimit={overLimit} extra={<div className="button-row">{Object.values(game.view.bases).map(r => r && <button key={r.id} className="danger small" disabled={scoringDisabled || stopped} onClick={() => void run({ type: 'runnerOut', runnerId: r.id })}>{game.config.roster.find(p => p.id === r.playerId)?.name} · tagged OUT between plays</button>)}</div>} />
             </div>}
-          </> : <><div className="grid-stack"><InertGrid inert={stopped}><OpponentHalf state={game} disabled={scoringDisabled} run={run}
-              undoId={latest?.id} onEarly={openEarly} onWhyFence={() => setInfo(fenceGate(game.config, game.view, 'opponent').reason)} saved={savedPlay && latest?.id === savedPlay ? game.units[savedPlay]?.text : undefined} /></InertGrid>{stopped && <CompletionPanel state={game} disabled={scoringDisabled} onConfirm={() => void run({ type: 'endHalf', reason: suggestedEndReason(game) })} onUndo={() => latest && void run({ type: 'undo', targetId: latest.id })} onEndGame={() => { setEndPreset('mercy'); setDialog('controls'); }} />}</div>
+          </> : <>{!stopped && <div className="grid-stack"><OpponentHalf state={game} disabled={scoringDisabled} run={run}
+              undoId={latest?.id} onEarly={openEarly} onWhyFence={() => setInfo(fenceGate(game.config, game.view, 'opponent').reason)} saved={savedPlay && latest?.id === savedPlay ? game.units[savedPlay]?.text : undefined} /></div>}
             <DueUp state={game} onManage={() => setDialog('lineup')} /></>}
           {!ours && game.view.inning < game.view.control.finalInning && <button className="quiet full" disabled={scoringDisabled} onClick={() => setDialog('last')}>{game.view.control.declared ? `Last: inning ${game.view.control.finalInning} · change` : 'Call last inning'}</button>}
           {ours && openEarly && <button className="quiet full" disabled={scoringDisabled} onClick={openEarly}>End half early · reason required</button>}
         </section>}
         {tab === 'box-score' && <BoxScore state={game} />}
-        {tab === 'stats' && <StatsScreen libraryNote={libraryNote} game={game} records={library} busy={disabled} onRemove={removeGame} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onDownloadCsv={downloadStatsCsv} />}
+        {tab === 'stats' && <StatsScreen initialTab={showGames ? 'games' : 'season'} libraryNote={libraryNote} game={game} records={library} busy={disabled} onRemove={removeGame} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onDownloadCsv={downloadStatsCsv} />}
         {tab === 'book' && <Scorebook state={game} disabled={scoringDisabled} run={run} />}
         {tab === 'score' && <ScoreDetails state={game} />}
         {/* v0.9.2: the scattered game labels (date, side, rules, statistics, ROE) are one quiet "Game info" line; the full rules are in Game ⋯ → Rules. */}
@@ -1091,6 +1100,8 @@ export default function App() {
       onScorer={cloudGame && session ? () => { setScorerLink(true); go('game/account'); } : undefined}
       onSave={() => void withGameRead(game, () => download(BACKUP_NAME, backupJson(game), 'application/json'))} onDiscard={() => void discard(game.config.id, `this game (${game.config.teamName} ${game.config.side === 'home' ? 'vs' : '@'} ${game.config.opponent}, ${game.config.date})`)} />}
     {gameRoute && !accountOpen && dialog === 'last' && game && gameVisible && <LastInningDialog state={game} disabled={scoringDisabled} run={run} onClose={() => setDialog(null)} />}
-    {gameRoute && !accountOpen && dialog === 'early' && game && gameVisible && <Dialog title="End half early" onClose={() => setDialog(null)}><p>{game.view.half === 'top' ? 'Top' : 'Bottom'} {game.view.inning} · {game.view.halfRuns} runs · {game.view.outs === null ? 'outs untracked' : `${game.view.outs} outs`}. Ending before three outs or the cap needs a reason.</p><label>Why is this half ending early?<textarea value={earlyNote} maxLength={300} placeholder="e.g. umpire called time; agreed half ended" onChange={e => setEarlyNote(e.target.value)} /></label><div className="button-row"><button className="secondary" onClick={() => setDialog(null)}>Keep half open</button><button className="primary" disabled={scoringDisabled || !earlyNote.trim()} onClick={() => void run({ type: 'endHalf', reason: 'early', note: earlyNote.trim() }).then(ok => { if (ok) setDialog(null); })}>Confirm end</button></div></Dialog>}
+    {gameRoute && !accountOpen && dialog === 'early' && game && gameVisible && <EarlyEndSheet state={game} note={earlyNote} onNote={setEarlyNote}
+      disabled={scoringDisabled} onClose={() => setDialog(null)}
+      onConfirm={() => void run({ type: 'endHalf', reason: 'early', note: earlyNote.trim() }).then(ok => { if (ok) setDialog(null); })} />}
   </div>;
 }

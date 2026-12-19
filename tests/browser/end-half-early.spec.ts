@@ -12,7 +12,7 @@ test.describe('End half early', () => {
     await openGame(page, play(play(fixture({ innings: 3 }), 'K'), 'HRI'));
     expect(await halfStat(page, 0)).toBe('1/3');
     await openEarly(page);
-    await expect(dialog(page)).toContainText('Top 1 · 1 runs · 1 outs. Ending before three outs or the cap needs a reason.');
+    await expect(dialog(page)).toContainText('Top 1 · 1 run · 1 out. Ending before three outs or the cap needs a reason.');
     await expect(confirm(page), 'no reason, no confirmation').toBeDisabled();
     await dialog(page).getByLabel('Why is this half ending early?').fill('   ');
     await expect(confirm(page), 'whitespace is not a reason').toBeDisabled();
@@ -51,7 +51,7 @@ test.describe('End half early', () => {
     await expect(page.getByRole('heading', { name: 'Opponent scoring' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Score', exact: true }).getByText('Northside Owls', { exact: true })).toBeVisible();
     await openEarly(page);
-    await expect(dialog(page)).toContainText('Bottom 1 · 1 runs · 0 outs.');
+    await expect(dialog(page)).toContainText('Bottom 1 · 1 run · 0 outs.');
     await dialog(page).getByLabel('Why is this half ending early?').fill('Darkness');
     await confirm(page).click();
     await expect(page.getByText('Final', { exact: true })).toBeVisible();
@@ -81,4 +81,35 @@ test.describe('End half early', () => {
     await expect(page.getByText('▲ TOP 1 of 7 · OUR HALF')).toBeVisible();
     expect(await halfStat(page, 0)).toBe('1/3');
   });
+});
+
+test('a stopped half previews the next side, and the final shortcuts leave the saved game intact', async ({ page }) => {
+  await openGame(page, play(play(play(fixture({ innings: 1 }), 'K'), 'K'), 'K'));
+  const before = await storedEventCount(page);
+  await expect(page.getByText('Next: Bottom 1 · Northside Owls')).toBeVisible();
+  await tap(page, 'End game…');
+  await expect(dialog(page).getByRole('button', { name: 'End Game', exact: true })).toBeDisabled();
+  await tap(page, 'Cancel and close');
+  await expect(dialog(page)).toHaveCount(0);
+  await tap(page, 'Review scorebook');
+  await expect(gameTab(page, 'Scorebook')).toHaveAttribute('aria-pressed', 'true');
+  await gameTab(page, 'Score').click();
+  expect(await storedEventCount(page)).toBe(before);
+  await tap(page, /Confirm End Half/);
+  await expect(page.getByRole('heading', { name: 'Opponent scoring' })).toBeVisible();
+  expect(await storedEventCount(page)).toBe(before + 1);
+  await tap(page, '+ Run');
+  await tap(page, /Confirm End Half · ends the game/);
+  await expect(page.getByText('Final', { exact: true })).toBeVisible();
+  expect(await score(page)).toEqual({ us: '0', them: '1' });
+  await expect(page.getByRole('region', { name: 'Scoring', exact: true })).toHaveCount(0);
+  await tap(page, 'View box score');
+  await expect(gameTab(page, 'Box Score')).toHaveAttribute('aria-pressed', 'true');
+  await gameTab(page, 'Score').click();
+  await tap(page, 'Review scorebook');
+  await expect(gameTab(page, 'Scorebook')).toHaveAttribute('aria-pressed', 'true');
+  await gameTab(page, 'Score').click();
+  await tap(page, 'Return to games');
+  await expect(page.getByRole('button', { name: 'Games', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  expect(await storedEventCount(page)).toBe(before + 3);
 });

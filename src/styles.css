@@ -806,13 +806,6 @@ thead {
   font-weight: var(--weight-heavy);
   color: var(--amber-ink);
 }
-.grid-stack {
-  display: grid;
-  margin-top: 10px;
-}
-.grid-stack > * {
-  grid-area: 1 / 1;
-}
 .play-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -851,43 +844,48 @@ thead {
 .play.over-limit small {
   color: var(--out);
 }
-.inert-grid {
-  opacity: .35;
-  filter: grayscale(1);
-  pointer-events: none;
-}
-.completion {
-  position: relative;
-  z-index: 2;
-  background: var(--panel);
-  border: 2px solid var(--accent);
-  border-radius: var(--radius-lg);
-  padding: 16px;
-  align-self: start;
-  box-shadow: var(--shadow-overlay);
-}
-.completion h2 {
-  font-size: 1.4rem;
-  margin-bottom: 6px;
-}
-.completion .facts {
+.ending {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
-  gap: 8px;
-  margin: 10px 0;
-}
-.completion .facts div {
-  background: var(--soft);
-  border-radius: var(--radius-sm);
-  padding: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  padding-block: var(--space-2);
   text-align: center;
-  font-weight: var(--weight-bold);
 }
-.completion .facts span {
-  display: block;
-  font-size: .7rem;
-  letter-spacing: .08em;
+.ending h2, .ending p { margin: 0; text-wrap: balance; }
+.ending h2:focus { outline: none; }
+.ending p {
+  margin-top: var(--space-1);
   color: var(--muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.ending .advance {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  min-height: calc(var(--tap) + var(--space-8));
+  font-family: var(--font-display);
+  font-size: var(--text-2xl);
+  line-height: var(--leading-snug);
+}
+.advance svg { flex: none; width: var(--icon); height: var(--icon); }
+.advance small {
+  display: block;
+  margin-top: var(--space-1);
+  font: var(--weight-medium) var(--text-md)/var(--leading-snug) var(--font-body);
+}
+.ending .control-stack { gap: var(--space-3); }
+.ending .control-stack button { font-family: var(--font-display); font-size: var(--text-xl); }
+.scoreboard:has(.final-label) { padding-bottom: var(--space-2); }
+.scoreboard:has(.final-label) .scoreline > div { align-self: end; }
+.scoreboard .final-label {
+  justify-self: center;
+  background: var(--feature-raised);
+  border: var(--hairline) solid var(--feature-line);
+  border-radius: var(--radius-md);
+  padding: var(--space-1) var(--space-3);
+  font-weight: var(--weight-bold);
 }
 .due-card {
   border: 2px solid var(--amber);
@@ -1388,6 +1386,7 @@ thead {
 }
 .review-actions button { flex: 1 1 6rem; min-height: var(--tap); }
 .review-actions .primary { flex: 2 1 11rem; }
+.early-actions button, .early-actions .primary { flex: 1 1 9rem; }
 @media (prefers-reduced-motion: reduce) {
   button:not(:disabled):active {
     transform: none;
@@ -1833,6 +1832,7 @@ button,
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.saved-play-bar:has(.saved-actions:empty) { padding: var(--space-2); }
 .saved-actions {
   display: inline-flex;
   gap: var(--space-2);
@@ -1851,10 +1851,6 @@ button,
 .section-heading:has(> .badge) {
   flex-wrap: wrap;
 }
-.completion .facts {
-  grid-template-columns: repeat(auto-fit, minmax(6.875rem, 1fr));
-}
-
 /* v0.7.2 Setup: the backup picker below the setup form (it moved into the More view during a game). */
 .restore-section {
   text-align: center;
@@ -3512,7 +3508,7 @@ html:has(.sticky-actions) {
   .opponent-board .half-summary > div { flex-basis: 100%; border: none; }
 }
 .scoring.opponent-panel { padding: 0; }
-.opponent-panel .grid-stack { margin-top: var(--space-4); grid-template-columns: minmax(0, 1fr); }
+.opponent-panel .grid-stack { margin-top: var(--space-4); }
 .opponent-score, .opponent-tools, .fence-choices {
   display: grid;
   gap: var(--space-3);
