@@ -1,3 +1,5 @@
+import { RollPreviousLineup } from './RollPreviousLineup.tsx';
+import { rotateLineup } from '../domain/rollingLineup.ts';
 import { useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { applyAssociation, ASSOCIATION_KEYS, ASSOCIATIONS, associationStatus, assumedRules, COED_CHOICES, COED_PRESETS, coedPreset, currentProfiles, FIELD_LABELS, fencePreview, resolveSnapshots, roePreload, ruleRows, statusOf, unresolvedRules } from '../domain/profiles.ts';
@@ -21,7 +23,7 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(
 /** Setup values handed to Confirm Game. savedTeamId / lineupChoice / profileKey (v0.6) are selections, remembered after Start; they never enter the game record. */
 interface Basics extends GameBasics { savedTeamId?: string; lineupChoice?: string; profileKey?: string; /** v0.9.5 (SK-10): set when this Setup was opened from a scheduled game; the start links the plan to the new game. */ scheduledPlanId?: string }
 const SAMPLE: Player[] = [['Mike', '12'], ['Giovanni', '24'], ['Chris', '7'], ['Alex', '18'], ['Taylor', '31'], ['Jordan', '9'], ['Sam', '42'], ['Riley', '5'], ['Morgan', '16'], ['Casey', '33']].map(([name, number]) => ({ id: `${name.toLowerCase()}-${number}`, name, number }));
-function Roster({ title, players, onChange, note, coed, across, badge, dnd }: { title: string; players: Player[]; onChange: (p: Player[]) => void; note: string; coed: boolean; across?: { label: string; aria: string; onMove: (p: Player) => void }; /** v0.9.2: a small label for a player (a call-up is marked so nobody is mistaken for a regular). v0.9.3 (F1): on the row's second line, so the ⋮ menu keeps its place. */ badge?: (p: Player) => ReactNode;
+function Roster({ batting, title, players, onChange, note, coed, across, badge, dnd }: { batting?: boolean; title: string; players: Player[]; onChange: (p: Player[]) => void; note: string; coed: boolean; across?: { label: string; aria: string; onMove: (p: Player) => void }; /** v0.9.2: a small label for a player (a call-up is marked so nobody is mistaken for a regular). v0.9.3 (F1): on the row's second line, so the ⋮ menu keeps its place. */ badge?: (p: Player) => ReactNode;
   /** v0.9.3 (F4): the shared drag binding, so a row can be dragged to the other list as well as within this one. */ dnd: DragBinding }) {
   const move = (from: number, to: number) => onChange(moveItem(players, from, to));
   const edit = (id: string, change: Partial<Player>) => onChange(players.map(p => p.id === id ? { ...p, ...change } : p));
@@ -35,6 +37,7 @@ function Roster({ title, players, onChange, note, coed, across, badge, dnd }: { 
       <input className="jersey" aria-label={`${title} ${i + 1} number`} value={p.number} maxLength={12} placeholder="#" onChange={e => edit(p.id, { number: e.target.value })} />
       <input className="player-name" aria-label={`${title} ${i + 1} name`} value={p.name} maxLength={100} required placeholder="Name" onChange={e => edit(p.id, { name: e.target.value })} />
       <RowMenu label={`${p.name || 'Player'}: move or remove`}>
+        {batting && <button type="button" aria-label={`Set as Leadoff Batter: ${p.name || 'Player'}`} disabled={i === 0} onClick={() => onChange(rotateLineup(players, i))}>Set as Leadoff Batter</button>}
         <button type="button" aria-label={`Move ${p.name} to the top`} disabled={i === 0} onClick={() => move(i, 0)}><span aria-hidden="true">⤒</span> Move {p.name || 'player'} to the top</button>
         <button type="button" aria-label={`Move ${p.name} up`} disabled={i === 0} onClick={() => move(i, i - 1)}><span aria-hidden="true">↑</span> Move {p.name || 'player'} up</button>
         <button type="button" aria-label={`Move ${p.name} down`} disabled={i === last} onClick={() => move(i, i + 1)}><span aria-hidden="true">↓</span> Move {p.name || 'player'} down</button>
@@ -68,6 +71,7 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
   // v0.8.1: League rules sit on the Game page for everyone (Confirm Game opens on the choice).
   const profile = profiles.length ? pickProfile(profiles, quickProfile) : null;
   const [quickErrors, setQuickErrors] = useState<string[]>([]);
+  const [gameDate, setGameDate] = useState(initial?.date ?? today());
   const form = useRef<HTMLFormElement>(null);
   // v0.6: loading a saved team copies its active players (same ids, so identity carries across games) and its name. Later edits here affect only this game.
   // Task 2: the starting batting order and bench come from the team's default lineup or a named preset ('default' | preset id). Roster data is read, never written, by moves made here.
@@ -98,7 +102,7 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
   const step = routeStep ?? localStep;
   const setStep = (next: 'game' | 'lineup', back = false) => onStep ? onStep(next, back) : setLocalStep(next);
   const [error, setError] = useState(''); const [coed, setCoed] = useState(initial?.coed ?? remembered?.coed ?? false);
-  /** Everything on the form as Basics. Opponent and date are uncontrolled inputs, so they are read from the form itself. */
+  /** Everything on the form as Basics. Read the uncontrolled opponent field from the form. */
   const currentBasics = (data: FormData): Basics => ({ teamName: String(data.get('teamName') ?? '').trim(), opponent: String(data.get('opponent') ?? '').trim(), date: String(data.get('date') ?? ''), side,
     innings: Number(innings), runCap: Number(cap), openLastInning: openLast, coed,
     lineup: lineup.map(p => ({ ...p, name: p.name.trim(), number: p.number.trim() })), bench: bench.map(p => ({ ...p, name: p.name.trim(), number: p.number.trim() })),
@@ -140,7 +144,7 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
   const teamField = <div className="team-identity"><Monogram name={teamName} /><label>Our team<input name="teamName" value={teamName} onChange={e => setTeamName(e.target.value)} maxLength={100} required /></label></div>;
   const primaryFields = <>
     <label>Opponent<input name="opponent" defaultValue={initial?.opponent ?? ''} placeholder="e.g. Northside Owls" maxLength={100} required /></label>
-    <label>Game date<input type="date" name="date" defaultValue={initial?.date ?? today()} required /></label>
+    <label>Game date<input type="date" name="date" value={gameDate} onChange={e => setGameDate(e.target.value)} required /></label>
     </>;
   const sideField = <SidePicker side={side} onChange={setSide} />;
   // v0.8.1: "Your team" is the first field of the Game page, so playing for another team (another league) is one choice, not a long scroll.
@@ -203,7 +207,7 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
         <span className="away-actions"><button type="button" className="secondary small" aria-label={`Put ${p.name} in the batting order`} onClick={() => bringBack(p.id, 'lineup')}>Bat</button><button type="button" className="secondary small" aria-label={`Put ${p.name} on the bench`} onClick={() => bringBack(p.id, 'bench')}>Bench</button></span></li>)}</ul>}</section>;
   const rosters = <>
     <p className="muted">Starter: in the batting order. Bench: here today, not batting. {team ? 'Not attending today: on the roster but not here; Bat or Bench brings a player back.' : 'Not attending: removed from today’s list with the ⋮ menu.'} Drag a grip to reorder, or into the other list to move a player between the batting order and the bench; the ⋮ menu does the same.</p>
-    <Roster title="Batting order" players={lineup} badge={callUp} onChange={setLineup} note="Stable slots" coed={coed} dnd={dragLists('lineup')} across={{ label: 'Bench', aria: 'to bench', onMove: p => { setLineup(lineup.filter(x => x.id !== p.id)); setBench([...bench, p]); } }} />
+    <Roster batting title="Batting order" players={lineup} badge={callUp} onChange={setLineup} note="Stable slots" coed={coed} dnd={dragLists('lineup')} across={{ label: 'Bench', aria: 'to bench', onMove: p => { setLineup(lineup.filter(x => x.id !== p.id)); setBench([...bench, p]); } }} />
     <Roster title="Bench" players={bench} badge={callUp} onChange={setBench} note="Substitutes" coed={coed} dnd={dragLists('bench')} across={{ label: 'Bat', aria: 'to batting order', onMove: p => { setBench(bench.filter(x => x.id !== p.id)); setLineup([...lineup, p]); } }} />
     {notAttending}
     {coed && <p className="muted">Coed: tap M or F for every player.</p>}
@@ -254,6 +258,8 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
         <div className="section-heading"><h2>2 · Lineup</h2><button type="button" className="quiet small" onClick={() => { setError(''); setStep('game', true); }}>← Game</button></div>
         <StepBar at="lineup" />
         {lineupPicker}
+        {team && initial?.scheduledPlanId && step === 'lineup' && <RollPreviousLineup team={team} date={gameDate}
+          ids={lineup.map(p => p.id)} apply={ids => setLineup(ids.map(id => lineup.find(p => p.id === id)!))} />}
         {rosters}
         {onManageTeams && <button type="button" className="secondary" onClick={onManageTeams}>Manage teams &amp; rosters</button>}
         {step === 'lineup' && error && <p className="error" role="alert">{error}</p>}

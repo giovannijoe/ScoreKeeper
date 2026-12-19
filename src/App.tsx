@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { PreviousGame } from './components/RollPreviousLineup.tsx';
+import { previousFinal } from './domain/rollingLineup.ts';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useCalmValue } from './useCalmValue.ts';
 import { createGame, isOurHalf, latestActiveEvent, mercyOffer, proposePlay, suggestedEndReason, transition } from './domain/engine.ts';
 import { confirmationAction } from './domain/controller.ts';
@@ -52,7 +54,7 @@ import { mergeProfiles, teamProfilesFrom } from './sync/teamProfiles.ts';
 import { AppHeader } from './components/AppHeader.tsx';
 import { RuleProfiles } from './components/RuleProfiles.tsx';
 import { AccountSync, accountPill, cloudPill, ROLE_LABEL, ScoringElsewhere, TEAM_STATUS_LABEL, useCloud, useScorerRole } from './components/Cloud.tsx';
-import { captureArchive, CorruptStorageError, discardGame, importLibrary, importTeams, listLibrary, listProfiles, loadQuickPrefs, readGameCopy, releaseGameCopy, removeFromLibrary, saveQuickPrefs, loadGame, loadGlobals, saveGame, saveGlobals, saveProfileVersion, saveTeam, StaleStorageError } from './storage/persistence.ts';
+import { captureArchive, CorruptStorageError, discardGame, importLibrary, importTeams, listLibrary, readLibraryShelf, listProfiles, loadQuickPrefs, readGameCopy, releaseGameCopy, removeFromLibrary, saveQuickPrefs, loadGame, loadGlobals, saveGame, saveGlobals, saveProfileVersion, saveTeam, StaleStorageError } from './storage/persistence.ts';
 import { LEGACY_DB, readLegacySlot, V04_DB } from './storage/legacySource.ts';
 import { mayDiscardForTeam, mayReopen } from './sync/gameIntegrity.ts';
 import { canEditRoster, canScore } from './sync/gateway.ts';
@@ -366,6 +368,15 @@ export default function App() {
     return () => { cancelled = true; };
   }, []);
   useEffect(() => watchOfflineStatus(setOffline), []);
+  const loadPreviousGame = useCallback(async (team: Team, date: string) => {
+    const { rows, bindings } = await readLibraryShelf(await gameScope());
+    if (!isCurrentAccess()) return null;
+    for (const plan of team.scheduledGames ?? []) {
+      const id = plan.startedGameId ?? plan.pendingStartGameId;
+      if (id && !bindings.has(id)) bindings.set(id, team.teamId);
+    }
+    return previousFinal(rows, team, date, bindings);
+  }, [accessStamp, store]);
   /** v0.8.0 game library: read when Setup or a Stats view shows it (it changes only when a game is saved or removed). */
   const refreshLibrary = async () => {
     try { const rows = await listLibrary(await gameScope()); if (isCurrentAccess()) setLibraryShelf({ userId: accountId, stamp: accessStamp, rows }); }
@@ -930,7 +941,7 @@ export default function App() {
     />;
   const compactBoard = (lineupOpen || controlsOpen) && game && <ScoreHeader compact state={game} now={now} clockSuspect={suspect} disabled={scoringDisabled} onWhyFence={() => { setInfo(fenceGate(game.config, game.view, ours ? 'us' : 'opponent').reason); setDialog(null); }} />;
   const dialogNav = gameNavShown && tab && <BottomNav tab={tab === 'stats' ? 'more' : tab} onChange={view => { setDialog(null); setTab(view); }} />;
-  return <div className={`app${showNav ? ' has-nav' : ''}`}>
+  return <PreviousGame.Provider value={loadPreviousGame}><div className={`app${showNav ? ' has-nav' : ''}`}>
     {header}
     {offline.updateWaiting && <p className="notice" role="status"><strong>Update ready.</strong> A newer version of Diamond Ledger is downloaded but not in use yet, and your games are safe. {offline.updateWaiting && (canApplyUpdate || updateAction === 'working') && <button type="button" className="secondary small" disabled={updateAction === 'working'} onClick={applyUpdate}>{updateAction === 'working' ? 'Updating…' : 'Use the new version now'}</button>} {updateAction === 'timeout' ? 'The update did not take over. Close every Diamond Ledger tab or window and open it again.' : 'When you are between games, back up (More → Export), then close every Diamond Ledger tab or window and open it again. Never clear site data.'}</p>}
     {error && !lineupOpen && !controlsOpen && <div className="error banner" role="alert">{error}</div>}
@@ -1103,5 +1114,5 @@ export default function App() {
     {gameRoute && !accountOpen && dialog === 'early' && game && gameVisible && <EarlyEndSheet state={game} note={earlyNote} onNote={setEarlyNote}
       disabled={scoringDisabled} onClose={() => setDialog(null)}
       onConfirm={() => void run({ type: 'endHalf', reason: 'early', note: earlyNote.trim() }).then(ok => { if (ok) setDialog(null); })} />}
-  </div>;
+  </div></PreviousGame.Provider>;
 }

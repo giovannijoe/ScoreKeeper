@@ -128,3 +128,9 @@ Add one `:root[data-theme="dark"] { … }` (or `@media (prefers-color-scheme: da
 
 ## Visual changes
 The approval rules are in `.kiro/steering/release-process.md`: baselines change only through the container workflow, only for the screens Giovanni reviewed, after his exact approval phrase, and thresholds never change. The screenshot mechanics (pinned image, projects, full-page stylesheet) are in `tests/browser/README.md`. Record each release's changed screens in `docs/ux/<release>-visual-changes.md`. v1.0 checkpoints are not re-baselined; the v1.0 release does it once (D-58).
+
+### Rolling a scheduled lineup
+
+In **Edit lineup** and the scheduled game's **Lineup** step, **Roll Previous Lineup** sits above the batting order. It shows the source date and opponent, or explains why rolling is unavailable. The latest readable final on this device through the game date supplies the next batting slot. Same-day games use the last recorded event time so download order cannot change the selection. The draft keeps only today's batters, preserves the circular order of returning players and appends newcomers for manual placement. Bench and attendance stay unchanged.
+
+Pregame batting rows add **Set as Leadoff Batter** to the ⋮ menu. It rotates the full order around that player. **Move to the top** still moves only one row. Review, drag or edit before saving the scheduled lineup or starting the game. These are the only expected visual changes. Saved presets and live scoring controls are unchanged.
