@@ -90,7 +90,7 @@ test.describe('scheduled games', () => {
     // Wait for the Captain's plan to reach the cloud before the Scorer pulls it.
     await openAccount(owner.page);
     await tap(owner.page, 'Sync now');
-    await expect(pill(owner.page)).toHaveText('✓ Cloud Saved', { timeout: 30_000 });
+    await expect(pill(owner.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
     await back(owner.page);
 
     // The Scorer starts it with the cloud unreachable. The plan marker is written in the account-scoped copy.
@@ -118,7 +118,7 @@ test.describe('scheduled games', () => {
     await scorer.context.setOffline(false);
     await openAccount(scorer.page);
     await tap(scorer.page, 'Sync now');
-    await expect(pill(scorer.page)).toHaveText('✓ Cloud Saved', { timeout: 30_000 });
+    await expect(pill(scorer.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
     await back(scorer.page);
     await gameTab(scorer.page, 'Teams').click();
     await tap(scorer.page, `Upcoming games for ${team}`);

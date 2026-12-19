@@ -57,7 +57,7 @@ async function makeCloudTeam(page: Page, team: string) {
   await makeTeam(page, team);
   await openAccount(page);
   await tap(page, 'Sync now');
-  await expect(pill(page)).toHaveText('✓ Cloud Saved', { timeout: 30_000 });
+  await expect(pill(page)).toHaveText('Cloud Saved', { timeout: 30_000 });
 }
 async function join(page: Page, address: string, code: string, team: string, role: 'Captain' | 'Co-Captain' | 'Scorer' | 'Viewer') {
   await allow(page, address, false);
@@ -107,7 +107,7 @@ async function schedulePlan(page: Page, team: string, opponent: string, date: st
   // The plan must reach the cloud before another account's dashboard can show its Primary_Action.
   await openAccount(page);
   await tap(page, 'Sync now');
-  await expect(pill(page)).toHaveText('✓ Cloud Saved', { timeout: 30_000 });
+  await expect(pill(page)).toHaveText('Cloud Saved', { timeout: 30_000 });
 }
 async function restoreAsSignedIn(page: Page, state: ReturnType<typeof seasonGame>) {
   await goHome(page);
@@ -301,7 +301,7 @@ test.describe('v0.9.6 Team dashboard', () => {
       await schedulePlan(owner.page, team, 'Offline Owls', '2026-12-22', '18:30');
       await openAccount(owner.page);
       await tap(owner.page, 'Sync now');
-      await expect(pill(owner.page)).toHaveText('✓ Cloud Saved', { timeout: 30_000 });
+      await expect(pill(owner.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
 
       const code = await invite(owner.page, team, scorerEmail, 'scorer');
       await join(scorer.page, scorerEmail, code, team, 'Scorer');

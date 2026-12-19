@@ -71,7 +71,7 @@ test('the cloud build signs in, syncs and scores under the production Content Se
   await expect(teams).toContainText(`${team} · In the cloud · Captain`);
   await expect(manualUpload).toHaveCount(0);
   await startFor(page, team);
-  await strikeout(page); await expect(pill(page)).toHaveText('✓ Cloud Saved');
+  await strikeout(page); await expect(pill(page)).toHaveText('Cloud Saved');
   expect(await violations()).toEqual([]);
   await context.close(); await csp.close();
 });

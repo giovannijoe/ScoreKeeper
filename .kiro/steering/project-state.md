@@ -8,7 +8,7 @@ Update this file in the same commit that changes the state (release merged, rele
 - In progress: v1.0.0 mobile UX on `feature/v1.0-mobile-ux`. v0.9.7 foundation and shell landed on the feature branch at `0c47e91`. v0.9.8 live scoring and play confirmation landed at `bd9c2eb` with screenshot approval. v0.9.9 team management landed at `50a9b85`. B-212 clutch hitting analytics merged into the feature branch at `6868276` (PR #25); not deployed to `deploy/development` (D-58). Open: B-213 (flaky browser test), B-214 (fence penalty default).
 
 ## Pending approvals
-- v1.0.0 Box Score, Season and Games (D-60, D-61) and supporting screens are in review. Final visual approval and the pinned CI comparison are pending (D-58). Until then `feature/v1.0-mobile-ux` is not deployed to `deploy/development`.
+- v1.0 re-baseline in progress (D-66): B-218 test update pushed; PR to `main` in CI. Next: Giovanni reviews the visual differences and types "Approve v1.0.0 visual differences", then `release-baselines.sh`, then `deploy-dev.sh`.
 
 ## Open items waiting on Giovanni
 - Q-10 (discard two duplicate games), evidence E-02 to E-05. Detail: `docs/project/backlog.md`.

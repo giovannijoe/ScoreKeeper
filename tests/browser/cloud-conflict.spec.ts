@@ -11,7 +11,7 @@ test.describe('Conflict after another device scored', () => {
     const a = await device(browser), b = await device(browser);
     await allow(a.page, owner);
     await signIn(a.page, owner); await makeTeam(a.page, team);
-    await startFor(a.page, team); await strikeout(a.page); await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
+    await startFor(a.page, team); await strikeout(a.page); await expect(pill(a.page)).toHaveText('Cloud Saved');
     const gameId = await activeId(a.page);
     await a.context.setOffline(true); await strikeout(a.page); await strikeout(a.page); await expect(pill(a.page)).toHaveText('● Local Saved');
     // The second device takes over (the cloud holds 1 play) and hands scoring off without scoring.
@@ -39,7 +39,7 @@ test.describe('Conflict after another device scored', () => {
     await games.getByRole('button', { name: 'Score this game here' }).click();
     await expect(a.page.getByRole('region', { name: 'Score', exact: true })).toBeVisible({ timeout: 20_000 });
     await expect.poll(() => cloudEvents(a.page, gameId), { timeout: 40_000 }).toBe(3);
-    await expect(pill(a.page)).toHaveText('✓ Cloud Saved', { timeout: 30_000 });
+    await expect(pill(a.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
     await openAccount(a.page);
     await expect(a.page.getByRole('region', { name: 'Conflicts' })).toHaveCount(0);
     await a.context.close(); await b.context.close();
@@ -50,14 +50,14 @@ test.describe('Conflict after another device scored', () => {
     const a = await device(browser), b = await device(browser);
     await allow(a.page, owner);
     await signIn(a.page, owner); await makeTeam(a.page, team);
-    await startFor(a.page, team); await strikeout(a.page); await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
+    await startFor(a.page, team); await strikeout(a.page); await expect(pill(a.page)).toHaveText('Cloud Saved');
     const gameId = await activeId(a.page);
     await a.context.setOffline(true); await strikeout(a.page); await expect(pill(a.page)).toHaveText('● Local Saved');
     await signIn(b.page, owner);
     b.page.once('dialog', d => void d.accept());
     await b.page.getByRole('region', { name: 'Games and sync' }).getByRole('button', { name: 'Take over scoring' }).click();
     await expect(b.page.getByRole('region', { name: 'Score', exact: true })).toBeVisible({ timeout: 20_000 });
-    await strikeout(b.page); await strikeout(b.page); await expect(pill(b.page)).toHaveText('✓ Cloud Saved');
+    await strikeout(b.page); await strikeout(b.page); await expect(pill(b.page)).toHaveText('Cloud Saved');
     await a.context.setOffline(false);
     await expect(pill(a.page)).toHaveText('▲ Conflict', { timeout: 30_000 });
     await openAccount(a.page);

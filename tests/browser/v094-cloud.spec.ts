@@ -11,7 +11,7 @@ test.describe('Cloud v0.9.4: duplicate games', () => {
     const a = await device(browser);
     await allow(a.page, owner); await signIn(a.page, owner); await makeTeam(a.page, team);
     await startFor(a.page, team); await strikeout(a.page);
-    await expect(pill(a.page)).toHaveText('✓ Cloud Saved', { timeout: 20_000 });
+    await expect(pill(a.page)).toHaveText('Cloud Saved', { timeout: 20_000 });
     const first = await activeId(a.page);
     const toConfirm = async () => {
       await a.page.goto('./#/setup'); await expect(a.page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
