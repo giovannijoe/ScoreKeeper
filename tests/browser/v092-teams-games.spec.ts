@@ -4,7 +4,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { fixture, play, SEASON_GAMES, seasonGame } from './fixtures.ts';
-import { freezeClock, openGameStats, openWithLibrary, tap } from './support.ts';
+import { freezeClock, openGame, openGameStats, openWithLibrary, tap } from './support.ts';
 import { importTeams, openSetup, toLineup } from './setup-helpers.ts';
 import { withBases } from '../v05/helpers.ts';
 import type { Team } from '../../src/domain/teams.ts';
@@ -144,6 +144,14 @@ test.describe('Games library filters', () => {
 });
 
 test.describe('Copy that follows the real state', () => {
+  test('About points to the game file in the scoring menu', async ({ page }) => {
+    await openGame(page, fixture());
+    const about = page.locator('details.about');
+    await about.locator('summary').click();
+    await expect(about).toContainText('Save game file (JSON)');
+    await tap(page, 'Game ⋯');
+    await expect(page.getByRole('button', { name: 'Save game file (JSON)' })).toBeVisible();
+  });
   test('the status strip no longer carries the offline-shell message; About says what is true about saving and offline use', async ({ page }) => {
     await openSetup(page);
     await expect(page.locator('.status-strip')).not.toContainText('Offline shell');
@@ -152,7 +160,9 @@ test.describe('Copy that follows the real state', () => {
     await expect(about).toContainText('Games and teams are saved on this device only.');
     await expect(about).toContainText('Works offline:');
     await expect(about).not.toContainText('in this browser');
-    await expect(about).toContainText('Not supported yet: interference, obstruction and appeals.');
+    await expect(about).toContainText('Use Left early for a tag-up appeal.');
+    await expect(about).toContainText('interference, obstruction or other unsupported appeals');
+    await expect(about).toContainText('Back up all games');
     // v0.9.3 (F7): the version is inside About, never on the closed summary that every screenshot shows.
     await expect(about.locator('summary')).toHaveText('About Diamond Ledger');
     await expect(about).toContainText(/Version: v\d+\.\d+\.\d+/);

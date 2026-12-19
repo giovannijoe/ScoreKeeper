@@ -458,13 +458,62 @@ thead {
   clip: rect(0,0,0,0);
   white-space: nowrap;
 }
-footer {
-  text-align: center;
-  padding: 18px 12px 0;
+.app-footer {
+  max-width: var(--nav-width);
+  margin: var(--space-4) auto 0;
   color: var(--muted);
-  font-size: var(--text-xs);
-  line-height: 1.7;
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
 }
+.about summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  min-height: var(--tap);
+  font-weight: var(--weight-semibold);
+  list-style: none;
+}
+.about summary::-webkit-details-marker { display: none; }
+.about summary::after {
+  content: "";
+  width: var(--space-2);
+  height: var(--space-2);
+  border: solid currentColor;
+  border-width: 0 var(--space-half) var(--space-half) 0;
+  transform: rotate(45deg);
+}
+.about[open] summary::after { transform: rotate(225deg); }
+.about-body {
+  background: var(--panel);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+.about-body header {
+  background: var(--feature);
+  color: var(--feature-muted);
+  padding: var(--space-4);
+}
+.about-body h2 { color: var(--feature-ink); font-size: var(--text-2xl); margin: 0; }
+.about-body h3 {
+  color: var(--ink);
+  font: var(--weight-bold) var(--text-md)/var(--leading-snug) var(--font-body);
+  margin: 0;
+}
+.about-body section, .about-version { padding: var(--space-3) 0; margin: 0 var(--space-4); }
+.about-body section { border-bottom: var(--hairline) solid var(--line); }
+.about-body :is(header, section) p { margin: var(--space-2) 0 0; }
+.about-body strong { color: var(--ink); }
+.about-ready, .about-pending {
+  width: fit-content;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  font-weight: var(--weight-semibold);
+}
+.about-ready { background: var(--safe-bg); color: var(--safe-ink); }
+.about-pending { background: var(--amber-soft); color: var(--amber-ink); }
+.about-version { font-variant-numeric: tabular-nums; }
 /* Setup and Confirm Game */
 .hero {
   border-radius: var(--radius-lg);

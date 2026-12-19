@@ -788,12 +788,14 @@ export default function App() {
   const libraryNote = !CLOUD ? 'Games are saved on this device only. Back them up to one file now and then, and keep it somewhere safe.'
     : !session ? 'You are not signed in, so these games are saved on this device only. Back them up to one file now and then, and keep it somewhere safe.'
     : 'A game of a cloud team is also in the cloud once it is Cloud Saved; a game that is not in a cloud team exists only on this device. A backup file is still worth keeping.';
-  const storageLine = !CLOUD ? 'Games and teams are saved on this device only. Back them up from More → Export now and then.'
-    : !session ? 'You are not signed in, so games and teams are saved on this device only. Sign in to keep them in the cloud and share them with your team. You can always back up from More → Export.'
-    : game && gameVisible && cloudGame?.status === 'cloud-saved' ? 'This game is Cloud Saved: teammates and your other signed-in devices can open it. Backups (More → Export) are still available.'
-    : game && gameVisible && cloudGame ? 'Some plays of this game have not reached the cloud yet. They are saved on this device: keep it until the status says Cloud Saved, and back up from More → Export if it could be lost.'
-    : game && gameVisible ? 'This game is saved on this device only: it is not in a cloud team, so teammates cannot see it. Back it up from More → Export.'
-    : 'Teams and games of a cloud team are saved on this device and uploaded whenever the cloud can be reached. The status at the top says what has reached the cloud.';
+  const storageLine = gameVisible && (stale || saveStatus === 'failed' || saveStatus === 'saving')
+    ? 'Check the save status at the top of the screen before you close the app.'
+    : !CLOUD ? 'Games and teams are saved on this device only.'
+    : !session ? 'Games stay on this device while you’re signed out. Sign in to share games with a cloud team.'
+    : gameVisible && cloudGame && pill?.cloudSaved ? 'This game is Cloud Saved. Your teammates can open it on their devices.'
+    : gameVisible && cloudGame ? 'Check the status at the top. Wait for Cloud Saved before switching devices.'
+    : gameVisible ? 'This game is saved only on this device. It isn’t linked to a cloud team.'
+    : 'For cloud teams, wait for Cloud Saved before switching devices. Local games stay on this device.';
   /** Opens a game for scoring or viewing in the active slot (the game open now stays in Stats → Games).
    *  A cloud game passes its team binding; a device-only game has none. Both use this same resume/score path. */
   const openGame = async (state: GameState, binding: GameTeamBinding | null): Promise<boolean> => {
@@ -1029,17 +1031,36 @@ export default function App() {
     </main>
     {gameNavShown && tab && <BottomNav tab={tab === 'stats' ? 'more' : tab} onChange={setTab} />}
     {appNavShown && <AppNav route={route} onNavigate={go} />}
-    {/* v0.8.1: the development-era footer gave way to one "About" box with what matters while scoring.
-        v0.9.3 (F7): the version is inside the box, never on the closed summary, so a release does not change every screenshot. */}
-    <footer><details className="about"><summary>About Diamond Ledger</summary><ul>
-      <li><strong>Version:</strong> {BUILD}</li>
-      <li><strong>What it is.</strong> A softball scorebook: score plays, keep teams, rosters and lineups, and see game and season statistics, on a phone, with or without a connection.</li>
-      <li><strong>League rules.</strong> Every game follows a rule profile you choose: a built-in one or your team’s own. They are not official league rulings: confirm the rules with your league.</li>
-      <li><strong>Saving.</strong> {storageLine}</li>
-      <li><strong>Works offline:</strong> {offline.ready ? 'ready. The app can open without a connection. This is separate from whether a game has reached the cloud.' : `not ready yet (${offline.message}). Scoring still works while you stay online.`}</li>
-      <li>Coed games need M or F for every player.</li>
-      <li>Not supported yet: interference, obstruction and appeals. Record the umpire’s ruling in a note. Courtesy runners are recorded only when the game’s league rules allow them.</li>
-    </ul></details></footer>
+    <footer className="app-footer">
+      <details className="about">
+        <summary>About Diamond Ledger</summary>
+        <div className="about-body">
+          <header>
+            <h2>Slowpitch scorebook</h2>
+            <p>Set your lineup, score each play and follow your team’s batting stats through the season.</p>
+          </header>
+          <section>
+            <h3>Before you go offline</h3>
+            <p className={offline.ready ? 'about-ready' : 'about-pending'}>Works offline: {offline.ready ? 'ready' : 'not ready yet'}</p>
+            <p>{offline.ready ? 'You can open the app and score without a connection.' : 'Stay online and reload before heading to the field. Check here again before going offline.'}</p>
+          </section>
+          <section>
+            <h3>Saving and backups</h3>
+            <p>{storageLine}</p>
+            <p>{gameVisible && gameRoute && !accountOpen && tab !== 'stats'
+              ? <>For a copy of this game, open the <strong>⋯</strong> menu and choose <strong>Save game file (JSON)</strong>.</>
+              : <>For a copy of your games, go to <strong>Stats → Games</strong> and choose <strong>Back up all games</strong>.</>}</p>
+          </section>
+          <section>
+            <h3>Game day</h3>
+            <p>Check the rule profile against your league’s rules before starting. For coed games, set M or F for every player.</p>
+            <p>When your rules allow it, <strong>Courtesy runner</strong> appears next to Manage lineup with a runner on base.</p>
+            <p>Use <strong>Left early</strong> for a tag-up appeal. For interference, obstruction or other unsupported appeals, add the umpire’s ruling to the play notes.</p>
+          </section>
+          <p className="about-version">Version: {BUILD}</p>
+        </div>
+      </details>
+    </footer>
     {tab === 'score' && pending && game && gameVisible && <ReviewPlay pending={pending} busy={busy} acceptedId={saves.current.pending?.eventId ?? null} stale={stale} failure={error} onConfirm={pending.editOf ? (action, eventId) => replacePlay(pending.editOf!.id, action, eventId) : run} onRetry={retry} onBackup={() => { const current = gameRef.current; if (current) void withGameRead(current, () => download(BACKUP_NAME, backupJson(current), 'application/json')); }} onCancel={() => setPending(null)} />}
     {gameRoute && !accountOpen && dialog === 'lineup' && game && gameVisible && <LineupManager state={game} disabled={scoringDisabled} run={run} onClose={() => setDialog(null)} />}
     {gameRoute && !accountOpen && dialog === 'courtesy' && game && gameVisible && <CourtesyDialog state={game} disabled={scoringDisabled} run={run} onClose={() => setDialog(null)} />}
