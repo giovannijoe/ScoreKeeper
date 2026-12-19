@@ -37,17 +37,17 @@ export function timeOffer(state: GameState, now: number): TimeOffer {
   const offer = expiry !== 'finish-inning' || inningDone;
   return { reached: true, offer, text: expiry === 'finish-inning' ? (offer ? 'Time reached and the inning is complete.' : 'Time reached — finish the current inning (no new inning).') : expiry === 'finish-pa' ? 'Time reached — the current plate appearance is complete.' : 'Time reached — umpire hard stop.' };
 }
-export function ScoreHeader({ state, now, clockSuspect, onWhyFence, onLastInning, disabled = false }: { state: GameState; now: number; clockSuspect: boolean; onWhyFence: () => void; onLastInning?: () => void; disabled?: boolean }) {
+export function ScoreHeader({ state, now, clockSuspect, onWhyFence, onLastInning, compact = false, disabled = false }: { state: GameState; now: number; clockSuspect: boolean; onWhyFence: () => void; onLastInning?: () => void; compact?: boolean; disabled?: boolean }) {
   const v = state.view, c = state.config, ours = isOurHalf(c, v), cap = capFor(c, v);
   const fenceOn = !['none', 'unlimited'].includes(c.league.gameplay.fence.mode), gate = fenceGate(c, v, ours ? 'us' : 'opponent');
   const remaining = timerRemainingMs(v.control.timer, now);
   const final = v.inning >= v.control.finalInning;
   return <section className="panel scoreboard" aria-label="Score">
     <div className="scoreline"><div><span className="team">{c.teamName}</span><strong>{v.score.us}</strong></div><span className="muted">vs</span><div><span className="team">{c.opponent}</span><strong>{v.score.opponent}</strong></div></div>
-    {v.status === 'active' && <div className="half-row"><p className="half-label">{v.half === 'top' ? '▲ TOP' : '▼ BOTTOM'} {v.inning}{final ? ' · LAST INNING' : ` of ${v.control.finalInning}`} · {ours ? 'OUR HALF' : `${c.opponent.toUpperCase()} BATTING`}{v.control.declared ? ' · CALLED' : ''}</p>{onLastInning && !final && <button className="secondary small last-inning" disabled={disabled} onClick={onLastInning}>{v.control.declared ? `Last: inning ${v.control.finalInning} · change` : 'Call last inning'}</button>}</div>}
+    {v.status === 'active' && <div className="half-row"><p className="half-label">{v.half === 'top' ? '▲ TOP' : '▼ BOTTOM'} {v.inning}{final ? ' · LAST INNING' : ` of ${v.control.finalInning}`}{!compact && (ours ? ' · OUR HALF' : ` · ${c.opponent.toUpperCase()} BATTING`)}{v.control.declared ? ' · CALLED' : ''}</p>{onLastInning && !final && <button className="secondary small last-inning" disabled={disabled} onClick={onLastInning}>{v.control.declared ? `Last: inning ${v.control.finalInning} · change` : 'Call last inning'}</button>}</div>}
     {v.status === 'active' && <div className="half-summary">
       <div><span className="value" aria-label={`Outs ${v.outs ?? 'untracked'}`}>{v.outs === null ? '—' : `${v.outs}/3`}{v.outs !== null && <span className="outs-dots" aria-hidden="true">{[0, 1, 2].map(i => <i key={i} className={i < (v.outs ?? 0) ? 'on' : ''} />)}</span>}</span><span className="label">{v.outs === null ? 'OUTS UNTRACKED' : 'OUTS'}</span></div>
-      <div><span className="value">{v.halfRuns}</span><span className="label">RUNS THIS HALF</span></div>
+      {!compact && <div><span className="value">{v.halfRuns}</span><span className="label">RUNS THIS HALF</span></div>}
       <div><span className="value">{cap === null ? 'OPEN' : cap}</span><span className="label">{cap === null ? 'NO RUN CAP' : 'RUN CAP'}</span></div></div>}
     <div className="board-foot">
     {fenceOn && <div className={`rule-row${['review', 'unconfirmed', 'wait', 'blocked'].includes(gate.status) ? ' amber' : ''}`}><span><strong>Fence HR</strong> · Us {allowanceCount(c, v, 'us') ?? '?'} / {c.opponent} {allowanceCount(c, v, 'opponent') ?? '?'} · {ours ? '' : `${c.opponent}: `}{gate.short}</span>{gate.reason && <button className="quiet small" onClick={onWhyFence}>Why?</button>}</div>}
@@ -67,9 +67,12 @@ export function ScoreDetails({ state }: { state: GameState }) {
       <tr><th>{c.opponent}</th>{v.innings.map((r, i) => <td key={i}>{r.opponent ?? '—'}{r.opponent !== null && !r.opponentEnded ? '*' : ''}</td>)}<td><strong>{v.score.opponent}</strong></td></tr></tbody></table></div><p className="muted">* half in progress · — not played</p></details>
   </div>;
 }
+export function canOfferCourtesy({ config: c, view: v }: GameState) {
+  return courtesyAllowed(c) && isOurHalf(c, v) && v.status === 'active' && !v.stopReason && Object.values(v.bases).some(Boolean);
+}
 export function FieldAndLineup({ state, onManage, onCourtesy }: { state: GameState; onManage: () => void; /** v0.9.3 (SK-11): shown only when the league allows courtesy runners and someone is on base in our half. */ onCourtesy?: () => void }) {
   const v = state.view, c = state.config;
-  const courtesy = onCourtesy && courtesyAllowed(c) && isOurHalf(c, v) && v.status === 'active' && !v.stopReason && Object.values(v.bases).some(Boolean);
+  const courtesy = onCourtesy && canOfferCourtesy(state);
   const strip = upcoming(c, v), labels = ['NOW', 'ON DECK', 'IN HOLE'], cls = ['now', 'deck', 'hole'];
   return <div className="field-lineup">
     <div className="field" aria-label="Bases">

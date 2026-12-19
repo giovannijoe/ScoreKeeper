@@ -29,7 +29,8 @@ import { CourtesyDialog } from './components/Courtesy.tsx';
 import { courtesyText } from './domain/courtesy.ts';
 import { statPolicyLabel } from './domain/statLabels.ts';
 import { CoedPrompt, CompletionPanel, DueTurnCard, DueUp, FieldAndLineup, InertGrid, OpponentHalf, PlayGrid, ScoreDetails, ScoreHeader, timeOffer, useClock } from './components/Scoring.tsx';
-import { GameControls, LegacyView, LineupManager, Scorebook } from './components/Panels.tsx';
+import { LineupManager } from './components/LineupManager.tsx';
+import { GameControls, LegacyView, Scorebook } from './components/Panels.tsx';
 import { BoxScore } from './components/BoxScore.tsx';
 import { StatsScreen } from './components/StatsViews.tsx';
 import { isContinuation, libraryExportJson, libraryGames, matchup, parseLibraryImport, seasonCsv, seasonKey, seasonView, summarize } from './domain/library.ts';
@@ -905,8 +906,8 @@ export default function App() {
   const statusUrgent = !syncStatusNeedsCalm || rawStatusPill.className.includes('status-bad');
   const shownStatusPill = useCalmValue(stableStatusPill, statusUrgent);
   const uploadPending = gameVisible && (cloudGame?.status === 'local-saved' || (!cloudGame && currentGameBinding && currentGameBinding.upload !== false));
-  return <div className={`app${showNav ? ' has-nav' : ''}`}>
-    <AppHeader
+  const lineupOpen = gameRoute && !accountOpen && dialog === 'lineup' && gameVisible;
+  const header = <AppHeader
       onHome={() => { setLegacyView(null); go('home'); }}
       onControls={gameVisible && gameRoute && !accountOpen && tab !== 'stats' ? () => { setEndPreset(undefined); setDialog('controls'); } : undefined}
       onAccount={CLOUD && cloud && !accountOpen ? () => go(gameRoute ? 'game/account' : 'account') : undefined}
@@ -916,9 +917,11 @@ export default function App() {
       } : null}
       status={shownStatusPill}
       pending={uploadPending ? (cloud?.snap?.phase === 'offline' ? 'Cloud unavailable · Upload pending' : 'Upload pending') : undefined}
-    />
+    />;
+  return <div className={`app${showNav ? ' has-nav' : ''}`}>
+    {header}
     {offline.updateWaiting && <p className="notice" role="status"><strong>Update ready.</strong> A newer version of Diamond Ledger is downloaded but not in use yet, and your games are safe. {offline.updateWaiting && (canApplyUpdate || updateAction === 'working') && <button type="button" className="secondary small" disabled={updateAction === 'working'} onClick={applyUpdate}>{updateAction === 'working' ? 'Updating…' : 'Use the new version now'}</button>} {updateAction === 'timeout' ? 'The update did not take over. Close every Diamond Ledger tab or window and open it again.' : 'When you are between games, back up (More → Export), then close every Diamond Ledger tab or window and open it again. Never clear site data.'}</p>}
-    {error && <div className="error banner" role="alert">{error}</div>}
+    {error && !lineupOpen && <div className="error banner" role="alert">{error}</div>}
     {info && <div className="info" role="status">{info} <button className="quiet small" onClick={() => setInfo('')}>Dismiss</button></div>}
     {gameVisible && (saveStatus === 'failed' || stale) && <div className="notice"><strong>{stale ? 'Scoring blocked to protect local data.' : saves.current.pending ? 'Accepted once but not saved. Scoring is locked; retry this exact state.' : 'Latest state may be unsaved.'}</strong> Export a JSON backup before closing. {game && <button className="small secondary" onClick={() => void withGameRead(game, () => download(BACKUP_NAME, backupJson(game), 'application/json'))}>Backup now</button>}{!stale && game && <button className="small secondary" disabled={busy} onClick={() => void retry()}>Retry save</button>}{stale && <button className="small secondary" onClick={() => window.location.reload()}>Reload latest</button>}</div>}
     <main>{loading ? <section className="panel"><h1>Opening your scorebook…</h1></section>
@@ -1062,7 +1065,12 @@ export default function App() {
       </details>
     </footer>
     {tab === 'score' && pending && game && gameVisible && <ReviewPlay pending={pending} busy={busy} acceptedId={saves.current.pending?.eventId ?? null} stale={stale} failure={error} onConfirm={pending.editOf ? (action, eventId) => replacePlay(pending.editOf!.id, action, eventId) : run} onRetry={retry} onBackup={() => { const current = gameRef.current; if (current) void withGameRead(current, () => download(BACKUP_NAME, backupJson(current), 'application/json')); }} onCancel={() => setPending(null)} />}
-    {gameRoute && !accountOpen && dialog === 'lineup' && game && gameVisible && <LineupManager state={game} disabled={scoringDisabled} run={run} onClose={() => setDialog(null)} />}
+    {lineupOpen && game && <LineupManager
+      state={game} disabled={scoringDisabled} readOnly={notScorer || stale} run={run} error={error} onClose={() => setDialog(null)} onCourtesy={() => setDialog('courtesy')}
+      header={header}
+      board={<ScoreHeader compact state={game} now={now} clockSuspect={suspect} disabled={scoringDisabled} onWhyFence={() => { setInfo(fenceGate(game.config, game.view, ours ? 'us' : 'opponent').reason); setDialog(null); }} />}
+      navigation={<BottomNav tab="score" onChange={view => { setDialog(null); setTab(view); }} />}
+    />}
     {gameRoute && !accountOpen && dialog === 'courtesy' && game && gameVisible && <CourtesyDialog state={game} disabled={scoringDisabled} run={run} onClose={() => setDialog(null)} />}
     {gameRoute && !accountOpen && dialog === 'controls' && game && gameVisible && <GameControls state={game} disabled={scoringDisabled} run={run} now={now} initialEnd={endPreset} onClose={() => setDialog(null)} onSave={() => void withGameRead(game, () => download(BACKUP_NAME, backupJson(game), 'application/json'))} onDiscard={() => void discard(game.config.id, `this game (${game.config.teamName} ${game.config.side === 'home' ? 'vs' : '@'} ${game.config.opponent}, ${game.config.date})`)} />}
     {gameRoute && !accountOpen && dialog === 'last' && game && gameVisible && <LastInningDialog state={game} disabled={scoringDisabled} run={run} onClose={() => setDialog(null)} />}

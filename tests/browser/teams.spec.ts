@@ -203,7 +203,7 @@ test.describe('Saved team in game setup', () => {
     await expect(upcoming).toContainText('Ann'); await expect(upcoming).toContainText('#7'); await expect(upcoming).toContainText('NOW · First time up');
     expect(await page.locator('body').innerText()).not.toContain('slot-');
     await tap(page, 'Manage lineup / substitutes');
-    await expect(dialog(page).locator('ol.book-list > li').first()).toContainText('1. Ann #7');
+    await expect(dialog(page).getByRole('list', { name: 'Batting order' }).getByRole('listitem').first()).toContainText('1. Ann #7');
     expect(await dialog(page).innerText()).not.toContain('slot-');
   });
 

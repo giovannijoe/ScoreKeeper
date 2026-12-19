@@ -193,10 +193,13 @@ test.describe('Games, substitutions and history', () => {
     const strip = page.locator('.upcoming li').first();
     await expect(strip).toContainText('Ann'); await expect(strip).toContainText('#7'); await expect(strip).toContainText('NOW · First time up');
     await tap(page, 'Manage lineup / substitutes');
-    const slot = (n: number) => dialog(page).locator('ol.book-list > li').nth(n - 1);
+    const slot = (n: number) => dialog(page).getByRole('list', { name: 'Batting order' }).getByRole('listitem').nth(n - 1);
     await expect(slot(1)).toContainText('1. Ann #7'); await expect(slot(4)).toContainText('4. Di #9');
-    await expect(dialog(page)).toContainText('Bench: Ed #21, Flo #5.');
-    await slot(2).getByRole('button', { name: 'Replace' }).click();
+    await tap(page, /^Bench \(2\)/);
+    await expect(dialog(page).getByRole('list', { name: 'Bench' }).getByRole('listitem')).toHaveText([/^Ed #21/, /^Flo #5/]);
+    await tap(page, 'Batting order');
+    await slot(2).getByLabel(/^Actions for/).click();
+    await slot(2).getByRole('button', { name: 'Substitute player' }).click();
     await dialog(page).getByLabel('Replace with').selectOption({ label: 'Ed #21' });
     await tap(page, 'Confirm substitution');
     await expect(slot(2)).toContainText('2. Ed #21');

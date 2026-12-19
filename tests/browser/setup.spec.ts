@@ -54,8 +54,8 @@ test.describe('Setup · roster editing', () => {
     expect(saved.config.lineup).toHaveLength(9);
     expect(saved.config.lineup.map(s => s.playerId)).toEqual(['mike-12', 'giovanni-24', 'alex-18', 'taylor-31', 'jordan-9', 'sam-42', 'riley-5', 'morgan-16', 'casey-33']);
     await tap(page, 'Manage lineup / substitutes');
-    await expect(dialog(page).locator('ol.book-list > li')).toHaveCount(9);
-    await expect(dialog(page).locator('ol.book-list > li').nth(2)).toContainText('3. Alex #18');
+    await expect(dialog(page).getByRole('list', { name: 'Batting order' }).getByRole('listitem')).toHaveCount(9);
+    await expect(dialog(page).getByRole('list', { name: 'Batting order' }).getByRole('listitem').nth(2)).toContainText('3. Alex #18');
   });
   test('Add batter and Add bench player append a blank row; a blank name blocks Next, a filled one is saved at the end of the order and the bench', async ({ page }) => {
     await openSetup(page); await toLineup(page);
@@ -83,8 +83,10 @@ test.describe('Setup · roster editing', () => {
     expect(saved.config.lineup.map(s => s.playerId)).not.toContain(eli.id);
     expect(new Set(saved.config.roster.map(p => p.id)).size, 'every player id is unique').toBe(saved.config.roster.length);
     await tap(page, 'Manage lineup / substitutes');
-    await expect(dialog(page).locator('ol.book-list > li').nth(10)).toContainText('11. Dana #77');
-    await expect(dialog(page)).toContainText('Bench: Pat #3, Eli #88.');
+    await expect(dialog(page).getByRole('list', { name: 'Batting order' }).getByRole('listitem').nth(10)).toContainText('11. Dana #77');
+    await tap(page, /^Bench \(2\)/);
+    await expect(dialog(page).getByRole('list', { name: 'Bench' }).getByRole('listitem')).toHaveText([/^Pat #3/, /^Eli #88/]);
+    await tap(page, 'Batting order');
   });
   test('reorder, remove and add combine: identities follow the player, and Back from Confirm keeps every edit', async ({ page }) => {
     await openSetup(page);

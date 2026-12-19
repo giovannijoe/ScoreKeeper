@@ -14,6 +14,7 @@ patch before merge.)
 | CR: display | While a courtesy runner is on base, the base shows a "CR" tag and still names the player who reached. The tag's look may change (B-202); its meaning may not |
 | CR: limits | League-configurable ("none", "unlimited", "once", "last-out", same-runner-once). Unlimited means no friction. Limits are tracked and noted, never enforced (the umpire decides) |
 | CR vs substitution | Separate concepts. A CR is not a substitution; the player keeps the batting slot |
+| SNL (Sunday Night Lights) | A player who misses a turn and returns takes an auto-out for the missed turn. Skip the remaining turns of a player who leaves the game early. The built-in profile uses the umpire ruling at each due turn to distinguish these cases. |
 | Key derived statistics | **OBP** and **OPS** are the default season rates. This game shows counts only (D-60). SO counts official strikeout plays (K) for the batter. HR combines fence and inside-the-park credits. GP uses the existing games-played count, including games with a plate appearance, a run or pending credit. Courtesy running alone does not count toward GP. |
 | ROE (reached on error) | Off by default (slowpitch rarely keeps error stats); a team may turn it on for itself |
 | RBI when a runner scores on a throw, error or defensive indifference after a hit | Typically allowed globally |

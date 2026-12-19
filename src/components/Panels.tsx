@@ -1,11 +1,10 @@
 import { useState } from 'react';
-import { isOurHalf, latestActiveEvent, mercyOffer, undoneIds } from '../domain/engine.ts';
+import { latestActiveEvent, mercyOffer, undoneIds } from '../domain/engine.ts';
 import { isThirdToFirstDP } from '../domain/rules.ts';
 import { fencePreview, FIELD_LABELS, RULE_FIELDS, statusOf } from '../domain/profiles.ts';
 import { statPolicyLabel } from '../domain/statLabels.ts';
 import { unknownFenceHalves } from '../domain/fence.ts';
-import { playerById, playerName, upcoming } from '../domain/lineup.ts';
-import { courtesyAllowed } from '../domain/courtesy.ts';
+import { playerName } from '../domain/lineup.ts';
 import { policyLine } from '../domain/export.ts';
 import type { Action, CreditField, GameEndReason, GameState } from '../domain/types.ts';
 import type { GameState as FrozenState } from '../frozen/v03/domain/types.ts';
@@ -16,29 +15,6 @@ import { Dialog } from './Dialog.tsx';
 import { clock, timerRemainingMs } from './Scoring.tsx';
 
 type Run = (a: Action) => Promise<boolean>;
-export function LineupManager({ state, disabled, run, onClose }: { state: GameState; disabled: boolean; run: Run; onClose: () => void }) {
-  const c = state.config, v = state.view, [editing, setEditing] = useState<string | null>(null);
-  const [replacement, setReplacement] = useState(''), [note, setNote] = useState(''), [reason, setReason] = useState('');
-  const active = new Set(Object.values(v.membership)), onBase = new Set(Object.values(v.bases).flatMap(r => r ? [r.playerId, ...(r.runBy ? [r.runBy] : [])] : []));
-  const candidates = c.roster.filter(p => !active.has(p.id));
-  const reentry = (pid: string) => v.departed.includes(pid);
-  const g = c.league.gameplay;
-  return <Dialog title="Manage lineup" onClose={onClose}>
-    <p className="muted">A substitute bats from the slot’s next turn; runners and earlier statistics stay as they are. Re-entry: {g.reentry}. Absent batters: {g.absence.policy}{g.absence.policy === 'auto-out' ? ` (${g.absence.repeat})` : ''}.</p>
-    <ol className="book-list">{c.lineup.map((slot, i) => { const pid = v.membership[slot.slotId], p = playerById(c, pid), available = v.availability[slot.slotId]?.available !== false, due = i === v.cursor && isOurHalf(c, v);
-      return <li key={slot.slotId}><div><p><strong>{i + 1}. {p?.name}</strong> #{p?.number}{g.coed.enabled && p?.category ? ` · ${p.category}-rule` : ''}{due ? ' · NOW' : ''}{onBase.has(pid) ? ' · on base' : ''}</p>
-        <div className="labels">{available ? <span className="badge safe">AVAILABLE</span> : <span className="badge amber">UNAVAILABLE{v.availability[slot.slotId]?.reason ? ` · ${v.availability[slot.slotId].reason}` : ''}</span>}{(v.autoOuts[slot.slotId] ?? 0) > 0 && <span className="badge out">AUTO-OUTS {v.autoOuts[slot.slotId]}</span>}</div>
-        {editing === slot.slotId && <div className="rule-field"><label>Replace with<select value={replacement} onChange={e => setReplacement(e.target.value)}><option value="">Choose a player…</option>{candidates.map(x => <option key={x.id} value={x.id} disabled={onBase.has(x.id)}>{x.name} #{x.number}{onBase.has(x.id) ? ' (on base)' : reentry(x.id) ? ' (re-entry)' : ''}</option>)}</select></label>
-          {replacement && reentry(replacement) && g.reentry !== 'allowed' && <p className="notice">{g.reentry === 'not-allowed' ? 'Re-entry is not allowed by this game’s rules.' : 'Re-entry legality is unconfirmed: record the umpire check below.'}</p>}
-          <label>Note / umpire check{replacement && reentry(replacement) && g.reentry === 'unconfirmed' ? ' (required)' : ' (optional)'}<input value={note} maxLength={300} onChange={e => setNote(e.target.value)} /></label>
-          {replacement && <p className="muted">After: slot {i + 1} bats {playerName(c, replacement)} from the next time this slot is due. Upcoming now: {upcoming(c, v).map(u => playerName(c, u.slotId === slot.slotId ? replacement : u.playerId)).join(' → ')}.</p>}
-          <div className="button-row"><button className="primary" disabled={disabled || !replacement} onClick={() => void run({ type: 'substitute', slotId: slot.slotId, playerId: replacement, ...(note.trim() ? { note: note.trim() } : {}) }).then(ok => { if (ok) { setEditing(null); setReplacement(''); setNote(''); } })}>Confirm substitution</button><button className="secondary" onClick={() => setEditing(null)}>Cancel</button></div></div>}
-        {editing === `avail-${slot.slotId}` && <div className="rule-field"><label>Reason (optional)<input value={reason} maxLength={100} onChange={e => setReason(e.target.value)} placeholder="e.g. late, injured" /></label><div className="button-row"><button className="primary" disabled={disabled} onClick={() => void run({ type: 'availability', slotId: slot.slotId, available: false, ...(reason.trim() ? { reason: reason.trim() } : {}) }).then(ok => { if (ok) { setEditing(null); setReason(''); } })}>Mark unavailable</button><button className="secondary" onClick={() => setEditing(null)}>Cancel</button></div></div>}
-      </div><div style={{ display: 'grid', gap: 6 }}><button className="secondary small" disabled={disabled || state.view.status !== 'active'} onClick={() => { setEditing(slot.slotId); setReplacement(''); setNote(''); }}>Replace</button>
-        {available ? <button className="secondary small" disabled={disabled || state.view.status !== 'active'} onClick={() => setEditing(`avail-${slot.slotId}`)}>Unavailable</button> : <button className="secondary small" disabled={disabled} onClick={() => void run({ type: 'availability', slotId: slot.slotId, available: true })}>Available</button>}</div></li>; })}</ol>
-    <p className="muted">Bench: {c.roster.filter(p => !active.has(p.id)).map(p => `${p.name} #${p.number}`).join(', ') || 'none'}. {courtesyAllowed(c) ? 'A courtesy runner is not a substitution: use Courtesy runner… on the Score screen.' : 'Courtesy runners are not allowed by this game’s league rules.'}</p>
-  </Dialog>;
-}
 export function GameControls({ state, disabled, run, onClose, now, initialEnd, onSave, onDiscard }: { state: GameState; disabled: boolean; run: Run; onClose: () => void; now: number; initialEnd?: GameEndReason; onSave?: () => void; onDiscard?: () => void }) {
   const c = state.config, v = state.view, g = c.league.gameplay, t = v.control.timer, remaining = timerRemainingMs(t, now);
   const [scope, setScope] = useState<'current' | 'next'>('next'), [open, setOpen] = useState(g.openLastInning), [declReason, setDeclReason] = useState('');

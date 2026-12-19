@@ -3246,3 +3246,121 @@ html:has(.sticky-actions) {
     background: var(--sunken);
   }
 }
+
+/* In-game lineup. Keep the real navigation outside the scrolling region even at enlarged text. */
+.dialog-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: var(--panel);
+}
+.dialog-page {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  height: 100%;
+}
+.dialog-page .bottom-nav { position: static; }
+.lineup-scroll { overflow: auto; overscroll-behavior: contain; }
+.live-lineup {
+  max-width: var(--nav-width);
+  container: live / inline-size;
+}
+.live-lineup .section-heading, .live-lineup .seg, .live-lineup .scoreboard { margin: 0; }
+.live-lineup .scoreboard { padding-top: var(--space-2); }
+.live-lineup .half-summary { padding-block: var(--space-2); margin-top: var(--space-1); }
+.live-lineup h2 { font-size: var(--display-sm); }
+.live-order {
+  list-style: none;
+  padding: 0;
+  margin: var(--space-2) 0 var(--space-4);
+}
+.live-order li {
+  display: grid;
+  grid-template-columns: var(--icon) auto minmax(0, 1fr) auto auto var(--tap-min);
+  grid-template-areas: "slot jersey name category status menu";
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--tap);
+  padding: var(--space-half) 0 var(--space-half) var(--space-2);
+  border-bottom: var(--hairline) solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.live-order.bench li {
+  grid-template-columns: auto minmax(0, 1fr) auto auto var(--tap-min);
+  grid-template-areas: "jersey name category status menu";
+}
+.live-empty { grid-column: 1 / -1; color: var(--muted); }
+.live-order .due { background: var(--accent-soft); border-radius: var(--radius-xs); }
+.live-position { grid-area: slot; text-align: center; font-weight: var(--weight-semibold); }
+.live-name { grid-area: name; overflow-wrap: anywhere; }
+.live-category { grid-area: category; font-size: var(--text-sm); color: var(--muted); }
+.live-order .team-jersey {
+  grid-area: jersey;
+  width: var(--jersey-size);
+  border-radius: var(--radius-pill);
+  background: var(--soft);
+  color: var(--ink);
+  font: var(--weight-heavy) var(--text-md)/var(--leading-tight) var(--font-body);
+  overflow-wrap: anywhere;
+}
+.due .team-jersey { background: var(--highlight); }
+.live-order .row-menu { grid-area: menu; }
+.live-order .row-menu > summary { padding: 0; color: var(--ink); }
+.live-order .badge {
+  grid-area: status;
+  font-size: var(--text-xs);
+  border-radius: var(--radius-xs);
+  letter-spacing: normal;
+}
+.live-order .at-bat { background: var(--accent); color: var(--on-fill); border-color: var(--accent); }
+.live-order .live-detail {
+  grid-area: auto / jersey / auto / menu;
+  justify-self: start;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.live-actions, .live-edit { display: grid; gap: var(--space-3); grid-template-columns: minmax(0, 1fr); }
+@media (max-height: 820px) {
+  .live-actions { gap: var(--space-2); }
+  .live-order { margin-block: var(--space-1) var(--space-2); }
+  .live-order li { min-height: var(--tap-min); padding-block: 0; }
+}
+.live-actions button {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: center;
+}
+.live-lineup .row-menu-list > button {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+.live-lineup .row-menu-list > button + button {
+  border-top: var(--hairline) solid var(--line);
+}
+.live-lineup .row-menu-list svg, .live-actions svg {
+  flex: none;
+  width: var(--icon);
+  height: var(--icon);
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+.live-edit :is(h3, p, .button-row) { margin: 0; }
+.live-edit .button-row > button { flex-basis: max-content; }
+@container live (max-width: 19em) {
+  .live-lineup .section-heading { margin-block: var(--space-2); }
+  .live-order li, .live-order.bench li {
+    grid-template-columns: auto auto minmax(0, 1fr) var(--tap-min);
+    grid-template-areas: "slot jersey category menu" "name name name name" "status status status status";
+    padding-block: var(--space-2);
+  }
+  .live-order .badge { justify-self: start; }
+  .live-order .live-detail { grid-column: 1 / -1; }
+  .live-order .row-menu-list button { padding-inline: var(--space-1); }
+  .live-edit .button-row > button { padding-inline: var(--space-1); }
+  .live-actions button { flex-wrap: wrap; }
+}

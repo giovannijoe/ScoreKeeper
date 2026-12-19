@@ -170,7 +170,8 @@ test.describe('Confirm game · run cap, mercy, time and absence', () => {
     await startGame(page);
     expect((await storedGame(page)).config.league.gameplay.absence).toEqual({ policy: 'auto-out', repeat: 'once', stat: 'team-only' });
     await tap(page, 'Manage lineup / substitutes');
-    await dialog(page).locator('ol.book-list > li').first().getByRole('button', { name: 'Unavailable', exact: true }).click();
+    await dialog(page).getByRole('list', { name: 'Batting order' }).getByRole('listitem').first().getByLabel(/^Actions for/).click();
+    await dialog(page).getByRole('list', { name: 'Batting order' }).getByRole('listitem').first().getByRole('button', { name: 'Mark unavailable', exact: true }).click();
     await tap(page, 'Mark unavailable');
     await page.getByRole('button', { name: 'Cancel and close' }).click();
     await expect(page.getByRole('region', { name: 'Absent batter due' })).toContainText('Profile: auto-out (once per slot); team-only, player PA 0 / AB 0.');
