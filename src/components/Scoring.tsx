@@ -192,8 +192,14 @@ export function CoedPrompt({ state, disabled, run, onWalk }: { state: GameState;
 const HR_KINDS: [number, string][] = [[1, 'Solo'], [2, '2-run'], [3, '3-run'], [4, 'Grand slam']];
 function FenceIcon() {
   return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-    <path d="M3 22V3h18v13H3M9 3v13m6-13v13M3 9.5h18" />
-    <path fill="currentColor" stroke="none" d="M3 3h6v6.5H3zm12 0h6v6.5h-6zM9 9.5h6V16H9z" />
+    <path strokeWidth="0.85" d="M2 12l5 5M2 7l10 10M7 7l10 10M12 7l10 10M17 7l5 5
+      M2 12l5-5M2 17L12 7M7 17L17 7M12 17L22 7M17 17l5-5" />
+    <path strokeWidth="1.5" d="M2 7h20M2 17h20" />
+    <path strokeLinecap="round" d="M2 5v14M22 5v14" />
+    <g fill="currentColor" stroke="none">
+      <circle cx="2" cy="5" r="1.5" /><circle cx="22" cy="5" r="1.5" />
+      <circle cx="2" cy="19" r="1.25" /><circle cx="22" cy="19" r="1.25" />
+    </g>
   </svg>;
 }
 
