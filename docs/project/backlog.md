@@ -2,7 +2,7 @@
 Status: advisory. Agent-maintained; Giovanni decides scheduling. IDs are never reused.
 - When an item is scheduled for a release, add it to that release's spec (`.kiro/specs/vX.Y.Z-<name>/requirements.md`) with the same ID and mark it here as `Scheduled vX.Y.Z`. Remove it from this file once the release is merged.
 - When a question is answered, write the decision into `decisions.md` with a new D- ID and delete the question here (the D- row names it).
-- Next IDs: B-218, Q-36, E-09.
+- Next IDs: B-219, Q-36, E-09.
 
 Types: Bug (observed wrong behaviour), Finding (new need), Design, Wording, Hardening, Planned, Investigation. Sizes: S / M / L.
 
@@ -25,6 +25,7 @@ Types: Bug (observed wrong behaviour), Finding (new need), Design, Wording, Hard
 | B-215 | Career (all seasons) clutch screen. The domain already aggregates games from any number of seasons (`aggregateClutch`, tested); B-212 shipped no career screen (D-59, Q-34) | Planned | S–M | Deferred from B-212; only if Giovanni schedules it |
 | B-216 | Clutch columns (RISP counts and rates, SR3B) in the Season stats CSV; B-212 left the CSV unchanged (D-59) | Planned | S | Deferred from B-212; only if Giovanni schedules it |
 | B-217 | Clutch figures in the This game box score; B-212 shows them on the Season view only (D-59) | Planned | S–M | Deferred from B-212; only if Giovanni schedules it |
+| B-218 | Update all 35 exact `✓ Cloud Saved` references across 10 files in `tests/browser` to `Cloud Saved` (D-64). Keep the sync-state assertions and timeouts. Run the affected functional and visual checks before approving the refreshed screenshots. Updating images alone will leave text assertions failing. | Planned | S | v1.0 baseline refresh commit, deferred by Giovanni |
 | JF-2 | Joint finding 2: "Use the cloud game → The cloud cannot be reached" while Sync works. Likely the fetch-verify-then-download order in `Cloud.tsx` `resolveGame` (unproven) | Bug | S–M | After evidence E-02 |
 | JF-4 | Joint finding 4 hardening: H1 keep an in-progress setup lineup across reconnect; H2 name lost lineups before "Keep my team" | Hardening | M | After evidence E-03 |
 

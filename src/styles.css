@@ -1190,8 +1190,7 @@ footer {
   gap: var(--space-2);
 }
 .review-destinations button {
-  position: relative;
-  padding: .9rem 2px var(--space-2);
+  padding: var(--space-2) var(--space-half);
   background: var(--control-bg);
   border: 1px solid var(--line-strong);
   color: var(--ink);
@@ -1208,13 +1207,6 @@ footer {
 }
 .review-destinations button.dest-out {
   color: var(--out);
-}
-.selected-check {
-  position: absolute;
-  top: 1px;
-  right: 4px;
-  font-size: .8rem;
-  line-height: 1;
 }
 .cause-row {
   display: flex;

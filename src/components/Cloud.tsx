@@ -75,7 +75,7 @@ export function useCloud(config: CloudConfig | null, local: (userId: string, isC
   return auth && store ? { auth, store, session, membership: membership?.epoch === membershipEpoch ? membership.snapshot : null, snap: current ? snap : null, engine: current ? engine : null, gateway: current ? gateway : null } : null;
 }
 
-const PILL: Record<SyncStatus, string> = { 'not-saved': '● NOT SAVED', conflict: '▲ Conflict', syncing: '◌ Syncing', 'local-saved': '● Local Saved', 'cloud-saved': '✓ Cloud Saved' };
+const PILL: Record<SyncStatus, string> = { 'not-saved': '● NOT SAVED', conflict: '▲ Conflict', syncing: '◌ Syncing', 'local-saved': '● Local Saved', 'cloud-saved': 'Cloud Saved' };
 export type SavePill = { text: string; className: string; cloudSaved?: boolean };
 
 /** The first status pill in cloud mode (signed in, game in a cloud team). Null: show the v0.8.1 text. */
