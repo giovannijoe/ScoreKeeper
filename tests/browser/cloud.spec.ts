@@ -85,6 +85,7 @@ test.describe('Two devices', () => {
     // 3 (cont.). The scorer completes the game.
     await tap(a.page, 'Game ⋯');
     const dlg = a.page.getByRole('dialog');
+    await dlg.getByRole('button', { name: 'End game', exact: true }).click();
     await dlg.getByRole('button', { name: /^Keep actual score/ }).click(); await dlg.getByLabel(/Reason \/ umpire decision \(required\)/).fill('Rain');
     await dlg.getByRole('button', { name: 'End Game', exact: true }).click();
     await expect(a.page.getByText('Final', { exact: true })).toBeVisible();

@@ -199,6 +199,7 @@ test.describe('Review · over-limit fence HR ruling (More → umpire ruling)', (
     await expect(fenceRow(page)).toContainText('NEEDS REVIEW');
     await expect(page.locator('#why-HR'), 'v0.8.1: HR(F) stays tappable and says why it needs the umpire').toHaveText('NEEDS REVIEW');
     await tap(page, 'Game ⋯');
+    await page.getByRole('dialog').getByRole('button', { name: /^Fence counts/, exact: true }).click();
     const card = dialog(page).locator('.pending-card');
     await expect(card).toContainText('Sunday Sluggers · top 1: count unknown');
     await card.getByLabel('Count').fill('2');

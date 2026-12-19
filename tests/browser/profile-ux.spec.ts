@@ -225,6 +225,7 @@ test.describe('Unresolved rules', () => {
     const g = (await storedGame(page)).config.league.gameplay;
     expect(g).toMatchObject({ absence: { policy: 'unresolved' }, reentry: 'unconfirmed', calledScore: 'unconfirmed' });
     await tap(page, 'Game ⋯');
+    await page.getByRole('dialog').getByRole('button', { name: 'End game', exact: true }).click();
     await expect(page.getByRole('dialog')).toContainText('Official score (league rule unconfirmed — choose explicitly)');
   });
 });

@@ -150,6 +150,7 @@ test.describe('Confirm game · run cap, mercy, time and absence', () => {
     await startGame(page);
     expect((await storedGame(page)).config.league.gameplay.time).toEqual({ minutes: 45, expiry: 'hard-stop' });
     await tap(page, 'Game ⋯');
+    await page.getByRole('dialog').getByRole('button', { name: /^Timer/, exact: true }).click();
     await expect(dialog(page)).toContainText('45 min · when reached: umpire hard stop.');
     await expect(dialog(page).getByRole('button', { name: 'Start timer' })).toBeVisible();
   });
@@ -159,6 +160,7 @@ test.describe('Confirm game · run cap, mercy, time and absence', () => {
     expect((await storedGame(page)).config.league.gameplay.time.minutes).toBeNull();
     await expect(page.getByRole('timer')).toHaveCount(0);
     await tap(page, 'Game ⋯');
+    await page.getByRole('dialog').getByRole('button', { name: /^Timer/, exact: true }).click();
     await expect(dialog(page)).toContainText('Time limit unconfigured for this game; no period is guessed.');
   });
   test('absence: an auto-out policy chosen here drives the due-turn card and adds exactly one out', async ({ page }) => {

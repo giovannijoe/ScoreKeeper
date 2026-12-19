@@ -30,7 +30,8 @@ import { courtesyText } from './domain/courtesy.ts';
 import { statPolicyLabel } from './domain/statLabels.ts';
 import { CoedPrompt, CompletionPanel, DueTurnCard, DueUp, FieldAndLineup, InertGrid, OpponentHalf, PlayGrid, ScoreDetails, ScoreHeader, timeOffer, useClock } from './components/Scoring.tsx';
 import { LineupManager } from './components/LineupManager.tsx';
-import { GameControls, LegacyView, Scorebook } from './components/Panels.tsx';
+import { GameControls } from './components/GameControls.tsx';
+import { LegacyView, Scorebook } from './components/Panels.tsx';
 import { BoxScore } from './components/BoxScore.tsx';
 import { StatsScreen } from './components/StatsViews.tsx';
 import { isContinuation, libraryExportJson, libraryGames, matchup, parseLibraryImport, seasonCsv, seasonKey, seasonView, summarize } from './domain/library.ts';
@@ -110,6 +111,7 @@ export default function App() {
   const { hash, go, back } = useAppRoute();
   const [pending, setPending] = useState<PendingPlay | null>(null);
   const saves = useRef(new SaveController()); const [savedPlay, setSavedPlay] = useState<string | null>(null);
+  const [scorerLink, setScorerLink] = useState(false);
   const [dialog, setDialog] = useState<'lineup' | 'controls' | 'early' | 'last' | 'courtesy' | null>(null); const [endPreset, setEndPreset] = useState<GameEndReason | undefined>();
   const [earlyNote, setEarlyNote] = useState('');
   const [basics, setBasics] = useState<Basics | null>(null); const [setupMounted, setSetupMounted] = useState(false);
@@ -330,6 +332,7 @@ export default function App() {
   useEffect(() => { if (!loading && route !== 'team' && hash !== routeHref(route)) go(route, true); }, [loading, hash, route]);
   useEffect(() => { if (!loading && setupShown) setSetupMounted(true); }, [loading, setupShown]);
   useEffect(() => { setLegacyView(null); setDialog(null); }, [route]);
+  useEffect(() => { if (!accountOpen) setScorerLink(false); }, [accountOpen]);
   const halfKey = game ? `${game.config.id}|${game.view.inning}|${game.view.half}|${game.view.status}` : '';
   useEffect(() => { if (halfKey) window.scrollTo({ top: 0 }); }, [halfKey]);
   const accept = (state: GameState) => { gameRef.current = state; setGame(state); };
@@ -907,9 +910,12 @@ export default function App() {
   const shownStatusPill = useCalmValue(stableStatusPill, statusUrgent);
   const uploadPending = gameVisible && (cloudGame?.status === 'local-saved' || (!cloudGame && currentGameBinding && currentGameBinding.upload !== false));
   const lineupOpen = gameRoute && !accountOpen && dialog === 'lineup' && gameVisible;
+  const controlsOpen = gameRoute && !accountOpen && dialog === 'controls' && gameVisible;
+  const openEarly = activeGame && !stopped && (ours || game?.view.opponentMode === 'live')
+    ? () => { setEarlyNote(''); setDialog('early'); } : undefined;
   const header = <AppHeader
       onHome={() => { setLegacyView(null); go('home'); }}
-      onControls={gameVisible && gameRoute && !accountOpen && tab !== 'stats' ? () => { setEndPreset(undefined); setDialog('controls'); } : undefined}
+      onControls={gameVisible && gameRoute && !accountOpen && tab !== 'stats' ? () => { setEndPreset(undefined); setDialog(controlsOpen ? null : 'controls'); } : undefined}
       onAccount={CLOUD && cloud && !accountOpen ? () => go(gameRoute ? 'game/account' : 'account') : undefined}
       account={CLOUD && cloud ? {
         email: session?.email,
@@ -918,14 +924,16 @@ export default function App() {
       status={shownStatusPill}
       pending={uploadPending ? (cloud?.snap?.phase === 'offline' ? 'Cloud unavailable · Upload pending' : 'Upload pending') : undefined}
     />;
+  const compactBoard = (lineupOpen || controlsOpen) && game && <ScoreHeader compact state={game} now={now} clockSuspect={suspect} disabled={scoringDisabled} onWhyFence={() => { setInfo(fenceGate(game.config, game.view, ours ? 'us' : 'opponent').reason); setDialog(null); }} />;
+  const dialogNav = gameNavShown && tab && <BottomNav tab={tab === 'stats' ? 'more' : tab} onChange={view => { setDialog(null); setTab(view); }} />;
   return <div className={`app${showNav ? ' has-nav' : ''}`}>
     {header}
     {offline.updateWaiting && <p className="notice" role="status"><strong>Update ready.</strong> A newer version of Diamond Ledger is downloaded but not in use yet, and your games are safe. {offline.updateWaiting && (canApplyUpdate || updateAction === 'working') && <button type="button" className="secondary small" disabled={updateAction === 'working'} onClick={applyUpdate}>{updateAction === 'working' ? 'Updating…' : 'Use the new version now'}</button>} {updateAction === 'timeout' ? 'The update did not take over. Close every Diamond Ledger tab or window and open it again.' : 'When you are between games, back up (More → Export), then close every Diamond Ledger tab or window and open it again. Never clear site data.'}</p>}
-    {error && !lineupOpen && <div className="error banner" role="alert">{error}</div>}
+    {error && !lineupOpen && !controlsOpen && <div className="error banner" role="alert">{error}</div>}
     {info && <div className="info" role="status">{info} <button className="quiet small" onClick={() => setInfo('')}>Dismiss</button></div>}
     {gameVisible && (saveStatus === 'failed' || stale) && <div className="notice"><strong>{stale ? 'Scoring blocked to protect local data.' : saves.current.pending ? 'Accepted once but not saved. Scoring is locked; retry this exact state.' : 'Latest state may be unsaved.'}</strong> Export a JSON backup before closing. {game && <button className="small secondary" onClick={() => void withGameRead(game, () => download(BACKUP_NAME, backupJson(game), 'application/json'))}>Backup now</button>}{!stale && game && <button className="small secondary" disabled={busy} onClick={() => void retry()}>Retry save</button>}{stale && <button className="small secondary" onClick={() => window.location.reload()}>Reload latest</button>}</div>}
     <main>{loading ? <section className="panel"><h1>Opening your scorebook…</h1></section>
-      : accountOpen && cloud ? <AccountSync key={accountId ?? 'device'} cloud={cloud} teams={teams} activeId={gameVisible ? game?.config.id ?? null : null} busy={disabled} onBack={() => route === 'game/account' ? back('game/more') : back('home', 'setup', 'lineup', 'confirm', 'teams')} onDownload={(name, json) => download(name, json, 'application/json')} onOpenGame={openGame} canReadTeam={canReadScopedGameTeam} canShareTeam={canShareTeam} onOpenTeam={teamId => { setTeamFocus(teamId); go('teams'); }} />
+      : accountOpen && cloud ? <AccountSync focusGame={scorerLink} key={accountId ?? 'device'} cloud={cloud} teams={teams} activeId={gameVisible ? game?.config.id ?? null : null} busy={disabled} onBack={() => route === 'game/account' ? back('game/more', ...(scorerLink ? ['game/score', 'game/box-score', 'game/book', 'game/teams'] as const : [])) : back('home', 'setup', 'lineup', 'confirm', 'teams')} onDownload={(name, json) => download(name, json, 'application/json')} onOpenGame={openGame} canReadTeam={canReadScopedGameTeam} canShareTeam={canShareTeam} onOpenTeam={teamId => { setTeamFocus(teamId); go('teams'); }} />
       : legacyView ? <LegacyView schema={legacyView.schema} state={legacyView.state} onClose={() => setLegacyView(null)} onDownload={legacyDownload(legacyView)} />
       : route === 'rules' ? <RuleProfiles deviceProfiles={deviceProfiles} teamProfiles={teamProfiles?.userId === accountId ? teamProfiles.list : []} signedIn={!!session}
           ownerTeams={(cloud?.snap?.teams ?? []).filter(t => t.role === 'owner' && !t.accessRemoved).map(t => ({ teamId: t.teamId, name: t.name }))}
@@ -990,7 +998,7 @@ export default function App() {
             </div>}
           </> : <><div className="grid-stack"><InertGrid inert={stopped}><OpponentHalf state={game} disabled={scoringDisabled} run={run} /></InertGrid>{stopped && <CompletionPanel state={game} disabled={scoringDisabled} onConfirm={() => void run({ type: 'endHalf', reason: suggestedEndReason(game) })} onUndo={() => latest && void run({ type: 'undo', targetId: latest.id })} onEndGame={() => { setEndPreset('mercy'); setDialog('controls'); }} />}</div>
             <DueUp state={game} onManage={() => setDialog('lineup')} /></>}
-          {!stopped && (ours || game.view.opponentMode === 'live') && <button className="quiet full" disabled={scoringDisabled} onClick={() => { setEarlyNote(''); setDialog('early'); }}>End half early · reason required</button>}
+          {openEarly && <button className="quiet full" disabled={scoringDisabled} onClick={openEarly}>End half early · reason required</button>}
         </section>}
         {tab === 'box-score' && <BoxScore state={game} />}
         {tab === 'stats' && <StatsScreen libraryNote={libraryNote} game={game} records={library} busy={disabled} onRemove={removeGame} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onDownloadCsv={downloadStatsCsv} />}
@@ -1068,11 +1076,16 @@ export default function App() {
     {lineupOpen && game && <LineupManager
       state={game} disabled={scoringDisabled} readOnly={notScorer || stale} run={run} error={error} onClose={() => setDialog(null)} onCourtesy={() => setDialog('courtesy')}
       header={header}
-      board={<ScoreHeader compact state={game} now={now} clockSuspect={suspect} disabled={scoringDisabled} onWhyFence={() => { setInfo(fenceGate(game.config, game.view, ours ? 'us' : 'opponent').reason); setDialog(null); }} />}
-      navigation={<BottomNav tab="score" onChange={view => { setDialog(null); setTab(view); }} />}
+      board={compactBoard}
+      navigation={dialogNav}
     />}
     {gameRoute && !accountOpen && dialog === 'courtesy' && game && gameVisible && <CourtesyDialog state={game} disabled={scoringDisabled} run={run} onClose={() => setDialog(null)} />}
-    {gameRoute && !accountOpen && dialog === 'controls' && game && gameVisible && <GameControls state={game} disabled={scoringDisabled} run={run} now={now} initialEnd={endPreset} onClose={() => setDialog(null)} onSave={() => void withGameRead(game, () => download(BACKUP_NAME, backupJson(game), 'application/json'))} onDiscard={() => void discard(game.config.id, `this game (${game.config.teamName} ${game.config.side === 'home' ? 'vs' : '@'} ${game.config.opponent}, ${game.config.date})`)} />}
+    {controlsOpen && game && <GameControls
+      state={game} disabled={scoringDisabled} readOnly={notScorer || stale} run={run} now={now} initialEnd={endPreset}
+      header={header} board={compactBoard} navigation={dialogNav} error={error}
+      onClose={() => setDialog(null)} onEarly={openEarly}
+      onScorer={cloudGame && session ? () => { setScorerLink(true); go('game/account'); } : undefined}
+      onSave={() => void withGameRead(game, () => download(BACKUP_NAME, backupJson(game), 'application/json'))} onDiscard={() => void discard(game.config.id, `this game (${game.config.teamName} ${game.config.side === 'home' ? 'vs' : '@'} ${game.config.opponent}, ${game.config.date})`)} />}
     {gameRoute && !accountOpen && dialog === 'last' && game && gameVisible && <LastInningDialog state={game} disabled={scoringDisabled} run={run} onClose={() => setDialog(null)} />}
     {gameRoute && !accountOpen && dialog === 'early' && game && gameVisible && <Dialog title="End half early" onClose={() => setDialog(null)}><p>{game.view.half === 'top' ? 'Top' : 'Bottom'} {game.view.inning} · {game.view.halfRuns} runs · {game.view.outs === null ? 'outs untracked' : `${game.view.outs} outs`}. Ending before three outs or the cap needs a reason.</p><label>Why is this half ending early?<textarea value={earlyNote} maxLength={300} placeholder="e.g. umpire called time; agreed half ended" onChange={e => setEarlyNote(e.target.value)} /></label><div className="button-row"><button className="secondary" onClick={() => setDialog(null)}>Keep half open</button><button className="primary" disabled={scoringDisabled || !earlyNote.trim()} onClick={() => void run({ type: 'endHalf', reason: 'early', note: earlyNote.trim() }).then(ok => { if (ok) setDialog(null); })}>Confirm end</button></div></Dialog>}
   </div>;

@@ -11,7 +11,11 @@ const hrF = (page: Page) => page.getByRole('button', { name: /^HR\(F\)/ });
 const expectLegal = async (page: Page) => { await expect(hrF(page)).toBeEnabled(); await expect(page.locator('#why-HR')).toHaveText('Fence HR'); };
 const expectGated = async (page: Page, note: string | RegExp) => { await expect(hrF(page)).toBeEnabled(); await expect(page.locator('#why-HR')).toHaveText(note); };
 const fenceSection = (page: Page) => dialog(page).locator('section.rule-field', { has: page.getByRole('heading', { name: 'Fence counts' }) });
-const openControls = async (page: Page) => { await tap(page, 'Game ⋯'); await expect(dialog(page)).toBeVisible(); };
+async function openControls(page: Page) {
+  await tap(page, 'Game ⋯');
+  await expect(dialog(page)).toBeVisible();
+  await dialog(page).getByRole('button', { name: 'Rules summary' }).click();
+}
 const closeControls = async (page: Page) => { await page.getByRole('button', { name: 'Cancel and close' }).click(); await expect(dialog(page)).toHaveCount(0); };
 /** MLS profile (2 fence HRs each, then wait, then lead by 1). Opponent scored 3 in the 1st with its fence-HR count NOT RECORDED. We are batting in the 2nd. */
 const unknownOpponent = (ourFence = 0): GameState => {

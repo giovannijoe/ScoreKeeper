@@ -487,8 +487,8 @@ function AppAdminPanel({ gateway, busy }: { gateway: CloudGateway; busy: boolean
   </section>;
 }
 
-export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, onOpenGame, canReadTeam, canShareTeam, onOpenTeam }: {
-  cloud: CloudApi; teams: Team[]; activeId: string | null; busy: boolean; onBack: () => void;
+export function AccountSync({ cloud, teams, activeId, focusGame, busy, onBack, onDownload, onOpenGame, canReadTeam, canShareTeam, onOpenTeam }: {
+  cloud: CloudApi; teams: Team[]; activeId: string | null; focusGame?: boolean; busy: boolean; onBack: () => void;
   onDownload: (name: string, json: string) => boolean | void;
   canReadTeam: (teamId: string) => boolean;
   canShareTeam: (team: Team) => boolean;
@@ -503,10 +503,18 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
   // The text and the item it belongs to are set together when the action finishes, so overlapping actions can never show a result under the wrong item.
   const run = async (fn: () => Promise<string | null | void>, where: string | null = null) => { setWorking(true); setShown({ where: null, text: '' }); try { const r = await fn(); if (r) setShown({ where, text: r }); } catch (e) { setShown({ where, text: commandFailure(e) }); } finally { setWorking(false); } };
   const head = <div className="section-heading"><h2>Account &amp; sync</h2><button type="button" className="quiet small" onClick={onBack}>← Back</button></div>;
-  if (!session) return <>{<section className="panel account-panel" aria-label="Account and sync">{head}</section>}<SignIn auth={auth} /></>;
   const visibleTeam = (teamId: string | null) => !teamId || canReadTeam(teamId);
   const visibleGames = (snap?.games ?? []).filter(g => visibleTeam(g.teamId));
   const visibleConflicts = (snap?.conflicts ?? []).filter(c => visibleTeam(c.teamId));
+  // Switch scorer links directly to this game's existing server-authorized actions.
+  const scorerTarget = useRef<HTMLLIElement>(null);
+  const showTarget = focusGame && visibleGames.some(g => g.gameId === activeId);
+  useEffect(() => {
+    if (!showTarget) return;
+    scorerTarget.current?.focus({ preventScroll: true });
+    scorerTarget.current?.scrollIntoView({ block: 'center' });
+  }, [showTarget, activeId]);
+  if (!session) return <>{<section className="panel account-panel" aria-label="Account and sync">{head}</section>}<SignIn auth={auth} /></>;
   const unsyncedTotal = visibleGames.reduce((n, g) => n + g.unsynced, 0);
   const signOut = () => { if (window.confirm(`Sign out on this device? Your games and teams stay on this device. Account teams and pending uploads are available when you sign back in.${unsyncedTotal ? ` ${unsyncedTotal} plays not yet in the cloud upload after you sign in again.` : ''}`)) void (async () => { await auth.signOut(); await engine?.ctx.store.clearCache(session.userId).catch(() => {}); })(); };
   const cloudTeams = (snap?.teams ?? []).filter(t => t.accessRemoved || visibleTeam(t.teamId)), cloudIds = new Set(cloudTeams.map(t => t.teamId));
@@ -600,7 +608,7 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
         </div>{note(c.id)}</li>; })}</ul></section>}
     <section className="panel" aria-label="Games and sync"><h3>Games in the cloud</h3>
       {!visibleGames.length ? <p className="muted">No games in a cloud team on this device yet. Choose a cloud team under “Playing for” when you set up a game.</p>
-        : <ul className="summary-list">{visibleGames.map(g => <li key={g.gameId}>
+        : <ul className="summary-list">{visibleGames.map(g => <li key={g.gameId} ref={focusGame && g.gameId === activeId ? scorerTarget : undefined} tabIndex={focusGame && g.gameId === activeId ? -1 : undefined}>
           <strong>{g.label}</strong> · {STATUS_LABEL[g.status]}{g.unsynced > 0 ? ` · ${g.unsynced} plays waiting to upload` : ''}{SCORER_TEXT[g.scorer] ? ` · ${SCORER_TEXT[g.scorer]}` : ''}
           {g.problem && <p className="muted">{g.problem}</p>}
           <div className="button-row">

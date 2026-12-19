@@ -114,10 +114,12 @@ test.describe('Dialogs close without side effects', () => {
   test('Escape in Game controls after typing changes nothing in the saved game', async ({ page }) => {
     await openGame(page, play(fixture(), 'K'));
     await page.getByRole('button', { name: 'Game ⋯' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'End game', exact: true }).click();
     await dialog(page).getByLabel(/Reason \/ umpire decision/).fill('typed, not submitted');
     await page.keyboard.press('Escape');
     await expect(dialog(page)).toHaveCount(0);
     await page.getByRole('button', { name: 'Game ⋯' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'End game', exact: true }).click();
     await expect(dialog(page).getByLabel(/Reason \/ umpire decision/), 'unsent text is discarded with the dialog').toHaveValue('');
     await expect(page.getByText('Final', { exact: true })).toHaveCount(0);
   });

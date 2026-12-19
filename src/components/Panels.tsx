@@ -1,59 +1,15 @@
 import { useState } from 'react';
-import { latestActiveEvent, mercyOffer, undoneIds } from '../domain/engine.ts';
+import { latestActiveEvent, undoneIds } from '../domain/engine.ts';
 import { isThirdToFirstDP } from '../domain/rules.ts';
-import { fencePreview, FIELD_LABELS, RULE_FIELDS, statusOf } from '../domain/profiles.ts';
 import { statPolicyLabel } from '../domain/statLabels.ts';
-import { unknownFenceHalves } from '../domain/fence.ts';
 import { playerName } from '../domain/lineup.ts';
-import { policyLine } from '../domain/export.ts';
-import type { Action, CreditField, GameEndReason, GameState } from '../domain/types.ts';
+import type { Action, CreditField, GameState } from '../domain/types.ts';
 import type { GameState as FrozenState } from '../frozen/v03/domain/types.ts';
 import { rates as frozenRates } from '../frozen/v03/domain/engine.ts';
 import type { GameState as V3State } from '../frozen/v04/domain/types.ts';
 import { rates as v3Rates } from '../frozen/v04/domain/engine.ts';
-import { Dialog } from './Dialog.tsx';
-import { clock, timerRemainingMs } from './Scoring.tsx';
 
 type Run = (a: Action) => Promise<boolean>;
-export function GameControls({ state, disabled, run, onClose, now, initialEnd, onSave, onDiscard }: { state: GameState; disabled: boolean; run: Run; onClose: () => void; now: number; initialEnd?: GameEndReason; onSave?: () => void; onDiscard?: () => void }) {
-  const c = state.config, v = state.view, g = c.league.gameplay, t = v.control.timer, remaining = timerRemainingMs(t, now);
-  const [scope, setScope] = useState<'current' | 'next'>('next'), [open, setOpen] = useState(g.openLastInning), [declReason, setDeclReason] = useState('');
-  const [adjust, setAdjust] = useState(5), [adjustReason, setAdjustReason] = useState('');
-  const [endReason, setEndReason] = useState<GameEndReason>(initialEnd ?? 'umpire'), [treatment, setTreatment] = useState<'actual' | 'revert' | ''>(g.calledScore === 'unconfirmed' ? '' : g.calledScore), [endNote, setEndNote] = useState('');
-  const [recon, setRecon] = useState<Record<string, { count: string; note: string }>>({});
-  const mercy = mercyOffer(c, v), unknown = unknownFenceHalves(v), active = v.status === 'active';
-  const target = v.inning + (scope === 'next' ? 1 : 0);
-  return <Dialog title="Game controls" onClose={onClose}>
-    {onSave && <section className="rule-field" aria-label="Save this game"><header><h3>Save this game</h3></header><p className="muted">Every play is saved on this device as you go. A game file is a copy you can keep or open on another device.</p><button className="secondary full" onClick={onSave}>Save game file (JSON)</button></section>}
-    <section className="rule-field"><header><h3>Rules for this game</h3><span className="badge">{c.league.hash}</span></header><p className="muted">{policyLine(state)}</p><details><summary>Field status</summary><ul className="summary-list">{RULE_FIELDS.map(f => <li key={f}>{FIELD_LABELS[f]}: <span className={`status-chip ${statusOf(c.league.fieldStatus, f)}`}>{statusOf(c.league.fieldStatus, f)}</span>{c.league.valueOrigins[f] === 'override' ? ' · changed for this game' : ''}</li>)}</ul><p className="muted">{fencePreview(g)}</p></details></section>
-    {active && <section className="rule-field"><header><h3>Umpire called last inning</h3>{v.control.declared && <span className="badge">Declared: inning {v.control.declared.inning}</span>}</header>
-      <div className="seg"><button className="secondary" aria-pressed={scope === 'current'} onClick={() => setScope('current')}>Current whole inning ({v.inning})</button><button className="secondary" aria-pressed={scope === 'next'} onClick={() => setScope('next')}>Next whole inning ({v.inning + 1})</button></div>
-      <label className="check switch"><span>Open (no run cap; outs, fence limits and mercy still apply)</span><input type="checkbox" checked={open} onChange={e => setOpen(e.target.checked)} /></label>
-      {scope === 'current' && v.half === 'bottom' && <p className="notice">The top of {v.inning} already finished under its previous cap; it is not changed retroactively. Use LIFO undo if the umpire requires a correction.</p>}
-      <label>Reason (optional)<input value={declReason} maxLength={300} onChange={e => setDeclReason(e.target.value)} placeholder="e.g. Umpire: last inning due to light" /></label>
-      <button className="primary full" disabled={disabled} onClick={() => void run({ type: 'declareFinal', inning: target, scope, open, ...(declReason.trim() ? { reason: declReason.trim() } : {}) }).then(ok => { if (ok) setDeclReason(''); })}>Record: inning {target} is the last{open ? ' (open)' : ''}</button><p className="muted">Also one tap from the score header: “Call last inning”.</p></section>}
-    {active && <section className="rule-field"><header><h3>Timer</h3>{remaining !== null && <span className="badge">{remaining > 0 ? `${clock(remaining)} left` : 'Time reached'}</span>}</header>
-      {g.time.minutes === null ? <p className="muted">Time limit unconfigured for this game; no period is guessed.</p> : <>
-        <p className="muted">{g.time.minutes} min · when reached: {g.time.expiry === 'finish-inning' ? 'no new inning' : g.time.expiry === 'finish-pa' ? 'finish the PA' : 'umpire hard stop'}. Timer zero asks for the umpire’s decision; it never ends the game by itself.</p>
-        <div className="button-row">{!t.startedAt && <button className="primary" disabled={disabled} onClick={() => void run({ type: 'timer', op: 'start' })}>Start timer</button>}{t.startedAt && !t.pausedAt && <button className="secondary" disabled={disabled} onClick={() => void run({ type: 'timer', op: 'pause' })}>Pause</button>}{t.pausedAt && <button className="secondary" disabled={disabled} onClick={() => void run({ type: 'timer', op: 'resume' })}>Resume</button>}</div>
-        {t.startedAt && <div className="inline-fields"><label>Adjust minutes<input type="number" min={-120} max={120} value={adjust} onChange={e => setAdjust(Number(e.target.value))} /></label><label>Reason<input value={adjustReason} maxLength={300} onChange={e => setAdjustReason(e.target.value)} /></label><button className="secondary" disabled={disabled || !adjustReason.trim() || !adjust} onClick={() => void run({ type: 'timer', op: 'adjust', minutes: adjust, reason: adjustReason.trim() }).then(ok => { if (ok) setAdjustReason(''); })}>Record adjustment</button></div>}</>}</section>}
-    {g.fence.mode !== 'none' && <section className="rule-field"><header><h3>Fence counts</h3><span className="badge">{unknown.length ? `${unknown.length} unknown` : 'all known'}</span></header>
-      {!unknown.length ? <p className="muted">All fence counts are known. Corrections of known counts use LIFO undo.</p> : unknown.map(h => { const k = `${h.side}-${h.inning}-${h.half}`, r = recon[k] ?? { count: '', note: '' };
-        return <div key={k} className="pending-card"><strong>{h.side === 'us' ? c.teamName : c.opponent} · {h.half} {h.inning}: count unknown</strong><div className="inline-fields"><label>Count<input type="number" min={0} value={r.count} onChange={e => setRecon({ ...recon, [k]: { ...r, count: e.target.value } })} /></label><label>Source (required)<input value={r.note} maxLength={300} onChange={e => setRecon({ ...recon, [k]: { ...r, note: e.target.value } })} placeholder="e.g. opponent scorer" /></label></div>
-          <button className="primary full" disabled={disabled || r.count === '' || !r.note.trim()} onClick={() => void run({ type: 'fenceReconcile', side: h.side, inning: h.inning, half: h.half, count: Number(r.count), note: r.note.trim() })}>Reconcile count</button></div>; })}</section>}
-    {active && <section className="rule-field"><header><h3>End Game</h3>{mercy && <span className="badge safe">Mercy offered</span>}</header>
-      <p className="muted">Regulation and called-last-inning games end when you confirm the final half. Use this for time, mercy, an umpire stop or an administrative result. Reversible: Reopen via Undo.</p>
-      <div className="seg">{(['time', 'mercy', 'umpire', 'forfeit'] as const).map(r => <button key={r} className="secondary" aria-pressed={endReason === r} disabled={r === 'mercy' && !mercy} onClick={() => setEndReason(r)}>{r === 'mercy' ? 'Mercy' : r === 'time' ? 'Time ruling' : r === 'umpire' ? 'Umpire / injury / other' : 'Forfeit / admin'}</button>)}</div>
-      {endReason === 'mercy' && mercy && <p className="info">{mercy}</p>}
-      <p><strong>Official score</strong>{g.calledScore === 'unconfirmed' ? ' (league rule unconfirmed — choose explicitly)' : ` (profile: ${g.calledScore})`}</p>
-      <div className="seg"><button className="secondary" aria-pressed={treatment === 'actual'} onClick={() => setTreatment('actual')}>Keep actual score {v.score.us}–{v.score.opponent}</button><button className="secondary" aria-pressed={treatment === 'revert'} onClick={() => setTreatment('revert')}>Revert to last completed inning</button></div>
-      {treatment === 'revert' && <p className="muted">Official statistics then exclude the reverted partial-inning credits; all observations stay in the raw history.</p>}
-      <label>Reason / umpire decision{endReason === 'mercy' ? ' (optional)' : ' (required)'}<input value={endNote} maxLength={300} onChange={e => setEndNote(e.target.value)} /></label>
-      {(v.pending.length > 0 || unknown.length > 0) && <p className="notice">Warnings: {v.pending.length ? `${v.pending.length} pending statistical credit(s). ` : ''}{unknown.length ? `${unknown.length} unknown fence count(s).` : ''} The score can still be finalized; statistics stay labeled incomplete.</p>}
-      <button className="danger full big" disabled={disabled || !treatment || (endReason !== 'mercy' && !endNote.trim()) || (endReason === 'mercy' && !mercy)} onClick={() => void run({ type: 'endGame', reason: endReason, treatment: treatment as 'actual' | 'revert', ...(endNote.trim() ? { note: endNote.trim() } : {}) }).then(ok => { if (ok) onClose(); })}>End Game</button></section>}
-    {onDiscard && <section className="rule-field danger-zone" aria-label="Discard this game"><header><h3>Discard this game</h3></header><p className="muted">For a test or throwaway game: deletes it from this device. It is not counted in your stats.</p><button className="danger full" disabled={disabled} onClick={onDiscard}>Discard this game</button></section>}
-  </Dialog>;
-}
 function PendingResolver({ state, disabled, run }: { state: GameState; disabled: boolean; run: Run }) {
   const [values, setValues] = useState<Record<string, Record<string, string>>>({}), [basis, setBasis] = useState<Record<string, string>>({});
   if (!state.view.pending.length) return null;
