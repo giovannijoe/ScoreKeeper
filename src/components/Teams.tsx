@@ -1,3 +1,5 @@
+import { RollPreviousLineup } from './RollPreviousLineup.tsx';
+import { rotateLineup } from '../domain/rollingLineup.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog } from './Dialog.tsx';
 import { activePlayers, cleanTeam, createTeam, keepInactive, MAX_PRESETS, pruneSpec, resolveLineup, teamProblems, TEAM_TYPE_LABEL, TEAM_TYPES, upcomingPlans, withScheduledPlan, withScheduledPlanCancelled } from '../domain/teams.ts';
@@ -358,7 +360,7 @@ export function ScheduledPlanEditor({ team, plan, profiles, onCancel, onSave }: 
   const [draft, setDraft] = useState(plan);
   const [lineupOpen, setLineupOpen] = useState(false);
   const [problem, setProblem] = useState('');
-  if (lineupOpen) return <ScheduledLineupEditor team={team} spec={{ lineup: draft.lineup, bench: draft.bench, notAttending: draft.notAttending }}
+  if (lineupOpen) return <ScheduledLineupEditor team={team} date={draft.date} spec={{ lineup: draft.lineup, bench: draft.bench, notAttending: draft.notAttending }}
     onCancel={() => setLineupOpen(false)}
     onSave={spec => { setDraft(d => ({ ...d, ...spec })); setLineupOpen(false); }} />;
   const chosen = profiles.some(p => profileKey(p) === `${draft.profileId}@${draft.profileVersion}`);
@@ -388,7 +390,7 @@ export function ScheduledPlanEditor({ team, plan, profiles, onCancel, onSave }: 
 }
 
 /** Three-list lineup for a scheduled game: batting order, bench and not attending. The same drag and ⋮ button paths as Setup. */
-function ScheduledLineupEditor({ team, spec, onCancel, onSave }: { team: Team; spec: { lineup: string[]; bench: string[]; notAttending: string[] }; onCancel: () => void; onSave: (spec: { lineup: string[]; bench: string[]; notAttending: string[] }) => void }) {
+function ScheduledLineupEditor({ team, date, spec, onCancel, onSave }: { team: Team; date: string; spec: { lineup: string[]; bench: string[]; notAttending: string[] }; onCancel: () => void; onSave: (spec: { lineup: string[]; bench: string[]; notAttending: string[] }) => void }) {
   const active = team.players.filter(p => p.active), ids = new Set(active.map(p => p.id));
   const [lists, setLists] = useState(() => {
     const seen = new Set<string>();
@@ -415,6 +417,7 @@ function ScheduledLineupEditor({ team, spec, onCancel, onSave }: { team: Team; s
         <span className="order-number">{key === 'bat' ? i + 1 : ''}</span>
         <span className="who">{who}{p?.number ? <span className="team-tag">{p.number}</span> : null}{p?.rosterStatus === 'call_up' && <span className="badge call-up">Call-up</span>}</span>
         <RowMenu label={`${who}: move`}>
+          {key === 'bat' && <button type="button" aria-label={`Set as Leadoff Batter: ${who}`} disabled={i === 0} onClick={() => setLists({ ...lists, bat: rotateLineup(list, i) })}>Set as Leadoff Batter</button>}
           <button type="button" aria-label={`Move ${who} to the top`} disabled={i === 0} onClick={() => moveTo({ list: key, index: i }, { list: key, index: 0 })}><span aria-hidden="true">⤒</span> Move {who} to the top</button>
           <button type="button" aria-label={`Move ${who} up`} disabled={i === 0} onClick={() => moveTo({ list: key, index: i }, { list: key, index: i - 1 })}><span aria-hidden="true">↑</span> Move {who} up</button>
           <button type="button" aria-label={`Move ${who} down`} disabled={i === last} onClick={() => moveTo({ list: key, index: i }, { list: key, index: i + 1 })}><span aria-hidden="true">↓</span> Move {who} down</button>
@@ -426,6 +429,7 @@ function ScheduledLineupEditor({ team, spec, onCancel, onSave }: { team: Team; s
   return <section className="lineup-editor" aria-label="Scheduled game lineup">
     <div className="section-heading"><h2>Scheduled game lineup</h2><button type="button" className="quiet small" onClick={onCancel}>Cancel</button></div>
     <p className="muted">Drag or use ⋮ to move players for this game only.</p>
+    <RollPreviousLineup team={team} date={date} ids={lists.bat} apply={bat => setLists({ ...lists, bat })} />
     {group('bat', 'Batting order')}
     {group('bench', 'Bench')}
     {group('out', 'Not attending')}

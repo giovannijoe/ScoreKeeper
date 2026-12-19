@@ -189,12 +189,22 @@ export async function saveGame(state: GameState, expectedRevision: number, bindi
 }
 /** v0.8.0 game library: every game saved on this device since v0.8.0 (unreadable records are skipped, never repaired). */
 export async function listLibrary(access?: string | null | GameReadScope): Promise<LibraryRecord[]> {
+  return (await readLibraryShelf(access)).rows;
+}
+/** Read the bindings alongside the visible records in the same local snapshot. */
+export async function readLibraryShelf(access?: string | null | GameReadScope) {
   const all = await readAll<unknown>('snapshots');
   const scoped = new Map(all.flatMap(raw => {
     const row = raw as GameTeamBinding & { kind?: string; gameId: string };
     return row?.kind === 'cloud-team-1' ? [[row.gameId, row] as const] : [];
   }));
-  return all.map(readLibraryRecord).filter((r): r is LibraryRecord => r !== null && (typeof access === 'object' && access !== null ? canReadGame(access, r.gameId, scoped.get(r.gameId)) : access === undefined || !scoped.has(r.gameId) || scoped.get(r.gameId)?.userId === access));
+  const rows = all.map(readLibraryRecord).filter((r): r is LibraryRecord => r !== null && (typeof access === 'object' && access !== null ? canReadGame(access, r.gameId, scoped.get(r.gameId)) : access === undefined || !scoped.has(r.gameId) || scoped.get(r.gameId)?.userId === access));
+  const bindings = new Map<string, string>();
+  for (const row of rows) {
+    const binding = scoped.get(row.gameId);
+    if (binding) bindings.set(row.gameId, binding.teamId);
+  }
+  return { rows, bindings };
 }
 export class LibraryRemoveError extends Error {}
 /** Removes one game's library copy. The game in the active slot cannot be removed (start or restore another game first). */
