@@ -159,10 +159,13 @@ for (const viewport of VIEWPORTS) {
       const hits = await expectTouchable(page, '[role=dialog]');
       expect(hits.find(h => h.label.includes('Cancel and close'))!.w).toBeGreaterThanOrEqual(MIN);
       const box = hits.find(h => h.label.startsWith('input'))!;
-      expect(box.rect.w, 'the checkbox itself keeps its 22px look').toBeLessThanOrEqual(22.5);
-      expect(box.h, 'but its label row is tappable at 44px').toBeGreaterThanOrEqual(MIN - TOLERANCE);
-      await dialog(page).locator('label.check').click({ position: { x: 150, y: -8 } }); // inside the invisible extension above the text
-      await expect(dialog(page).locator('label.check input')).toBeChecked();
+      expect(box.rect.w, 'the switch track is 44px wide').toBeCloseTo(44, 0);
+      expect(box.h, 'the entire label row is tappable at 44px or more').toBeGreaterThanOrEqual(MIN - TOLERANCE);
+      const toggle = dialog(page).getByRole('checkbox', { name: /Open inning/ });
+      await dialog(page).getByText(/Open inning — no run cap/).click();
+      await expect(toggle).toBeChecked();
+      await toggle.press('Space');
+      await expect(toggle).not.toBeChecked();
     });
 
     // v0.7.2: the controls that moved to the More view keep the 44 px check they had on the Score screen; the new Setup controls get one.

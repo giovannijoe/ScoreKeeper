@@ -53,7 +53,7 @@ Typography: body Inter; h1, h2, `.eyebrow` and numeric displays in Barlow Conden
 |---|---|
 | Containers | `.panel` (radius 16, card shadow), direct child panels without a second border or shadow, `.setup-card` with `.card-label`, `Dialog` |
 | Buttons | `.primary .secondary .quiet .danger`; sizes `.small` (44) · default (48) · `.big` (64) · `.full`; `.file-picker`; `.avatar-btn` |
-| Choices | `.seg` option groups; `.seg.side-pill` segmented pill (also `.stats-tabs` for Stats views and Team sections); `.chip` toggles in `.chip-row`; `.check` and `.check.switch`; `Stepper` |
+| Choices | `.seg` option groups; `.seg.side-pill` segmented pill (also `.stats-tabs` for Stats views and Team sections); `.chip` toggles in `.chip-row`; `.check.switch` for settings and `.check.rule-choice` for team rule selection (D-65); `Stepper` |
 | Status and labels | `.badge`, `.status-chip`, `.status-pill` (`.is-ok .is-warn .status-bad`, `.calm-status`), `.notice .info .error`, `.eyebrow`, `.section-heading` |
 | Lists and data | `.roster-row`, `.home-list`, `.info-list`, `.summary-list`, `.leader-list`, `.game-list`/`.game-row`, `table.line-score`, `table.season-table`, `.table-scroll`, `.sort-header` sortable column headers |
 | Layout | `.button-row`, `.form-grid`, `.stepper-grid`, `.sticky-actions`, `.filter-row` |

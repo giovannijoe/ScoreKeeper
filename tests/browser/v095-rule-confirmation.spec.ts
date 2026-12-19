@@ -23,6 +23,15 @@ test.describe('Captain rule confirmation', () => {
     await expect(review).toContainText('proposed');
     await review.getByRole('button', { name: 'Review rules' }).click();
     await expect(review.getByRole('checkbox')).toHaveCount(15);
+    const first = review.getByRole('checkbox').first();
+    const selected = review.getByRole('button', { name: 'Confirm selected' });
+    await expect(selected).toBeDisabled();
+    await first.press('Space');
+    await expect(first).toBeChecked();
+    await expect(selected).toBeEnabled();
+    await first.click();
+    await expect(first).not.toBeChecked();
+    await expect(selected).toBeDisabled();
     await review.getByRole('button', { name: 'Confirm all' }).click();
     await expect(d.page.getByText(/Confirmed .* v2/)).toBeVisible({ timeout: 20_000 });
     await expect(review).toContainText('confirmed');

@@ -85,7 +85,7 @@ function LastInningDialog({ state, disabled, run, onClose }: { state: GameState;
   const call = (scope: 'current' | 'next') => void run({ type: 'declareFinal', inning: v.inning + (scope === 'next' ? 1 : 0), scope, open, ...(reason.trim() ? { reason: reason.trim() } : {}) }).then(ok => { if (ok) onClose(); });
   return <Dialog title="Call last inning" onClose={onClose}>
     <div className="last-buttons"><button className="primary big" disabled={disabled} onClick={() => call('current')}>This inning ({v.inning}) is the last</button><button className="secondary big" disabled={disabled} onClick={() => call('next')}>Next inning ({v.inning + 1}) is the last</button></div>
-    <label className="check"><input type="checkbox" checked={open} onChange={e => setOpen(e.target.checked)} />Open inning — no run cap (outs, fence limits and mercy still apply)</label>
+    <label className="check switch"><span>Open inning — no run cap (outs, fence limits and mercy still apply)</span><input type="checkbox" checked={open} onChange={e => setOpen(e.target.checked)} /></label>
     {v.half === 'bottom' && <p className="muted">“This inning” from the bottom half: the top of {v.inning} already finished under its cap and is not changed.</p>}
     <label>Reason (optional)<input value={reason} maxLength={300} onChange={e => setReason(e.target.value)} placeholder="e.g. time, light" /></label>
     <p className="muted">Undo removes the call if it was a mistake.</p></Dialog>;

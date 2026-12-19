@@ -110,6 +110,9 @@
   --space-half: 2px;
   --control-inset: 10px;
   /* Touch targets */
+  --rule-marker: 20px;
+  --switch-height: 26px;
+  --switch-thumb: 20px;
   --tap-min: 44px;
   --tap: 48px;
   --tap-lg: 64px;
