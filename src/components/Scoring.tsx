@@ -1,7 +1,8 @@
+import { Dialog } from './Dialog.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { availableActions, capFor, isOurHalf, mercyOffer, opponentWalkoffMargin } from '../domain/engine.ts';
+import { availableActions, capFor, isOurHalf, mercyOffer, needsConfirmation, opponentWalkoffMargin } from '../domain/engine.ts';
 import { allowanceCount, fenceGate, fenceHalf, fenceHeadroom } from '../domain/fence.ts';
 import { absenceTreatment, allUnavailable, dueSlot, gameLine, playerById, playerName, upcoming } from '../domain/lineup.ts';
 import { fenceTap } from '../domain/overLimit.ts';
@@ -88,15 +89,23 @@ export function DueUp({ state, onManage }: { state: GameState; onManage: () => v
   const c = state.config, strip = upcoming(c, state.view);
   return <div className="due-up"><span><strong>Due up for us:</strong> {strip.map(u => { const p = playerById(c, u.playerId); return `${p?.name ?? '?'}${c.league.gameplay.coed.enabled && p?.category ? ` (${p.category})` : ''}${u.marker ? ' · absent' : ''}`; }).join(' → ')}</span><button className="quiet small" onClick={onManage}>Lineup</button></div>;
 }
-type GridKey = Outcome | 'fly' | 'line' | 'pop';
-const GRID: [GridKey, string, string][] = [['1B', '1B', 'Single'], ['2B', '2B', 'Double'], ['3B', '3B', 'Triple'], ['HR', 'HR(F)', 'Fence HR'], ['HRI', 'HR(I)', 'Inside park'], ['BB', 'BB', 'Walk'],
-  ['K', 'K', 'Strikeout'], ['fly', 'Fly out', 'Caught fly'], ['line', 'Line out', 'Caught liner'], ['pop', 'Pop out', 'Infield pop-up'], ['groundout', 'Ground out', 'Thrown out'], ['GIDP', 'GIDP', 'Ground DP'], ['FC', 'FC', 'Fielder’s choice'], ['ROE', 'ROE', 'Reached on error']];
-const outcomeOf = (k: GridKey): Outcome => k === 'fly' || k === 'line' || k === 'pop' ? 'airout' : k;
-/** v0.8.1: the same 14 buttons in two labelled groups. FC is an out; ROE joins the plays where the batter reaches base. */
-const GROUPS: [string, GridKey[]][] = [['Hits, walks & errors', ['1B', '2B', '3B', 'HR', 'HRI', 'BB', 'ROE']], ['Outs', ['K', 'fly', 'line', 'pop', 'groundout', 'GIDP', 'FC']]];
+type PlayButton = [Outcome, string, string];
+// D-62: league-specific actions end each group so hiding them never moves another button.
+const GROUPS: [string, PlayButton[]][] = [
+  ['Hits / Walks', [
+    ['1B', '1B', 'Single'], ['2B', '2B', 'Double'], ['3B', '3B', 'Triple'],
+    ['HRI', 'HR(I)', 'Inside park'], ['BB', 'BB', 'Walk'], ['HR', 'HR(F)', 'Fence HR'],
+  ]],
+  ['Outs / Other plays', [
+    ['K', 'K', 'Strikeout'], ['airout', 'Caught', 'Fly, line or pop out'], ['groundout', 'Ground out', 'Thrown out'],
+    ['GIDP', 'GIDP', 'Ground DP'], ['FC', 'FC', 'Fielder’s choice'], ['ROE', 'ROE', 'Reached on error'],
+  ]],
+];
+const GRID = GROUPS.flatMap(([, buttons]) => buttons);
+const CATCHES: [CaughtKind, string][] = [['fly', 'Fly out'], ['line', 'Line out'], ['pop', 'Pop out']];
 const OUTISH: readonly Outcome[] = ['airout', 'groundout', 'K', 'GIDP', 'FC'];
 const SHORT_WHY: Partial<Record<Outcome, (s: GameState) => string>> = {
-  HR: s => s.config.league.gameplay.fence.mode === 'none' ? 'No fence' : fenceGate(s.config, s.view).short, ROE: s => s.config.league.gameplay.roeEnabled ? 'Unavailable' : 'Off',
+  HR: s => fenceGate(s.config, s.view).short,
   FC: () => 'Needs a runner', GIDP: s => (s.view.outs ?? 0) >= 2 ? 'Two out' : 'Needs 1B',
 };
 export type PickOptions = { umpireOverride?: boolean; caught?: CaughtKind };
@@ -104,17 +113,41 @@ export type PickOptions = { umpireOverride?: boolean; caught?: CaughtKind };
 export function PlayGrid({ state, disabled, onPick, onOverLimit, extra }: { state: GameState; disabled: boolean; onPick: (o: Outcome, options?: PickOptions) => void; onOverLimit?: () => void; extra?: ReactNode }) {
   const options = availableActions(state), override = availableActions(state, { umpireOverride: true }).find(a => a.value === 'HR')!;
   const runners = Object.values(state.view.bases), groupId = useId(), tap = onOverLimit ? fenceTap(state) : null;
-  const button = ([k, short, long]: [GridKey, string, string]) => { const o = outcomeOf(k), e = options.find(a => a.value === o)!;
+  const [catchVersion, setCatchVersion] = useState<number | null>(null);
+  useEffect(() => { setCatchVersion(null); }, [disabled, state.config.id, state.version]);
+  const button = ([o, short, long]: PlayButton) => {
+    const rules = state.config.league.gameplay;
+    if ((o === 'HR' && rules.fence.mode === 'none') || (o === 'ROE' && !rules.roeEnabled)) return null;
+    const e = options.find(a => a.value === o)!;
     const over = o === 'HR' && (tap?.kind === 'out' || tap?.kind === 'umpire'), enabled = e.enabled || over;
     const gate = o === 'HR' ? fenceGate(state.config, state.view) : null;
     const note = over ? (tap?.kind === 'out' ? 'Over limit · out' : gate && (gate.status === 'blocked' || gate.status === 'wait') ? 'Over limit · umpire' : gate?.short ?? '') : e.enabled ? long : SHORT_WHY[o]?.(state) ?? 'Unavailable';
-    // v0.8.1: the full name ("Single", "Caught fly") is read out but not shown, so the buttons stay small; a reason or an over-limit note is shown.
-    return <button key={k} className={`play${['1B', '2B', '3B', 'HR', 'HRI', 'BB'].includes(o) ? ' hit' : OUTISH.includes(o) ? ' outish' : ''}${over ? ' over-limit' : ''}`} disabled={disabled || !enabled} aria-describedby={`why-${k}`} onClick={() => over ? onOverLimit?.() : onPick(o, o === 'airout' ? { caught: k as CaughtKind } : {})}><strong>{short}</strong><small id={`why-${k}`} className={e.enabled && !over ? 'sr-only' : undefined}>{note}</small></button>; };
+    const pick = () => {
+      if (over) onOverLimit?.();
+      else if (o === 'airout' && !needsConfirmation(state, o)) setCatchVersion(state.version);
+      else onPick(o);
+    };
+    return <button key={o} className={`play ${OUTISH.includes(o) ? 'outish' : 'hit'}${over ? ' over-limit' : ''}`}
+      disabled={disabled || !enabled} aria-describedby={`why-${o}`} onClick={pick}>
+      <strong>{short}</strong><small id={`why-${o}`} className={e.enabled && !over ? 'sr-only' : undefined}>{note}</small>
+    </button>;
+  };
   return <div>
-    {GROUPS.map(([title, keys], i) => <div key={title} className="play-group" role="group" aria-labelledby={`${groupId}-${i}`}><p className="play-group-label" id={`${groupId}-${i}`}>{title}</p>
-      <div className="play-grid">{GRID.filter(g => keys.includes(g[0])).map(button)}</div></div>)}
+    {GROUPS.map(([title, buttons], i) => <div key={title} className="play-group" role="group" aria-labelledby={`${groupId}-${i}`}><p className="play-group-label" id={`${groupId}-${i}`}>{title}</p>
+      <div className="play-grid">{buttons.map(button)}</div></div>)}
+    {!disabled && catchVersion === state.version && <Dialog sheet title="Caught out" onClose={() => setCatchVersion(null)}>
+      <header className="review-header"><div className="review-title"><h2>Caught out</h2>
+        <button className="quiet" onClick={() => setCatchVersion(null)}>Cancel</button>
+      </div></header>
+      <div className="review-content"><div className="catch-choices">
+        {CATCHES.map(([caught, label]) => <button key={caught} className="secondary" onClick={() => {
+          setCatchVersion(null);
+          onPick('airout', { caught });
+        }}>{label}</button>)}
+      </div></div>
+    </Dialog>}
     <details className="more"><summary>More · Why unavailable? · umpire rulings</summary>
-      {options.filter(o => !o.enabled && GRID.some(g => outcomeOf(g[0]) === o.value)).map(o => <p key={o.value} className="muted"><strong>{GRID.find(g => outcomeOf(g[0]) === o.value)![1]}:</strong> {o.reason}</p>)}
+      {options.filter(o => !o.enabled && GRID.some(g => g[0] === o.value)).map(o => <p key={o.value} className="muted"><strong>{GRID.find(g => g[0] === o.value)![1]}:</strong> {o.reason}</p>)}
       <div className="button-row">
         {(() => { const e = options.find(a => a.value === 'IFF')!; return <button className="secondary" disabled={disabled || !e.enabled} title={e.reason} onClick={() => onPick('IFF')}>Declared infield fly</button>; })()}
         {(() => { const e = options.find(a => a.value === 'XFR')!; return <button className="secondary" disabled={disabled || !e.enabled} title={e.reason} onClick={() => onPick('XFR')}>Over-limit fence ball / umpire ruling</button>; })()}

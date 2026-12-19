@@ -68,7 +68,7 @@ for (const viewport of VIEWPORTS) {
     test.use({ viewport });
 
     test('Score screen: scoring buttons, tabs, Game, More, Call last inning, brand link', async ({ page }) => {
-      await reach(page, withBases(fixture({ profile: 'seed-mls', innings: 5 }), 0b101));
+      await reach(page, withBases(fixture({ profile: 'seed-mls', innings: 5, gameplay: g => ({ ...g, roeEnabled: true }) }), 0b101));
       await page.locator('details.more > summary').click();
       const hits = await expectTouchable(page);
       const inning = hits.find(h => h.label.includes('Call last inning'))!;

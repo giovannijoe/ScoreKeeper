@@ -740,21 +740,23 @@ footer {
 }
 .play-grid {
   display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
   gap: var(--space-2);
 }
 .play {
-  grid-column: span 3;
+  min-height: var(--tap);
   padding: var(--space-half);
-  background: var(--sunken);
+  background: var(--play-out);
   color: var(--ink);
   border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
   font-size: var(--text-md);
   line-height: var(--leading-snug);
 }
+.play strong { font-weight: var(--weight-heavy); }
 .saved-play-bar ~ .scoring .play { min-height: var(--tap-min); }
 .saved-play-bar ~ .scoring .upcoming li.now { padding-block: var(--space-half); }
-.play:nth-child(n+5) { grid-column: span 4; }
 .play small {
   display: block;
   font-weight: var(--weight-semibold);
@@ -762,12 +764,10 @@ footer {
   color: var(--muted);
 }
 .play.hit {
-  background: var(--accent-soft);
+  background: var(--play-hit);
+  color: var(--play-ink);
+  font-size: var(--text-lg);
   border-color: var(--hit-line);
-}
-.play:not(.hit, .outish) {
-  background: var(--tint);
-  border-color: var(--line-accent);
 }
 .play.over-limit {
   background: var(--amber-soft);
@@ -1303,6 +1303,13 @@ footer {
   gap: var(--space-2);
 }
 .review-presets h3, .review-presets .full { margin: 0; }
+.catch-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding-bottom: max(var(--space-4), env(safe-area-inset-bottom));
+}
+.catch-choices button { flex: 1 1 auto; min-height: var(--tap); }
 .review-footer {
   color: var(--ink);
   font-size: var(--text-md);
@@ -1786,9 +1793,7 @@ button,
   color: var(--muted);
 }
 @container scoring (max-width: 19em) {
-  .play-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .play-grid .play { grid-column: auto; }
-  .play-grid .play:last-child { grid-column: 1 / -1; }
+  .play-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: auto; }
   .field { max-width: none; }
 }
 .scoring .grid-stack { margin-top: var(--space-2); }

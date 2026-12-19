@@ -117,6 +117,9 @@
   /* Scoring and play confirmation */
   --play-recap-size: .8125rem;
   --hit-line: #91bdff;
+  --play-hit: linear-gradient(#daebff, #c7dfff);
+  --play-out: linear-gradient(#edf0f4, #e1e6eb);
+  --play-ink: #081d43;
   --stat-name-min: 6.75rem;
   --allocation-width: 5.5rem;
   --stat-player: 8rem;
