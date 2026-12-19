@@ -100,7 +100,7 @@ await page.getByRole('button', { name: /^Save sacrifice fly/ }).click(); await p
 await tap(/Confirm End Half/);
 
 // 4. Feedback #6: opponent half defaults to live, scoring above our lineup; fence HR adds runs; limit enforced.
-check('opponent half opens in LIVE tracking', await page.getByText(/LIVE · Northside Owls batting/).isVisible());
+check('opponent half opens in LIVE tracking', await page.getByRole('heading', { name: 'Opponent scoring' }).isVisible() && await page.getByRole('region', { name: 'Score', exact: true }).getByText('Northside Owls', { exact: true }).isVisible());
 const order = await page.evaluate(() => { const o = document.querySelector('.opponent-score'), d = document.querySelector('.due-up'); return !!o && !!d && !!(o.compareDocumentPosition(d) & Node.DOCUMENT_POSITION_FOLLOWING) && !document.querySelector('.field-lineup'); });
 check('opponent scoring is above our lineup (our lineup is a compact “due up” line below)', order);
 await shot('06-opponent-live');
@@ -112,7 +112,7 @@ check('opponent 2-run fence HR adds 2 more runs (3 this half)', (await page.loca
 await tap(/^Fence HR…/);
 check('opponent at 2 must wait for us to reach 2: no HR choices, over-limit ball is an out', await page.getByRole('button', { name: /^Solo$/ }).count() === 0 && await button(/Over-limit HR → batter OUT/).isVisible());
 await shot('07-opponent-limit');
-await tap(/Over-limit HR → batter OUT/); await tap(/^\+ OUT/); await tap(/^\+ OUT/);
+await tap(/Over-limit HR → batter OUT/); await tap(/^\+ Out/); await tap(/^\+ Out/);
 await page.waitForSelector('text=Half complete — 3 outs'); await tap(/Confirm End Half/);
 
 // 5. Edit a play that saved without Review: Cancel keeps it; Save replaces it.
@@ -140,7 +140,7 @@ check('opponent may go one ahead (3–2)', await page.getByText(/Fence HR · Us 
 await tap(/^Fence HR…/);
 check('opponent can NOT go two ahead (4–2): blocked with the lead-limit reason', await page.getByRole('button', { name: /^Solo$/ }).count() === 0 && await page.getByText(/more than 1 ahead/).isVisible());
 await tap(/^Fence HR…/);
-await tap(/^\+1 Run/);
+await tap(/^\+ Run/);
 check('saved bar shows the opponent action with Undo', /Opponent \+1 run/.test(await saved()), await saved());
 
 // 7. Feedback #4: stats sheet has 2B / 3B, no LDP; SF / BB credited as expected.
@@ -171,7 +171,11 @@ await shot('10-scorebook', true);
 await page.getByRole('navigation', { name: 'Game views' }).getByRole('button', { name: 'Score', exact: true }).click();
 
 // 8. Durability and isolation.
-await page.reload(); await page.waitForSelector('text=NORTHSIDE OWLS BATTING');
+async function waitForOpponent(timeout = 30_000) {
+  await page.getByRole('heading', { name: 'Opponent scoring' }).waitFor({ timeout });
+  await page.getByRole('region', { name: 'Score', exact: true }).getByText('Northside Owls', { exact: true }).waitFor({ timeout });
+}
+await page.reload(); await waitForOpponent();
 check('reload restores the v0.5 game from its own database', await page.getByText(/Fence HR · Us 2 \/ Northside Owls 3/).isVisible());
 const dbs = await page.evaluate(() => indexedDB.databases()); check('v0.5 uses its own diamond-ledger-v4 database', dbs.some(d => d.name === 'diamond-ledger-v4'), JSON.stringify(dbs));
 if (v04Json) { const r = await readDb('diamond-ledger-v3'); check('v0.4 database untouched (version 1, identical bytes and revision)', r.v === 1 && r.rec?.json === v04Json && r.rec?.revision === 4); }
@@ -183,7 +187,7 @@ check('visible buttons are at least 40×40 CSS px', small.length === 0, JSON.str
 if (!(await page.locator('details.about').evaluate(d => d.open))) await page.locator('details.about > summary').click();
 await page.waitForFunction(() => document.body.innerText.includes('Works offline: ready'), null, { timeout: 15000 }).catch(() => {});
 const cached = await page.getByText(/Works offline: ready/).isVisible(); check('production offline shell cached', cached);
-if (cached) { await context.setOffline(true); await page.reload(); const ok = await page.waitForSelector('text=NORTHSIDE OWLS BATTING', { timeout: 10000 }).then(() => true).catch(() => false); check('offline reload renders the saved game', ok); await context.setOffline(false); }
+if (cached) { await context.setOffline(true); await page.reload(); const ok = await waitForOpponent(10000).then(() => true).catch(() => false); check('offline reload renders the saved game', ok); await context.setOffline(false); }
 check('no uncaught page errors', pageErrors.length === 0, pageErrors.join(' | '));
 console.log(`(console resource messages, informational: ${consoleErrors.length ? consoleErrors.join(' | ') : 'none'})`);
 writeFileSync(`${SHOTS}/results.json`, JSON.stringify(results, null, 2));

@@ -1,7 +1,7 @@
 import { PlayIcon } from './PlayIcon.tsx';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { availableActions, capFor, isOurHalf, mercyOffer, opponentWalkoffMargin } from '../domain/engine.ts';
+import { availableActions, capFor, isOurHalf, mercyOffer } from '../domain/engine.ts';
 import { allowanceCount, fenceGate, fenceHalf, fenceHeadroom } from '../domain/fence.ts';
 import { absenceTreatment, allUnavailable, dueSlot, gameLine, playerById, playerName, upcoming } from '../domain/lineup.ts';
 import { fenceTap } from '../domain/overLimit.ts';
@@ -37,20 +37,45 @@ export function timeOffer(state: GameState, now: number): TimeOffer {
   const offer = expiry !== 'finish-inning' || inningDone;
   return { reached: true, offer, text: expiry === 'finish-inning' ? (offer ? 'Time reached and the inning is complete.' : 'Time reached — finish the current inning (no new inning).') : expiry === 'finish-pa' ? 'Time reached — the current plate appearance is complete.' : 'Time reached — umpire hard stop.' };
 }
+export function OpponentHeading({ state, disabled, run }: { state: GameState; disabled: boolean; run: (a: Action) => Promise<boolean> }) {
+  const v = state.view, live = v.opponentMode === 'live';
+  const fresh = v.halfUnits === 0 && v.halfRuns === 0 && !v.quickScoreRecorded && !v.stopReason;
+  return <div className="section-heading opponent-heading">
+    <h2>{live ? 'Opponent scoring' : 'Quick Score'}</h2>
+    {fresh && <button className="secondary small" disabled={disabled}
+      aria-label={live ? 'Quick Score instead' : 'Track live instead'}
+      onClick={() => void run({ type: 'opponentMode', mode: live ? 'quick' : 'live' })}>
+      {live ? 'Quick Score' : 'Track live'}
+    </button>}
+  </div>;
+}
+
 export function ScoreHeader({ state, now, clockSuspect, onWhyFence, onLastInning, compact = false, disabled = false }: { state: GameState; now: number; clockSuspect: boolean; onWhyFence: () => void; onLastInning?: () => void; compact?: boolean; disabled?: boolean }) {
   const v = state.view, c = state.config, ours = isOurHalf(c, v), cap = capFor(c, v);
   const fenceOn = !['none', 'unlimited'].includes(c.league.gameplay.fence.mode), gate = fenceGate(c, v, ours ? 'us' : 'opponent');
   const remaining = timerRemainingMs(v.control.timer, now);
   const final = v.inning >= v.control.finalInning;
-  return <section className="panel scoreboard" aria-label="Score">
-    <div className="scoreline"><div><span className="team">{c.teamName}</span><strong>{v.score.us}</strong></div><span className="muted">vs</span><div><span className="team">{c.opponent}</span><strong>{v.score.opponent}</strong></div></div>
-    {v.status === 'active' && <div className="half-row"><p className="half-label">{v.half === 'top' ? '▲ TOP' : '▼ BOTTOM'} {v.inning}{final ? ' · LAST INNING' : ` of ${v.control.finalInning}`}{!compact && (ours ? ' · OUR HALF' : ` · ${c.opponent.toUpperCase()} BATTING`)}{v.control.declared ? ' · CALLED' : ''}</p>{onLastInning && !final && <button className="secondary small last-inning" disabled={disabled} onClick={onLastInning}>{v.control.declared ? `Last: inning ${v.control.finalInning} · change` : 'Call last inning'}</button>}</div>}
+  const inningLabel = <>{v.half === 'top' ? '▲ TOP' : '▼ BOTTOM'} {v.inning}{final ? ' · LAST INNING' : ` of ${v.control.finalInning}`}</>;
+  const called = v.control.declared ? ' · CALLED' : '';
+  const opponent = !compact && !ours && v.status === 'active';
+  return <section className={`panel scoreboard${opponent ? ' opponent-board' : ''}`} aria-label="Score">
+    {opponent ? <div className="scoreline">
+      <div className="their-inning">
+        <p className="half-label">{inningLabel}{called}</p>
+        <span className="team">{c.teamName} <strong>{v.score.us}</strong></span>
+      </div>
+      <div className="their-score"><span className="team">{c.opponent}</span><strong>{v.score.opponent}</strong></div>
+    </div> : <>
+      <div className="scoreline"><div><span className="team">{c.teamName}</span><strong>{v.score.us}</strong></div><span className="muted">vs</span><div><span className="team">{c.opponent}</span><strong>{v.score.opponent}</strong></div></div>
+      {v.status === 'active' && <div className="half-row"><p className="half-label">{inningLabel}{!compact && ' · OUR HALF'}{called}</p>{onLastInning && !final && <button className="secondary small last-inning" disabled={disabled} onClick={onLastInning}>{v.control.declared ? `Last: inning ${v.control.finalInning} · change` : 'Call last inning'}</button>}</div>}
+    </>}
     {v.status === 'active' && <div className="half-summary">
       <div><span className="value" aria-label={`Outs ${v.outs ?? 'untracked'}`}>{v.outs === null ? '—' : `${v.outs}/3`}{v.outs !== null && <span className="outs-dots" aria-hidden="true">{[0, 1, 2].map(i => <i key={i} className={i < (v.outs ?? 0) ? 'on' : ''} />)}</span>}</span><span className="label">{v.outs === null ? 'OUTS UNTRACKED' : 'OUTS'}</span></div>
-      {!compact && <div><span className="value">{v.halfRuns}</span><span className="label">RUNS THIS HALF</span></div>}
-      <div><span className="value">{cap === null ? 'OPEN' : cap}</span><span className="label">{cap === null ? 'NO RUN CAP' : 'RUN CAP'}</span></div></div>}
+      {!compact && <div><span className="value">{v.halfRuns}</span><span className="label">{opponent && v.halfRuns === 1 ? 'RUN' : 'RUNS'} THIS HALF</span></div>}
+      {!opponent && <div><span className="value">{cap === null ? 'OPEN' : cap}</span><span className="label">{cap === null ? 'NO RUN CAP' : 'RUN CAP'}</span></div>}</div>}
+    {opponent && <div className="opponent-cap"><span>RUN CAP</span><b>{cap ?? 'OPEN'}</b></div>}
     <div className="board-foot">
-    {fenceOn && <div className={`rule-row${['review', 'unconfirmed', 'wait', 'blocked'].includes(gate.status) ? ' amber' : ''}`}><span><strong>Fence HR</strong> · Us {allowanceCount(c, v, 'us') ?? '?'} / {c.opponent} {allowanceCount(c, v, 'opponent') ?? '?'} · {ours ? '' : `${c.opponent}: `}{gate.short}</span>{gate.reason && <button className="quiet small" onClick={onWhyFence}>Why?</button>}</div>}
+    {fenceOn && (!opponent || v.opponentMode === 'quick' && !gate.enabled) && <div className={`rule-row${['review', 'unconfirmed', 'wait', 'blocked'].includes(gate.status) ? ' amber' : ''}`}><span><strong>Fence HR</strong> · Us {allowanceCount(c, v, 'us') ?? '?'} / {c.opponent} {allowanceCount(c, v, 'opponent') ?? '?'} · {ours ? '' : `${c.opponent}: `}{gate.short}</span>{gate.reason && <button className="quiet small" onClick={onWhyFence}>Why?</button>}</div>}
     {remaining !== null && <div className={`rule-row${remaining <= 0 || clockSuspect ? ' amber' : ''}`} role="timer"><span><strong>Timer</strong> · {remaining > 0 ? `${clock(remaining)} remaining${v.control.timer.pausedAt ? ' · PAUSED' : ''}` : 'Time reached — umpire decision required'}</span>{clockSuspect && <span className="badge amber">Timer needs review (device clock changed)</span>}</div>}
     </div>
   </section>;
@@ -59,9 +84,11 @@ export function ScoreHeader({ state, now, clockSuspect, onWhyFence, onLastInning
 export function ScoreDetails({ state }: { state: GameState }) {
   const { config: c, view: v } = state;
   const mode = c.league.gameplay.fence.mode;
+  const opponent = v.status === 'active' && !isOurHalf(c, v);
+  const half = fenceHalf(v, v.inning, v.half);
   return <div className="score-details">
     {mode === 'none' && <div className="rule-row">Fence HR · No fence (N/A) · HR(I) available</div>}
-    {mode === 'unlimited' && <div className="rule-row">Fence HR · Us {allowanceCount(c, v, 'us') ?? '?'} / {c.opponent} {allowanceCount(c, v, 'opponent') ?? '?'} · Unlimited</div>}
+    {(mode === 'unlimited' || (opponent && mode !== 'none')) && <div className="rule-row">Fence HR · Us {allowanceCount(c, v, 'us') ?? '?'} / {c.opponent} {allowanceCount(c, v, 'opponent') ?? '?'}{mode === 'unlimited' && ' · Unlimited'}{opponent && ` · ${half?.credited === null ? '?' : half?.credited ?? 0} this half`}</div>}
     <details><summary>Line score</summary><div className="table-scroll"><table className="inning-table"><caption className="sr-only">Runs by inning</caption><thead><tr><th>Team</th>{v.innings.map((_, i) => <th key={i} className={i + 1 === v.inning ? 'current-inning' : ''}>{i + 1}</th>)}<th>R</th></tr></thead><tbody>
       <tr><th>{c.teamName}</th>{v.innings.map((r, i) => <td key={i}>{r.us ?? '—'}{r.us !== null && !r.usEnded ? '*' : ''}</td>)}<td><strong>{v.score.us}</strong></td></tr>
       <tr><th>{c.opponent}</th>{v.innings.map((r, i) => <td key={i}>{r.opponent ?? '—'}{r.opponent !== null && !r.opponentEnded ? '*' : ''}</td>)}<td><strong>{v.score.opponent}</strong></td></tr></tbody></table></div><p className="muted">* half in progress · — not played</p></details>
@@ -180,31 +207,66 @@ export function CoedPrompt({ state, disabled, run, onWalk }: { state: GameState;
     {due && <div className="button-row coed-buttons"><button className="primary big" disabled={disabled} onClick={onWalk}>{name} takes first base</button><button className="secondary big" disabled={disabled} onClick={() => void run({ type: 'coedChoice', choice: 'bat' })}>{name} bats</button></div>}</div>;
 }
 const HR_KINDS: [number, string][] = [[1, 'Solo'], [2, '2-run'], [3, '3-run'], [4, 'Grand slam']];
-export function OpponentHalf({ state, disabled, run }: { state: GameState; disabled: boolean; run: (a: Action) => Promise<boolean> }) {
+function FenceIcon() {
+  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+    <path d="M3 22V3h18v13H3M9 3v13m6-13v13M3 9.5h18" />
+    <path fill="currentColor" stroke="none" d="M3 3h6v6.5H3zm12 0h6v6.5h-6zM9 9.5h6V16H9z" />
+  </svg>;
+}
+
+export function OpponentHalf({ state, disabled, run, onEarly, saved, onWhyFence, undoId }: {
+  state: GameState;
+  disabled: boolean;
+  run: (a: Action) => Promise<boolean>;
+  onEarly?: () => void;
+  saved?: string;
+  onWhyFence: () => void;
+  undoId?: string;
+}) {
   const v = state.view, c = state.config, fenced = c.league.gameplay.fence.mode !== 'none', cap = capFor(c, v), stopped = !!v.stopReason;
   const [runs, setRuns] = useState(0); const [fence, setFence] = useState<'unset' | 'unknown' | number>('unset');
   const [picker, setPicker] = useState(false); const [override, setOverride] = useState(''); const [showOverride, setShowOverride] = useState(false);
-  const fresh = v.halfUnits === 0 && v.halfRuns === 0 && !v.quickScoreRecorded;
   const gate = fenceGate(c, v, 'opponent'), headroom = fenceHeadroom(c, v, 'opponent');
   const fenceValid = !fenced || fence === 'unknown' || (typeof fence === 'number' && fence >= 0 && fence <= runs && (headroom === null || fence <= headroom));
-  const half = fenceHalf(v, v.inning, v.half);
+  const pickerRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (picker) pickerRef.current?.scrollIntoView({ block: 'center' });
+  }, [picker]);
   // The umpire-override path exists only while the gate is closed (an undo or reconciliation can reopen it).
-  const overriding = showOverride && !gate.enabled, margin = opponentWalkoffMargin(c, v);
+  const overriding = showOverride && !gate.enabled;
   const closePicker = () => { setPicker(false); setOverride(''); setShowOverride(false); };
   const hr = (n: number) => void run({ type: 'opponentFence', runs: n, ...(overriding && override.trim() ? { umpireOverride: override.trim() } : {}) }).then(ok => { if (ok) closePicker(); });
-  if (v.opponentMode === 'live') return <div className="opponent-score"><div className="section-heading"><span className="badge">LIVE · {c.opponent} batting</span>{fresh && !stopped && <button className="quiet small" disabled={disabled} onClick={() => void run({ type: 'opponentMode', mode: 'quick' })}>Quick Score instead</button>}</div>
-    <div className="live-buttons"><button className="primary" disabled={disabled || stopped} onClick={() => void run({ type: 'opponentRun', amount: 1 })}>+1 Run</button><button className="danger" disabled={disabled || stopped} onClick={() => void run({ type: 'opponentOut' })}>+ OUT</button>{fenced && <button className={`secondary${picker ? ' active' : ''}`} aria-expanded={picker} disabled={disabled || stopped} onClick={() => picker ? closePicker() : setPicker(true)}>Fence HR…</button>}</div>
-    <div className="run-chips" role="group" aria-label="Add several runs">{[2, 3, 4].map(n => <button key={n} className="secondary small" disabled={disabled || stopped || (cap !== null && v.halfRuns + n > cap) || (margin !== null && n > margin)} onClick={() => void run({ type: 'opponentRun', amount: n })}>+{n} runs</button>)}</div>
-    {fenced && picker && !stopped && <section className="hr-picker" aria-label="Opponent fence HR"><p><strong>{c.opponent} fence HR · runs scored on it?</strong> <span className="muted">Fence HRs: {c.opponent} {allowanceCount(c, v, 'opponent') ?? '?'} / us {allowanceCount(c, v, 'us') ?? '?'} · {gate.short}</span></p>
+  if (v.opponentMode === 'live') return <div className="opponent-score">
+    <button className="primary opponent-add" disabled={disabled || stopped} onClick={() => void run({ type: 'opponentRun', amount: 1 })}>+ Run</button>
+    <button className="secondary opponent-add" disabled={disabled || stopped} onClick={() => void run({ type: 'opponentOut' })}>+ Out</button>
+    <div className="opponent-tools">
+      <button className="secondary" disabled={disabled || stopped || !undoId} onClick={() => undoId && void run({ type: 'undo', targetId: undoId }).then(ok => { if (ok) closePicker(); })}>
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 10V4m0 6h6M3 10a9 9 0 1 1 2 8" /></svg>
+        Undo last
+      </button>
+      {fenced && <button className="secondary" aria-label="Fence HR…" aria-expanded={picker} disabled={disabled || stopped} onClick={() => picker ? closePicker() : setPicker(true)}>
+        <FenceIcon />Fence HR
+      </button>}
+    </div>
+    {fenced && picker && !stopped && <section ref={pickerRef} className="hr-picker" aria-label="Opponent fence HR"><p><strong>{c.opponent} fence HR · runs scored on it?</strong> <span className="muted">Fence HRs: {c.opponent} {allowanceCount(c, v, 'opponent') ?? '?'} / us {allowanceCount(c, v, 'us') ?? '?'} · {gate.short}</span></p>
       {gate.enabled || overriding ? <div className="hr-kinds">{HR_KINDS.map(([n, label]) => <button key={n} className="primary" disabled={disabled || (overriding && !override.trim())} onClick={() => hr(n)}>{label}</button>)}</div>
         : <><p className="notice" role="status">{gate.reason}</p><button className="danger full" disabled={disabled} onClick={() => void run({ type: 'opponentOut', reason: 'over-limit-hr' }).then(ok => { if (ok) closePicker(); })}>Over-limit HR → batter OUT</button></>}
       {!gate.enabled && <details open={showOverride} onToggle={e => setShowOverride((e.target as HTMLDetailsElement).open)}><summary>Umpire allowed it anyway</summary><label>Umpire’s decision (required)<input value={override} maxLength={300} onChange={e => setOverride(e.target.value)} placeholder="e.g. Umpire ruled the count was 1–2" /></label></details>}
 </section>}
-    {fenced && <p className="muted">{c.opponent} fence HRs this half: {half?.credited ?? 0}.</p>}</div>;
-  return <div className="opponent-score"><div className="section-heading"><span className="badge">QUICK SCORE</span>{fresh && !stopped && <button className="quiet small" disabled={disabled} onClick={() => void run({ type: 'opponentMode', mode: 'live' })}>Track live instead</button>}</div><h3>{c.opponent}: final runs this half</h3><p>Outs are <strong>UNTRACKED</strong>, never invented. One entry saves the runs{fenced ? ' and fence HRs' : ''}.</p>
-    <label>Final runs<input className="big-number" type="number" min={0} max={cap ?? 999} value={runs} disabled={disabled || stopped} onChange={e => setRuns(Math.max(0, Number(e.target.value)))} /></label>
+    {fenced && <div className={`fence-use${gate.enabled ? '' : ' amber'}`}>
+      <FenceIcon />Fence HR
+      <strong>{gate.own ?? '?'}{gate.own !== null && headroom !== null && gate.enabled ? ` of ${gate.own + headroom}` : ''} used</strong>
+      {(!gate.enabled || headroom === null) && <span>{gate.short}</span>}
+      {gate.reason && <button className="quiet small" onClick={onWhyFence}>Why?</button>}
+    </div>}
+    {onEarly && <button className="primary opponent-end" aria-label="End opponent half · End half early · reason required" disabled={disabled} onClick={onEarly}>End opponent half</button>}
+    {saved && <div className="saved-play-bar" role="status">{saved}</div>}
+  </div>;
+  return <div className="opponent-score quick-entry">
+    <p className="muted">Outs are <strong>UNTRACKED</strong>, never invented.</p>
+    <label>Final runs this half<input className="big-number" type="number" min={0} max={cap ?? 999} value={runs} disabled={disabled || stopped} onChange={e => setRuns(Math.max(0, Number(e.target.value)))} /></label>
     {fenced && <section aria-label="Opponent fence HR count"><p><strong>Fence HR count this half:</strong> {fence === 'unset' ? 'not recorded yet — choose one' : fence === 'unknown' ? 'NOT RECORDED (unknown — not zero)' : fence}{headroom !== null ? <span className="muted"> · limit allows at most {headroom} more</span> : null}</p>
-      <div className="seg"><button type="button" className="secondary" aria-pressed={fence === 0} disabled={disabled || stopped} onClick={() => setFence(0)}>0 (confirmed none)</button>{[1, 2, 3].map(n => <button type="button" key={n} className="secondary" aria-pressed={fence === n} disabled={disabled || stopped || n > runs || (headroom !== null && n > headroom)} onClick={() => setFence(n)}>{n}</button>)}<button type="button" className="secondary" aria-pressed={fence === 'unknown'} disabled={disabled || stopped} onClick={() => setFence('unknown')}>Not recorded</button></div>
+      <div className="fence-choices"><button type="button" className="secondary" aria-pressed={fence === 0} disabled={disabled || stopped} onClick={() => setFence(0)}>0 (confirmed none)</button>{[1, 2, 3].map(n => <button type="button" key={n} className="secondary" aria-pressed={fence === n} disabled={disabled || stopped || n > runs || (headroom !== null && n > headroom)} onClick={() => setFence(n)}>{n}</button>)}<button type="button" className="secondary" aria-pressed={fence === 'unknown'} disabled={disabled || stopped} onClick={() => setFence('unknown')}>Not recorded</button></div>
       {typeof fence === 'number' && fence > runs && <p className="error">A credited fence HR scores at least the batter: count cannot exceed runs.</p>}
       {typeof fence === 'number' && headroom !== null && fence > headroom && <p className="error">Over the fence-HR limit: an over-limit ball is an out, not a home run.</p>}
 </section>}

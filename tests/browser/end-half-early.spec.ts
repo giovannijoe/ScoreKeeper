@@ -21,7 +21,8 @@ test.describe('End half early', () => {
     await confirm(page).click();
     await expect(dialog(page)).toHaveCount(0);
     expect(await storedEventCount(page)).toBe(before + 1);
-    await expect(page.getByText('▼ BOTTOM 1 of 3 · NORTHSIDE OWLS BATTING')).toBeVisible();
+    await expect(page.getByText('▼ BOTTOM 1 of 3', { exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Score', exact: true }).getByText('Northside Owls', { exact: true })).toBeVisible();
     expect(await score(page)).toEqual({ us: '1', them: '0' });
     await gameTab(page, 'Scorebook').click();
     await expect(page.getByText('End of top 1 confirmed (early: Umpire called time; agreed half ended).')).toBeVisible();
@@ -47,7 +48,8 @@ test.describe('End half early', () => {
     s = exec(s, { type: 'endHalf', reason: 'early', note: 'agreed' });
     s = exec(s, { type: 'opponentRun', amount: 1 }); // tied 1–1, no walk-off
     await openGame(page, s);
-    await expect(page.getByText(/LIVE · Northside Owls batting/)).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Opponent scoring' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Score', exact: true }).getByText('Northside Owls', { exact: true })).toBeVisible();
     await openEarly(page);
     await expect(dialog(page)).toContainText('Bottom 1 · 1 runs · 0 outs.');
     await dialog(page).getByLabel('Why is this half ending early?').fill('Darkness');

@@ -44,7 +44,7 @@ export async function score(page: Page): Promise<{ us: string; them: string }> {
 }
 export async function halfStat(page: Page, index: 0 | 1 | 2): Promise<string> {
   await waitForLocalSaveToSettle(page);
-  return page.locator('.half-summary .value').nth(index).innerText();
+  return page.locator('.half-summary .value, .opponent-cap b').nth(index).innerText();
 }
 export const savedBar = (page: Page): Locator => page.locator('.saved-play-bar');
 /** v0.7.2: roster row actions (move up / down, bench, remove) live in each row's ⋮ menu. Opens the menu holding the button, then taps it. */

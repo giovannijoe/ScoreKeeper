@@ -422,6 +422,7 @@ summary {
   flex: 1 1 110px;
 }
 .seg [aria-pressed="true"],
+.fence-choices [aria-pressed="true"],
 .chip[aria-pressed="true"] {
   background: var(--accent);
   color: var(--on-fill);
@@ -915,25 +916,6 @@ thead {
 }
 .more .button-row > button {
   flex: 1 1 200px;
-}
-.opponent-score {
-  padding: 6px 0;
-}
-.opponent-score input.big-number {
-  font-size: var(--display-sm);
-  font-family: var(--font-display);
-  font-weight: var(--weight-bold);
-  text-align: center;
-  min-height: 72px;
-}
-.live-buttons {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 90px), 1fr));
-  gap: 10px;
-}
-.live-buttons button {
-  min-height: 84px;
-  font-size: 1.2rem;
 }
 .tabs {
   display: flex;
@@ -1532,32 +1514,21 @@ button,
 .coed-buttons > button {
   flex: 1 1 160px;
 }
-.run-chips {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin: 10px 0 0;
-}
-.run-chips > button {
-  flex: 1 1 70px;
-}
 .hr-picker {
-  border: 2px solid var(--accent);
+  border: var(--space-half) solid var(--accent);
   border-radius: var(--radius-md);
-  padding: 12px;
-  margin: 12px 0 4px;
+  padding: var(--space-3);
   background: var(--panel-alt);
 }
+.hr-picker > p:first-child { margin-top: 0; }
 .hr-kinds {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 96px), 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
 }
-.hr-kinds > button {
-  min-height: 64px;
-}
-.live-buttons button.active {
-  outline: 3px solid var(--accent);
+.hr-kinds > button { min-height: var(--tap-lg); }
+@container scoring (max-width: 19em) {
+  .hr-kinds { grid-template-columns: minmax(0, 1fr); }
 }
 .caught-outs {
   display: flex;
@@ -1841,10 +1812,6 @@ button,
   .field { max-width: none; }
 }
 .scoring .grid-stack { margin-top: var(--space-2); }
-/* Opponent half: the large live buttons wrap to two columns at large text instead of breaking "+1 Run". */
-.live-buttons {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 4.5rem), 1fr));
-}
 /* Leave room for a runner's name and both Edit and Undo. Long recaps wrap in full. */
 .saved-play-bar {
   display: flex;
@@ -1880,12 +1847,6 @@ button,
 }
 .seg > button {
   flex-basis: 6.875rem;
-}
-.run-chips > button {
-  flex-basis: 4.375rem;
-}
-.hr-kinds {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 6rem), 1fr));
 }
 .section-heading:has(> .badge) {
   flex-wrap: wrap;
@@ -3432,4 +3393,96 @@ html:has(.sticky-actions) {
   .control-stack button { flex-wrap: wrap; gap: var(--space-2); padding-inline: var(--space-2); }
   .control-stack .badge { margin-left: 0; }
   .game-controls .rule-field button { padding-inline: var(--space-2); }
+}
+
+/* Opponent scoring uses the same scoreboard and navigation as our half. */
+.section-heading.opponent-heading { min-height: var(--tap-min); margin-block: var(--space-2) var(--space-3); gap: var(--space-2); }
+.opponent-heading h2 { font-size: var(--display-sm); }
+.opponent-heading button { border-radius: var(--radius-pill); padding-inline: var(--space-3); }
+.scoreboard.opponent-board {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, .75fr);
+  align-items: center;
+  padding-block: var(--space-3) 0;
+}
+.opponent-board .their-inning strong { display: inline; font-size: var(--text-lg); color: var(--feature-ink); }
+.opponent-board .their-inning .team { font-size: var(--text-xs); }
+.opponent-board .opponent-cap {
+  text-align: center;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  color: var(--feature-muted);
+}
+.opponent-cap b {
+  display: block;
+  color: var(--feature-ink);
+  font: var(--weight-bold) var(--display-sm)/1 var(--font-display);
+  font-variant-numeric: tabular-nums;
+}
+.opponent-board .half-summary { padding-block: var(--space-3); }
+.opponent-board .half-summary > div .label { font-size: var(--text-xs); order: 0; }
+.opponent-board .half-summary .value { font-size: var(--text-2xl); }
+@container scoreboard (min-width: 18.01em) {
+  .opponent-board .scoreline > div.their-score { grid-column: 1; }
+  .opponent-board .scoreline > div.their-inning { grid-column: 2; }
+  .opponent-board .opponent-cap { grid-column: 3; grid-row: 1; }
+}
+@container scoreboard (max-width: 18em) {
+  .opponent-board .scoreline > div.their-inning { flex-wrap: wrap; }
+  .opponent-board .opponent-cap { display: flex; justify-content: space-between; align-items: center; }
+  .opponent-board .half-summary { order: 1; }
+  .opponent-board .half-summary > div { flex-basis: 100%; border: none; }
+}
+.scoring.opponent-panel { padding: 0; }
+.opponent-panel .grid-stack { margin-top: var(--space-4); grid-template-columns: minmax(0, 1fr); }
+.opponent-score, .opponent-tools, .fence-choices {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: minmax(0, 1fr);
+}
+.opponent-score .secondary:not([aria-pressed="true"], :disabled), .opponent-heading .secondary:not(:disabled) {
+  background: linear-gradient(var(--panel-alt), var(--soft));
+  color: var(--ink);
+  border-color: var(--line-accent);
+}
+.opponent-add, .opponent-end { min-height: var(--tap-lg); font-size: var(--text-xl); }
+.opponent-add { font-size: var(--text-2xl); }
+.opponent-end { margin-top: var(--space-3); }
+.opponent-tools { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9em), 1fr)); }
+.opponent-tools button {
+  min-height: var(--tap-xl);
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: var(--space-1);
+  font-size: var(--text-lg);
+}
+.opponent-tools button[aria-expanded="true"] { outline: var(--space-half) solid var(--accent); }
+.opponent-score svg { width: var(--icon); height: var(--icon); }
+.fence-use {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  background: var(--soft);
+  border-radius: var(--radius-md);
+  min-height: var(--tap);
+  padding-inline: var(--space-2);
+}
+.fence-use strong { color: var(--accent); font-variant-numeric: tabular-nums; }
+.quick-entry { gap: var(--space-2); }
+.quick-entry p { margin: 0; }
+.quick-entry input.big-number {
+  font: var(--weight-bold) var(--display-sm)/1 var(--font-display);
+  text-align: center;
+  min-height: var(--tap-lg);
+}
+.fence-choices { gap: var(--space-2); margin-top: var(--space-2); grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.fence-choices button:first-child, .fence-choices button:last-child { grid-column: 1 / -1; }
+@container scoring (min-width: 20em) {
+  .fence-choices { grid-template-columns: minmax(0, 1fr) repeat(3, var(--tap)); }
+  .fence-choices button:first-child { grid-column: auto; padding-inline: var(--space-1); font-size: var(--text-sm); }
+}
+@container scoring (max-width: 19em) {
+  .opponent-score button { padding-inline: var(--space-2); }
 }
