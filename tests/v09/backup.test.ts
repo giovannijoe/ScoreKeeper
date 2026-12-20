@@ -7,7 +7,7 @@ import { chainHashes, configHash, payloadHash } from '../../src/sync/canonical.t
 import type { GameState } from '../../src/domain/types.ts';
 import { finishOurHalf, game, play, quick } from '../v05/helpers.ts';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -106,6 +106,27 @@ test('pre-catalog backups can be read, but a current dump missing catalog tables
   const restored = parseDump(filterDump(parseDump(dumpText(backup))));
   assert.equal(restored.tables.has('public.rule_templates'), false);
   assert.deepEqual(checkDump(restored).problems, []);
+});
+
+test('recovery checks every catalog table and reports zero for a genuinely pre-catalog target', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'scorekeeper-recovery-'));
+  try {
+    writeFileSync(join(dir, 'psql'), `#!/usr/bin/env node
+const sql = process.argv.at(-1);
+if (sql.startsWith('select case')) console.log(process.env.RECOVERY_TEST_CATALOG);
+else for (const match of sql.matchAll(/select '([a-z_.]+) '\\|\\|count/g)) console.log(match[1] + ' 1');
+`, { mode: 0o700 });
+    const script = fileURLToPath(new URL('../../scripts/ops/expected-sql.sh', import.meta.url));
+    for (const catalog of ['present', 'older']) {
+      const out = execFileSync('bash', [script], { encoding: 'utf8', env: {
+        ...process.env, PATH: `${dir}:${process.env.PATH}`, SK_TARGET_DB_URL: 'local-test', RECOVERY_TEST_CATALOG: catalog,
+      } });
+      assert.deepEqual(out.trim().split('\n').sort(), RESTORE_ORDER.map(name => {
+        const count = catalog === 'older' && name.startsWith('public.rule_template') ? 0 : 1;
+        return `${name} ${count}`;
+      }).sort());
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('the check replays every game with the engine and verifies its hash chain, members and owners', () => {
