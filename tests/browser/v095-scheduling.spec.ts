@@ -23,7 +23,7 @@ test.describe('scheduled games', () => {
     await page.getByRole('button', { name: 'Move Flo to batting order' }).click();
     await tap(page, 'Done');
     await tap(page, 'Save scheduled game');
-    await tap(page, 'Save team');
+    await expect(page.getByText('Device draft', { exact: true })).toHaveCount(0); // D-68: Save scheduled game saved the team; no Save team step
     await expect(page.getByText('Draft saved on this device only. Select Save team to commit these changes.')).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'Sluggers' })).toBeVisible();
 
@@ -82,7 +82,7 @@ test.describe('scheduled games', () => {
     await editor.getByLabel('Opponent').fill('Offline Owls');
     await editor.getByLabel('Game date').fill('2026-12-21');
     await tap(owner.page, 'Save scheduled game');
-    await tap(owner.page, 'Save team');
+    await expect(owner.page.getByText('Device draft', { exact: true })).toHaveCount(0); // D-68: Save scheduled game saved the team; no Save team step
     await expect(owner.page.getByText('Draft saved on this device only. Select Save team to commit these changes.')).toHaveCount(0);
     await expect(owner.page.getByRole('heading', { name: team })).toBeVisible();
     await openTeams(owner.page);

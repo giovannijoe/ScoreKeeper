@@ -56,7 +56,7 @@ test('editing the second game of a doubleheader keeps separate times, profiles a
   await tap(page, 'Edit game and lineup');
   await page.getByLabel('Time (optional)').fill('20:45');
   await tap(page, 'Save scheduled game');
-  await tap(page, 'Save team');
+  await expect(page.getByText('Device draft', { exact: true })).toHaveCount(0); // D-68: Save scheduled game saved the team; no Save team step
   await expect(page.getByText(/Draft saved on this device only/)).toHaveCount(0);
   await page.reload();
   await expect(cards).toHaveCount(2);

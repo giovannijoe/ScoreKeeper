@@ -133,15 +133,17 @@ export function TeamDashboard({
   const stale = canEdit && edit !== null && !sameSavedTeam(edit.baseline, team);
   const gameSummaries = useMemo<LibrarySummary[]>(() => teamGames.map(game => game.summary), [teamGames]);
 
-  const keepDraft = (next: { draft: Team; baseline: Team; token: string | null }) => {
+  const keepDraft = (next: { draft: Team; baseline: Team; token: string | null }): string | null => {
     setErrors([]);
     try {
       if (!store) throw new Error('Device storage is unavailable.');
       const entry = store.write({ team: next.draft, baseline: next.baseline }, next.token);
       setEdit({ draft: entry.draft.team, baseline: next.baseline, token: entry.token });
+      return entry.token;
     } catch (e) {
       // The edit stays in memory; say that a refresh would lose it.
       setEdit({ ...next, problem: e instanceof Error ? e.message : 'Device storage is unavailable.' });
+      return next.token;
     }
   };
   const update = (change: Partial<Team>) => keepDraft({
@@ -163,24 +165,36 @@ export function TeamDashboard({
       setErrors([e instanceof Error ? e.message : 'Draft not discarded.']);
     }
   };
-  const save = async () => {
-    if (!edit || !onSaveTeam || saving || busy) return;
-    const cleaned = cleanTeam(edit.draft, new Date().toISOString());
+  const saveEdit = async (target: { draft: Team; baseline: Team; token: string | null }): Promise<boolean> => {
+    if (!onSaveTeam || saving || busy) return false;
+    const cleaned = cleanTeam(target.draft, new Date().toISOString());
     const problems = teamProblems(cleaned);
     setErrors(problems);
-    if (problems.length) return;
+    if (problems.length) return false;
     setSaving(true);
     try {
-      if (edit.token !== null) store?.assertCurrent(team.teamId, edit.token);
-      const ok = await onSaveTeam(cleaned, false, edit.baseline);
-      if (!ok) { setErrors(['Team not saved. Your roster draft was kept.']); return; }
-      if (edit.token !== null) store?.discard(team.teamId, edit.token);
+      if (target.token !== null) store?.assertCurrent(team.teamId, target.token);
+      const ok = await onSaveTeam(cleaned, false, target.baseline);
+      if (!ok) { setErrors(['Team not saved. Your roster draft was kept.']); return false; }
+      if (target.token !== null) store?.discard(team.teamId, target.token);
       setEdit(null); setErrors([]);
+      return true;
     } catch (e) {
       setErrors([e instanceof Error ? e.message : 'Team not saved. Your roster draft was kept.']);
+      return false;
     } finally {
       setSaving(false);
     }
+  };
+  const save = async () => { if (edit) await saveEdit(edit); };
+  /** D-68: saving or cancelling a scheduled game saves the team at once, so it uploads; other draft changes are saved with it.
+   *  A draft made before the saved team changed is never saved over it: the change is kept in the draft and the conflict is shown. */
+  const commit = async (next: Team): Promise<boolean> => {
+    if (saving || busy) return false;
+    const target = { draft: next, baseline: edit?.baseline ?? team, token: edit?.token ?? null };
+    const token = keepDraft(target);
+    if (stale) { setErrors(['The saved team changed since this draft began, so it was not saved. Your change is kept in the draft.']); return false; }
+    return saveEdit({ ...target, token });
   };
 
   const sections: [TeamSection, string][] = [
@@ -249,6 +263,7 @@ export function TeamDashboard({
   const gamesSection = <section className="team-content" aria-label="Games">
     <TeamGames team={current} games={gameSummaries} onOpenStats={onOpenStats} profiles={profiles}
       onChange={canEdit && caps.schedule ? replaceDraft : undefined}
+      onCommit={canEdit && caps.schedule ? commit : undefined}
       canEdit={canEdit && caps.schedule}
       canStart={caps.score}
       onStartPlan={onStartPlan ? plan => onStartPlan(current, plan) : undefined} />

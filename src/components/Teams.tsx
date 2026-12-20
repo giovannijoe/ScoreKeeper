@@ -91,10 +91,12 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
       const entry = store.write(draft, oldToken);
       keepVolatile(key(draft.team.teamId), null);
       setEdit({ ...entry, dirty: true });
+      return entry.token;
     } catch (e) {
       const entry = { draft, token: oldToken, dirty: true, problem: e instanceof Error ? e.message : 'Device storage is unavailable.' };
       keepVolatile(key(draft.team.teamId), entry);
       setEdit(entry);
+      return oldToken;
     }
   };
   const close = () => { setEdit(null); setErrors([]); };
@@ -114,9 +116,9 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
     const isNew = baseline === null;
     const stale = !sameSavedTeam(baseline, teams.find(t => t.teamId === team.teamId) ?? null);
     const update = (change: Partial<Team>) => { if (!savingRef.current) remember({ team: { ...team, ...change }, baseline }, edit.token); };
-    const clearDraft = (discardVolatile = false) => {
-      const preservesNewer = discardVolatile && !!edit.problem && store?.read(team.teamId)?.token !== edit.token;
-      if (!preservesNewer && edit.token !== null) store?.discard(team.teamId, edit.token);
+    const clearDraft = (discardVolatile = false, token = edit.token) => {
+      const preservesNewer = discardVolatile && !!edit.problem && store?.read(team.teamId)?.token !== token;
+      if (!preservesNewer && token !== null) store?.discard(team.teamId, token);
       keepVolatile(key(team.teamId), null);
     };
     const discard = () => {
@@ -124,19 +126,26 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
       try { clearDraft(true); close(); }
       catch (e) { setErrors([e instanceof Error ? e.message : 'Draft not discarded.']); }
     };
-    const save = async () => {
-      if (savingRef.current || stale || busy) return;
-      const cleaned = cleanTeam(team, nowIso()), problems = teamProblems(cleaned);
-      setErrors(problems); if (problems.length) return;
+    const saveDraft = async (draftTeam: Team, token: string | null, closeAfter: boolean): Promise<boolean> => {
+      if (savingRef.current || busy) return false;
+      if (stale) { setErrors(['The saved team changed since this draft began, so it was not saved. Your change is kept in the draft.']); return false; }
+      const cleaned = cleanTeam(draftTeam, nowIso()), problems = teamProblems(cleaned);
+      setErrors(problems); if (problems.length) return false;
       savingRef.current = true; setSaving(true);
       try {
-        if (edit.token !== null) store?.assertCurrent(team.teamId, edit.token);
-        if (!await onSave(cleaned, isNew, baseline)) { setErrors(['Team not saved. Your roster draft was kept.']); return; }
+        if (token !== null) store?.assertCurrent(team.teamId, token);
+        if (!await onSave(cleaned, isNew, baseline)) { setErrors(['Team not saved. Your roster draft was kept.']); return false; }
         // Do not remove a newer same-team draft from another tab after this save completes.
-        clearDraft(); close();
-      } catch (e) { setErrors([e instanceof Error ? e.message : 'Team not saved. Your draft was kept.']); }
+        clearDraft(false, token);
+        if (closeAfter) close();
+        else setEdit({ draft: { team: cleaned, baseline: cleaned }, token: null, dirty: false });
+        return true;
+      } catch (e) { setErrors([e instanceof Error ? e.message : 'Team not saved. Your draft was kept.']); return false; }
       finally { savingRef.current = false; setSaving(false); }
     };
+    const save = () => { void saveDraft(team, edit.token, true); };
+    /** D-68: a scheduled game is saved for the whole team at once; any other draft changes are saved with it. */
+    const commit = (next: Team) => savingRef.current ? Promise.resolve(false) : saveDraft(next, remember({ team: next, baseline }, edit.token), false);
     return <section className="panel" aria-label="Edit team">
       <div className="section-heading"><h2>{isNew ? 'New team' : 'Edit team'}</h2><button type="button" className="quiet small" disabled={saving} onClick={close}>{edit.dirty ? 'Keep draft & close' : 'Cancel'}</button></div>
       {edit.dirty && <p className="muted" role="status">{edit.problem ? `Draft not saved on this device. ${edit.problem} Do not refresh or close the browser.` : 'Draft saved on this device only. Select Save team to commit these changes.'}</p>}
@@ -144,7 +153,7 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
       <div className="team-title"><strong>{team.name || 'Unnamed team'}</strong><TeamTypeBadge type={team.teamType} /><TeamSettings team={team} allowUnset={!baseline?.teamType} update={update} /></div>
       <div className="seg side-pill team-sections" role="group" aria-label="Team sections">{(['roster', 'lineups', 'games'] as const).map(k => <button type="button" key={k} aria-pressed={section === k} onClick={() => setSection(k)}>{k === 'roster' ? 'Roster' : k === 'lineups' ? 'Lineups' : 'Games'}</button>)}</div>
       {section === 'lineups' && <TeamLineups team={team} onChange={update} disabled={saving} />}
-      {section === 'games' && <TeamGames team={team} games={games} onOpenStats={onOpenStats} profiles={profiles} onChange={update} canEdit={!saving} canStart={canStart?.(team) ?? false} onStartPlan={onStartPlan ? p => onStartPlan(team, p) : undefined} />}
+      {section === 'games' && <TeamGames team={team} games={games} onOpenStats={onOpenStats} profiles={profiles} onChange={update} onCommit={commit} canEdit={!saving} canStart={canStart?.(team) ?? false} onStartPlan={onStartPlan ? p => onStartPlan(team, p) : undefined} />}
       {section === 'roster' && <>
       <div className="section-heading"><h2>Roster</h2><span className="muted">{team.players.filter(p => p.active).length} active of {team.players.length}</span></div>
       <TeamRoster team={team} disabled={saving} onChange={players => update({ players })} /></>}
@@ -301,14 +310,21 @@ function LineupEditor({ team, spec, named, initialName, title, disabled, onSave,
 }
 
 /** v0.9.5 (SK-10): the Games section holds prepared games, their own lineups and the games already saved on this device. */
-export function TeamGames({ team, games, onOpenStats, profiles = [], onChange, canEdit = false, canStart = false, onStartPlan }: {
+export function TeamGames({ team, games, onOpenStats, profiles = [], onChange, onCommit, canEdit = false, canStart = false, onStartPlan }: {
   team: Team; games: readonly LibrarySummary[]; onOpenStats?: () => void; profiles?: LeagueProfile[];
   onChange?: (team: Team) => void; canEdit?: boolean; canStart?: boolean; onStartPlan?: (plan: ScheduledPlan) => void;
+  /** Saving or cancelling a scheduled game commits the team at once (it uploads for a cloud team), instead of leaving a device-only
+   *  draft that waits for Save team. Resolves false when the team was not saved; the change is then kept in the draft. */
+  onCommit?: (team: Team) => Promise<boolean>;
 }) {
   const [editing, setEditing] = useState<ScheduledPlan | null>(null);
+  const apply = (next: Team, done?: () => void) => {
+    if (onCommit) void onCommit(next).then(ok => { if (ok) done?.(); });
+    else { onChange?.(next); done?.(); }
+  };
   if (editing) return <ScheduledPlanEditor team={team} plan={editing} profiles={profiles}
     onCancel={() => setEditing(null)}
-    onSave={plan => { onChange?.(withScheduledPlan(team, plan, new Date().toISOString())); setEditing(null); }} />;
+    onSave={plan => apply(withScheduledPlan(team, plan, new Date().toISOString()), () => setEditing(null))} />;
   const upcoming = upcomingPlans(team);
   const started = (team.scheduledGames ?? []).filter(p => !p.deletedAt && p.status === 'started');
   const mine = games.filter(g => g.teamName.trim().toLowerCase() === team.name.trim().toLowerCase()).sort((a, b) => b.date.localeCompare(a.date));
@@ -336,7 +352,7 @@ export function TeamGames({ team, games, onOpenStats, profiles = [], onChange, c
               {prepare ? edit : start}
               <RowMenu label={`Manage game against ${p.opponent} ${p.date} ${p.time}`}>
                 {prepare ? start : <button type="button" onClick={() => setEditing(p)}>Edit game and lineup</button>}
-                <button type="button" className="menu-danger" onClick={() => onChange(withScheduledPlanCancelled(team, p.id, new Date().toISOString()))}>Cancel game</button>
+                <button type="button" className="menu-danger" onClick={() => apply(withScheduledPlanCancelled(team, p.id, new Date().toISOString()))}>Cancel game</button>
               </RowMenu>
             </> : start}
           </ScheduledGame>

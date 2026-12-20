@@ -101,7 +101,7 @@ async function schedulePlan(page: Page, team: string, opponent: string, date: st
     await expect(editor.getByRole('button', { name: /^Edit lineup · 0 batting/ })).toBeVisible();
   }
   await tap(page, 'Save scheduled game');
-  await tap(page, 'Save team');
+  await expect(page.getByText('Device draft', { exact: true })).toHaveCount(0); // D-68: Save scheduled game saved the team; no Save team step
   await expect(page.getByText('Draft saved on this device only. Select Save team to commit these changes.')).toHaveCount(0);
   await expect(page.getByRole('list', { name: 'Upcoming games' })).toContainText(opponent);
   // The plan must reach the cloud before another account's dashboard can show its Primary_Action.
@@ -243,7 +243,7 @@ test.describe('v0.9.6 Team dashboard', () => {
       await editor.getByLabel('Game date').fill('2026-12-21');
       await editor.getByLabel('Time (optional)').fill('18:30');
       await tap(captain.page, 'Save scheduled game');
-      await tap(captain.page, 'Save team');
+      await expect(captain.page.getByText('Device draft', { exact: true })).toHaveCount(0); // D-68: Save scheduled game saved the team; no Save team step
       await expect(captain.page.getByRole('list', { name: 'Upcoming games' })).toContainText('Captain Owls');
 
       await section(captain.page, 'Overview').click();
