@@ -5,7 +5,7 @@ Update this file in the same commit that changes the state (release merged, rele
 - Last release: **v0.9.6**, authorization + information-architecture redesign (B-205, B-206), merge commit `8757ca2` on `main`, annotated tag `v0.9.6`. Main CI green (run 49996995662).
 - Development site: https://scorekeeper-dev.pages.dev, deployed from `deploy/development` (v1.0.0 mobile UX for user testing, `606642e`, D-66).
 - Production: no instance yet (D-14). `deploy/production` is never pushed without Giovanni's separate approval.
-- In progress: v1.0.0 mobile UX on `feature/v1.0-mobile-ux`. v0.9.7 foundation and shell landed on the feature branch at `0c47e91`. v0.9.8 live scoring and play confirmation landed at `bd9c2eb` with screenshot approval. v0.9.9 team management landed at `50a9b85`. B-212 clutch hitting analytics merged into the feature branch at `6868276` (PR #25); not deployed to `deploy/development` (D-58). Open: B-213 (flaky browser test), B-214 (fence penalty default).
+- In progress: v1.0.0 mobile UX on `feature/v1.0-mobile-ux`. v0.9.7 foundation and shell landed on the feature branch at `0c47e91`. v0.9.8 live scoring and play confirmation landed at `bd9c2eb` with screenshot approval. v0.9.9 team management landed at `50a9b85`. B-212 clutch hitting analytics merged into the feature branch at `6868276` (PR #25); not deployed to `deploy/development` (D-58). Open: B-213 (flaky browser test), B-214 (fence penalty default), B-219 (Resume tap ignored once in CI; PR #26 red on it).
 
 ## Pending approvals
 - v1.0 baselines approved and committed at `606642e` (D-66); PR #26 CI green (run 50559876070). Giovanni is user-testing on the development site. Merge to `main` needs his exact "Merge v1.0.0".
