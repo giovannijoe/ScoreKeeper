@@ -44,7 +44,7 @@ test.describe('Confirm game · league profiles', () => {
   });
   test('rule edits affect the game snapshot and leave the template picker and device profile store intact', async ({ page }) => {
     await confirmScreen(page, 'MLS Coed · v1 · partly confirmed');
-    await page.getByLabel('Run cap / half').fill('9');
+    await page.getByRole('region', { name: 'Scheduled innings', exact: true }).getByLabel('Run cap / half').fill('9');
     await expect(page.getByText('Changes apply to this game only.')).toBeVisible();
     await expect(page.getByText('Save these rules as a profile version')).toHaveCount(0);
     await startGame(page);
@@ -56,7 +56,7 @@ test.describe('Confirm game · league profiles', () => {
     await toConfirm(page);
     await expect(profileSelect(page).locator('option')).toHaveCount(8);
     await openRules(page);
-    await expect(page.getByLabel('Run cap / half')).not.toHaveValue('9');
+    await expect(page.getByRole('region', { name: 'Scheduled innings', exact: true }).getByLabel('Run cap / half')).not.toHaveValue('9');
   });
 
   test('innings and run cap set here become the game rules, the header cap, and the summary', async ({ page }) => {

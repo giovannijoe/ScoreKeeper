@@ -144,7 +144,7 @@ test.describe('Team lineups (v0.9.3, F5)', () => {
 test('F8: a game-only change leaves the rule template directory and profile store unchanged', async ({ page }) => {
   await openSetup(page); await toConfirm(page);
   await tap(page, 'Edit rules');
-  await page.getByLabel('Run cap / half').fill('8');
+  await page.getByRole('region', { name: 'Scheduled innings', exact: true }).getByLabel('Run cap / half').fill('8');
   await tap(page, '← Lineup'); await tap(page, '← Game');
   await tap(page, 'Rule profiles');
   const region = page.getByRole('region', { name: 'Rule templates' });

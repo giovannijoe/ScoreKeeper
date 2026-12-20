@@ -18,15 +18,17 @@ test.describe('Cloud off and signed out', () => {
     await gameTab(page, 'More').click(); await expect(page.getByRole('button', { name: /Account & sync/ })).toHaveCount(0);
     expect(outside).toEqual([]);
   });
-  test('a cloud build makes no request to the cloud until someone signs in, and scores exactly as before', async ({ browser }) => {
+  test('a signed-out cloud build reads only the public catalog and scores locally', async ({ browser }) => {
     const { context, page } = await device(browser);
-    const cloudCalls: string[] = []; page.on('request', r => { if (r.url().startsWith(SIM_URL)) cloudCalls.push(r.url()); });
+    const cloudCalls: { method: string; path: string }[] = [];
+    page.on('request', r => { if (r.url().startsWith(SIM_URL)) cloudCalls.push({ method: r.method(), path: new URL(r.url()).pathname }); });
     await page.goto('./'); await expect(page.getByRole('button', { name: 'Account & sync · sign in' })).toBeVisible();
     await page.getByLabel('Opponent').fill('Owls'); await tap(page, 'Next · lineup →'); await tap(page, 'Next · confirm league rules →');
     await page.getByRole('group', { name: 'ROE for this game' }).getByRole('button', { name: 'ROE OFF' }).click(); await tap(page, 'Start game →');
     await strikeout(page); await expect(pill(page)).toHaveText('● Saved on this device');
     await page.reload(); await expect(pill(page)).toHaveText('● Saved on this device');
-    expect(cloudCalls).toEqual([]);
+    expect(cloudCalls.length).toBeGreaterThan(0);
+    expect(new Set(cloudCalls.map(r => r.method + ' ' + r.path))).toEqual(new Set(['GET /rest/v1/rule_templates']));
     await context.close();
   });
   test('sign-in is invitation-only: an email that was not invited gets a clear refusal and no account', async ({ browser }) => {
