@@ -21,7 +21,7 @@ import type { DragBinding } from './RosterParts.tsx';
 const uid = () => newId();
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 /** Setup values handed to Confirm Game. savedTeamId / lineupChoice / profileKey (v0.6) are selections, remembered after Start; they never enter the game record. */
-interface Basics extends GameBasics { savedTeamId?: string; lineupChoice?: string; profileKey?: string; /** v0.9.5 (SK-10): set when this Setup was opened from a scheduled game; the start links the plan to the new game. */ scheduledPlanId?: string }
+interface Basics extends GameBasics { coedOverride?: boolean; savedTeamId?: string; lineupChoice?: string; profileKey?: string; /** v0.9.5 (SK-10): set when this Setup was opened from a scheduled game; the start links the plan to the new game. */ scheduledPlanId?: string }
 const SAMPLE: Player[] = [['Mike', '12'], ['Giovanni', '24'], ['Chris', '7'], ['Alex', '18'], ['Taylor', '31'], ['Jordan', '9'], ['Sam', '42'], ['Riley', '5'], ['Morgan', '16'], ['Casey', '33']].map(([name, number]) => ({ id: `${name.toLowerCase()}-${number}`, name, number }));
 function Roster({ batting, title, players, onChange, note, coed, across, badge, dnd }: { batting?: boolean; title: string; players: Player[]; onChange: (p: Player[]) => void; note: string; coed: boolean; across?: { label: string; aria: string; onMove: (p: Player) => void }; /** v0.9.2: a small label for a player (a call-up is marked so nobody is mistaken for a regular). v0.9.3 (F1): on the row's second line, so the ⋮ menu keeps its place. */ badge?: (p: Player) => ReactNode;
   /** v0.9.3 (F4): the shared drag binding, so a row can be dragged to the other list as well as within this one. */ dnd: DragBinding }) {
@@ -49,10 +49,10 @@ function Roster({ batting, title, players, onChange, note, coed, across, badge, 
       </li>; })}</ol>
     <button type="button" className="secondary" onClick={() => onChange([...players, { id: uid(), name: '', number: '' }])}>+ Add {title === 'Batting order' ? 'batter' : 'bench player'}</button></section>;
 }
-export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManageTeams, onManageRules, onSaveTeam, canEditTeam, quick, profiles = [], globals, onQuickStart, step: routeStep, onStep }: {
+export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManageTeams, onManageRules, onSaveTeam, canEditTeam, quick, profiles = [], scheduledProfile, globals, onQuickStart, step: routeStep, onStep }: {
   busy: boolean; onNext: (basics: Basics) => void; legacyBanner?: ReactNode; initial?: Basics | null; teams?: Team[]; onManageTeams?: () => void; /** v0.9.2: opens the Rule profiles screen. */ onManageRules?: () => void; onSaveTeam?: (team: Team, isNew: false, expected: Team) => Promise<boolean>; canEditTeam?: (team: Team) => boolean;
   step?: 'game' | 'lineup'; onStep?: (step: 'game' | 'lineup', back?: boolean) => void;
-  quick?: QuickPrefs | null; profiles?: LeagueProfile[]; globals?: GlobalDefaults; onQuickStart?: (config: GameConfig, basics: Basics) => void;
+  quick?: QuickPrefs | null; profiles?: LeagueProfile[]; scheduledProfile?: LeagueProfile; globals?: GlobalDefaults; onQuickStart?: (config: GameConfig, basics: Basics) => void;
 }) {
   // v0.6 Task 4: a returning user (last game started from a saved team that still exists) gets the quick layout, starting from the remembered selections.
   // Back from Confirm Game (initial) always wins over remembered selections. A new user, or one who never used a saved team, sees the original layout.
@@ -65,11 +65,11 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
   const [teamName, setTeamName] = useState(initial?.teamName ?? (start0 && quickTeam ? quickTeam.name : 'Sunday Sluggers')); const [savedTeam, setSavedTeam] = useState(initial?.savedTeamId ?? (start0 && quick ? quick.teamId : ''));
   const remembered = !initial && quickMode ? quick : null;
   const [side, setSide] = useState<'home' | 'away'>(initial?.side ?? remembered?.side ?? 'away');
-  const [innings, setInnings] = useState(String(initial?.innings ?? remembered?.innings ?? 7)); const [cap, setCap] = useState(String(initial?.runCap ?? remembered?.runCap ?? 5));
-  const [openLast, setOpenLast] = useState(initial?.openLastInning ?? remembered?.openLastInning ?? false);
+  const [innings, setInnings] = useState(String(initial?.innings ?? 7)); const [cap, setCap] = useState(String(initial?.runCap ?? 5));
+  const [openLast, setOpenLast] = useState(initial?.openLastInning ?? false);
   const [quickProfile, setQuickProfile] = useState(initial?.profileKey ?? quick?.profileKey);
   // v0.8.1: League rules sit on the Game page for everyone (Confirm Game opens on the choice).
-  const profile = profiles.length ? pickProfile(profiles, quickProfile) : null;
+  const profile = scheduledProfile ?? (profiles.length ? pickProfile(profiles, quickProfile) : null);
   const [quickErrors, setQuickErrors] = useState<string[]>([]);
   const [gameDate, setGameDate] = useState(initial?.date ?? today());
   const form = useRef<HTMLFormElement>(null);
@@ -101,10 +101,12 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
   const [localStep, setLocalStep] = useState<'game' | 'lineup'>(initial ? 'lineup' : 'game');
   const step = routeStep ?? localStep;
   const setStep = (next: 'game' | 'lineup', back = false) => onStep ? onStep(next, back) : setLocalStep(next);
-  const [error, setError] = useState(''); const [coed, setCoed] = useState(initial?.coed ?? remembered?.coed ?? false);
+  const [error, setError] = useState('');
+  const [coedOverride, setCoed] = useState(initial?.coedOverride);
+  const coed = coedOverride ?? profile?.gameplay.coed.enabled ?? false;
   /** Everything on the form as Basics. Read the uncontrolled opponent field from the form. */
   const currentBasics = (data: FormData): Basics => ({ teamName: String(data.get('teamName') ?? '').trim(), opponent: String(data.get('opponent') ?? '').trim(), date: String(data.get('date') ?? ''), side,
-    innings: Number(innings), runCap: Number(cap), openLastInning: openLast, coed,
+    innings: Number(innings), runCap: Number(cap), openLastInning: openLast, coed, coedOverride,
     lineup: lineup.map(p => ({ ...p, name: p.name.trim(), number: p.number.trim() })), bench: bench.map(p => ({ ...p, name: p.name.trim(), number: p.number.trim() })),
     savedTeamId: team ? team.teamId : '', lineupChoice: team ? lineupChoice : 'default', ...(profile ? { profileKey: profileKey(profile) } : {}), ...(initial?.scheduledPlanId ? { scheduledPlanId: initial.scheduledPlanId } : {}) });
   /** Problems on the Game page, checked when the game is started (its fields are hidden while the Lineup page shows; the page reopens on a problem). */
@@ -127,13 +129,13 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
   const quickStart = () => {
     if (!form.current || !profile || !globals || !onQuickStart) return;
     const problem = gameProblem(new FormData(form.current)); if (problem) { setQuickErrors([problem]); setStep('game'); return; }
-    const b = currentBasics(new FormData(form.current)), plan = quickPlan(b, profile, globals, uid());
+    const b = currentBasics(new FormData(form.current)), plan = quickPlan(b, profile, globals, uid(), team?.roeDefault);
     setQuickErrors(plan.problems);
     if (plan.config) onQuickStart(plan.config, b);
   };
   // Live summary: the same plan as Start, with placeholder opponent and date (those are only checked when Start is tapped).
   const preview: GameBasics = { teamName, opponent: '-', date: '2000-01-01', side, innings: Number(innings), runCap: Number(cap), openLastInning: openLast, coed, lineup, bench };
-  const live = quickMode && profile && globals ? quickPlan(preview, profile, globals, 'preview') : null;
+  const live = quickMode && profile && globals ? quickPlan(preview, profile, globals, 'preview', team?.roeDefault) : null;
   const unmarked = [...lineup, ...bench].filter(p => !p.category);
   const basicsFields = <>
     <Stepper label="Scheduled innings" name="innings" value={innings} onChange={setInnings} min={1} max={12} less="Fewer innings" more="More innings" />
@@ -152,7 +154,8 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
     {teams.length > 0 && <label>Playing for<select value={savedTeam} onChange={e => loadTeam(e.target.value)}><option value="">Enter a team by hand</option>{teams.map(t => <option key={t.teamId} value={t.teamId}>{t.name} · {activePlayers(t).length} active</option>)}</select></label>}
     {onManageTeams && <button type="button" className="secondary small" onClick={onManageTeams}>Manage teams &amp; rosters</button>}
     {onManageRules && <button type="button" className="secondary small" onClick={onManageRules}>Rule profiles</button>}</div>;
-  const leagueField = profile && <label>League rules<select value={profileKey(profile)} onChange={e => { setQuickProfile(e.target.value); setQuickErrors([]); }}>{currentProfiles(profiles).map(p => <option key={profileKey(p)} value={profileKey(p)}>{p.name} · v{p.version}{p.status === 'draft' ? ' · draft' : ' · partly confirmed'}</option>)}</select></label>;
+  const leagueField = scheduledProfile ? <p>Scheduled rules: {scheduledProfile.name} · v{scheduledProfile.version}</p>
+    : profile && <label>League rules<select value={profileKey(profile)} onChange={e => { setQuickProfile(e.target.value); setQuickErrors([]); }}>{currentProfiles(profiles).map(p => <option key={profileKey(p)} value={profileKey(p)}>{p.name} · v{p.version}{p.status === 'draft' ? ' · draft' : ' · partly confirmed'}</option>)}</select></label>;
   const lineupPicker = team && <div className="rule-field">
     <div className="team-card"><Monogram name={team.name} /><div><strong>{team.name}</strong><span className="muted">{lineup.length} batting · {bench.length} on the bench</span></div></div>
     <label>Lineup<select value={lineupChoice} onChange={e => chooseLineup(e.target.value)}><option value="default">{team.defaultLineup ? 'Default lineup' : 'All active players (no default saved)'}</option>{(team.presets ?? []).map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
@@ -222,10 +225,10 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
       <li><span className="rule-name">Coed</span><strong>{coed ? 'Coed game' : 'Not coed'}</strong></li>
       <li><span className="rule-name">Innings and run cap</span><strong>{g.innings} innings · {g.runCap} runs per half{g.openLastInning ? ' · final inning open' : ''}</strong></li>
       <li><span className="rule-name">League rules</span><strong>{profile!.name} v{profile!.version}</strong></li>
-      <li><span className="rule-name">ROE</span><strong>{plan.roe === null ? 'Not saved in this profile' : `${plan.roe ? 'ON' : 'OFF'} (saved in this profile)`}</strong></li>
+      <li><span className="rule-name">ROE</span><strong>{plan.roe === null ? 'Ask before this game' : `${plan.roe ? 'ON' : 'OFF'} (${team?.roeDefault === undefined ? 'saved rule' : 'team default'})`}</strong></li>
     </ul>
     {(g.innings !== Number(innings) || g.runCap !== Number(cap)) && <p className="muted">These league rules set the innings and run cap.</p>}
-    {plan.roe === null && <p className="notice">ROE is not saved in this profile, so choose it on the League rules page (<strong>Next</strong>). Save the rules there with ROE chosen and it is remembered.</p>}
+    {plan.roe === null && <p className="notice">Choose whether to track ROE on the League rules page (<strong>Next</strong>). Set a default in Team settings.</p>}
     {coed && unmarked.length > 0 && <p className="notice">Coed: tap M or F for {unmarked.map(p => p.name || 'a new player').join(', ')} on the Lineup page.</p>}
     {plan.unresolved.length > 0 && <p className="muted" aria-label="Rules that may need an umpire ruling">The umpire may have to rule on: {plan.unresolved.map(u => u.label.toLowerCase()).join(', ')}.</p>}
     {quickErrors.length > 0 && <div className="error" role="alert"><strong>Before Start:</strong><ul className="summary-list">{quickErrors.map(p => <li key={p}>{p}</li>)}</ul></div>}
@@ -274,33 +277,46 @@ function Status({ status, field, origin, onChange }: { status: FieldStatus; fiel
   return <span style={{ display: 'flex', gap: 'var(--space-1)', flexWrap: 'wrap', alignItems: 'center' }}><select aria-label={`${FIELD_LABELS[field]} status`} className={`status-chip ${status}`} style={{ width: 'auto', minHeight: 'var(--tap-min)', padding: 'var(--space-1) var(--space-2)' }} value={status} onChange={e => onChange(e.target.value as FieldStatus)}><option value="confirmed">confirmed</option><option value="proposed">proposed</option><option value="unconfirmed">unconfirmed</option></select>{origin === 'override' && <span className="status-chip override">changed for this game</span>}{origin === 'global' && <span className="status-chip proposed">global default</span>}</span>;
 }
 const MODES: [FenceMode, string][] = [['none', 'No fence (N/A)'], ['unlimited', 'Unlimited'], ['fixed', 'Fixed total C'], ['match', 'Match, then lead by K'], ['unconfirmed', 'Unconfirmed named mode']];
-export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, onSaveProfile, onSaveGlobals, preferredProfile, canSaveProfile = true }: {
-  basics: Basics; profiles: LeagueProfile[]; globals: GlobalDefaults; busy: boolean; preferredProfile?: string; canSaveProfile?: boolean;
-  onBack: () => void; onStart: (config: GameConfig) => void; onSaveProfile: (profile: LeagueProfile) => Promise<LeagueProfile | null>; onSaveGlobals: (g: GlobalDefaults) => void;
+export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, preferredProfile, teamRoe, pinnedProfile, publishTemplate }: {
+  basics: Basics; profiles: LeagueProfile[]; globals: GlobalDefaults; busy: boolean; preferredProfile?: string;
+  teamRoe?: boolean; pinnedProfile?: LeagueProfile;
+  onBack: () => void; onStart?: (config: GameConfig) => void;
+  publishTemplate?: { draft: LeagueProfile; onPublish: (draft: LeagueProfile) => Promise<void> };
 }) {
-  // v0.6: open on the profile the scorer saved most recently (else the first listed), with a compact rule summary; the detailed editor is behind Edit rules.
-  // Task 4: the profile chosen on the setup screen, else the last-used one (newest version of it), else the Task 3 default.
-  const [profileKey, setProfileKey] = useState(() => { const d = pickProfile(profiles, preferredProfile); return `${d.profileId}@${d.version}`; });
-  const profile = profiles.find(p => `${p.profileId}@${p.version}` === profileKey) ?? profiles[0];
-  const [editing, setEditing] = useState(false); const [roeNote, setRoeNote] = useState('');
-  const initial = (p: LeagueProfile) => initialGameplay(p, basics);
+  const [available] = useState(profiles);
+  const [profile, setProfile] = useState(() => publishTemplate?.draft ?? pinnedProfile ?? pickProfile(available, preferredProfile));
+  const [editing, setEditing] = useState(!!publishTemplate);
+  const [gameDefaults, setGameDefaults] = useState(() => ({
+    innings: profile.gameplay.innings === null,
+    runCap: profile.gameplay.runCap === null,
+    openLastInning: profile.gameplay.openLastInning === null,
+  }));
+  const initial = (p: LeagueProfile) => initialGameplay(p, {
+    ...basics, coed: basics.coedOverride ?? p.gameplay.coed.enabled,
+  });
   const [g, setG] = useState<GameplayRules>(() => initial(profile));
-  // ROE starts from the profile only when it is the scorer's own saved choice (roePreload); otherwise null = an explicit decision is required.
-  const [roe, setRoe] = useState<boolean | null>(() => roePreload(profile));
+  // An exact legacy scheduled version can carry an older ROE choice. A team default wins.
+  const [roe, setRoe] = useState<boolean | null>(() => teamRoe ?? roePreload(profile));
   const [extra, setExtra] = useState<'inherit' | 'on' | 'off'>(profile.extraErrorRbi);
-  const [newName, setNewName] = useState(''); const [message, setMessage] = useState('');
+  const [templateName, setTemplateName] = useState(profile.name);
+  const [message, setMessage] = useState(''); const [publishing, setPublishing] = useState(false);
   // Statuses exactly as the profile holds them (one saved before v0.8.1 has no sacrifice-fly status), so Start here and quick Start build the same snapshot.
   const [status, setStatus] = useState<Record<RuleField, FieldStatus>>({ ...profile.fieldStatus });
   // v0.8.1: the association the league is based on. Choosing one applies its coed, over-limit and sacrifice-fly rules to the values below.
   const [basedOn, setBasedOn] = useState<Association | undefined>(profile.basedOn);
-  const choose = (key: string) => { const p = profiles.find(x => `${x.profileId}@${x.version}` === key)!; setProfileKey(key); setG(initial(p)); setRoe(roePreload(p)); setExtra(p.extraErrorRbi); setStatus({ ...p.fieldStatus }); setBasedOn(p.basedOn); setMessage(''); setRoeNote(''); };
+  const choose = (key: string) => {
+    const p = available.find(x => profileKey(x) === key);
+    if (!p) return;
+    setProfile(p); setG(initial(p)); setRoe(teamRoe ?? roePreload(p)); setExtra(p.extraErrorRbi);
+    setStatus({ ...p.fieldStatus }); setBasedOn(p.basedOn);
+  };
   const chooseAssociation = (a: Association) => { setBasedOn(a); setG(old => applyAssociation(old, a)); setStatus(old => ({ ...old, ...associationStatus(a) })); };
-  const gameplay: GameplayRules = { ...g, roeEnabled: roe ?? g.roeEnabled };
+  const gameplay: GameplayRules = { ...g, roeEnabled: publishTemplate ? false : roe ?? g.roeEnabled };
   const statusProfile = { ...profile, fieldStatus: status };
   const resolved = useMemo(() => resolveSnapshots({ profile: statusProfile, gameplay, extraErrorRbiSelection: extra, globals }), [profile, JSON.stringify(gameplay), JSON.stringify(status), extra, globals]);
   const origins = resolved.league.valueOrigins;
   const unmarked = [...basics.lineup, ...basics.bench].filter(p => !p.category), coedMissing = g.coed.enabled && unmarked.length > 0;
-  const problems = [...resolved.problems, ...(roe === null ? ['Choose whether ROE is enabled for this game (explicit per-game choice).'] : []), ...(coedMissing ? [`Coed is on: go back and tap M or F for ${unmarked.map(p => p.name).join(', ')}.`] : [])];
+  const problems = [...resolved.problems, ...(!publishTemplate && roe === null ? ['Choose whether ROE is enabled for this game (explicit per-game choice).'] : []), ...(coedMissing ? [`Coed is on: go back and tap M or F for ${unmarked.map(p => p.name).join(', ')}.`] : [])];
   const set = (change: Partial<GameplayRules>) => setG(old => ({ ...old, ...change }));
   const setFence = (change: Partial<GameplayRules['fence']>) => setG(old => ({ ...old, fence: { ...old.fence, ...change } }));
   // "Not allowed" removes the rule (absent), so a profile or game without courtesy runners is stored exactly as before v0.9.3.
@@ -308,39 +324,67 @@ export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, 
   const num = (v: string) => v === '' ? null : Number(v);
   const start = () => {
     if (problems.length) return;
-    onStart(configFrom(basics, gameplay, resolved.league, resolved.stat, uid()));
+    onStart?.(configFrom(basics, gameplay, resolved.league, resolved.stat, uid()));
   };
-  const save = async (asNew: boolean) => {
-    // Only an explicit ROE choice is remembered as one; an unchosen ROE stays "ask every game" (never saved as OFF by default).
-    const roeConfigured = roe !== null || (roePreload(profile) !== null);
-    const base: LeagueProfile = { ...profile, ...(basedOn ? { basedOn } : {}), gameplay: { ...gameplay }, roeConfigured, extraErrorRbi: extra, fieldStatus: { ...status }, notes: { ...profile.notes }, status: Object.values(status).some(v => v === 'confirmed') ? 'partly-confirmed' : 'draft' };
-    const next = asNew ? { ...base, profileId: `local-${uid()}`, version: 1, name: newName.trim() || `${profile.name} (copy)`, provenance: `Cloned from ${profile.name} v${profile.version}. Local edits are not league certification.` } : { ...base, version: profile.version + 1 };
-    const saved = await onSaveProfile(next);
-    if (saved) { setMessage(`Saved ${saved.name} v${saved.version}. Existing games keep their own frozen snapshots.`); setRoeNote(roeConfigured ? '' : 'ROE was not chosen, so it is not saved: it will still be asked for each game.'); setProfileKey(`${saved.profileId}@${saved.version}`); }
+  const publish = async () => {
+    if (!publishTemplate || problems.length || !templateName.trim() || publishing) return;
+    setPublishing(true); setMessage('');
+    try {
+      const draft = publishTemplate.draft;
+      await publishTemplate.onPublish({
+        ...draft, name: templateName.trim(), ...(basedOn ? { basedOn } : {}),
+        fieldStatus: status, gameplay: {
+          ...gameplay,
+          innings: gameDefaults.innings ? null : gameplay.innings,
+          runCap: gameDefaults.runCap ? null : gameplay.runCap,
+          openLastInning: gameDefaults.openLastInning ? null : gameplay.openLastInning,
+        },
+        extraErrorRbi: 'inherit',
+        status: Object.values(status).some(v => v === 'confirmed') ? 'partly-confirmed' : 'draft',
+      });
+    } catch (e) { setMessage(e instanceof Error ? e.message : 'The template could not be published.'); }
+    finally { setPublishing(false); }
   };
-  const field = (f: RuleField, body: ReactNode, note?: string) => <section className="rule-field" aria-label={FIELD_LABELS[f]}><header><h3>{FIELD_LABELS[f]}</h3><Status status={statusOf(status, f)} field={f} origin={origins[f]} onChange={v => setStatus(old => ({ ...old, [f]: v }))} /></header>{(note ?? profile.notes[f]) && <p className="muted">{note ?? profile.notes[f]}</p>}{body}</section>;
-  const preloaded = roePreload(profile);
+  const field = (f: RuleField, body: ReactNode, note?: string) => <section className="rule-field" aria-label={FIELD_LABELS[f]}><header><h3>{FIELD_LABELS[f]}</h3><Status status={statusOf(status, f)} field={f} origin={f === 'roe' && teamRoe === roe ? undefined : origins[f]} onChange={v => setStatus(old => ({ ...old, [f]: v }))} /></header>{(note ?? profile.notes[f]) && <p className="muted">{note ?? profile.notes[f]}</p>}{body}</section>;
+  const preloaded = teamRoe ?? roePreload(profile);
   const summary = ruleRows(gameplay, status, `${resolved.stat.label.toUpperCase()} statistics`), unresolved = unresolvedRules(gameplay), assumed = assumedRules(gameplay, status);
   const roeControl = <><div className="seg" role="group" aria-label="ROE for this game"><button type="button" className="secondary" aria-pressed={roe === false} onClick={() => setRoe(false)}>ROE OFF</button><button type="button" className="secondary" aria-pressed={roe === true} onClick={() => setRoe(true)}>ROE ON</button></div>
-    <p className="muted">{roe === null ? 'Not chosen yet: pick ON or OFF for this game. ' : preloaded !== null && roe === preloaded ? `Using the ROE choice saved in this profile (${preloaded ? 'ON' : 'OFF'}). Tap to change it for this game only. ` : 'Chosen for this game. Save these rules as a profile to remember it. '}When off, ROE is gray with a reason everywhere; throw/error advancement details stay available.</p></>;
+    <p className="muted">{roe === null ? 'Not chosen yet: pick ON or OFF for this game. ' : preloaded !== null && roe === preloaded ? `Using ${teamRoe === undefined ? 'the saved ROE choice' : 'your team’s ROE default'} (${preloaded ? 'ON' : 'OFF'}). Tap to change it for this game only. ` : 'Chosen for this game only. '}When off, ROE is gray with a reason everywhere; throw/error advancement details stay available.</p></>;
   return <div className="panel rules-setup">
-    <div className="section-heading"><h2>3 · League rules</h2><button className="quiet small" onClick={onBack}>← Lineup</button></div>
-    <StepBar at="rules" />
-    <label>League profile<select value={profileKey} onChange={e => choose(e.target.value)}>{currentProfiles(profiles).map(p => <option key={`${p.profileId}@${p.version}`} value={`${p.profileId}@${p.version}`}>{p.name} · v{p.version}{p.status === 'draft' ? ' · draft' : ' · partly confirmed'}</option>)}</select></label>
-    <p className="info"><strong>{profile.status === 'draft' ? 'Draft' : 'Draft / partly confirmed'} — never an official rulebook.</strong> {profile.provenance}</p>
-    <details><summary>What confirmed / proposed / unconfirmed mean</summary><p className="muted">How sure you are about each rule. The label never changes what the game does: the value shown is the value used. Mark a rule <em>confirmed</em> once your league has said so.</p></details>
+    {publishTemplate ? <>
+      <div className="section-heading"><h2>Publish rule template · v{profile.version}</h2><button className="quiet small" disabled={publishing} onClick={onBack}>Cancel</button></div>
+      <label>Template name<input value={templateName} maxLength={80} onChange={e => setTemplateName(e.target.value)} /></label>
+      <p className="muted">Publishing makes this version available for new games.</p>
+    </> : <>
+      <div className="section-heading"><h2>3 · League rules</h2><button className="quiet small" onClick={onBack}>← Lineup</button></div>
+      <StepBar at="rules" />
+      {pinnedProfile ? <p>Scheduled rules: {pinnedProfile.name} · v{pinnedProfile.version}</p>
+        : <label>League profile<select value={profileKey(profile)} onChange={e => choose(e.target.value)}>{currentProfiles(available).map(p => <option key={profileKey(p)} value={profileKey(p)}>{p.name} · v{p.version}{p.status === 'draft' ? ' · draft' : ' · partly confirmed'}</option>)}</select></label>}
+      <p className="info"><strong>{profile.status === 'draft' ? 'Draft' : 'Draft / partly confirmed'} — never an official rulebook.</strong> {profile.provenance}</p>
+      <details><summary>What confirmed / proposed / unconfirmed mean</summary><p className="muted">How sure you are about each rule. The label never changes what the game does: the value shown is the value used. Mark a rule <em>confirmed</em> once your league has said so.</p></details>
+    </>}
     {!editing && <section className="rule-field" aria-label="Effective rules"><header><h3>Rules for this game</h3></header>
       <ul className="rule-summary"><li><span className="rule-name">Based on</span><strong>{basedOn ? ASSOCIATIONS[basedOn].name : 'No association'}</strong></li>{summary.map(r => <li key={r.field}><span className="rule-name">{r.label}</span><strong>{r.value}</strong><span className={`status-chip ${r.status}`}>{r.status}</span></li>)}
         <li><span className="rule-name">Courtesy runners</span><strong>{courtesyText(gameplay.courtesy)}</strong></li></ul></section>}
     {!editing && <section className="rule-field" aria-label="ROE availability"><header><h3>{FIELD_LABELS.roe}</h3><span className={`status-chip ${status.roe}`}>{status.roe}</span></header>{roeControl}</section>}
-    {unresolved.length > 0 && <div className="notice" role="note" aria-label="Rules that may need an umpire ruling"><strong>Not settled: the umpire may have to rule during the game</strong><ul className="summary-list">{unresolved.map(u => <li key={u.field}><strong>{u.label}.</strong> {u.detail}</li>)}</ul><p className="muted">Settle them under Edit rules to avoid those prompts. They are never treated as “off”.</p></div>}
-    {assumed.length > 0 && <p className="muted" aria-label="Rules not confirmed with your league">Not confirmed with your league (shown as currently set, not known): {assumed.map(a => `${a.label.toLowerCase()} — ${a.value}`).join('; ')}.</p>}
-    <button type="button" className="secondary full" aria-expanded={editing} onClick={() => setEditing(e => !e)}>{editing ? 'Done editing rules' : 'Edit rules'}</button>
+    {!publishTemplate && unresolved.length > 0 && <div className="notice" role="note" aria-label="Rules that may need an umpire ruling"><strong>Not settled: the umpire may have to rule during the game</strong><ul className="summary-list">{unresolved.map(u => <li key={u.field}><strong>{u.label}.</strong> {u.detail}</li>)}</ul><p className="muted">Settle them under Edit rules to avoid those prompts. They are never treated as “off”.</p></div>}
+    {!publishTemplate && assumed.length > 0 && <p className="muted" aria-label="Rules not confirmed with your league">Not confirmed with your league (shown as currently set, not known): {assumed.map(a => `${a.label.toLowerCase()} — ${a.value}`).join('; ')}.</p>}
+    {!publishTemplate && <button type="button" className="secondary full" aria-expanded={editing} onClick={() => setEditing(e => !e)}>{editing ? 'Done editing rules' : 'Edit rules'}</button>}
     {editing && <>
+    {!publishTemplate && <p className="muted">Changes apply to this game only.</p>}
     <section className="rule-field" aria-label="Based on"><header><h3>Based on</h3></header>
       <div className="seg" role="group" aria-label="Association">{ASSOCIATION_KEYS.map(a => <button type="button" key={a} className="secondary" aria-pressed={basedOn === a} onClick={() => chooseAssociation(a)}>{ASSOCIATIONS[a].name}</button>)}</div>
       <p className="muted">{basedOn ? ASSOCIATIONS[basedOn].summary : 'Not based on an association: every rule below is set by hand.'} Choosing an association sets those rules; change any of them below for your league.</p></section>
-    {field('innings', <div className="inline-fields"><label>Innings<input type="number" min={1} max={12} value={g.innings} onChange={e => set({ innings: Number(e.target.value) })} /></label><label>Run cap / half<input type="number" min={1} max={99} value={g.runCap} onChange={e => set({ runCap: Number(e.target.value) })} /></label><label className="check switch"><span>Final inning open</span><input type="checkbox" checked={g.openLastInning} onChange={e => set({ openLastInning: e.target.checked })} /></label></div>, profile.gameplay.innings === null ? 'From your setup. No league value was supplied — review it.' : undefined)}
+    {field('innings', publishTemplate ? <div className="inline-fields">
+      <label>Innings (blank = chosen per game)<input type="number" min={1} max={12} value={gameDefaults.innings ? '' : g.innings}
+        onChange={e => { setGameDefaults(old => ({ ...old, innings: !e.target.value })); set({ innings: Number(e.target.value || basics.innings) }); }} /></label>
+      <label>Run cap / half (blank = chosen per game)<input type="number" min={1} max={99} value={gameDefaults.runCap ? '' : g.runCap}
+        onChange={e => { setGameDefaults(old => ({ ...old, runCap: !e.target.value })); set({ runCap: Number(e.target.value || basics.runCap) }); }} /></label>
+      <label>Final inning<select value={gameDefaults.openLastInning ? '' : String(g.openLastInning)}
+        onChange={e => { setGameDefaults(old => ({ ...old, openLastInning: !e.target.value })); set({ openLastInning: e.target.value === 'true' }); }}>
+        <option value="">Chosen per game</option><option value="true">Open</option><option value="false">Capped</option>
+      </select></label>
+    </div> : <div className="inline-fields"><label>Innings<input type="number" min={1} max={12} value={g.innings} onChange={e => set({ innings: Number(e.target.value) })} /></label><label>Run cap / half<input type="number" min={1} max={99} value={g.runCap} onChange={e => set({ runCap: Number(e.target.value) })} /></label><label className="check switch"><span>Final inning open</span><input type="checkbox" checked={g.openLastInning} onChange={e => set({ openLastInning: e.target.checked })} /></label></div>, profile.gameplay.innings === null ? 'From your setup. No league value was supplied — review it.' : undefined)}
     {field('fence', <><div className="seg" role="group" aria-label="Fence mode">{MODES.map(([mode, label]) => <button type="button" key={mode} className="secondary" aria-pressed={g.fence.mode === mode} onClick={() => setFence({ mode })}>{label}</button>)}</div>
       {g.fence.mode === 'fixed' && <label>Total C per team<input type="number" min={0} max={99} value={g.fence.total ?? ''} onChange={e => setFence({ total: num(e.target.value) })} /></label>}
       {g.fence.mode === 'match' && <div className="inline-fields"><label>Initial per team N<input type="number" min={1} max={99} value={g.fence.initial ?? ''} onChange={e => setFence({ initial: num(e.target.value) })} /></label><label>May lead by K<input type="number" min={1} max={99} value={g.fence.lead ?? ''} onChange={e => setFence({ lead: num(e.target.value) })} /></label></div>}
@@ -350,9 +394,8 @@ export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, 
       <label className="check switch"><span>A legal fence HR counts every run, even past the half’s run cap</span><input type="checkbox" checked={g.fence.capException} onChange={e => setFence({ capException: e.target.checked })} /></label>
       <label className="check switch"><span>A legal fence HR walk-off counts every run (out-of-park exception)</span><input type="checkbox" checked={g.fence.walkoffException} onChange={e => setFence({ walkoffException: e.target.checked })} /></label></>, 'Counts credited allowed fence HRs for both teams. Runs never establish a fence count.')}
     {g.fence.mode !== 'none' && field('fencePenalty', <label>Over-limit fence ball<select value={g.fence.penalty} onChange={e => setFence({ penalty: e.target.value as 'unconfirmed' | 'dead-ball-out' })}><option value="unconfirmed">Not confirmed — record the umpire’s ruling each time (stats pending)</option><option value="dead-ball-out">Confirmed: batter dead-ball out (AB charged)</option></select></label>)}
-    {field('roe', roeControl)}
-    {field('extraErrorRbi', <><div className="seg" role="group" aria-label="Extra throw/error RBI">{(['inherit', 'on', 'off'] as const).map(v => <button type="button" key={v} className="secondary" aria-pressed={extra === v} onClick={() => setExtra(v)}>{v === 'inherit' ? `Inherit global (${globals.extraErrorRbi ? 'ON' : 'OFF'})` : v.toUpperCase()}</button>)}</div>
-      <label className="check switch"><span>Global default: allow errors for RBI (proposed ON)</span><input type="checkbox" checked={globals.extraErrorRbi} onChange={e => onSaveGlobals({ ...globals, extraErrorRbi: e.target.checked })} /></label>
+    {!publishTemplate && field('roe', roeControl)}
+    {!publishTemplate && field('extraErrorRbi', <><div className="seg" role="group" aria-label="Extra throw/error RBI">{(['inherit', 'on', 'off'] as const).map(v => <button type="button" key={v} className="secondary" aria-pressed={extra === v} onClick={() => setExtra(v)}>{v === 'inherit' ? `Inherit global (${globals.extraErrorRbi ? 'ON' : 'OFF'})` : v.toUpperCase()}</button>)}</div>
       <p className="muted">Resolves to <strong>{statPolicyLabel(resolved.stat.label)}</strong> statistics. Custom ON makes extra throw/error-mediated runs RBI-eligible (default YES, labeled custom); strict asks the scorer per run. Never creates hits.</p></>)}
     {field('absence', <div className="inline-fields"><label>Absent batter<select value={g.absence.policy} onChange={e => set({ absence: { ...g.absence, policy: e.target.value as GameplayRules['absence']['policy'] } })}><option value="unresolved">Unresolved — umpire rules each time</option><option value="skip">Skip (no PA, AB or out)</option><option value="auto-out">Auto-out</option></select></label>
       {g.absence.policy === 'auto-out' && <label>Auto-out repeats<select value={g.absence.repeat} onChange={e => set({ absence: { ...g.absence, repeat: e.target.value as 'each-turn' | 'once' } })}><option value="each-turn">Each due turn</option><option value="once">Once per slot</option></select></label>}
@@ -378,17 +421,14 @@ export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, 
         <label className="check switch"><span>Home leading after the visitors’ turn may end without the bottom</span><input type="checkbox" checked={g.mercy.homeLeadAfterTop} onChange={e => set({ mercy: { ...g.mercy, homeLeadAfterTop: e.target.checked } })} /></label>
         <label className="check switch"><span>Home reaching the lead while batting ends after that completed play</span><input type="checkbox" checked={g.mercy.homeBattingEnds} onChange={e => set({ mercy: { ...g.mercy, homeBattingEnds: e.target.checked } })} /></label></>}</>)}
     {field('calledScore', <label>Unfinished game score<select value={g.calledScore} onChange={e => set({ calledScore: e.target.value as GameplayRules['calledScore'] })}><option value="unconfirmed">Unconfirmed — choose at End Game</option><option value="actual">Keep the actual observed score</option><option value="revert">Revert to the last completed inning</option></select></label>)}
-    <section className="rule-field"><header><h3>Immutable game snapshot</h3><span className="badge">{resolved.league.hash} · {resolved.stat.hash}</span></header>
+    {!publishTemplate && <section className="rule-field"><header><h3>Immutable game snapshot</h3><span className="badge">{resolved.league.hash} · {resolved.stat.hash}</span></header>
       <ul className="summary-list"><li>{profile.name} v{profile.version} · {resolved.stat.label.toUpperCase()} statistics</li><li>{gameplay.innings} innings · cap {gameplay.runCap}{gameplay.openLastInning ? ' · final inning open' : ''} · ROE {roe === null ? 'NOT CHOSEN' : roe ? 'ON' : 'OFF'}</li><li>{fencePreview(gameplay)}</li><li>Absent: {gameplay.absence.policy}{gameplay.coed.enabled ? ` · coed ${gameplay.coed.trigger}` : ''}{gameplay.mercy.enabled ? ` · mercy ${gameplay.mercy.threshold} after ${gameplay.mercy.afterInning}` : ''}{gameplay.time.minutes ? ` · ${gameplay.time.minutes} min` : ' · time unconfigured'}</li></ul>
-      <p className="muted">Changing league rules later never changes this game.</p></section>
+      <p className="muted">Changing league rules later never changes this game.</p></section>}
     </>}
-    {problems.length > 0 && <div className="error" role="alert"><strong>Before Start:</strong><ul className="summary-list">{problems.map(p => <li key={p}>{p}</li>)}</ul></div>}
+    {problems.length > 0 && <div className="error" role="alert"><strong>{publishTemplate ? 'Before publishing' : 'Before Start:'}</strong><ul className="summary-list">{problems.map(p => <li key={p}>{p}</li>)}</ul></div>}
     {message && <p className="info" role="status">{message}</p>}
-    {message && roeNote && <p className="muted">{roeNote}</p>}
-    {canSaveProfile && <details><summary>Save these rules as a profile version</summary><p className="muted">Saving makes a new version; games already played keep theirs.</p>
-      <div className="button-row"><button type="button" className="secondary" disabled={busy} onClick={() => void save(false)}>Save as {profile.name} v{profile.version + 1}</button></div>
-      <label>New profile name (clone)<input value={newName} maxLength={80} onChange={e => setNewName(e.target.value)} placeholder={`${profile.name} (copy)`} /></label>
-      <div className="button-row"><button type="button" className="secondary" disabled={busy} onClick={() => void save(true)}>Save as new profile</button></div></details>}
-    <div className="sticky-actions"><button className="primary full big" disabled={busy || problems.length > 0} onClick={start}>Start game →</button></div>
+    <div className="sticky-actions">{publishTemplate
+      ? <button type="button" className="primary full big" disabled={publishing || busy || problems.length > 0 || !templateName.trim()} onClick={() => void publish()}>Publish version {profile.version}</button>
+      : <button className="primary full big" disabled={busy || problems.length > 0} onClick={start}>Start game →</button>}</div>
   </div>;
 }

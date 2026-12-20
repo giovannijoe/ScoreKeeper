@@ -272,6 +272,7 @@ function LeagueAdminPanel({ gateway, busy, teams, onOpenTeam, onChanged }: {
   onChanged?: () => void;
 }) {
   const [status, setStatus] = useState<AccountStatus | null>(null);
+  const [canPublishTemplates, setCanPublishTemplates] = useState(false);
   const [serverTeams, setServerTeams] = useState<{ teamId: string; name: string; role: Role; isOwner: boolean }[] | null>(null);
   const [note, setNote] = useState('');
   const [message, setMessage] = useState('');
@@ -284,6 +285,7 @@ function LeagueAdminPanel({ gateway, busy, teams, onOpenTeam, onChanged }: {
   };
   useEffect(() => {
     let live = true;
+    void gateway.ruleTemplateAccess().then(access => { if (live) setCanPublishTemplates(access.template_ids.length > 0); }).catch(() => {});
     void gateway.accountStatus().then(s => { if (live) setStatus(s); }).catch(e => { if (live) setMessage(commandFailure(e)); });
     void gateway.listTeams().then(rows => { if (live) setServerTeams(rows.map(t => ({ teamId: t.id, name: t.name, role: t.role, isOwner: t.owned_by != null && t.owned_by === gateway.userId }))); }).catch(() => {});
     return () => { live = false; };
@@ -317,6 +319,7 @@ function LeagueAdminPanel({ gateway, busy, teams, onOpenTeam, onChanged }: {
         {active ? <p>This account is a <strong>League Admin</strong>.</p>
           : revoked ? <p>This account’s League Admin access is <strong>revoked</strong>. Teams it owns stay with it.</p>
           : <p>This account does not create its own cloud teams.</p>}
+        {active && canPublishTemplates && !status.is_app_admin && <a className="secondary small" href="#/rules">Manage rule templates</a>}
         {status.league_admin && <ul className="team-allocation" aria-label="Team allocation">
           <li>Owned teams: <strong>{status.league_admin.owned_count}</strong></li>
           <li>Team quota: <strong>{status.league_admin.team_quota}</strong></li>
@@ -423,6 +426,7 @@ function AppAdminPanel({ gateway, busy }: { gateway: CloudGateway; busy: boolean
   const disabled = busy || working;
   return <section className="panel" aria-label="App Admin">
     <h3>App Admin</h3>
+    <a className="secondary small" href="#/rules">Manage rule templates</a>
     <p className="muted">Approve League Admin requests, set team quotas, and review who owns each cloud team.</p>
     <h4>League Admin requests</h4>
     {requests.length === 0 ? <p className="muted">No League Admin requests.</p> : <ul className="summary-list" aria-label="League Admin requests">{requests.map(r => <li key={r.request_id}>

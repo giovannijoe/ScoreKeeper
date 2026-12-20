@@ -45,7 +45,7 @@ export const isGatewayError = (e: unknown, kind?: GatewayErrorKind): e is Gatewa
 /** The game's head and scoring authority as the server reports them after every game call. */
 export interface GameHead { version: number; head_hash: string; authority_epoch: number; scorer_user_id: string | null; scorer_device_id: string | null; discarded: boolean; /** v0.9.4 */ status?: 'active' | 'complete'; /** v0.9.4 */ reopened_at?: string | null }
 
-export interface CloudTeam { id: string; name: string; player_order: string[]; default_lineup: { lineup: string[]; bench: string[] } | null; team_type?: TeamType | null; /** v0.9.6: the accountable Owner; optional because a v0.9.5 server does not have the column. */ owned_by?: string | null; row_version: number; created_at: string; updated_at: string; role: Role }
+export interface CloudTeam { id: string; name: string; player_order: string[]; default_lineup: { lineup: string[]; bench: string[] } | null; team_type?: TeamType | null; roe_default?: boolean | null; /** v0.9.6: the accountable Owner; optional because a v0.9.5 server does not have the column. */ owned_by?: string | null; row_version: number; created_at: string; updated_at: string; role: Role }
 export interface CloudPlayer { player_id: string; name: string; number: string; category: 'M' | 'F' | null; active: boolean; roster_status?: RosterStatus | null; removed_at: string | null; row_version: number }
 export interface CloudPreset { preset_id: string; name: string; lineup: string[]; bench: string[]; row_version: number; deleted_at: string | null }
 export interface CloudProfile { profile_id: string; version: number; body: LeagueProfile; content_hash: string }
@@ -110,7 +110,11 @@ export interface GameSummary { status: 'active' | 'complete'; us: number; them: 
 
 export type Result<T> = ({ ok: true } & T) | Refusal;
 
+export interface RuleTemplateAccess { is_app_admin: boolean; template_ids: string[] }
 export interface CloudGateway {
+  ruleTemplateAccess(): Promise<RuleTemplateAccess>;
+  publishRuleTemplate(profile: LeagueProfile): Promise<Result<{ created: boolean }>>;
+  setRuleTemplatePublisher(templateId: string, email: string, grant: boolean): Promise<void>;
   /** The signed-in user's id, or null. */
   readonly userId: string | null;
   /** This installation's device id (scoring authority is per user and device). */
@@ -127,7 +131,7 @@ export interface CloudGateway {
   // Teams, rosters, presets, league profiles.
   createTeam(teamId: string, name: string): Promise<Result<{ created: boolean; team_id: string; row_version: number }>>;
   /** `teamType` undefined leaves the team's type as it is (what a v0.9.1 device does). */
-  updateTeam(teamId: string, expectedRowVersion: number, name: string, playerOrder: string[], defaultLineup: { lineup: string[]; bench: string[] } | null, mutationId?: string, teamType?: TeamType): Promise<Result<{ row_version: number }> | (Refusal & { row_version?: number })>;
+  updateTeam(teamId: string, expectedRowVersion: number, name: string, playerOrder: string[], defaultLineup: { lineup: string[]; bench: string[] } | null, mutationId?: string, teamType?: TeamType, roeDefault?: boolean | null): Promise<Result<{ row_version: number }> | (Refusal & { row_version?: number })>;
   savePlayers(teamId: string, players: PlayerWrite[], mutationId?: string): Promise<Result<{ row_versions: Record<string, number> }> | (Refusal & { conflicts?: { player_id: string; row_version: number }[] })>;
   savePreset(teamId: string, presetId: string, expectedRowVersion: number, name: string, lineup: string[], bench: string[], deleted?: boolean, mutationId?: string): Promise<Result<{ row_version: number }> | (Refusal & { row_version?: number })>;
   addProfileVersion(teamId: string, profile: LeagueProfile): Promise<Result<{ created: boolean; content_hash: string }>>;

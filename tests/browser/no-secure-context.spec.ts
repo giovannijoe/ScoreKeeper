@@ -1,5 +1,5 @@
 // Bug condition: non-secure context (plain HTTP on a LAN address) where crypto.randomUUID is undefined.
-// Save as new profile, Start game and recording a play must still work and must not throw.
+// Edit game rules, Start game and recording a play must still work and must not throw.
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { fixture } from './fixtures.ts';
@@ -16,18 +16,16 @@ async function withoutRandomUUID(page: Page): Promise<string[]> {
 }
 
 test.describe('No secure context · crypto.randomUUID unavailable', () => {
-  test('A: Save as new profile shows the saved message and stores a local- profile', async ({ page }) => {
+  test('A: game rules can be changed without writing a profile', async ({ page }) => {
     const errors = await withoutRandomUUID(page);
     await openSetup(page);
     expect(await page.evaluate(() => typeof crypto.randomUUID)).toBe('undefined');
     await toConfirm(page);
-    await page.getByText('Save these rules as a profile version').click();
-    await page.getByLabel('New profile name (clone)').fill('Friday Rec');
-    await tap(page, 'Save as new profile');
-    await expect(page.getByRole('status').filter({ hasText: 'Saved Friday Rec v1.' })).toBeVisible({ timeout: 5000 });
-    const stored = await storedProfiles(page);
-    expect(stored).toHaveLength(1);
-    expect(stored[0].profileId).toMatch(/^local-/);
+    await tap(page, 'Edit rules');
+    await page.getByLabel('Run cap / half').fill('9');
+    await startGame(page);
+    expect((await storedGame(page)).config.league.gameplay.runCap).toBe(9);
+    expect(await storedProfiles(page)).toEqual([]);
     expect(errors).toEqual([]);
   });
 

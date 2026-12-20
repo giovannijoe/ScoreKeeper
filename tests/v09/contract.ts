@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGame as engineGame } from '../../src/domain/engine.ts';
+import { SEED_PROFILES } from '../../src/domain/profiles.ts';
 import type { GameState } from '../../src/domain/types.ts';
 import { chainHashes, configHash } from '../../src/sync/canonical.ts';
 import { isGatewayError } from '../../src/sync/gateway.ts';
@@ -42,6 +43,40 @@ const players = (ids: string[], expected = 0): PlayerWrite[] => ids.map((id, i) 
 
 export function runContract(env: ContractEnv): void {
   const t = (name: string, fn: () => Promise<void>) => test(`[${env.name}] ${name}`, fn);
+
+  t('template publishing is scoped, immutable, and disabled by League Admin revocation', async () => {
+    const admin = (await env.newUser('template-app', { appAdmin: true })).device('a');
+    const delegateUser = await env.newUser('template-delegate'), delegate = delegateUser.device('b');
+    const id = uniq('template-contract');
+    const profile = { ...SEED_PROFILES[0], profileId: id };
+    await forbidden(delegate.publishRuleTemplate(profile), 'unassigned publisher');
+    await admin.setRuleTemplatePublisher(id, delegateUser.email, true);
+    assert.deepEqual((await delegate.ruleTemplateAccess()).template_ids, [id]);
+    await forbidden(delegate.publishRuleTemplate({ ...profile, profileId: uniq('template-other') }), 'wrong template scope');
+    assert.deepEqual(await delegate.publishRuleTemplate(profile), { ok: true, created: true });
+    assert.deepEqual(await delegate.publishRuleTemplate(profile), { ok: true, created: false });
+    assert.deepEqual(await delegate.publishRuleTemplate({ ...profile, name: 'Replace prior' }), { ok: false, code: 'PROFILE_VERSION_EXISTS' });
+    await admin.adminSetLeagueAdmin(delegateUser.email, false);
+    assert.deepEqual((await delegate.ruleTemplateAccess()).template_ids, []);
+    await forbidden(delegate.publishRuleTemplate({ ...profile, version: 2 }), 'revoked league admin');
+    assert.deepEqual(await admin.publishRuleTemplate({ ...profile, version: 2 }), { ok: true, created: true });
+  });
+
+  t('ROE is a versioned team setting that can be cleared and old clients preserve it', async () => {
+    const owner = (await env.newUser('roe-owner')).device('a');
+    const outsider = (await env.newUser('roe-outsider')).device('b');
+    const team = uniq('roe-team');
+    assert.ok((await owner.createTeam(team, 'ROE Test')).ok);
+    await forbidden(outsider.updateTeam(team, 1, 'ROE Test', [], null, undefined, undefined, true), 'outsider setting ROE');
+    assert.ok((await owner.updateTeam(team, 1, 'ROE Test', [], null, undefined, undefined, true)).ok);
+    assert.equal((await owner.listTeams()).find(t => t.id === team)?.roe_default, true);
+    assert.ok((await owner.updateTeam(team, 2, 'Older client', [], null)).ok);
+    assert.equal((await owner.listTeams()).find(t => t.id === team)?.roe_default, true);
+    const stale = await owner.updateTeam(team, 2, 'Stale', [], null, undefined, undefined, null);
+    assert.equal(stale.ok, false);
+    assert.ok((await owner.updateTeam(team, 3, 'ROE Test', [], null, undefined, undefined, null)).ok);
+    assert.equal((await owner.listTeams()).find(t => t.id === team)?.roe_default, null);
+  });
 
   t('a signed-in user creates a team and becomes its owner; the id is idempotent for them and taken for anyone else', async () => {
     const a = await env.newUser('owner'), b = await env.newUser('other'); const ga = a.device('a1'), gb = b.device('b1'); const team = uniq('team');

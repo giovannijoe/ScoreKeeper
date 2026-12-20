@@ -19,7 +19,7 @@ const isId = (x: unknown): x is string => typeof x === 'string' && x.trim() !== 
 const clone = <T>(x: T): T => structuredClone(x);
 
 interface User { id: string; email: string }
-interface TeamRow { id: string; name: string; player_order: string[]; default_lineup: { lineup: string[]; bench: string[] } | null; team_type: TeamType | null; owned_by: string | null; row_version: number; created_by: string; created_at: string; updated_at: string; deleted_at: string | null }
+interface TeamRow { id: string; name: string; player_order: string[]; default_lineup: { lineup: string[]; bench: string[] } | null; team_type: TeamType | null; roe_default?: boolean | null; owned_by: string | null; row_version: number; created_by: string; created_at: string; updated_at: string; deleted_at: string | null }
 /** v0.9.6 (B-205): one row per account ever granted League Admin. Revoked rows keep their quota and history. */
 export interface LeagueAdminRow { user_id: string; active: boolean; team_quota: number; granted_at: string; granted_by: string | null; revoked_at: string | null; revoked_by: string | null; updated_at: string }
 interface Invitation { id: string; team_id: string; email: string; role: Role; code_hash: string; expires_at: number; accepted_at: string | null; revoked_at: string | null; created_by: string }
@@ -36,6 +36,8 @@ export class FakeCloud {
   scheduled = new Map<string, Map<string, CloudScheduledPlan>>();
   invitations: Invitation[] = [];
   /** v0.9.6 (B-205): the one source of the account-level ability to create and own teams. */
+  ruleTemplates = new Map<string, LeagueProfile>();
+  templatePublishers = new Map<string, Set<string>>();
   leagueAdmins = new Map<string, LeagueAdminRow>();
   /** v0.9.5 (B-109): App Administrators and the Captain/League Admin request list. */
   appAdmins = new Set<string>();
@@ -115,7 +117,7 @@ export class FakeGateway implements CloudGateway {
   constructor(server: FakeCloud, userId: string | null, deviceId: string) { this.s = server; this.userId = userId; this.deviceId = deviceId; }
 
   listTeams(): Promise<CloudTeam[]> {
-    return this.s.call(() => { const uid = this.s.uid(this.userId); return [...this.s.teams.values()].flatMap(t => { const role = this.s.roleOf(t.id, uid); return role ? [{ id: t.id, name: t.name, player_order: t.player_order, default_lineup: t.default_lineup, team_type: t.team_type, owned_by: t.owned_by, row_version: t.row_version, created_at: t.created_at, updated_at: t.updated_at, role }] : []; }); });
+    return this.s.call(() => { const uid = this.s.uid(this.userId); return [...this.s.teams.values()].flatMap(t => { const role = this.s.roleOf(t.id, uid); return role ? [{ id: t.id, name: t.name, player_order: t.player_order, default_lineup: t.default_lineup, team_type: t.team_type, roe_default: t.roe_default ?? null, owned_by: t.owned_by, row_version: t.row_version, created_at: t.created_at, updated_at: t.updated_at, role }] : []; }); });
   }
   teamRecords(teamId: string): Promise<TeamRecords> {
     return this.s.call(() => {
@@ -158,7 +160,7 @@ export class FakeGateway implements CloudGateway {
       return { ok: true as const, created: true, team_id: teamId, row_version: 1 };
     });
   }
-  updateTeam(teamId: string, expectedRowVersion: number, name: string, playerOrder: string[], defaultLineup: { lineup: string[]; bench: string[] } | null, mutationId?: string, teamType?: TeamType) {
+  updateTeam(teamId: string, expectedRowVersion: number, name: string, playerOrder: string[], defaultLineup: { lineup: string[]; bench: string[] } | null, mutationId?: string, teamType?: TeamType, roeDefault?: boolean | null) {
     return this.s.call(() => {
       this.s.requireRole(teamId, this.userId, 'co_captain'); /* v0.9.4: was scorer */ const uid = this.userId!;
       const prior = this.s.remembered(uid, mutationId, 'update_team'); if (prior) return prior as { ok: true; row_version: number };
@@ -167,7 +169,7 @@ export class FakeGateway implements CloudGateway {
       if (!Array.isArray(playerOrder) || playerOrder.length > 60 || !playerOrder.every(isId)) throw invalid('player order');
       const t = this.s.teams.get(teamId)!;
       if (t.row_version !== expectedRowVersion) return { ok: false as const, code: 'ROW_VERSION_CONFLICT' as const, row_version: t.row_version };
-      Object.assign(t, { name: name.trim(), player_order: [...playerOrder], default_lineup: defaultLineup ? clone(defaultLineup) : null, team_type: teamType ?? t.team_type, row_version: t.row_version + 1, updated_at: this.s.nowIso() });
+      Object.assign(t, { name: name.trim(), player_order: [...playerOrder], default_lineup: defaultLineup ? clone(defaultLineup) : null, team_type: teamType ?? t.team_type, roe_default: roeDefault === undefined ? t.roe_default : roeDefault, row_version: t.row_version + 1, updated_at: this.s.nowIso() });
       return this.s.remember(uid, mutationId, 'update_team', { ok: true as const, row_version: t.row_version });
     });
   }
@@ -475,6 +477,45 @@ export class FakeGateway implements CloudGateway {
     // The previous Owner keeps the Captain role and membership; created_by and row_version never change.
     team.owned_by = target.id;
     return { ok: true as const, owned_by_email: e, previous_owner: previousOwner ?? undefined, new_owner: target.id, prior_role: priorRole };
+  }
+
+  ruleTemplateAccess() {
+    return this.s.call(() => {
+      const uid = this.s.uid(this.userId);
+      return { is_app_admin: this.s.isAppAdmin(uid), template_ids: this.s.isTeamAdmin(uid)
+        ? [...this.s.templatePublishers].filter(([, users]) => users.has(uid)).map(([id]) => id).sort() : [] };
+    });
+  }
+  publishRuleTemplate(profile: LeagueProfile) {
+    return this.s.call(() => {
+      const uid = this.s.uid(this.userId), id = profile?.profileId;
+      if (!this.s.isAppAdmin(uid) && !(this.s.isTeamAdmin(uid) && this.s.templatePublishers.get(id)?.has(uid))) throw forbidden();
+      if (!/^template-[a-z0-9-]{1,70}$/.test(id) || !Number.isSafeInteger(profile.version) || profile.version < 1
+        || profile.version > 100000 || !profile.name.trim() || profile.name.trim().length > 80) throw invalid('rule template');
+      const saved = clone(profile);
+      delete saved.savedAt; delete saved.roeConfigured;
+      saved.gameplay.roeEnabled = false;
+      saved.extraErrorRbi = 'inherit';
+      const key = `${id}@${saved.version}`, existing = this.s.ruleTemplates.get(key);
+      if (existing && canonicalJson(existing) === canonicalJson(saved)) return { ok: true as const, created: false };
+      const min = id.startsWith('template-seed-') ? 1 : 0;
+      const latest = Math.max(min, ...[...this.s.ruleTemplates.values()].filter(p => p.profileId === id).map(p => p.version));
+      if (saved.version !== latest + 1) return { ok: false as const, code: 'PROFILE_VERSION_EXISTS' as const };
+      this.s.ruleTemplates.set(key, saved);
+      return { ok: true as const, created: true };
+    });
+  }
+  setRuleTemplatePublisher(id: string, email: string, grant: boolean) {
+    return this.s.call(() => {
+      const uid = this.s.uid(this.userId);
+      if (!this.s.isAppAdmin(uid)) throw forbidden();
+      const target = [...this.s.users.values()].find(user => user.email === email.trim().toLowerCase());
+      if (!/^template-[a-z0-9-]{1,70}$/.test(id) || !target || (grant && !this.s.isTeamAdmin(target.id))) throw invalid('template publisher');
+      const users = this.s.templatePublishers.get(id) ?? new Set<string>();
+      if (grant) users.add(target.id);
+      else users.delete(target.id);
+      this.s.templatePublishers.set(id, users);
+    });
   }
 
   accountStatus(): Promise<AccountStatus> {

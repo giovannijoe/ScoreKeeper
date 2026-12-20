@@ -40,6 +40,7 @@ interface TeamsProps {
   games?: readonly LibrarySummary[]; onOpenStats?: () => void;
   /** v0.9.5 (SK-10): profiles available to a prepared game, and who may start one. */
   profiles?: LeagueProfile[];
+  templates?: LeagueProfile[];
   canStart?: (team: Team) => boolean;
   onStartPlan?: (team: Team, plan: ScheduledPlan) => void;
 }
@@ -59,7 +60,7 @@ function keepVolatile(key: string, entry: Editing | null) {
 export function Teams({ draftContext = null, ...props }: TeamsProps) {
   return <TeamsForContext key={JSON.stringify(draftContext)} {...props} draftContext={draftContext} />;
 }
-function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onImport, onBack, backLabel = '← Back to setup', inGame = false, draftContext = null, canReadDraft, canEdit, canDelete, cloudStatus, canCreate = true, allocationLeft = null, teamGroup, openTeamId = null, onOpenTeamConsumed, onOpenTeam, games = [], onOpenStats, profiles = [], canStart, onStartPlan }: TeamsProps) {
+function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onImport, onBack, backLabel = '← Back to setup', inGame = false, draftContext = null, canReadDraft, canEdit, canDelete, cloudStatus, canCreate = true, allocationLeft = null, teamGroup, openTeamId = null, onOpenTeamConsumed, onOpenTeam, games = [], onOpenStats, profiles = [], templates = [], canStart, onStartPlan }: TeamsProps) {
   const store = useMemo(() => { try { return rosterDraftStore(window.localStorage, draftContext); } catch { return null; } }, [draftContext]);
   const key = (teamId: string) => rosterDraftKey(draftContext, teamId);
   const entries = (): Editing[] => {
@@ -153,7 +154,7 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
       <div className="team-title"><strong>{team.name || 'Unnamed team'}</strong><TeamTypeBadge type={team.teamType} /><TeamSettings team={team} allowUnset={!baseline?.teamType} update={update} /></div>
       <div className="seg side-pill team-sections" role="group" aria-label="Team sections">{(['roster', 'lineups', 'games'] as const).map(k => <button type="button" key={k} aria-pressed={section === k} onClick={() => setSection(k)}>{k === 'roster' ? 'Roster' : k === 'lineups' ? 'Lineups' : 'Games'}</button>)}</div>
       {section === 'lineups' && <TeamLineups team={team} onChange={update} disabled={saving} />}
-      {section === 'games' && <TeamGames team={team} games={games} onOpenStats={onOpenStats} profiles={profiles} onChange={update} onCommit={commit} canEdit={!saving} canStart={canStart?.(team) ?? false} onStartPlan={onStartPlan ? p => onStartPlan(team, p) : undefined} />}
+      {section === 'games' && <TeamGames team={team} games={games} onOpenStats={onOpenStats} profiles={profiles} templates={templates} onChange={update} onCommit={commit} canEdit={!saving} canStart={canStart?.(team) ?? false} onStartPlan={onStartPlan ? p => onStartPlan(team, p) : undefined} />}
       {section === 'roster' && <>
       <div className="section-heading"><h2>Roster</h2><span className="muted">{team.players.filter(p => p.active).length} active of {team.players.length}</span></div>
       <TeamRoster team={team} disabled={saving} onChange={players => update({ players })} /></>}
@@ -310,8 +311,8 @@ function LineupEditor({ team, spec, named, initialName, title, disabled, onSave,
 }
 
 /** v0.9.5 (SK-10): the Games section holds prepared games, their own lineups and the games already saved on this device. */
-export function TeamGames({ team, games, onOpenStats, profiles = [], onChange, onCommit, canEdit = false, canStart = false, onStartPlan }: {
-  team: Team; games: readonly LibrarySummary[]; onOpenStats?: () => void; profiles?: LeagueProfile[];
+export function TeamGames({ team, games, onOpenStats, profiles = [], templates = [], onChange, onCommit, canEdit = false, canStart = false, onStartPlan }: {
+  team: Team; games: readonly LibrarySummary[]; onOpenStats?: () => void; profiles?: LeagueProfile[]; templates?: LeagueProfile[];
   onChange?: (team: Team) => void; canEdit?: boolean; canStart?: boolean; onStartPlan?: (plan: ScheduledPlan) => void;
   /** Saving or cancelling a scheduled game commits the team at once (it uploads for a cloud team), instead of leaving a device-only
    *  draft that waits for Save team. Resolves false when the team was not saved; the change is then kept in the draft. */
@@ -322,7 +323,7 @@ export function TeamGames({ team, games, onOpenStats, profiles = [], onChange, o
     if (onCommit) void onCommit(next).then(ok => { if (ok) done?.(); });
     else { onChange?.(next); done?.(); }
   };
-  if (editing) return <ScheduledPlanEditor team={team} plan={editing} profiles={profiles}
+  if (editing) return <ScheduledPlanEditor team={team} plan={editing} profiles={profiles} choices={templates}
     onCancel={() => setEditing(null)}
     onSave={plan => apply(withScheduledPlan(team, plan, new Date().toISOString()), () => setEditing(null))} />;
   const upcoming = upcomingPlans(team);
@@ -331,7 +332,7 @@ export function TeamGames({ team, games, onOpenStats, profiles = [], onChange, o
   const text = { W: 'Win', L: 'Loss', T: 'Tie', live: 'In progress' } as const;
   const newPlan = (): ScheduledPlan => {
     const r = resolveLineup(team, team.defaultLineup);
-    const profile = profiles[0];
+    const profile = templates[0];
     return { id: newId(), opponent: '', date: localDay(), time: '', side: 'away', profileId: profile?.profileId ?? 'seed-generic', profileVersion: profile?.version ?? 1,
       lineup: r.lineup.map(p => p.id), bench: r.bench.map(p => p.id), notAttending: [], status: 'scheduled' };
   };
@@ -372,14 +373,18 @@ export function TeamGames({ team, games, onOpenStats, profiles = [], onChange, o
 const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
 /** Edit the prepared game's metadata. The lineup is edited separately and never writes to the team roster. */
-export function ScheduledPlanEditor({ team, plan, profiles, onCancel, onSave }: { team: Team; plan: ScheduledPlan; profiles: LeagueProfile[]; onCancel: () => void; onSave: (plan: ScheduledPlan) => void }) {
+export function ScheduledPlanEditor({ team, plan, profiles, choices, onCancel, onSave }: { team: Team; plan: ScheduledPlan; profiles: LeagueProfile[]; choices: LeagueProfile[]; onCancel: () => void; onSave: (plan: ScheduledPlan) => void }) {
   const [draft, setDraft] = useState(plan);
   const [lineupOpen, setLineupOpen] = useState(false);
   const [problem, setProblem] = useState('');
   if (lineupOpen) return <ScheduledLineupEditor team={team} date={draft.date} spec={{ lineup: draft.lineup, bench: draft.bench, notAttending: draft.notAttending }}
     onCancel={() => setLineupOpen(false)}
     onSave={spec => { setDraft(d => ({ ...d, ...spec })); setLineupOpen(false); }} />;
-  const chosen = profiles.some(p => profileKey(p) === `${draft.profileId}@${draft.profileVersion}`);
+  const savedKey = `${draft.profileId}@${draft.profileVersion}`;
+  const chosen = profiles.find(p => profileKey(p) === savedKey);
+  const current = choices.some(p => profileKey(p) === savedKey);
+  const latest = choices.find(p => p.profileId === draft.profileId || p.profileId === `template-${draft.profileId}`);
+  const selectProfile = (p: LeagueProfile) => setDraft({ ...draft, profileId: p.profileId, profileVersion: p.version });
   return <section className="lineup-editor" aria-label="Scheduled game">
     <div className="section-heading"><h2>{plan.id && team.scheduledGames?.some(p => p.id === plan.id) ? 'Edit scheduled game' : 'Schedule a game'}</h2><button type="button" className="quiet small" onClick={onCancel}>Cancel</button></div>
     <label>Opponent<input value={draft.opponent} maxLength={100} placeholder="e.g. Northside Owls" onChange={e => setDraft({ ...draft, opponent: e.target.value })} /></label>
@@ -388,9 +393,15 @@ export function ScheduledPlanEditor({ team, plan, profiles, onCancel, onSave }: 
       <label>Time (optional)<input type="time" value={draft.time} onChange={e => setDraft({ ...draft, time: e.target.value })} /></label>
       <label>Home or away<select value={draft.side} onChange={e => setDraft({ ...draft, side: e.target.value as 'away' | 'home' })}><option value="away">Away</option><option value="home">Home</option></select></label>
     </div>
-    <label>League rules<select value={`${draft.profileId}@${draft.profileVersion}`} onChange={e => { const p = profiles.find(x => profileKey(x) === e.target.value); if (p) setDraft({ ...draft, profileId: p.profileId, profileVersion: p.version }); }}>
-      {!chosen && <option value={`${draft.profileId}@${draft.profileVersion}`}>Profile version not on this device</option>}
-      {profiles.map(p => <option key={profileKey(p)} value={profileKey(p)}>{p.name} · v{p.version}</option>)}
+    {!current && <p>{chosen ? `Scheduled rules: ${chosen.name} · v${chosen.version}` : 'Scheduled rule version is unavailable on this device.'}
+      {latest && <> <button type="button" className="secondary small" onClick={() => selectProfile(latest)}>Use v{latest.version}</button></>}
+    </p>}
+    <label>League rules<select value={current ? savedKey : ''} onChange={e => {
+      const profile = choices.find(p => profileKey(p) === e.target.value);
+      if (profile) selectProfile(profile);
+    }}>
+      {!current && <option value="" disabled>Choose a current template</option>}
+      {choices.map(p => <option key={profileKey(p)} value={profileKey(p)}>{p.name} · v{p.version}</option>)}
     </select></label>
     <p className="muted">Lineup changes apply only to this game.</p>
     <div className="button-row"><button type="button" className="secondary" onClick={() => setLineupOpen(true)}>Edit lineup · {draft.lineup.length} batting · {draft.bench.length} bench · {draft.notAttending.length} not attending</button></div>

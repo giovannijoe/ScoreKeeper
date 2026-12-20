@@ -36,11 +36,12 @@ Each spec builds a deterministic game with the real engine (`fixtures.ts`, fixed
 | `team-mobile` | v0.9.9 player expansion, focus and identity after reordering, plus a same-day doubleheader with independent times, rules and lineups |
 | `teams` | v0.6 Team Management: team and roster CRUD, persistence across reload, saved team into game setup (player ids, no slot ids on screen), JSON export / import between browsers, touch sizes, v0.5 database upgrade |
 | `lineups` | v0.6 reusable lineups: team selection, reorder, batting order / bench moves, default lineup and named presets, roster changes after saving, substitutions, active game unchanged when the team changes |
-| `profile-ux` | v0.6 compact Confirm Game, Edit rules, ROE inheritance from saved profiles, unresolved-rule list, frozen snapshots |
+| `profile-ux` | v0.6 compact Confirm Game, game-only rule edits, team ROE defaults, unresolved-rule list, frozen snapshots |
 | `quick-setup` | v0.6 quick game setup for a returning user: remembered team / lineup / profile, summary, game-only adjustments, changing selections, full validation, same game as the rules screen, original screen when it does not apply |
 | `dialog-a11y` | Escape, focus trap, inert background, scroll lock and focus restoration for every dialog |
 | `setup` | Setup screen (created through the real Setup → Confirm → Start flow, not a backup): roster reorder, remove, add batter / bench, coed M/F marks, Back keeps edits; checks the saved lineup and player ids |
-| `confirm-game` | Confirm Game: seed, saved and cloned league profiles; run cap, open final inning, mercy, time and absence rules; Start gating; the saved game's frozen rules |
+| `rule-templates` | App Admin publication, latest-only guest picker, and pinned scheduled games |
+| `confirm-game` | Confirm Game: template selection and game-only overrides; run cap, open final inning, mercy, time and absence rules; Start gating; the saved game's frozen rules |
 | `coed` | Coed walk: two-base walk before a woman, she takes first base or bats, forced runs, Undo, saved statistics and bases |
 | `more-drawer` | More drawer: declared infield fly, umpire-confirmed legal fence HR, runner tagged out between plays |
 | `fence-reconcile` | Game controls → Fence counts: reconciling an unknown count, validation, effect on the matching rule, Undo |

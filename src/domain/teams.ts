@@ -24,7 +24,7 @@ export const withRosterStatus = (p: RosterPlayer, status: RosterStatus): RosterP
 
 export interface RosterPlayer { id: string; name: string; number: string; category?: RuleCategory; active: boolean; rosterStatus?: RosterStatus }
 /** `players` order is the default batting order when the team is loaded into Setup. */
-export interface Team { teamId: string; name: string; players: RosterPlayer[]; createdAt: string; updatedAt: string; teamType?: TeamType; defaultLineup?: LineupSpec; presets?: LineupPreset[]; scheduledGames?: ScheduledPlan[] }
+export interface Team { teamId: string; name: string; players: RosterPlayer[]; createdAt: string; updatedAt: string; teamType?: TeamType; roeDefault?: boolean; defaultLineup?: LineupSpec; presets?: LineupPreset[]; scheduledGames?: ScheduledPlan[] }
 /** v0.9.5 (SK-10): a prepared game. Metadata and a per-game lineup only; the active play log is a separate game once started.
  *  `pendingStartGameId` is local only: the game was started offline and its plan link still needs the cloud. */
 export interface ScheduledPlan {
@@ -183,12 +183,13 @@ function readPlayer(raw: unknown): RosterPlayer | null {
 /** Strict structural check used for imported files and for records read back from storage. */
 export function readTeam(raw: unknown): Team | null {
   if (!isObject(raw)) return null;
-  const { teamId, name, players, createdAt, updatedAt, teamType } = raw;
+  const { teamId, name, players, createdAt, updatedAt, teamType, roeDefault } = raw;
   if (typeof teamId !== 'string' || !teamId || teamId.length > 100 || typeof name !== 'string' || !isoTime(createdAt) || !isoTime(updatedAt) || !Array.isArray(players)) return null;
   const read = players.map(readPlayer);
   if (read.some(p => p === null)) return null;
   if (teamType !== undefined && !TEAM_TYPES.includes(teamType as TeamType)) return null;
-  const team: Team = { teamId, name, players: read as RosterPlayer[], createdAt, updatedAt, ...(teamType ? { teamType: teamType as TeamType } : {}) };
+  if (roeDefault !== undefined && typeof roeDefault !== 'boolean') return null;
+  const team: Team = { ...(typeof roeDefault === 'boolean' ? { roeDefault } : {}), teamId, name, players: read as RosterPlayer[], createdAt, updatedAt, ...(teamType ? { teamType: teamType as TeamType } : {}) };
   // Saved lineups (Task 2) are optional. A malformed one invalidates the team; ids of players no longer on the roster are simply dropped.
   if (raw.defaultLineup !== undefined) { const spec = readSpec(raw.defaultLineup); if (!spec) return null; team.defaultLineup = pruneSpec(spec, team); }
   if (raw.presets !== undefined) {

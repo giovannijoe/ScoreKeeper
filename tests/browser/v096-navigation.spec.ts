@@ -176,7 +176,7 @@ test.describe('v0.9.6 navigation', () => {
       await expectNoBottomNav(d.page);
       await tap(d.page, 'Rule profiles');
       await expect(d.page).toHaveURL(path('rules'));
-      await expect(d.page.getByRole('heading', { name: 'Rule profiles' })).toBeVisible();
+      await expect(d.page.getByRole('heading', { name: 'Rule templates' })).toBeVisible();
       await expectAppNav(d.page, 'ACCOUNT');
     } finally {
       await d.context.close();

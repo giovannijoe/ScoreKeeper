@@ -10,7 +10,7 @@ Types: Bug (observed wrong behaviour), Finding (new need), Design, Wording, Hard
 
 | ID | Item | Type | Size | Schedule when |
 |---|---|---|---|---|
-| B-201 | League-level rule ownership (a league and its admin publish confirmed profiles that teams adopt) | Planned | L | After v1.0 with SK-15, unless Giovanni approves earlier (D-19) |
+| B-201 | App-wide immutable rule templates, delegated publishing per template, and game-only rule overrides | Approved | L | v1.0 pilot (D-69). A separate league entity and league membership remain part of SK-15. |
 | B-202 | Modern look for the CR tag on the base | Design | S | Redesign (v0.9.6+) |
 | B-203 | Why the `stats-season` baseline shows no About line (CI shows it stable) | Investigation | S | Any time; curiosity only |
 | B-204 | Dropped with the handover kit (D-41): the kit `sk fix` step no longer applies. Kept only so the ID is not reused | — | — | — |

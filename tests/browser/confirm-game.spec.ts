@@ -1,4 +1,4 @@
-// Workflow 10: Confirm Game rules: league profiles (seed, saved, cloned) and the run cap, mercy, time and absence settings that become the game's frozen rules.
+// Workflow 10: Confirm Game rules: rule templates and game-only overrides and the run cap, mercy, time and absence settings that become the game's frozen rules.
 // Games are started through the real screens; expectations read the saved game and saved profiles back out of IndexedDB.
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
@@ -42,60 +42,23 @@ test.describe('Confirm game · league profiles', () => {
     expect(saved.config.league.gameplay.roeEnabled).toBe(true);
     expect(saved.events).toHaveLength(0);
   });
-  test('Save as new profile clones the edited rules: it is listed and selected, saved on the device, survives a reload, and the seed is untouched', async ({ page }) => {
+  test('rule edits affect the game snapshot and leave the template picker and device profile store intact', async ({ page }) => {
     await confirmScreen(page, 'MLS Coed · v1 · partly confirmed');
-    await section(page, 'Scheduled innings').getByLabel('Run cap / half').fill('8');
-    await section(page, 'Mercy / run-ahead').getByLabel('Lead of at least').fill('10');
-    await page.getByText('Save these rules as a profile version').click();
-    await page.getByLabel('New profile name (clone)').fill('Friday Rec');
-    await tap(page, 'Save as new profile');
-    await expect(page.getByRole('status').filter({ hasText: 'Saved Friday Rec v1.' })).toHaveText('Saved Friday Rec v1. Existing games keep their own frozen snapshots.');
-    await expect(profileSelect(page).locator('option:checked')).toHaveText(/^Friday Rec · v1/);
-    await expect(section(page, 'Scheduled innings').getByLabel('Run cap / half')).toHaveValue('8');
-    const stored = await storedProfiles(page);
-    expect(stored).toHaveLength(1);
-    expect(stored[0]).toMatchObject({ name: 'Friday Rec', version: 1 });
-    expect(stored[0].profileId).toMatch(/^local-/);
-    expect(stored[0].gameplay.runCap).toBe(8);
-    expect(stored[0].gameplay.mercy).toMatchObject({ enabled: true, threshold: 10, afterInning: 5 });
-    // A new session finds the clone, and choosing it reloads the edited values.
-    await page.reload();
-    await openSetup(page);
-    await toConfirm(page);
-    await openRules(page); // v0.6: the detailed editor is behind Edit rules
-    await expect(profileSelect(page).locator('option')).toHaveCount(9); // 8 built-in + the new one
-    await profileSelect(page).selectOption({ label: 'Friday Rec · v1 · partly confirmed' });
-    await expect(profileSelect(page).locator('option:checked')).toHaveText(/^Friday Rec/);
-    await expect(section(page, 'Scheduled innings').getByLabel('Run cap / half')).toHaveValue('8');
-    await expect(section(page, 'Mercy / run-ahead').getByLabel('Lead of at least')).toHaveValue('10');
-    // The seed profile still has its own values.
-    await profileSelect(page).selectOption({ label: 'MLS Coed · v1 · partly confirmed' });
-    await expect(section(page, 'Mercy / run-ahead').getByLabel('Lead of at least')).toHaveValue('12');
-    // A game started from the clone carries the clone's identity and values.
-    await profileSelect(page).selectOption({ label: 'Friday Rec · v1 · partly confirmed' });
+    await page.getByLabel('Run cap / half').fill('9');
+    await expect(page.getByText('Changes apply to this game only.')).toBeVisible();
+    await expect(page.getByText('Save these rules as a profile version')).toHaveCount(0);
     await startGame(page);
-    const saved = await storedGame(page);
-    expect(saved.config.league.profileName).toBe('Friday Rec');
-    expect(saved.config.league.profileId).toBe(stored[0].profileId);
-    expect(saved.config.rules.runCap).toBe(8);
-    expect(saved.config.league.gameplay.mercy.threshold).toBe(10);
+    const game = await storedGame(page);
+    expect(game.config.league).toMatchObject({ profileId: 'seed-mls-coed', profileVersion: 1, gameplay: { runCap: 9 } });
+    expect(await storedProfiles(page)).toEqual([]);
+    await page.goto('./#/setup');
+    await page.getByLabel('Opponent').fill('A different opponent');
+    await toConfirm(page);
+    await expect(profileSelect(page).locator('option')).toHaveCount(8);
+    await openRules(page);
+    await expect(page.getByLabel('Run cap / half')).not.toHaveValue('9');
   });
-  test('Save as vN+1 adds a new version of the profile; the old one stays stored and only the new one is listed (v0.9.3, F8)', async ({ page }) => {
-    await confirmScreen(page, 'Generic baseline (no association) · v1 · draft');
-    await section(page, 'Scheduled innings').getByLabel('Run cap / half').fill('6');
-    await page.getByText('Save these rules as a profile version').click();
-    await tap(page, 'Save as Generic baseline (no association) v2');
-    await expect(page.getByRole('status').filter({ hasText: 'Saved Generic baseline (no association) v2.' })).toBeVisible();
-    await expect(profileSelect(page).locator('option:checked')).toHaveText(/v2/);
-    const stored = await storedProfiles(page);
-    expect(stored.map(p => [p.profileId, p.version])).toEqual([['seed-generic', 2]]);
-    expect(stored[0].gameplay.runCap).toBe(6);
-    // v0.9.3 (F8): only the current version is listed. Version 1 (the built-in seed) stays in the app, unchanged and hidden; games played under it keep their own copy.
-    const labels = await profileSelect(page).locator('option').allTextContents();
-    expect(labels.filter(l => l.startsWith('Generic baseline'))).toEqual(['Generic baseline (no association) · v2 · draft']);
-  });
-});
-test.describe('Confirm game · run cap, mercy, time and absence', () => {
+
   test('innings and run cap set here become the game rules, the header cap, and the summary', async ({ page }) => {
     await confirmScreen(page);
     const basics = section(page, 'Scheduled innings');

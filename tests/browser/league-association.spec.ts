@@ -27,7 +27,7 @@ test.describe('League rules based on an association', () => {
     await expect(summary(page)).toContainText('Based onNo association');
   });
 
-  test('choosing an association applies its rules; a new league saved from it keeps “based on” and its own limits', async ({ page }) => {
+  test('choosing an association applies its rules; a game using it keeps its own limits', async ({ page }) => {
     await openSetup(page);
     await coedOn(page); await toLineup(page);
     for (const row of await page.locator('.mf-btn', { hasText: 'M' }).all()) await row.click();
@@ -45,15 +45,10 @@ test.describe('League rules based on an association', () => {
     await expect(page.getByRole('group', { name: 'Coed walk option' }).getByRole('button')).toHaveCount(2); // USA Softball’s option is no longer offered
     await page.getByRole('group', { name: 'Fence mode' }).getByRole('button', { name: 'Fixed total C' }).click();
     await page.getByLabel('Total C per team').fill('3');
-    await page.getByText('Save these rules as a profile version').click();
-    await page.getByLabel('New profile name (clone)').fill('Whitby Tuesday');
-    await tap(page, 'Save as new profile');
-    await expect(page.getByRole('status').filter({ hasText: 'Saved Whitby Tuesday v1.' })).toBeVisible();
-    const saved = (await savedProfiles(page)).find(p => p.name === 'Whitby Tuesday')!;
-    expect(saved.basedOn).toBe('NSA');
-    expect([saved.gameplay.fence.mode, saved.gameplay.fence.total, saved.gameplay.fence.penalty, saved.gameplay.sacFly]).toEqual(['fixed', 3, 'dead-ball-out', 'outfield']);
     await startGame(page);
     const g = await storedGame(page);
+    expect(g.config.league.gameplay.fence).toMatchObject({ mode: 'fixed', total: 3, penalty: 'dead-ball-out' });
+    expect(await savedProfiles(page)).toEqual([]);
     expect(g.config.league.gameplay.sacFly).toBe('outfield');
     expect(g.config.league.gameplay.coed.femaleOptionOuts).toEqual([0, 1, 2]);
   });

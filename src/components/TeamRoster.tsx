@@ -31,6 +31,10 @@ export function TeamSettings({ team, allowUnset, update }: {
       {TEAM_TYPES.map(t => <option key={t} value={t}>{TEAM_TYPE_LABEL[t]}</option>)}
     </select></label>
     <p className="muted">{team.teamType ? `New players start as ${defaultCategory(team.teamType)}. Changing type leaves existing players unchanged.` : 'Team type sets the default M or F for new players. Leave unset for no default.'}</p>
+    <label>Track reached on error (ROE)<select value={team.roeDefault === undefined ? '' : String(team.roeDefault)}
+      onChange={e => update({ roeDefault: e.target.value === '' ? undefined : e.target.value === 'true' })}>
+      <option value="">Ask before each game</option><option value="true">On</option><option value="false">Off</option>
+    </select></label>
   </details>;
 }
 

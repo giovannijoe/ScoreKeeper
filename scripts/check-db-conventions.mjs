@@ -40,7 +40,9 @@ for (const f of migrations) {
     for (const g of m[1].matchAll(/(public\.[a-z_]+)\s*\(/gi)) granted.add(g[1].toLowerCase());
   for (const m of sql.matchAll(/\bgrant\s+([\s\S]*?)\bto\s+([a-z_,\s]+?);/gi)) {
     const what = m[1].toLowerCase(); const to = m[2].toLowerCase();
-    if (/\b(anon|public|service_role)\b/.test(to)) note(f, `grant to ${to.trim()} is not allowed: ${what.trim().slice(0, 60)}`);
+    // The guest catalog contains published template bodies only. Team profiles and all writes stay private.
+    const publicCatalog = what.trim() === 'select on public.rule_templates' && to.trim() === 'anon, authenticated';
+    if (!publicCatalog && /\b(anon|public|service_role)\b/.test(to)) note(f, `grant to ${to.trim()} is not allowed: ${what.trim().slice(0, 60)}`);
     if (/\b(insert|update|delete|truncate|all)\b/.test(what) && !/^usage\b/.test(what.trim())) note(f, `table write grants are not allowed: grant ${what.trim().slice(0, 60)}`);
   }
   for (const m of sql.matchAll(/create\s+policy\s+\w+\s+on\s+[a-z_.]+\s+(?:as\s+\w+\s+)?for\s+(\w+)/gi))

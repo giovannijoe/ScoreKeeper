@@ -23,8 +23,8 @@ Each cloud team has exactly one accountable **Owner** (`teams.owned_by`), who al
 |---|---|
 | View team, roster, schedule, games, statistics, scorebooks | Viewer |
 | Start unscheduled or scheduled game, claim, resume, record events, game-only lineup changes at setup (D-24) | Scorer |
-| Edit roster, saved lineups, team name and type; schedule, edit and cancel games; prepare scheduled lineups; reopen a Final game; discard (or that game's scorer, D-25) | Co-Captain |
-| Invite, change and remove Co-Captains, Scorers and Viewers; team rule profiles; undiscard | Captain |
+| Edit roster, saved lineups, team name, type and ROE default; schedule, edit and cancel games; prepare scheduled lineups; reopen a Final game; discard (or that game's scorer, D-25) | Co-Captain |
+| Invite, change and remove Co-Captains, Scorers and Viewers; legacy team rule profiles (older clients); undiscard | Captain |
 | Invite as Captain, promote to or demote from Captain, remove a Captain; delete the team; transfer ownership | Owner |
 | Device_Team | every roster, lineup and scheduling action; no Access section |
 
@@ -38,6 +38,10 @@ Each cloud team has exactly one accountable **Owner** (`teams.owned_by`), who al
 The database functions, RLS policies and triggers are the only authority. `src/sync/permissions.ts` (`teamCapabilities`) mirrors the matrix only to show or hide controls; hiding a control is never security. The fake cloud mirrors the same rules, and property/contract tests prove the mirror equals the Server. Every write is re-checked server-side.
 
 Role-aware screens (Home, Team Dashboard, Account panels, primary actions) may differ by account level, Team_Role, Owner and Device_Team, but take those facts from the Server through this mirror and never add permission logic of their own. Name props and variables for what they hold: a list filtered by `role === 'owner'` is Captain teams, not owned teams (D-56).
+
+## Rule template publishing (D-69)
+
+The public catalog gives guests and signed-in accounts read access to published versions. An App Admin can publish across the catalog and grant or revoke access to an individual template ID. A League Admin can publish an assigned template only while their League Admin grant remains active. Team roles have no effect on catalog publishing. The database verifies each publish and grant.
 
 ## v2.0 boundary
 v0.9.6 has no league entity, league id, tenant structure or league management function. League Admin is global and app-level. v2.0 adds `leagues`, nullable `teams.league_id` and `league_memberships`; one membership per active `league_admins` row seeds it, quotas may move per league, and `owned_by`, `created_by`, memberships, games and events stay unchanged. League-scoped checks become `private.is_league_admin_of(league_id, uid)`; team-role checks (`has_team_role`) do not change. The official league score stays separate from team scorebooks (invariant 4).

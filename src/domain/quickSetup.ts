@@ -31,6 +31,7 @@ const RETIRED_BUILT_INS: Readonly<Record<string, string>> = { 'seed-mls': 'seed-
 export function pickProfile(profiles: readonly LeagueProfile[], key?: string): LeagueProfile {
   let id = key?.slice(0, key.lastIndexOf('@'));
   if (id && !profiles.some(p => p.profileId === id) && RETIRED_BUILT_INS[id]) id = RETIRED_BUILT_INS[id];
+  if (id?.startsWith('seed-') && profiles.some(p => p.profileId === `template-${id}`)) id = `template-${id}`;
   const same = id ? profiles.filter(p => p.profileId === id).sort((a, b) => b.version - a.version) : [];
   return same[0] ?? defaultProfile(profiles);
 }
@@ -74,10 +75,10 @@ export function configFrom(b: GameBasics, gameplay: GameplayRules, league: RuleS
 }
 export interface QuickPlan { gameplay: GameplayRules; roe: boolean | null; unresolved: UnresolvedRule[]; problems: string[]; config: GameConfig | null }
 /** Validate the complete effective configuration for a quick Start: setup values, profile values, ROE (only a saved explicit choice counts) and M/F. */
-export function quickPlan(b: GameBasics, profile: LeagueProfile, globals: GlobalDefaults, id: string): QuickPlan {
-  const roe = roePreload(profile), base = initialGameplay(profile, b);
+export function quickPlan(b: GameBasics, profile: LeagueProfile, globals: GlobalDefaults, id: string, teamRoe?: boolean): QuickPlan {
+  const roe = teamRoe ?? roePreload(profile), base = initialGameplay(profile, b);
   const gameplay: GameplayRules = { ...base, roeEnabled: roe ?? base.roeEnabled };
   const resolved = resolveSnapshots({ profile, gameplay, extraErrorRbiSelection: profile.extraErrorRbi, globals });
-  const problems = [...basicsProblems(b), ...resolved.problems, ...(roe === null ? [`ROE is not saved in “${profile.name}”: choose it on the rules screen (Review rules).`] : [])];
+  const problems = [...basicsProblems(b), ...resolved.problems, ...(roe === null ? [`Choose whether to track ROE on the rules screen (Review rules).`] : [])];
   return { gameplay, roe, unresolved: unresolvedRules(gameplay), problems, config: problems.length ? null : configFrom(b, gameplay, resolved.league, resolved.stat, id) };
 }

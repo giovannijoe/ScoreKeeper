@@ -1,8 +1,8 @@
-// v0.6 Task 3: compact Confirm Game, Edit rules, ROE inheritance from saved profiles, unresolved-rule reporting, and frozen game snapshots.
+// v0.6 Task 3: compact Confirm Game, Edit rules, ROE inheritance from team settings, unresolved-rule reporting, and frozen game snapshots.
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { storedGame, tap, gameTab } from './support.ts';
-import { openRules, openSetup, toConfirm } from './setup-helpers.ts';
+import { importTeams, openRules, openSetup, SLUGGERS, toConfirm } from './setup-helpers.ts';
 import type { LeagueProfile } from '../../src/domain/profiles.ts';
 
 const GENERIC = 'Generic baseline (no association) · v1 · draft', MLS = 'MLS Coed · v1 · partly confirmed';
@@ -27,13 +27,6 @@ async function nextGame(page: Page): Promise<void> {
   await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
   await page.getByLabel('Opponent').fill('Owls'); await toConfirm(page);
 }
-async function saveAsNew(page: Page, name: string): Promise<void> {
-  await page.getByText('Save these rules as a profile version').click();
-  await page.getByLabel('New profile name (clone)').fill(name);
-  await tap(page, 'Save as new profile');
-  await expect(page.getByRole('status').filter({ hasText: `Saved ${name} v1.` })).toBeVisible();
-}
-
 test.describe('Compact Confirm Game', () => {
   test('opens on a short summary of the effective rules; the long editor is hidden until Edit rules', async ({ page }) => {
     await confirm(page);
@@ -86,90 +79,20 @@ test.describe('ROE inheritance', () => {
     await expect(start(page)).toBeDisabled();
   });
 
-  test('saving rules with ROE chosen preloads it into the next game; Start needs no ROE tap; the game snapshot records it', async ({ page }) => {
-    await confirm(page, MLS);
-    await roeGroup(page).getByRole('button', { name: 'ROE ON' }).click();
-    await saveAsNew(page, 'Friday Rec');
-    const [stored] = await savedProfiles(page);
-    expect(stored).toMatchObject({ name: 'Friday Rec', roeConfigured: true }); expect(stored.gameplay.roeEnabled).toBe(true);
-    await page.reload();
-    await openSetup(page); await toConfirm(page);
-    await expect(profileSelect(page).locator('option:checked'), 'opens on the profile saved most recently').toHaveText(/^Friday Rec/);
+  test('the team ROE default is inherited again after a one-game override', async ({ page }) => {
+    await openSetup(page);
+    await importTeams(page, [{ ...SLUGGERS, roeDefault: true }]);
+    await page.getByLabel('Playing for').selectOption('team-sluggers');
+    await toConfirm(page);
     await expect(roeGroup(page).getByRole('button', { name: 'ROE ON' })).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByText('Using the ROE choice saved in this profile (ON)')).toBeVisible();
-    await expect(start(page)).toBeEnabled();
-    await tap(page, 'Start game →'); await expect(page.getByText('● Saved on this device')).toBeVisible();
-    const g = await storedGame(page);
-    expect(g.config.league.gameplay.roeEnabled).toBe(true);
-    expect(g.config.league).toMatchObject({ profileName: 'Friday Rec', profileVersion: 1 }); expect(g.config.league.valueOrigins.roe).toBe('profile');
-  });
-
-  test('an explicit OFF is a decision too: it is remembered as OFF and not asked again', async ({ page }) => {
-    await confirm(page, GENERIC);
     await roeGroup(page).getByRole('button', { name: 'ROE OFF' }).click();
-    await saveAsNew(page, 'No ROE League');
-    await page.reload(); await openSetup(page); await toConfirm(page);
-    await expect(roeGroup(page).getByRole('button', { name: 'ROE OFF' })).toHaveAttribute('aria-pressed', 'true');
-    await expect(start(page)).toBeEnabled();
-  });
-
-  test('saving without choosing ROE does not turn it into OFF: it is still asked, and the screen says so', async ({ page }) => {
-    await confirm(page, GENERIC);
-    await saveAsNew(page, 'Undecided');
-    await expect(page.getByText('ROE was not chosen, so it is not saved')).toBeVisible();
-    expect((await savedProfiles(page))[0]).toMatchObject({ roeConfigured: false });
-    await page.reload(); await openSetup(page); await toConfirm(page);
-    await expect(profileSelect(page).locator('option:checked')).toHaveText(/^Undecided/);
-    await expect(roeGroup(page).getByRole('button', { pressed: true })).toHaveCount(0);
-    await expect(start(page)).toBeDisabled();
-  });
-
-  test('a profile saved by v0.5 (no flag, ROE stored as true) is not trusted: ROE is asked once, then remembered when saved again', async ({ page }) => {
-    await page.goto('./'); await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
-    await page.evaluate(() => new Promise<void>((resolve, reject) => {
-      const open = indexedDB.open('diamond-ledger-v4');
-      open.onerror = () => reject(open.error);
-      open.onsuccess = () => {
-        const get = open.result.transaction('profiles', 'readonly').objectStore('profiles').getAll();
-        get.onsuccess = () => {
-          const base = (get.result[0] as Record<string, unknown> | undefined) ?? null; void base;
-          const tx = open.result.transaction('profiles', 'readwrite');
-          const fieldStatus = Object.fromEntries(['innings', 'runCap', 'openLastInning', 'fence', 'fenceCount', 'fencePenalty', 'roe', 'extraErrorRbi', 'absence', 'reentry', 'coed', 'time', 'mercy', 'calledScore'].map(f => [f, 'proposed']));
-          tx.objectStore('profiles').put({ profileId: 'local-v05', version: 1, name: 'Saved in v0.5', provenance: 'Cloned in v0.5.', status: 'draft', savedAt: '2026-10-01T10:00:00.000Z', extraErrorRbi: 'inherit', fieldStatus, notes: {},
-            gameplay: { innings: null, runCap: null, openLastInning: null, fence: { mode: 'unlimited', total: null, initial: null, lead: null, label: '', scope: 'game', capException: false, walkoffException: true, penalty: 'unconfirmed' }, roeEnabled: true, absence: { policy: 'unresolved', repeat: 'each-turn', stat: 'pending' }, reentry: 'unconfirmed', coed: { enabled: false, trigger: 'male-before-female', femaleOptionOuts: [0, 1, 2] }, time: { minutes: null, expiry: 'finish-inning' }, mercy: { enabled: false, threshold: null, afterInning: null, homeLeadAfterTop: false, homeBattingEnds: false }, calledScore: 'unconfirmed' } }, 'local-v05@1');
-          tx.oncomplete = () => { open.result.close(); resolve(); }; tx.onerror = () => reject(tx.error);
-        };
-      };
-    }));
-    await page.reload(); await openSetup(page); await toConfirm(page);
-    await expect(profileSelect(page).locator('option:checked')).toHaveText(/^Saved in v0.5/);
-    await expect(roeGroup(page).getByRole('button', { pressed: true })).toHaveCount(0);
-    await expect(start(page)).toBeDisabled();
-    await roeGroup(page).getByRole('button', { name: 'ROE ON' }).click();
-    await page.getByText('Save these rules as a profile version').click();
-    await tap(page, 'Save as Saved in v0.5 v2');
-    await expect(page.getByRole('status').filter({ hasText: 'Saved Saved in v0.5 v2.' })).toBeVisible();
-    await page.reload(); await openSetup(page); await toConfirm(page);
-    await expect(profileSelect(page).locator('option:checked')).toHaveText(/v2/);
-    await expect(roeGroup(page).getByRole('button', { name: 'ROE ON' })).toHaveAttribute('aria-pressed', 'true');
-    await expect(start(page)).toBeEnabled();
-  });
-
-  test('changing ROE for one game does not change the saved profile; cloning a saved profile keeps its ROE choice', async ({ page }) => {
-    await confirm(page, MLS);
-    await roeGroup(page).getByRole('button', { name: 'ROE ON' }).click();
-    await saveAsNew(page, 'Original');
-    await roeGroup(page).getByRole('button', { name: 'ROE OFF' }).click();                  // this game only
-    await expect(page.getByText('Chosen for this game. Save these rules as a profile to remember it.')).toBeVisible();
     await tap(page, 'Start game →'); await expect(page.getByText('● Saved on this device')).toBeVisible();
     expect((await storedGame(page)).config.league.gameplay.roeEnabled).toBe(false);
-    expect((await savedProfiles(page)).find(p => p.name === 'Original')!.gameplay.roeEnabled).toBe(true);
     await nextGame(page);
-    await expect(profileSelect(page).locator('option:checked')).toHaveText(/^Original/);
     await expect(roeGroup(page).getByRole('button', { name: 'ROE ON' })).toHaveAttribute('aria-pressed', 'true');
-    await saveAsNew(page, 'Copy of Original');
-    expect((await savedProfiles(page)).find(p => p.name === 'Copy of Original')).toMatchObject({ roeConfigured: true });
+    expect(await savedProfiles(page)).toEqual([]);
   });
+
 });
 
 test.describe('Unresolved rules', () => {
@@ -193,7 +116,7 @@ test.describe('Unresolved rules', () => {
     await expect(page.getByLabel('Rules not confirmed with your league')).toContainText('mercy / run-ahead — no mercy rule');
   });
 
-  test('confirming a status label does not settle a rule; setting its value does, and a saved profile then stops asking', async ({ page }) => {
+  test('confirming a status label does not settle a rule; setting its value does for this game', async ({ page }) => {
     await confirm(page, GENERIC);
     await openRules(page);
     await page.getByRole('region', { name: 'Absent batter policy' }).getByLabel('Absent batter policy status').selectOption('confirmed');
@@ -207,10 +130,6 @@ test.describe('Unresolved rules', () => {
     await expect(unresolved(page)).toHaveCount(0);
     await expect(summary(page)).toContainText('Skip the slot');
     await roeGroup(page).getByRole('button', { name: 'ROE OFF' }).click();
-    await saveAsNew(page, 'All settled');
-    await page.reload(); await openSetup(page); await toConfirm(page);
-    await expect(profileSelect(page).locator('option:checked')).toHaveText(/^All settled/);
-    await expect(unresolved(page), 'no repeated prompts for rules the profile settles').toHaveCount(0);
     await expect(start(page)).toBeEnabled();
     await tap(page, 'Start game →'); await expect(page.getByText('● Saved on this device')).toBeVisible();
     const g = (await storedGame(page)).config.league;
@@ -231,7 +150,7 @@ test.describe('Unresolved rules', () => {
 });
 
 test.describe('Snapshots stay frozen', () => {
-  test('saving or editing a profile afterwards never changes a game already started', async ({ page }) => {
+  test('editing a later game never changes a game already started', async ({ page }) => {
     await confirm(page, MLS);
     await roeGroup(page).getByRole('button', { name: 'ROE ON' }).click();
     await tap(page, 'Start game →'); await expect(page.getByText('● Saved on this device')).toBeVisible();
@@ -240,9 +159,7 @@ test.describe('Snapshots stay frozen', () => {
     await openRules(page);
     await page.getByRole('region', { name: 'Mercy / run-ahead' }).getByLabel('Lead of at least').fill('5');
     await roeGroup(page).getByRole('button', { name: 'ROE OFF' }).click();
-    await page.getByText('Save these rules as a profile version').click();
-    await tap(page, 'Save as MLS Coed v2');
-    await expect(page.getByRole('status').filter({ hasText: 'Saved MLS Coed v2.' })).toBeVisible();
+    await expect(page.getByText('Changes apply to this game only.')).toBeVisible();
     const after = (await storedGame(page)).config;
     expect(after).toEqual(before);
     expect(after.league.gameplay.mercy.threshold).toBe(12); expect(after.league.profileVersion).toBe(1);

@@ -45,6 +45,7 @@ export interface TeamDashboardProps {
   draftContext?: DraftContext;
   /** League profiles available to scheduled games, and the season stats path. */
   profiles?: LeagueProfile[];
+  templates?: LeagueProfile[];
   onOpenStats?: () => void;
   /** D-67: import a games file into this team (Scorer or higher). A cloud team's games then upload; a Device_Team's stay on this device. */
   onImportGames?: (file: File | undefined) => void;
@@ -84,6 +85,7 @@ export function TeamDashboard({
   onSaveTeam,
   draftContext = null,
   profiles = [],
+  templates = [],
   onOpenStats,
   onImportGames,
   gateway = null,
@@ -261,7 +263,7 @@ export function TeamDashboard({
   </section>;
 
   const gamesSection = <section className="team-content" aria-label="Games">
-    <TeamGames team={current} games={gameSummaries} onOpenStats={onOpenStats} profiles={profiles}
+    <TeamGames team={current} games={gameSummaries} onOpenStats={onOpenStats} profiles={profiles} templates={templates}
       onChange={canEdit && caps.schedule ? replaceDraft : undefined}
       onCommit={canEdit && caps.schedule ? commit : undefined}
       canEdit={canEdit && caps.schedule}

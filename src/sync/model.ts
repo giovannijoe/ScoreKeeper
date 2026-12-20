@@ -124,10 +124,10 @@ export function syncStatus(s: { localSaveFailed: boolean; conflict: boolean; inF
 // ---------------------------------------------------------------------------------------------
 // v0.9.2: `teamType` and `rosterStatus` are present only when set. A team or player that never had one hashes exactly as it did in v0.9.1,
 // so upgrading does not make every synced record look changed (and nothing is re-sent or flagged as a conflict).
-export interface TeamShape { name: string; playerOrder: string[]; defaultLineup: LineupSpec | null; teamType?: TeamType }
+export interface TeamShape { name: string; playerOrder: string[]; defaultLineup: LineupSpec | null; teamType?: TeamType; roeDefault?: boolean }
 export interface PlayerShape { name: string; number: string; category: 'M' | 'F' | null; active: boolean; rosterStatus?: RosterStatus }
 export interface PresetShape { name: string; lineup: string[]; bench: string[] }
-export const teamShape = (t: Team): TeamShape => ({ name: t.name, playerOrder: t.players.map(p => p.id), defaultLineup: t.defaultLineup ? { lineup: [...t.defaultLineup.lineup], bench: [...t.defaultLineup.bench] } : null, ...(t.teamType ? { teamType: t.teamType } : {}) });
+export const teamShape = (t: Team): TeamShape => ({ name: t.name, playerOrder: t.players.map(p => p.id), defaultLineup: t.defaultLineup ? { lineup: [...t.defaultLineup.lineup], bench: [...t.defaultLineup.bench] } : null, ...(t.teamType ? { teamType: t.teamType } : {}), ...(typeof t.roeDefault === 'boolean' ? { roeDefault: t.roeDefault } : {}) });
 export const playerShape = (p: RosterPlayer): PlayerShape => ({ name: p.name, number: p.number, category: p.category ?? null, active: p.active, ...(p.rosterStatus ? { rosterStatus: p.rosterStatus } : {}) });
 export const presetShape = (p: LineupPreset): PresetShape => ({ name: p.name, lineup: [...p.lineup], bench: [...p.bench] });
 /** v0.9.5 (SK-10): the part of a scheduled game that syncs. Start state and the local pending-start marker are not editable content. */
@@ -207,6 +207,7 @@ export function teamFromCloud(row: CloudTeam, players: readonly CloudPlayer[], p
   for (const p of plans) synced.set(`plan:${p.plan_id}`, { rowVersion: p.row_version, hash: p.deleted_at === null ? contentHash(cloudPlanShape(p)) : REMOVED });
   const team: Team = {
     teamId: row.id, name: row.name, players: roster, createdAt: row.created_at, updatedAt: row.updated_at,
+    ...(typeof row.roe_default === 'boolean' ? { roeDefault: row.roe_default } : {}),
     ...(row.team_type ? { teamType: row.team_type } : {}),
     ...(row.default_lineup ? { defaultLineup: { lineup: [...row.default_lineup.lineup], bench: [...row.default_lineup.bench] } } : {}),
     ...(livePresets.length ? { presets: livePresets.map(x => ({ id: x.preset_id, name: x.name, lineup: [...x.lineup], bench: [...x.bench] })) } : {}),

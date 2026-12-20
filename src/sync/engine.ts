@@ -884,4 +884,4 @@ export function commandFailure(e: unknown): string {
 }
 const signedOut = () => new GatewayError('signed-out', 'Your cloud session ended. Sign in again; nothing on this device was lost.');
 /** What a team looks like to its members (local timestamps are not part of it). */
-const teamBody = (t: Team) => ({ name: t.name, teamType: t.teamType ?? null, players: t.players, defaultLineup: t.defaultLineup ?? null, presets: t.presets ?? [], scheduledGames: t.scheduledGames ?? [] });
+const teamBody = (t: Team) => ({ name: t.name, roeDefault: t.roeDefault ?? null, teamType: t.teamType ?? null, players: t.players, defaultLineup: t.defaultLineup ?? null, presets: t.presets ?? [], scheduledGames: t.scheduledGames ?? [] });

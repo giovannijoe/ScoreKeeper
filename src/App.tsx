@@ -7,7 +7,7 @@ import { confirmationAction } from './domain/controller.ts';
 import { fenceTap, overLimitOut } from './domain/overLimit.ts';
 import { shouldReviewPlay } from './domain/review.ts';
 import { fenceGate } from './domain/fence.ts';
-import { GLOBAL_DEFAULTS, SEED_PROFILES } from './domain/profiles.ts';
+import { GLOBAL_DEFAULTS, ruleTemplateChoices, SEED_PROFILES } from './domain/profiles.ts';
 import type { GlobalDefaults, LeagueProfile } from './domain/profiles.ts';
 import { activityCsv, backupJson, importBackup, inningsCsv, playByPlayCsv, statsCsv } from './domain/export.ts';
 import { importAny, legacyExports, v3Exports } from './domain/dispatch.ts';
@@ -15,7 +15,7 @@ import type { ReadOnlyLoaded } from './domain/dispatch.ts';
 import type { GameState as V3State } from './frozen/v04/domain/types.ts';
 import type { GameState as FrozenState } from './frozen/v03/domain/types.ts';
 import { dueSlot, isAvailable } from './domain/lineup.ts';
-import type { Action, GameConfig, GameEndReason, GameState, Outcome, RuleField } from './domain/types.ts';
+import type { Action, GameConfig, GameEndReason, GameState, Outcome } from './domain/types.ts';
 import { Dialog } from './components/Dialog.tsx';
 import { ReviewPlay } from './components/ReviewPlay.tsx';
 import type { PendingPlay } from './components/ReviewPlay.tsx';
@@ -44,17 +44,18 @@ import { OperationLock } from './storage/operationLock.ts';
 import { restoreFile } from './storage/restore.ts';
 import { parseTeamsImport, teamsExportJson } from './domain/teams.ts';
 import type { ScheduledPlan, Team } from './domain/teams.ts';
-import { withConfirmation } from './domain/profiles.ts';
+import { profileKey } from './domain/quickSetup.ts';
 import type { QuickPrefs } from './domain/quickSetup.ts';
 import { accountTeamCopies, adoptLegacyGameBindings, canInstallCloudGame, canReadGame, completeTeamCreate, deleteDeviceTeam, gameTeamAssignments, gameTeamBinding, importDeviceTeams, writeScopedTeam } from './storage/persistence.ts';
 import type { AccountTeamCopy, GameTeamBinding } from './storage/persistence.ts';
 import { cloudConfig } from './sync/cloud.ts';
 import { readableGameTeam, readableTeam, SyncStore } from './sync/syncStore.ts';
+import { readRuleTemplates, validRuleTemplate } from './sync/ruleTemplates.ts';
 import { mergeProfiles, teamProfilesFrom } from './sync/teamProfiles.ts';
 import { AppHeader } from './components/AppHeader.tsx';
 import { RuleProfiles } from './components/RuleProfiles.tsx';
 import { AccountSync, accountPill, cloudPill, ROLE_LABEL, ScoringElsewhere, TEAM_STATUS_LABEL, useCloud, useScorerRole } from './components/Cloud.tsx';
-import { captureArchive, CorruptStorageError, discardGame, importLibrary, importTeams, listLibrary, readLibraryShelf, listProfiles, loadQuickPrefs, readGameCopy, releaseGameCopy, removeFromLibrary, saveQuickPrefs, loadGame, loadGlobals, saveGame, saveGlobals, saveProfileVersion, saveTeam, StaleStorageError } from './storage/persistence.ts';
+import { cachedRuleTemplates, cacheRuleTemplates, captureArchive, CorruptStorageError, discardGame, importLibrary, importTeams, listLibrary, readLibraryShelf, listProfiles, loadQuickPrefs, readGameCopy, releaseGameCopy, removeFromLibrary, saveQuickPrefs, loadGame, loadGlobals, saveGame, saveProfileVersion, saveTeam, StaleStorageError } from './storage/persistence.ts';
 import { LEGACY_DB, readLegacySlot, V04_DB } from './storage/legacySource.ts';
 import { mayDiscardForTeam, mayReopen } from './sync/gameIntegrity.ts';
 import { canEditRoster, canScore } from './sync/gateway.ts';
@@ -122,6 +123,8 @@ export default function App() {
   const [basics, setBasics] = useState<Basics | null>(null); const [setupMounted, setSetupMounted] = useState(false);
   const [deviceProfiles, setDeviceProfiles] = useState<LeagueProfile[]>(sortProfiles([...SEED_PROFILES]));
   const [teamProfiles, setTeamProfiles] = useState<{ userId: string; list: LeagueProfile[]; entries: { teamId: string; profile: LeagueProfile }[] } | null>(null);
+  const [publishedTemplates, setPublishedTemplates] = useState<LeagueProfile[]>([]);
+  const [templateRefresh, setTemplateRefresh] = useState(0);
   const [quickPrefs, setQuickPrefs] = useState<QuickPrefs | null>(null);
   const [teamShelf, setTeamShelf] = useState<{ userId: string | null; teams: Team[]; copies: AccountTeamCopy[]; known: ReadonlySet<string> } | null>(null); const [teamsMessage, setTeamsMessage] = useState('');
   // v0.9.6: Account's "Open team" asks the Teams screen to open this team once.
@@ -172,6 +175,40 @@ export default function App() {
     else if (what === 'games') setGameAccessEpoch(n => n + 1);
   }, BUILD);
   const accountId = cloud?.session?.userId ?? null;
+  const catalogAuth = cloud?.auth;
+  const catalogRoute = hash === '#/setup' || hash === '#/rules' ? hash : null;
+  useEffect(() => {
+    if (!catalogAuth) return;
+    const controller = new AbortController(), { signal } = controller;
+    const projectUrl = catalogAuth.config.url;
+    let request = 0;
+    const install = (profiles: LeagueProfile[]) => {
+      if (signal.aborted) return;
+      setPublishedTemplates(old => mergeProfiles(profiles, old));
+    };
+    const refresh = async () => {
+      const sequence = ++request;
+      try {
+        const profiles = await readRuleTemplates(catalogAuth, signal);
+        if (signal.aborted || sequence !== request) return;
+        install(profiles);
+        await cacheRuleTemplates(projectUrl, profiles);
+      } catch { /* Built-in and cached templates are available offline. */ }
+    };
+    void cachedRuleTemplates(projectUrl).then(cached => install((cached ?? []).filter(validRuleTemplate))).catch(() => {}).then(refresh);
+    window.addEventListener('online', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      controller.abort();
+      window.removeEventListener('online', refresh);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [catalogAuth, catalogRoute, templateRefresh]);
+  const templatePublished = (profile?: LeagueProfile) => {
+    if (profile) setPublishedTemplates(old => mergeProfiles([profile], old));
+    setTemplateRefresh(value => value + 1);
+  };
+
   const setupAccount = useRef(accountId);
   const currentSetup = setupAccount.current === accountId;
   useEffect(() => {
@@ -219,7 +256,16 @@ export default function App() {
     }).catch(() => { if (!cancelled) setTeamProfiles(null); });
     return () => { cancelled = true; };
   }, [accountId, membershipStamp, cloud?.snap?.lastSyncAt, teamShelf]);
-  const profiles = useMemo(() => sortProfiles(mergeProfiles(deviceProfiles, teamProfiles?.userId === accountId ? teamProfiles.list : [])), [deviceProfiles, teamProfiles, accountId]);
+  const currentTemplates = useMemo(() => ruleTemplateChoices(sortProfiles([...SEED_PROFILES, ...publishedTemplates])), [publishedTemplates]);
+  const legacyProfiles = useMemo(() => mergeProfiles(deviceProfiles.filter(p => p.savedAt !== undefined || !p.profileId.startsWith('seed-')),
+    teamProfiles?.userId === accountId ? teamProfiles.list : []), [deviceProfiles, teamProfiles, accountId]);
+  const profiles = useMemo(() => sortProfiles(mergeProfiles(publishedTemplates, mergeProfiles(deviceProfiles, legacyProfiles))),
+    [publishedTemplates, deviceProfiles, legacyProfiles]);
+  const scheduledProfile = basics?.scheduledPlanId && basics.profileKey
+    ? publishedTemplates.find(p => profileKey(p) === basics.profileKey)
+      ?? (teamProfiles?.userId === accountId ? teamProfiles.entries : []).find(e => e.teamId === basics.savedTeamId && profileKey(e.profile) === basics.profileKey)?.profile
+      ?? profiles.find(p => profileKey(p) === basics.profileKey)
+    : undefined;
   const removedSetupTeam = (id: string | undefined) => !!membership && !!id && !!teamCopy(id) && !canReadScopedTeam(id);
   useEffect(() => {
     if (teamShelf?.copies.some(c => removedSetupTeam(c.team.teamId))) setTeamsMessage('');
@@ -463,7 +509,7 @@ export default function App() {
   };
   /** Remember the selections behind a started game (v0.6 quick setup). Teams and league profiles are never written here. */
   const remember = (config: GameConfig, b: Basics) => {
-    const prefs: QuickPrefs = { teamId: b.savedTeamId ?? '', lineupChoice: b.lineupChoice ?? 'default', profileKey: `${config.league.profileId}@${config.league.profileVersion}`, side: b.side, innings: b.innings, runCap: b.runCap, openLastInning: b.openLastInning, coed: b.coed };
+    const prefs: QuickPrefs = { teamId: b.savedTeamId ?? '', lineupChoice: b.lineupChoice ?? 'default', profileKey: `${config.league.profileId}@${config.league.profileVersion}`, side: b.side, innings: 7, runCap: 5, openLastInning: false, coed: false };
     setQuickPrefs(prefs); void saveQuickPrefs(prefs).catch(() => { /* only a convenience: the game itself is saved */ });
   };
   /** v0.9.5 (SK-10): link the local game to its prepared plan, or remember the link for the next sync when offline. */
@@ -612,19 +658,6 @@ export default function App() {
       persist: async state => { if (!resumeCurrent) await persist(state); },
       openLegacy, error: setError, busy: setBusy,
     });
-  };
-  const canSaveProfile = !basics?.savedTeamId || !!teams.find(t => t.teamId === basics.savedTeamId) && !teamCopy(basics.savedTeamId);
-  const saveProfile = async (profile: LeagueProfile) => trackWrite(async () => {
-    if (updateLockRef.current) return null;
-    if (!canSaveProfile || !isCurrentAccount()) { setError('Rule profiles are device-only. Choose rules for this game without changing a saved profile.'); return null; }
-    try { const saved = await saveProfileVersion(profile); setDeviceProfiles(old => sortProfiles([...old, saved])); return saved; } catch (e) { setError(e instanceof Error ? e.message : 'Profile not saved.'); return null; }
-  });
-  /** v0.9.5 (B-110): confirm the team's copy as a NEW version; old versions and finished games stay untouched. */
-  const confirmTeamProfile = async (teamId: string, profile: LeagueProfile, fields: 'all' | readonly RuleField[]) => {
-    if (!cloud?.engine) return 'Sign in as the team’s Captain to confirm its rules.';
-    const next = { ...withConfirmation(profile, fields), version: profile.version + 1 };
-    const why = await cloud.engine.shareProfile(teamId, next);
-    return why ?? `Confirmed ${next.name} v${next.version}. The team sees it after the next sync.`;
   };
   const storageFailure = (e: unknown, fallback: string) => { setTeamsMessage(''); setError(e instanceof Error ? e.message : fallback); return false; };
   const saveTeamRecord = async (team: Team, isNew: boolean, expected: Team | null) => trackWrite(async () => {
@@ -795,11 +828,6 @@ export default function App() {
   };
   /** v0.8.1: one batting-stats export. Strict when every credit is known; otherwise the provisional file, which says it is incomplete. */
   const exportBatting = () => { if (!game) return; const strict = statsCsv(game, 'strict'); if (strict.ok) download('batting-stats.csv', strict.csv, 'text/csv;charset=utf-8'); else exportStats('provisional'); };
-  const updateGlobals = (g: GlobalDefaults) => {
-    setGlobals(g);
-    if (updateLockRef.current) return;
-    void trackWrite(() => saveGlobals(g)).catch(() => setError('Global default not saved.'));
-  };
   const legacyDownload = (l: LegacyLoaded) => (kind: 'json' | 'stats' | 'innings') => {
     if (kind === 'json') { download(`diamond-ledger-schema${l.schema}-previous-version.json`, l.json, 'application/json'); return; }
     if (l.kind === 'v3') { const state = l.state as V3State; if (kind === 'stats') { const r = v3Exports.statsCsv(state, 'provisional'); if (r.ok) download('v0.4-game-stats.csv', r.csv, 'text/csv;charset=utf-8'); } else download('v0.4-game-innings.csv', v3Exports.inningsCsv(state), 'text/csv;charset=utf-8'); return; }
@@ -889,7 +917,11 @@ export default function App() {
       })();
       return;
     }
-    const profile = profiles.find(p => p.profileId === plan.profileId && p.version === plan.profileVersion);
+    const key = `${plan.profileId}@${plan.profileVersion}`;
+    const profile = publishedTemplates.find(p => profileKey(p) === key)
+      ?? (teamProfiles?.userId === accountId ? teamProfiles.entries : [])
+      .find(e => e.teamId === team.teamId && profileKey(e.profile) === key)?.profile
+      ?? profiles.find(p => profileKey(p) === key);
     if (!profile) { setError('The league profile version for this scheduled game is not on this device. Sync first, then try again.'); return; }
     const active = new Map(team.players.filter(p => p.active).map(p => [p.id, p] as const));
     const pick = (ids: string[]) => ids.flatMap(id => { const p = active.get(id); return p ? [{ id: p.id, name: p.name, number: p.number, ...(p.category ? { category: p.category } : {}) }] : []; });
@@ -973,12 +1005,8 @@ export default function App() {
     <main>{loading ? <section className="panel"><h1>Opening your scorebook…</h1></section>
       : accountOpen && cloud ? <AccountSync focusGame={scorerLink} key={accountId ?? 'device'} cloud={cloud} teams={teams} activeId={gameVisible ? game?.config.id ?? null : null} busy={disabled} onBack={() => route === 'game/account' ? back('game/more', ...(scorerLink ? ['game/score', 'game/box-score', 'game/book', 'game/teams'] as const : [])) : back('home', 'setup', 'lineup', 'confirm', 'teams')} onDownload={(name, json) => download(name, json, 'application/json')} onOpenGame={openGame} canReadTeam={canReadScopedGameTeam} canShareTeam={canShareTeam} onOpenTeam={teamId => { setTeamFocus(teamId); go('teams'); }} />
       : legacyView ? <LegacyView schema={legacyView.schema} state={legacyView.state} onClose={() => setLegacyView(null)} onDownload={legacyDownload(legacyView)} />
-      : route === 'rules' ? <RuleProfiles deviceProfiles={deviceProfiles} teamProfiles={teamProfiles?.userId === accountId ? teamProfiles.list : []} signedIn={!!session}
-          ownerTeams={(cloud?.snap?.teams ?? []).filter(t => t.role === 'owner' && !t.accessRemoved).map(t => ({ teamId: t.teamId, name: t.name }))}
-          onShare={(teamId, profile) => cloud?.engine ? cloud.engine.shareProfile(teamId, profile) : Promise.resolve('Sign in first.')}
-          teamProfileEntries={teamProfiles?.userId === accountId ? teamProfiles.entries : []}
-          onConfirmTeamProfile={confirmTeamProfile}
-          onBack={() => back('home', 'setup', 'lineup', 'confirm')} />
+      : route === 'rules' ? <RuleProfiles key={accountId ?? 'guest'} profiles={currentTemplates} legacyProfiles={legacyProfiles}
+          gateway={cloud?.gateway ?? null} onPublished={templatePublished} onBack={() => back(accountId ? 'account' : 'home', 'setup', 'lineup', 'confirm')} />
       : route === 'stats' ? <StatsScreen libraryNote={libraryNote} game={null} records={library} busy={disabled} onRemove={removeGame} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onDownloadCsv={downloadStatsCsv} onBack={() => back('home', 'setup', 'lineup', 'confirm', 'teams')} />
       : route === 'team' ? (dashboardTeam && dashboardEntry && teamRoute
           ? <TeamDashboard
@@ -1000,6 +1028,7 @@ export default function App() {
               onSaveTeam={saveTeamRecord}
               draftContext={accountId}
               profiles={profiles}
+              templates={currentTemplates}
               onOpenStats={() => go('stats')}
               onImportGames={file => void importAll(file, teamCopy(dashboardTeam.teamId) ? { teamId: dashboardTeam.teamId } : 'device')}
               gateway={cloud?.gateway ?? null}
@@ -1012,8 +1041,12 @@ export default function App() {
           <button className="secondary full" onClick={() => go('setup')}>Set up a new game</button></>}
       </section>
       : route === 'home' && accountId ? <Home profiles={profiles} onOpenSchedule={teamId => openTeamSection(teamId, 'games')} teams={homeTeams} games={homeGames} gameTeamIds={homeGameTeamIds} busy={disabled || !!saves.current.pending || saveStatus === 'failed'} onQuickGame={() => go('setup')} onResume={deviceGame => void resumeHomeGame(deviceGame)} onOpenTeam={teamId => openTeamSection(teamId, 'overview')} />
-      : route === 'confirm' && currentSetup && basics && !removedSetupTeam(basics.savedTeamId) ? <ConfirmGame basics={basics} profiles={profiles} globals={globals} busy={disabled} onBack={() => back('lineup')} onStart={config => void start(config, basics)} preferredProfile={basics.profileKey ?? quickPrefs?.profileKey} onSaveProfile={saveProfile} canSaveProfile={canSaveProfile} onSaveGlobals={updateGlobals} />
-      : route === 'teams' ? <Teams canCreate={!session || cloud?.snap?.canCreateTeams !== false} allocationLeft={allocationLeft} teamGroup={teamGroup} openTeamId={teamFocus} onOpenTeamConsumed={() => setTeamFocus(null)} onOpenTeam={teamId => openTeamSection(teamId, 'overview')} games={library ?? []} onOpenStats={() => go('stats')} profiles={profiles} canStart={canStartTeam} onStartPlan={openScheduledPlan} draftContext={accountId} teams={teams} canEdit={canEditTeam} canDelete={canDeleteTeam} cloudStatus={CLOUD ? teamCloudText : undefined} busy={disabled} message={currentSetup ? teamsMessage : ''} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { back('setup', 'home', 'lineup'); setTeamsMessage(''); }} />
+      : route === 'confirm' && currentSetup && basics?.scheduledPlanId && !scheduledProfile
+        ? <section className="panel"><h2>Scheduled rules are unavailable</h2><p>Sync this device to load the version selected for this game.</p><button className="secondary" onClick={() => go('teams')}>Back to Teams</button></section>
+      : route === 'confirm' && currentSetup && basics && !removedSetupTeam(basics.savedTeamId) ? <ConfirmGame basics={basics} profiles={currentTemplates} globals={globals} busy={disabled}
+          pinnedProfile={scheduledProfile} teamRoe={teams.find(t => t.teamId === basics.savedTeamId)?.roeDefault}
+          onBack={() => back('lineup')} onStart={config => void start(config, basics)} preferredProfile={basics.profileKey ?? quickPrefs?.profileKey} />
+      : route === 'teams' ? <Teams canCreate={!session || cloud?.snap?.canCreateTeams !== false} allocationLeft={allocationLeft} teamGroup={teamGroup} openTeamId={teamFocus} onOpenTeamConsumed={() => setTeamFocus(null)} onOpenTeam={teamId => openTeamSection(teamId, 'overview')} games={library ?? []} onOpenStats={() => go('stats')} profiles={profiles} templates={currentTemplates} canStart={canStartTeam} onStartPlan={openScheduledPlan} draftContext={accountId} teams={teams} canEdit={canEditTeam} canDelete={canDeleteTeam} cloudStatus={CLOUD ? teamCloudText : undefined} busy={disabled} message={currentSetup ? teamsMessage : ''} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { back('setup', 'home', 'lineup'); setTeamsMessage(''); }} />
       : route === 'home' && game && gameVisible ? <section className="panel" aria-label="Home"><h1>Home</h1><p>{matchup(game.config)} · {game.config.date}</p><div className="button-row">
         <button className="primary" onClick={() => setTab('score')}>Resume game</button>
         <button className="secondary" disabled={disabled || !!saves.current.pending || saveStatus === 'failed'} onClick={setupNew}>Set up a new game</button>
@@ -1065,7 +1098,7 @@ export default function App() {
             {cloudGame?.row && <div><dt>In the cloud</dt><dd>{cloudGame.row.status === 'complete' ? 'Final (locked)' : 'In progress'}{cloudGame.row.reopened_at ? ` · reopened ${cloudGame.row.reopened_at.slice(0, 10)}` : ''}</dd></div>}</dl>
           {cloudGame?.row && mayReopen(roleForGame, cloudGame.row) && <button type="button" className="secondary small" disabled={disabled} onClick={() => { if (window.confirm('Reopen this Final game for the team? A scorer can then claim it and record corrections. The reopening is recorded with your name.')) void cloud!.engine!.reopen(cloudGame.gameId).then(why => why ? setError(why) : setInfo('Reopened. A scorer can now claim it.')).catch(e => setError(e instanceof Error ? e.message : 'Not reopened.')); }}>Reopen this game</button>}
           <p className="muted">Every rule in force is under Game ⋯ → Rules.</p></details>}
-        {tab === 'teams' && <Teams canCreate={!session || cloud?.snap?.canCreateTeams !== false} allocationLeft={allocationLeft} teamGroup={teamGroup} games={library ?? []} onOpenStats={() => go('stats')} profiles={profiles} canStart={canStartTeam} onStartPlan={openScheduledPlan} draftContext={accountId} teams={teams} canEdit={canEditTeam} canDelete={canDeleteTeam} cloudStatus={CLOUD ? teamCloudText : undefined} busy={disabled} message={currentSetup ? teamsMessage : ''} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { back('game/score'); setTeamsMessage(''); }} backLabel="← Back to score" inGame />}
+        {tab === 'teams' && <Teams canCreate={!session || cloud?.snap?.canCreateTeams !== false} allocationLeft={allocationLeft} teamGroup={teamGroup} games={library ?? []} onOpenStats={() => go('stats')} profiles={profiles} templates={currentTemplates} canStart={canStartTeam} onStartPlan={openScheduledPlan} draftContext={accountId} teams={teams} canEdit={canEditTeam} canDelete={canDeleteTeam} cloudStatus={CLOUD ? teamCloudText : undefined} busy={disabled} message={currentSetup ? teamsMessage : ''} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { back('game/score'); setTeamsMessage(''); }} backLabel="← Back to score" inGame />}
         {tab === 'more' && <>
         <button className="secondary full" onClick={() => go('game/stats')}>Season stats &amp; past games</button>
         {/* v0.8.1: Export holds what a scorer takes away: this game, the season, every game. Saving a game file is in the Game menu. */}
@@ -1085,7 +1118,7 @@ export default function App() {
         </section></>}
       </> : null}
       {/* The game setup form remains mounted while visiting another screen, including on browser Back/Forward. */}
-      {!loading && (setupMounted || setupShown) && <div hidden={!setupShown || !!legacyView}><Setup key={JSON.stringify([accountId, removedTeamStamp, basics?.scheduledPlanId ?? ''])} initial={basics} busy={disabled} step={route === 'lineup' ? 'lineup' : 'game'} onStep={(step, goingBack) => { if (goingBack) back('setup', ...(!game ? ['home'] as const : [])); else go(step === 'lineup' ? 'lineup' : 'setup'); }} onNext={b => { setBasics(b); go('confirm'); }} legacyBanner={legacyBanner} teams={teams} onManageRules={() => go('rules')} onManageTeams={() => { setTeamsMessage(''); go('teams'); }} onSaveTeam={saveTeamRecord} canEditTeam={canEditTeam} quick={quickPrefs} profiles={profiles} globals={globals} onQuickStart={(config, b) => void start(config, b)} /></div>}
+      {!loading && (setupMounted || setupShown) && <div hidden={!setupShown || !!legacyView}><Setup key={JSON.stringify([accountId, removedTeamStamp, basics?.scheduledPlanId ?? ''])} initial={basics} busy={disabled} step={route === 'lineup' ? 'lineup' : 'game'} onStep={(step, goingBack) => { if (goingBack) back('setup', ...(!game ? ['home'] as const : [])); else go(step === 'lineup' ? 'lineup' : 'setup'); }} onNext={b => { setBasics(b); go('confirm'); }} legacyBanner={legacyBanner} teams={teams} onManageRules={() => go('rules')} onManageTeams={() => { setTeamsMessage(''); go('teams'); }} onSaveTeam={saveTeamRecord} canEditTeam={canEditTeam} quick={quickPrefs} profiles={currentTemplates} scheduledProfile={scheduledProfile} globals={globals} onQuickStart={(config, b) => void start(config, b)} /></div>}
       {!loading && !legacyView && setupTools && <section className="restore-section">{accountEntry}{library && library.length > 0 && <button className="secondary full library-link" onClick={() => go('stats')}>Season stats and past games ({library.length})</button>}{restorePicker}</section>}
     </main>
     {gameNavShown && tab && <BottomNav tab={tab === 'stats' ? 'more' : tab} onChange={setTab} />}

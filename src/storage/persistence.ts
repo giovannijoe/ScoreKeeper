@@ -319,6 +319,17 @@ export async function replaceLibraryGame(state: GameState, binding?: GameTeamBin
     tx.oncomplete = () => resolve(); tx.onabort = tx.onerror = () => reject(failure ?? tx.error ?? new Error('Game not replaced.'));
   });
 }
+export const cachedRuleTemplates = (projectUrl: string) =>
+  read<LeagueProfile[]>('settings', `rule-templates:${projectUrl}`);
+export async function cacheRuleTemplates(projectUrl: string, profiles: LeagueProfile[]): Promise<void> {
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('settings', 'readwrite');
+    tx.objectStore('settings').put(profiles, `rule-templates:${projectUrl}`);
+    tx.oncomplete = () => resolve();
+    tx.onabort = tx.onerror = () => reject(tx.error);
+  });
+}
 export async function listProfiles(): Promise<LeagueProfile[]> { return readAll<LeagueProfile>('profiles'); }
 /** Editing creates a new version; existing versions are never overwritten (games keep their own frozen snapshot anyway). */
 export async function saveProfileVersion(profile: LeagueProfile): Promise<LeagueProfile> {

@@ -170,14 +170,11 @@ test.describe('Copy that follows the real state', () => {
 });
 
 test.describe('Rule profiles', () => {
-  test('built-in profiles are listed as protected; signed out, nothing can be shared; Back returns to setup', async ({ page }) => {
+  test('guests can browse templates and Back returns to setup', async ({ page }) => {
     await openSetup(page); await tap(page, 'Rule profiles');
-    const region = page.getByRole('region', { name: 'Rule profiles' });
-    // v0.9.3 (F8): the protection note is said once for the section, not on every row.
-    await expect(region).toContainText('Built into the app and protected: they cannot be edited or replaced.');
-    await expect(region.getByRole('list', { name: 'Built-in profiles' }).getByRole('listitem').first()).not.toContainText('protected');
-    await expect(region.getByRole('button', { name: /^Share/ })).toHaveCount(0);
-    await expect(region).toContainText('None yet.');
+    const region = page.getByRole('region', { name: 'Rule templates' });
+    await expect(region.getByRole('list', { name: 'Current rule templates' }).getByRole('listitem')).toHaveCount(8);
+    await expect(region.getByRole('button', { name: /^(Edit|Create|Publish)/ })).toHaveCount(0);
     await expect(page).toHaveURL(/#\/rules$/);
     await tap(page, '← Back'); await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
   });
