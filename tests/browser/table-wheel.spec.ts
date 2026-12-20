@@ -12,12 +12,15 @@ async function wheelOverTable(page: Page) {
   const table = page.locator('.batting-scroll').first();
   await expect(table).toBeVisible();
   await page.evaluate(() => window.scrollTo(0, 0));
-  const box = (await table.boundingBox())!;
+  let box = (await table.boundingBox())!;
+  // Controls above the table (the Season sort row) can push it below the reachable pointer row: scroll it up, then measure the wheel from there.
+  if (box.y > page.viewportSize()!.height - 240) { await page.evaluate(top => window.scrollTo(0, top - 200), box.y); box = (await table.boundingBox())!; }
+  const startY = await page.evaluate(() => window.scrollY);
   const y = Math.min(box.y + box.height / 2, page.viewportSize()!.height - 120);
   expect(await page.evaluate(([x, py]) => !!document.elementFromPoint(x, py)?.closest('.table-scroll'), [box.x + box.width / 2, y]), 'the pointer is over the table').toBe(true);
   await page.mouse.move(box.x + box.width / 2, y);
   await page.mouse.wheel(0, 300);
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(startY);
   expect(await table.evaluate(e => getComputedStyle(e).overscrollBehaviorX)).toBe('contain');
 }
 
