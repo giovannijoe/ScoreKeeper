@@ -1024,7 +1024,7 @@ export default function App() {
       : legacyView ? <LegacyView schema={legacyView.schema} state={legacyView.state} onClose={() => setLegacyView(null)} onDownload={legacyDownload(legacyView)} />
       : route === 'rules' ? <RuleProfiles key={accountId ?? 'guest'} profiles={currentTemplates} legacyProfiles={legacyProfiles}
           gateway={cloud?.gateway ?? null} onPublished={templatePublished} onBack={() => back(accountId ? 'account' : 'home', 'setup', 'lineup', 'confirm')} />
-      : route === 'stats' ? <StatsScreen libraryNote={libraryNote} game={null} records={library} teams={teams} gameTeamIds={statsGameTeamIds} busy={disabled} onRemove={removeGame} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onDownloadCsv={downloadStatsCsv} onBack={() => back('home', 'setup', 'lineup', 'confirm', 'teams')} />
+      : route === 'stats' ? <StatsScreen libraryNote={libraryNote} game={null} records={library} teams={teams} gameTeamIds={statsGameTeamIds} busy={disabled} onRemove={removeGame} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onDownloadCsv={downloadStatsCsv} />
       : route === 'team' ? (dashboardTeam && dashboardEntry && teamRoute
           ? <TeamDashboard
               key={`${dashboardTeam.teamId}:${accountId ?? 'device'}`}

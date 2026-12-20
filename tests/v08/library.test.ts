@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGame } from '../../src/domain/engine.ts';
-import { backupJson, officialProjection } from '../../src/domain/export.ts';
-import { filterGames, formatRate, isContinuation, leaders, libraryKey, personKey, libraryRecord, matchup, NO_FILTER, readLibraryRecord, seasonKey, seasons, seasonView, sortGames, summarize } from '../../src/domain/library.ts';
+import { backupJson, importBackup, officialProjection } from '../../src/domain/export.ts';
+import { filterGames, formatRate, isContinuation, leaders, libraryGames, libraryKey, personKey, libraryRecord, matchup, NO_FILTER, opponentViews, readLibraryRecord, seasonKey, seasons, seasonView, sortGames, summarize } from '../../src/domain/library.ts';
 import type { LibraryGame } from '../../src/domain/library.ts';
 import type { GameConfig, GameState, Outcome } from '../../src/domain/types.ts';
 import { draftFor, exec, finishOurHalf, game, makeConfig, play, quick, withBases } from '../v05/helpers.ts';
@@ -86,6 +86,38 @@ test('season view: totals equal the sum of each game’s official stats; record,
   const relabel = (g: LibraryGame, statLabel: 'strict' | 'custom'): LibraryGame => ({ ...g, summary: { ...g.summary, statLabel } });
   assert.equal(seasonView([relabel(lib(g1), 'strict'), relabel(lib(g2), 'strict')], 'sluggers|2026')!.label, 'strict');
   assert.equal(seasonView([relabel(lib(g1), 'strict'), relabel(lib(g2), 'custom')], 'sluggers|2026')!.label, 'mixed');
+});
+
+test('call-up filtering uses the linked current roster and keeps unlinked and low-PA regular players', () => {
+  const linked = oneInning(make('linked'), ['HRI', '1B'], 0);
+  const unlinked = oneInning(make('unlinked'), ['HRI'], 0);
+  const team = { teamId: 'team', name: 'Sluggers', createdAt: '2026-06-01', updatedAt: '2026-06-01', players: [
+    { ...linked.config.roster[0], name: 'Annie', active: true, rosterStatus: 'call_up' as const },
+    { ...linked.config.roster[1], active: true },
+  ] };
+  const records = [linked, unlinked].map(state => libraryRecord(state, backupJson(state), '2026-06-01'));
+  const { games } = libraryGames(records, null, importBackup, { teams: [team], gameTeamIds: new Map([['linked', team.teamId]]) });
+  const full = seasonView(games, 'sluggers|2026')!;
+  const filtered = seasonView(games, 'sluggers|2026', { ...NO_FILTER, excludeCallUps: true })!;
+  assert.ok(full.players.some(line => line.name === 'Annie'));
+  assert.ok(!filtered.players.some(line => line.name === 'Annie'));
+  for (const name of ['Ann', 'Bo']) assert.equal(filtered.players.find(line => line.name === name)?.stats.PA, 1);
+  assert.equal(filtered.allPlayers, full.allPlayers);
+  assert.deepEqual(filtered.kpis, full.kpis);
+});
+
+test('opponent splits group repeat matchups, respect the game window and recompute rates from totals', () => {
+  const game = (id: string, day: string, opponent: string, results: Outcome[]) =>
+    lib(oneInning(make(id, { date: `2026-06-${day}`, opponent }), results, 0));
+  const games = [game('owls-1', '01', 'Owls', ['1B']), game('owls-2', '08', 'owls', ['K']), game('hawks', '15', 'Hawks', ['HRI'])];
+  const view = seasonView(games, 'sluggers|2026', { ...NO_FILTER, minPA: 3 })!;
+  const key = personKey('Ann', '1');
+  assert.deepEqual(opponentViews(view).map(({ opponent, view: split }) => {
+    const line = split.players.find(player => player.key === key)!;
+    return [opponent, line.games, line.stats.H, line.OPS];
+  }), [['Hawks', 1, 1, 5], ['owls', 2, 1, 1]]);
+  const latest = seasonView(games, 'sluggers|2026', { ...NO_FILTER, lastN: 1 })!;
+  assert.deepEqual(opponentViews(latest).map(({ opponent }) => opponent), ['Hawks']);
 });
 
 test('player identity: one person = the same name and number; ids are ignored (sample rows keep fixed ids whatever they are renamed to)', () => {

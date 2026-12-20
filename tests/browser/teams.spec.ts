@@ -226,6 +226,7 @@ test.describe('Saved team in game setup', () => {
     await tap(page, /^Edit player 1,/);
     await page.getByLabel('Player 1 name').fill('Annie');
     await page.getByLabel('Player 1 number').fill('29');
+    await page.getByLabel('Player 1 roster status').selectOption('call_up');
     await saveTeam(page); await backToSetupFromEditor(page);
     await page.getByLabel('Opponent').fill('Owls');
     await page.getByLabel('Game date').fill('2026-11-19');
@@ -242,6 +243,12 @@ test.describe('Saved team in game setup', () => {
     await expect(rows.first().getByRole('rowheader')).toHaveText('Annie #29');
     await expect(rows.first().getByRole('cell').first()).toHaveText('2'); // GP
     await expect(page.locator('.leader-list .jersey-badge').first()).toHaveText('29');
+    const filters = page.getByRole('group', { name: 'Player filters' });
+    await filters.getByRole('button', { name: 'Exclude Call-ups' }).click();
+    await expect(rows).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Season leaders' }).getByRole('list')).toHaveCount(0);
+    await filters.getByRole('button', { name: 'All players' }).click();
+    await expect(rows).toHaveCount(1);
   });
 
   test('without choosing a team, game setup still starts with the sample lineup', async ({ page }) => {

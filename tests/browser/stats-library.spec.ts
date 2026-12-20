@@ -102,6 +102,36 @@ test.describe('v0.8.0 Stats views', () => {
     await expect(page.locator('.leader-bar').first()).toHaveAttribute('aria-hidden', 'true');
   });
 
+  test('Season batting sorts numerically and both player controls open the opponent breakdown', async ({ page }) => {
+    await library(page);
+    const table = page.getByRole('region', { name: 'Season batting totals' });
+    const ops = table.getByRole('columnheader', { name: 'OPS' });
+    await expect(page.getByRole('combobox', { name: 'Sort by', exact: true })).toHaveValue('OPS');
+    await expect(ops).toHaveAttribute('aria-sort', 'descending');
+    const firstOps = async () => Number(await table.getByRole('row').nth(1).getByRole('cell').last().innerText());
+    const descending = await firstOps();
+    await page.getByRole('button', { name: 'High to low' }).click();
+    await expect(ops).toHaveAttribute('aria-sort', 'ascending');
+    expect(await firstOps()).toBeLessThan(descending);
+    await page.getByRole('combobox', { name: 'Sort by', exact: true }).selectOption('H');
+    await expect(table.getByRole('columnheader', { name: 'H', exact: true })).toHaveAttribute('aria-sort', 'descending');
+
+    const mike = table.getByRole('button', { name: /^Mike\b/ });
+    await mike.click();
+    const detail = page.getByRole('dialog', { name: /^Mike\b/ });
+    const owls = detail.getByRole('row', { name: /^Northside Owls\b/ });
+    await expect(owls.getByRole('cell').first()).toHaveText(formatRate(rates(seasonOf([current()], 'Mike')).OPS));
+    await expect(detail.getByRole('rowheader', { name: 'Total' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(mike).toBeFocused();
+    const leader = page.getByRole('region', { name: 'Season leaders' }).getByRole('list').getByRole('button').first();
+    await leader.click();
+    await expect(page.getByRole('dialog').getByRole('heading', { name: 'Batting splits by opponent' })).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel and close' }).click();
+    await expect(leader).toBeFocused();
+    await expect(page.getByRole('heading', { name: 'Recent games' })).toHaveCount(0);
+  });
+
   test('Filters: search, Min 10 PA and Last 5 games narrow the list; All players resets; Women (F) only for coed seasons', async ({ page }) => {
     await library(page); await view(page, 'Season').click();
     const filters = page.getByRole('group', { name: 'Player filters' });
@@ -192,7 +222,7 @@ test.describe('v0.8.0 Stats views', () => {
 });
 
 test.describe('v0.8.0 library from Setup', () => {
-  test('after "Set up a new game" the previous game is kept: Setup offers Season stats and past games, and Back returns to setup', async ({ page }) => {
+  test('after "Set up a new game" the previous game is kept and browser Back returns from Stats to Setup', async ({ page }) => {
     await freezeClock(page); await openGame(page, current());
     page.once('dialog', d => { expect(d.message()).toContain('stays in Stats → Games'); void d.accept(); });
     await gameTab(page, 'More').click(); await tap(page, 'Set up a new game');
@@ -202,7 +232,8 @@ test.describe('v0.8.0 library from Setup', () => {
     await expect(page.getByRole('region', { name: 'Season summary' })).toContainText('Sunday Sluggers · 2026 season');
     await view(page, 'Games').click(); await tap(page, /^@ Northside Owls/);
     await expect(page.getByRole('button', { name: 'Discard game' })).toBeVisible(); // v0.8.1: the game left in the slot can be discarded too
-    await tap(page, '← Back to setup');
+    await expect(page.getByRole('button', { name: '← Back to setup' })).toHaveCount(0);
+    await page.goBack();
     await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
   });
 

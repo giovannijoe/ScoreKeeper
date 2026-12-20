@@ -111,6 +111,7 @@ test.describe('Two devices', () => {
     await openAccount(b.page); await tap(b.page, 'Sync now');
     await appLink(b.page, 'STATS').click();
     await expect(b.page.getByRole('heading', { name: 'Season stats and past games' })).toBeVisible();
+    await b.page.getByRole('group', { name: 'Stats views' }).getByRole('button', { name: 'Games' }).click();
     await expect(b.page.getByText(/Northside Owls/).first()).toBeVisible();
     await b.page.getByRole('group', { name: 'Stats views' }).getByRole('button', { name: 'Season' }).click();
     await expect(b.page.getByText('Ann').first()).toBeVisible();

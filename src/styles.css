@@ -2397,6 +2397,19 @@ html:has(.sticky-actions) {
 .batting-scroll tr > :last-child { padding-right: var(--space-2); }
 .batting-scroll tbody tr:last-child > * { border-bottom: 0; }
 .batting-scroll .jersey-text { font-weight: var(--weight-medium); color: var(--muted); white-space: nowrap; }
+.batting-scroll .season-table th:has(> .batting-player) { padding: 0; }
+.batting-player {
+  inline-size: 100%;
+  padding: var(--space-1) var(--space-2);
+  background: transparent;
+  color: var(--accent);
+  text-align: start;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+}
+.batting-scroll .batting-player:focus-visible { outline-offset: -3px; }
+.batting-scroll .batting-table [aria-sort] { background: var(--sunken); }
+.batting-sort-controls { align-items: end; }
 .batting-scroll tfoot :is(th, td) {
   background: var(--soft);
   font-weight: var(--weight-bold);
@@ -2512,7 +2525,7 @@ html:has(.sticky-actions) {
 }
 .leaders-heading {
   flex-wrap: wrap;
-  margin-top: var(--space-4);
+  margin-bottom: var(--space-3);
 }
 .metric-chips {
   margin: 0;
@@ -2525,17 +2538,24 @@ html:has(.sticky-actions) {
 .leader-list {
   container: leaders / inline-size;
   list-style: none;
-  margin: 0 0 var(--space-4);
+  margin: 0;
   padding: 0;
 }
-.leader-list > li {
+.leader-list > li + li {
+  border-top: 1px solid var(--line);
+}
+.leader-row {
   display: grid;
   grid-template-columns: 1.25rem 2rem minmax(0, 7rem) minmax(2rem, 1fr) auto;
   grid-template-areas: "rank badge name bar value";
   align-items: center;
   gap: var(--space-2);
   min-height: var(--tap);
-  border-bottom: 1px solid var(--line);
+  width: 100%;
+  padding: var(--space-1) 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: start;
 }
 .leader-rank {
   grid-area: rank;
@@ -2562,6 +2582,8 @@ html:has(.sticky-actions) {
   grid-area: name;
   font-weight: var(--weight-bold);
   overflow-wrap: break-word;
+  color: var(--accent);
+  text-decoration: underline;
 }
 .leader-bar {
   grid-area: bar;
@@ -2584,7 +2606,7 @@ html:has(.sticky-actions) {
 }
 /* Large text: the bar moves under the name and the jersey badge is dropped (the number stays in the accessible name). */
 @container leaders (max-width: 17em) {
-  .leader-list > li {
+  .leader-row {
     grid-template-columns: 1.25rem minmax(0, 1fr) auto;
     grid-template-areas: "rank name value" "rank bar bar";
     row-gap: var(--space-1);

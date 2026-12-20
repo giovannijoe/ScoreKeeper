@@ -210,7 +210,7 @@ for (const viewport of VIEWPORTS) {
       void play;
     });
 
-    // v0.8.0: the Stats views (Season: search, filter and measure chips, recent games; Games: chips and game rows; a past game's actions).
+    // Season controls and leaderboard, Games controls and rows, and a past game's actions.
     test('Stats: Season and Games views, and a past game', async ({ page }) => {
       await freezeClock(page);
       await openWithLibrary(page, SEASON_GAMES.map(seasonGame), play(fixture(), 'K'));
@@ -220,8 +220,9 @@ for (const viewport of VIEWPORTS) {
       await openGameStats(page);
       await tap(page, 'Season', { exact: true });
       const season = await expectTouchable(page, 'main');
-      for (const name of ['Season', 'Games', 'Name or number', 'All players', 'Min 10 PA', 'Last 5 games', 'AVG', 'RBI', 'All games →']) expect(season.some(h => h.label.includes(name)), name).toBe(true);
-      expect(season.filter(h => h.label.startsWith('button.game-row')).length, 'three recent games').toBe(3);
+      for (const name of ['Season', 'Games', 'Name or number', 'All players', 'Min 10 PA', 'Exclude Call-ups', 'Last 5 games', 'AVG', 'RBI', 'High to low']) expect(season.some(h => h.label.includes(name)), name).toBe(true);
+      expect(season.filter(h => h.label.startsWith('button.leader-row'))).toHaveLength(5);
+      expect(season.filter(h => h.label.startsWith('button.game-row'))).toHaveLength(0);
       await tap(page, 'Games', { exact: true });
       const games = await expectTouchable(page, 'main');
       expect(games.filter(h => h.label.startsWith('button.game-row')).length).toBe(4);

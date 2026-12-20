@@ -8,7 +8,7 @@ import { rates, zeroStats } from './engine.ts';
 import type { RateValue } from './engine.ts';
 import { STAT_FIELDS } from './export.ts';
 import type { GameState, Player, PlayerStats, RuleCategory, Side } from './types.ts';
-import type { Team } from './teams.ts';
+import type { RosterPlayer, Team } from './teams.ts';
 
 export const LIBRARY_KIND = 'diamond-ledger-library-1';
 /** Library records share the 'snapshots' store with the active slot ('active'); their keys never collide with it. */
@@ -58,7 +58,7 @@ export function readLibraryRecord(raw: unknown): LibraryRecord | null {
 }
 
 /** A game the Stats views can use: its replayed state and whether it is the game in the active slot. */
-export interface LibraryGame { summary: LibrarySummary; state: GameState; current: boolean; savedAt: string; roster?: { teamId: string; players: ReadonlyMap<string, Player> } }
+export interface LibraryGame { summary: LibrarySummary; state: GameState; current: boolean; savedAt: string; roster?: { teamId: string; players: ReadonlyMap<string, Player & Pick<RosterPlayer, 'rosterStatus'>> } }
 /** Newest first: by game date, then by when it was last saved. */
 export function sortGames(games: readonly LibraryGame[]): LibraryGame[] {
   return [...games].sort((a, b) => b.summary.date.localeCompare(a.summary.date) || b.savedAt.localeCompare(a.savedAt) || a.summary.gameId.localeCompare(b.summary.gameId));
@@ -77,10 +77,10 @@ export function seasons(games: readonly LibraryGame[]): Season[] {
   return [...map.values()];
 }
 
-export interface SeasonFilter { search: string; minPA: number; women: boolean; lastN: number | null }
+export interface SeasonFilter { search: string; minPA: number; women: boolean; lastN: number | null; excludeCallUps?: boolean }
 export const NO_FILTER: SeasonFilter = { search: '', minPA: 0, women: false, lastN: null };
 export interface SeasonLine {
-  key: string; name: string; number: string; category?: RuleCategory; games: number; stats: PlayerStats; pending: boolean;
+  key: string; name: string; number: string; category?: RuleCategory; games: number; stats: PlayerStats; pending: boolean; callUp?: boolean;
   AVG: RateValue; OBP: RateValue; SLG: RateValue; OPS: RateValue; HR: number;
   /** v0.9.4 (B-103): times this person ran as a courtesy runner (CR), across the season. */
   CR: number;
@@ -106,7 +106,7 @@ export const personKey = (name: string, number: string): string => `${norm(name)
 export function seasonPlayer(game: LibraryGame | undefined, player: Player) {
   const roster = game?.roster, current = roster?.players.get(player.id);
   return current && roster
-    ? { key: JSON.stringify([roster.teamId, player.id]), name: current.name, number: current.number }
+    ? { key: JSON.stringify([roster.teamId, player.id]), name: current.name, number: current.number, callUp: current.rosterStatus === 'call_up' }
     : { key: personKey(player.name, player.number), name: player.name, number: player.number };
 }
 
@@ -136,8 +136,9 @@ export function seasonView(all: readonly LibraryGame[], key: string, filter: Sea
       const ran = uses.filter(u => u.byPlayerId === p.id).length;
       // v0.9.3 (SK-11): a run alone (no plate appearance) still puts a player in the season line. v0.9.4 (B-103): so does a courtesy run.
       if (st.PA === 0 && st.R === 0 && !ran && !pending.some(x => x.playerId === p.id)) continue;
-      const { key: k, name, number } = seasonPlayer(g, p), line = lines.get(k) ?? { key: k, name: '', number: '', games: 0, stats: zeroStats(), pending: false, AVG: 0, OBP: 0, SLG: 0, OPS: 0, HR: 0, CR: 0 };
+      const { key: k, name, number, callUp } = seasonPlayer(g, p), line = lines.get(k) ?? { key: k, name: '', number: '', games: 0, stats: zeroStats(), pending: false, AVG: 0, OBP: 0, SLG: 0, OPS: 0, HR: 0, CR: 0 };
       line.CR += ran;
+      if (callUp) line.callUp = true;
       line.name = name; line.number = number; if (p.category) line.category = p.category; else delete line.category;
       if (st.PA > 0 || st.R > 0 || pending.some(x => x.playerId === p.id)) line.games++;   // v0.9.4: a courtesy run alone is not a game played
       for (const f of STAT_FIELDS) line.stats[f] += st[f];
@@ -155,8 +156,23 @@ export function seasonView(all: readonly LibraryGame[], key: string, filter: Sea
     .filter(l => !q || norm(l.name).includes(q) || l.number.trim() === q)
     .filter(l => l.stats.PA >= filter.minPA)
     .filter(l => !filter.women || l.category === 'F')
+    .filter(l => !filter.excludeCallUps || !l.callUp)
     .sort((a, b) => a.name.localeCompare(b.name) || a.number.localeCompare(b.number));
   return { season, games, kpis, label: labels.size > 1 ? 'mixed' : labels.has('custom') ? 'custom' : 'strict', pendingGames, players, allPlayers: lines.size, hasCoed, hasCourtesy };
+}
+
+/** Reuse official season aggregation for each opponent within the selected game window. */
+export function opponentViews(view: Pick<SeasonView, 'season' | 'games'>): { key: string; opponent: string; view: SeasonView }[] {
+  const groups = new Map<string, LibraryGame[]>();
+  for (const game of sortGames(view.games)) {
+    const key = norm(game.summary.opponent), group = groups.get(key);
+    if (group) group.push(game); else groups.set(key, [game]);
+  }
+  return [...groups].map(([key, games]) => ({
+    key,
+    opponent: games[0].summary.opponent.trim() || 'Unknown opponent',
+    view: seasonView(games, view.season.key)!,
+  })).sort((a, b) => a.opponent.localeCompare(b.opponent, 'en', { sensitivity: 'base' }));
 }
 
 export type LeaderMetric = 'OBP' | 'OPS' | 'AVG' | 'H' | 'R' | 'RBI' | 'HR' | 'CR';

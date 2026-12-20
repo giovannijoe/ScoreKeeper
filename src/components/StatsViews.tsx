@@ -1,14 +1,16 @@
 import { useMemo, useState } from 'react';
 import { importBackup } from '../domain/export.ts';
-import { filterGames, opponentsOf, formatLeader, formatRate, leaderMetrics, leaders, libraryGames, matchup, seasonCsv, seasonKey, seasons, seasonView } from '../domain/library.ts';
+import { filterGames, opponentsOf, opponentViews, formatLeader, formatRate, leaderMetrics, leaders, libraryGames, matchup, NO_FILTER, seasonCsv, seasonKey, seasons, seasonView } from '../domain/library.ts';
 import { seasonStatsLabel } from '../domain/statLabels.ts';
-import type { GamesFilter, LeaderMetric, LibraryGame, LibraryRecord, SeasonFilter } from '../domain/library.ts';
+import type { GamesFilter, LeaderMetric, LibraryGame, LibraryRecord, SeasonFilter, SeasonView } from '../domain/library.ts';
 import type { Team } from '../domain/teams.ts';
 import type { GameState } from '../domain/types.ts';
 import { seasonBatting } from '../domain/boxScore.ts';
-import { BattingTable } from './BattingTable.tsx';
+import { BattingGrid, BattingTable, fullSeasonColumns } from './BattingTable.tsx';
+import type { BattingLine } from './BattingTable.tsx';
 import { BoxScore, dateText, RESULT_TEXT } from './BoxScore.tsx';
 import { ClutchTable } from './ClutchTable.tsx';
+import { Dialog } from './Dialog.tsx';
 import { DEFAULT_CLUTCH_SORT, DEFAULT_CLUTCH_THRESHOLDS } from '../domain/clutch.ts';
 import type { ClutchSort, ClutchThresholds } from '../domain/clutch.ts';
 
@@ -18,7 +20,7 @@ interface Props {
   teams: readonly Team[]; gameTeamIds: ReadonlyMap<string, string>;
   game: GameState | null; records: LibraryRecord[] | null; busy: boolean;
   /** v0.8.1: Discard (asks first): deletes the game from this device, whichever game it is. */
-  onRemove: (gameId: string, label: string) => Promise<boolean>; onDownload: (state: GameState) => void; onBack?: () => void;
+  onRemove: (gameId: string, label: string) => Promise<boolean>; onDownload: (state: GameState) => void;
   /** v0.8.1: one backup file for every saved game, and importing one. */
   onExportAll?: () => void; onImportAll?: (file: File | undefined) => void;
   /** v0.8.1: downloads a CSV the Stats views built (the season stats). */
@@ -39,7 +41,7 @@ function GameRow({ g, onOpen }: { g: LibraryGame; onOpen: () => void }) {
     <span className="game-row-score">{s.us}–{s.them}</span></button></li>;
 }
 
-export function StatsScreen({ initialTab = 'season', game, records, teams, gameTeamIds, busy, onRemove, onDownload, onBack, onExportAll, onImportAll, onDownloadCsv, libraryNote }: Props) {
+export function StatsScreen({ initialTab = 'season', game, records, teams, gameTeamIds, busy, onRemove, onDownload, onExportAll, onImportAll, onDownloadCsv, libraryNote }: Props) {
   const [tab, setTab] = useState<StatsTab>(initialTab);
   const [openId, setOpenId] = useState<string | null>(null);
   /** Replay each saved game once. The game in the active slot always comes from memory, so it is never behind the screen. */
@@ -61,37 +63,84 @@ export function StatsScreen({ initialTab = 'season', game, records, teams, gameT
         if (await onRemove(s.gameId, `${matchup(s)} (${dateText(s.date)})`)) setOpenId(null);
       }}>Discard game</button>
     </div>
-    {onBack && <button className="quiet small" onClick={onBack}>← Back to setup</button>}
   </>;
   return <div className="stats-screen">
-    <div className="section-heading"><h2>{onBack ? 'Season stats and past games' : 'Stats'}</h2>
-      {onBack && <button className="secondary small" onClick={onBack}>← Back to setup</button>}
-    </div>
+    {game ? <div className="section-heading"><h2>Stats</h2></div> : <h2 className="sr-only">Season stats and past games</h2>}
     {records !== null && list.length === 1 && <p className="season-name">{list[0].teamName} · {list[0].year}</p>}
     {records !== null && list.length > 1 && <label className="season-pick"><span className="sr-only">Team and season</span><select value={season} onChange={e => { setPicked(e.target.value); setOpenId(null); }}>{list.map(x => <option key={x.key} value={x.key}>{x.teamName} · {x.year} ({x.games} game{x.games === 1 ? '' : 's'})</option>)}</select></label>}
     <div className="seg side-pill stats-tabs" role="group" aria-label="Stats views">{views.map(([key, label]) => <button key={key} aria-pressed={tab === key} onClick={() => { setTab(key); setOpenId(null); }}>{label}</button>)}</div>
     {records === null && <section className="panel"><p className="muted">Opening your game library…</p></section>}
     {unreadable > 0 && <p className="notice">{unreadable} saved game{unreadable === 1 ? '' : 's'} could not be read and {unreadable === 1 ? 'is' : 'are'} left out. Nothing was changed.</p>}
-    {tab === 'season' && records !== null && <Season games={games} seasonKey={season} onDownloadCsv={onDownloadCsv} onOpen={id => { setTab('games'); setOpenId(id); }} onAll={() => { setTab('games'); setOpenId(null); }} />}
+    {tab === 'season' && records !== null && <Season games={games} seasonKey={season} onDownloadCsv={onDownloadCsv} />}
     {tab === 'games' && records !== null && <Games games={games.filter(g => seasonKey(g.summary.teamName, g.summary.date) === season || list.length < 2)} busy={busy} onOpen={setOpenId} onExportAll={onExportAll} onImportAll={onImportAll} libraryNote={libraryNote} />}
   </div>;
 }
 
-function Season({ games, seasonKey: key, onOpen, onAll, onDownloadCsv }: { games: LibraryGame[]; seasonKey: string; onOpen: (id: string) => void; onAll: () => void; onDownloadCsv?: (name: string, csv: string) => void }) {
-  const [filter, setFilter] = useState<SeasonFilter>({ search: '', minPA: 0, women: false, lastN: null });
+function battingLine(line: ReturnType<typeof seasonBatting>[number]): BattingLine {
+  return {
+    key: line.key, name: line.name, number: line.number, pending: line.pending,
+    values: { ...line.stats, GP: line.games, SO: line.SO, HR: line.HR, 'HR(F)': line.stats.HR_F, 'HR(I)': line.stats.HR_I, CR: line.CR, OBP: line.OBP, OPS: line.OPS, SLG: line.SLG, AVG: line.AVG },
+  };
+}
+
+function PlayerBatting({ player, view, onClose }: { player: BattingLine; view: SeasonView; onClose: () => void }) {
+  const splits = opponentViews(view).flatMap(({ key, opponent, view: opponentView }) => {
+    const line = seasonBatting(opponentView).find(line => line.key === player.key);
+    return line ? [{ ...battingLine(line), key, name: opponent, number: '' }] : [];
+  });
+  const columns = ['OPS', ...fullSeasonColumns(view.hasCourtesy).filter(stat => stat !== 'OPS')];
+  return <Dialog title={`${player.name}${player.number ? ` #${player.number}` : ''}`} onClose={onClose}>
+    <h3>Batting splits by opponent</h3>
+    <BattingGrid season rowLabel="Opponent" label="Batting splits by opponent" columns={columns}
+      rows={[{ ...player, key: 'total', name: 'Total', number: '' }, ...splits.map(split => ({ ...split, key: `opponent:${split.key}` }))]} />
+  </Dialog>;
+}
+
+function Season({ games, seasonKey: key, onDownloadCsv }: { games: LibraryGame[]; seasonKey: string; onDownloadCsv?: (name: string, csv: string) => void }) {
+  const [filter, setFilter] = useState<SeasonFilter>(NO_FILTER);
   const [metric, setMetric] = useState<LeaderMetric>('OBP');
   const [category, setCategory] = useState<'batting' | 'clutch'>('batting');
+  const [playerKey, setPlayerKey] = useState<string | null>(null);
   // B-212: held here, not in ClutchTable, so switching category keeps the minimums and sort while the Season view is open (Requirement 11.8).
   const [clutchThresholds, setClutchThresholds] = useState<ClutchThresholds>(DEFAULT_CLUTCH_THRESHOLDS);
   const [clutchSort, setClutchSort] = useState<ClutchSort>(DEFAULT_CLUTCH_SORT);
   const view = useMemo(() => seasonView(games, key, filter), [games, key, filter]);
+  const rows = useMemo(() => view ? seasonBatting(view).map(battingLine) : [], [view]);
   if (!view) return <section className="panel"><h2>Season</h2><p className="muted">No saved games yet. Every game you score is kept here.</p></section>;
   const shownMetric = leaderMetrics(view).includes(metric) ? metric : 'OBP';
   const k = view.kpis, top = leaders(view.players, shownMetric);
   const max = Math.max(...top.map(t => t.value), 0);
   const chip = (label: string, pressed: boolean, change: Partial<SeasonFilter>) => <button className="chip" aria-pressed={pressed} onClick={() => setFilter(f => ({ ...f, ...change }))}>{label}</button>;
-  const plain = !filter.minPA && !filter.women && filter.lastN === null && !filter.search;
+  const plain = !filter.minPA && !filter.women && filter.lastN === null && !filter.search && !filter.excludeCallUps;
+  const player = rows.find(line => line.key === playerKey);
   return <>
+    <section className="panel" aria-label="Season leaders">
+      <div className="section-heading leaders-heading"><h2>Leaders</h2><div className="chip-row metric-chips" role="group" aria-label="Leader measure">{leaderMetrics(view).map(m => <button key={m} className="chip" aria-pressed={shownMetric === m} onClick={() => setMetric(m)}>{m}</button>)}</div></div>
+      <label className="search-field">Search players<input type="search" value={filter.search} maxLength={60} placeholder="Name or number" onChange={e => setFilter(f => ({ ...f, search: e.target.value }))} /></label>
+      <div className="chip-row" role="group" aria-label="Player filters">
+        {chip('All players', plain, { ...NO_FILTER, excludeCallUps: false })}
+        {chip('Min 10 PA', filter.minPA === 10, { minPA: filter.minPA === 10 ? 0 : 10 })}
+        {chip('Exclude Call-ups', !!filter.excludeCallUps, { excludeCallUps: !filter.excludeCallUps })}
+        {view.hasCoed && chip('Women (F)', filter.women, { women: !filter.women })}
+        {chip('Last 5 games', filter.lastN === 5, { lastN: filter.lastN === 5 ? null : 5 })}
+      </div>
+      {top.length === 0 ? <p className="muted">No player matches these filters yet.</p>
+        : <ol className="leader-list">{top.map(({ line, value }, i) => <li key={line.key}><button className="leader-row" type="button" onClick={() => setPlayerKey(line.key)}>
+          <span className="leader-rank" aria-hidden="true">{i + 1}</span><span className="jersey-badge" aria-hidden="true">{line.number || '–'}</span><span className="leader-name">{line.name}{line.number && <span className="sr-only"> #{line.number}</span>}</span>
+          <span className="leader-bar" aria-hidden="true"><span style={{ inlineSize: `${max ? Math.max(4, Math.round(value / max * 100)) : 0}%` }} /></span><strong className="leader-value">{formatLeader(value, shownMetric)}{line.pending ? '…' : ''}</strong>
+        </button></li>)}</ol>}
+    </section>
+    {view.pendingGames > 0 && <p className="notice">{view.pendingGames} game{view.pendingGames === 1 ? ' has' : 's have'} pending credit: season figures include what is known, and players marked “…” are affected. Resolve it in that game’s Scorebook.</p>}
+    <section className="season-players" aria-labelledby="season-players-heading">
+      <h2 id="season-players-heading" className="sr-only">Season players</h2>
+      <div className="seg side-pill stats-tabs" role="group" aria-label="Statistics category"><button type="button" aria-pressed={category === 'batting'} onClick={() => setCategory('batting')}>Batting</button><button type="button" aria-pressed={category === 'clutch'} onClick={() => setCategory('clutch')}>Clutch</button></div>
+      {category === 'clutch' ? <><h2>Clutch hitting</h2><ClutchTable view={view} thresholds={clutchThresholds} setThresholds={setClutchThresholds} sort={clutchSort} setSort={setClutchSort} /></> : <>
+      <h2>Season batting</h2>
+      {rows.length === 0 && <p className="muted">0 of {view.allPlayers} player{view.allPlayers === 1 ? '' : 's'}</p>}
+      {rows.length > 0 && <BattingTable season summary={<span className="muted">{rows.length} of {view.allPlayers} player{view.allPlayers === 1 ? '' : 's'}</span>} hasCourtesy={view.hasCourtesy} rows={rows} onPlayer={setPlayerKey} />}
+      </>}
+      {onDownloadCsv && <div className="button-row"><button className="secondary" onClick={() => onDownloadCsv(`season-stats-${view.season.teamName.replace(/[^A-Za-z0-9]+/gu, '-').replace(/^-|-$/gu, '') || 'team'}-${view.season.year}.csv`, seasonCsv(seasonView(games, key)!))}>Season stats CSV</button></div>}
+    </section>
     <section className="season-card" aria-label="Season summary">
       <div className="season-card-head"><span>{view.season.teamName} · {view.season.year} season{filter.lastN !== null ? ` · last ${view.games.length}` : ''}</span><span>{seasonStatsLabel(view.label)} stats</span></div>
       <dl className="season-kpis">
@@ -103,36 +152,7 @@ function Season({ games, seasonKey: key, onOpen, onAll, onDownloadCsv }: { games
       </dl>
       <p className="season-card-foot">{k.finished ? `${k.runsFor} runs scored · ${k.runsAgainst} allowed in ${k.finished} finished game${k.finished === 1 ? '' : 's'}` : 'No finished game yet'}{k.live ? ` · ${k.live} in progress (not in the record or runs)` : ''}</p>
     </section>
-    {view.pendingGames > 0 && <p className="notice">{view.pendingGames} game{view.pendingGames === 1 ? ' has' : 's have'} pending credit: season figures include what is known, and players marked “…” are affected. Resolve it in that game’s Scorebook.</p>}
-    <section className="season-players" aria-labelledby="season-players-heading">
-      <h2 id="season-players-heading" className="sr-only">Season players</h2>
-      <label className="search-field">Search players<input type="search" value={filter.search} maxLength={60} placeholder="Name or number" onChange={e => setFilter(f => ({ ...f, search: e.target.value }))} /></label>
-      <div className="chip-row" role="group" aria-label="Player filters">
-        {chip('All players', plain, { search: '', minPA: 0, women: false, lastN: null })}
-        {chip('Min 10 PA', filter.minPA === 10, { minPA: filter.minPA === 10 ? 0 : 10 })}
-        {view.hasCoed && chip('Women (F)', filter.women, { women: !filter.women })}
-        {chip('Last 5 games', filter.lastN === 5, { lastN: filter.lastN === 5 ? null : 5 })}
-      </div>
-      <div className="seg side-pill stats-tabs" role="group" aria-label="Statistics category"><button type="button" aria-pressed={category === 'batting'} onClick={() => setCategory('batting')}>Batting</button><button type="button" aria-pressed={category === 'clutch'} onClick={() => setCategory('clutch')}>Clutch</button></div>
-      {category === 'clutch' ? <><h2>Clutch hitting</h2><ClutchTable view={view} thresholds={clutchThresholds} setThresholds={setClutchThresholds} sort={clutchSort} setSort={setClutchSort} /></> : <>
-      <h2>Season batting</h2>
-      {view.players.length === 0 && <p className="muted">0 of {view.allPlayers} player{view.allPlayers === 1 ? '' : 's'}</p>}
-      {view.players.length > 0 && <BattingTable season summary={<span className="muted">{view.players.length} of {view.allPlayers} player{view.allPlayers === 1 ? '' : 's'}</span>} hasCourtesy={view.hasCourtesy}
-        rows={seasonBatting(view).map(l => ({
-          key: l.key, name: l.name, number: l.number, pending: l.pending,
-          values: { ...l.stats, GP: l.games, SO: l.SO, HR: l.HR, 'HR(F)': l.stats.HR_F, 'HR(I)': l.stats.HR_I, CR: l.CR, OBP: formatRate(l.OBP), OPS: formatRate(l.OPS), SLG: formatRate(l.SLG), AVG: formatRate(l.AVG) },
-        }))} />}
-      </>}
-      {onDownloadCsv && <div className="button-row"><button className="secondary" onClick={() => onDownloadCsv(`season-stats-${view.season.teamName.replace(/[^A-Za-z0-9]+/gu, '-').replace(/^-|-$/gu, '') || 'team'}-${view.season.year}.csv`, seasonCsv(seasonView(games, key)!))}>Season stats CSV</button></div>}
-    </section>
-    <section className="panel" aria-label="Season leaders">
-      <div className="section-heading leaders-heading"><h2>Leaders</h2><div className="chip-row metric-chips" role="group" aria-label="Leader measure">{leaderMetrics(view).map(m => <button key={m} className="chip" aria-pressed={shownMetric === m} onClick={() => setMetric(m)}>{m}</button>)}</div></div>
-      {top.length === 0 ? <p className="muted">No player matches these filters yet.</p>
-        : <ol className="leader-list">{top.map(({ line, value }, i) => <li key={line.key}><span className="leader-rank">{i + 1}</span><span className="jersey-badge" aria-hidden="true">{line.number || '–'}</span><span className="leader-name">{line.name}{line.number && <span className="sr-only"> #{line.number}</span>}</span>
-          <span className="leader-bar" aria-hidden="true"><span style={{ inlineSize: `${max ? Math.max(4, Math.round(value / max * 100)) : 0}%` }} /></span><strong className="leader-value">{formatLeader(value, shownMetric)}{line.pending ? '…' : ''}</strong></li>)}</ol>}
-    </section>
-    <section className="panel" aria-labelledby="recent-games-heading"><div className="section-heading"><h2 id="recent-games-heading">Recent games</h2><button className="quiet small" onClick={onAll}>All games →</button></div>
-      <ul className="game-list">{view.games.slice(0, 3).map(g => <GameRow key={g.summary.gameId} g={g} onOpen={() => onOpen(g.summary.gameId)} />)}</ul></section>
+    {player && <PlayerBatting player={player} view={view} onClose={() => setPlayerKey(null)} />}
   </>;
 }
 
