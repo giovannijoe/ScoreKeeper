@@ -29,8 +29,18 @@ else
 fi
 q() { psql "$DB" -v ON_ERROR_STOP=1 -X -q -At -c "$1"; }
 
+catalog_count() {
+  local has_catalog
+  has_catalog=$(q "begin read only; select to_regclass('public.rule_templates') is not null; commit;")
+  case "$has_catalog" in
+    t) q 'begin read only; select count(*) from public.rule_templates; commit;' ;;
+    f) echo 0 ;;
+    *) return 2 ;;
+  esac
+}
+
 refuse_nonempty() {
-  echo "REFUSED: the target already holds $1 users and teams. Restore only into a new, empty project." >&2
+  echo "REFUSED: the target already holds $1 users, teams, or template versions. Restore only into a new, empty project." >&2
   exit 3
 }
 
@@ -45,6 +55,9 @@ if [ "$TARGET" = url ]; then
     [[ "$team_count" =~ ^[0-9]+$ ]] || { echo "Could not count target teams." >&2; exit 2; }
     held=$((held + team_count))
   fi
+  catalog=$(catalog_count)
+  [[ "$catalog" =~ ^[0-9]+$ ]] || { echo "Could not count rule templates." >&2; exit 2; }
+  held=$((held + catalog))
   [ "$held" = 0 ] || refuse_nonempty "$held"
 fi
 
@@ -56,10 +69,13 @@ fi
 q "select 1 from public.teams limit 1" >/dev/null 2>&1 || { echo "The target has no ScoreKeeper tables: apply the migrations first (--apply-migrations)." >&2; exit 1; }
 
 held=$(q "select (select count(*) from auth.users) + (select count(*) from public.teams)")
+catalog=$(catalog_count)
+[[ "$held" =~ ^[0-9]+$ && "$catalog" =~ ^[0-9]+$ ]] || { echo "Could not establish target emptiness." >&2; exit 2; }
+held=$((held + catalog))
 if [ "$held" != 0 ]; then
   if [ "$TEST_STACK" = yes ]; then
-    echo "Wiping the local test stack ($held users and teams)"
-    q "truncate public.teams cascade; truncate private.signup_allowlist, private.rate_events, public.captain_account_requests, public.league_admins, public.client_mutations, public.audit_log, public.client_error_reports; delete from auth.users;"
+    echo "Wiping the local test stack ($held users, teams, and template versions)"
+    q "truncate public.teams cascade; truncate private.signup_allowlist, private.rate_events, public.captain_account_requests, public.league_admins, public.rule_template_publishers, public.rule_templates, public.client_mutations, public.audit_log, public.client_error_reports; delete from auth.users;"
   else
     refuse_nonempty "$held"
   fi
