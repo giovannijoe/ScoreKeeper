@@ -130,7 +130,7 @@ export default function App() {
   // v0.9.6: Account's "Open team" asks the Teams screen to open this team once.
   const [teamFocus, setTeamFocus] = useState<string | null>(null);
   const [globals, setGlobals] = useState<GlobalDefaults>(GLOBAL_DEFAULTS);
-  const [libraryShelf, setLibraryShelf] = useState<{ userId: string | null; stamp: string; rows: LibraryRecord[] } | null>(null);
+  const [libraryShelf, setLibraryShelf] = useState<{ userId: string | null; stamp: string; rows: LibraryRecord[]; bindings: ReadonlyMap<string, string> } | null>(null);
   const [savedGameTeamIds, setSavedGameTeamIds] = useState<Record<string, string>>({});
   const [gameAccessEpoch, setGameAccessEpoch] = useState(0);
   /** v0.9.0 cloud sync reads and writes this device's database only through these (never the active slot). Replays are cached by file. */
@@ -223,7 +223,8 @@ export default function App() {
   const removedTeamStamp = membership ? JSON.stringify([...membership.seen].filter(teamId => !membership.roles.has(teamId)).sort()) : '';
   const accessStamp = `${accountId ?? 'device'}:${membership ? 'checked' : 'loading'}:${membershipStamp}:${gameAccessEpoch}`;
   const liveAccessStamp = useRef(accessStamp); liveAccessStamp.current = accessStamp;
-  const library = libraryShelf?.userId === accountId && libraryShelf.stamp === accessStamp ? libraryShelf.rows : null;
+  const visibleShelf = libraryShelf?.userId === accountId && libraryShelf.stamp === accessStamp ? libraryShelf : null;
+  const library = visibleShelf?.rows ?? null;
   const isCurrentAccount = (userId: string | null = accountId) => (cloud?.auth.session()?.userId ?? null) === userId;
   const isCurrentAccess = () => isCurrentAccount() && liveAccessStamp.current === accessStamp;
   const store = cloud?.store ?? privacyStore;
@@ -232,7 +233,9 @@ export default function App() {
   const unpublishedTeam = (teamId: string) => !!teamCopy(teamId)?.createName && !teamShelf?.known.has(teamId);
   const canReadScopedTeam = (teamId: string) => !!membership && readableTeam(membership, teamId, unpublishedTeam(teamId));
   const canReadScopedGameTeam = (teamId: string) => readableGameTeam(membership, teamId, unpublishedTeam(teamId));
-  const teams = teamShelf?.userId === accountId ? teamShelf.teams.filter(t => !teamCopy(t.teamId) || canReadScopedTeam(t.teamId)) : [];
+  const teams = useMemo(() => teamShelf?.userId === accountId
+    ? teamShelf.teams.filter(t => !teamCopy(t.teamId) || canReadScopedTeam(t.teamId))
+    : [], [teamShelf, accountId, membership]);
   const canShareTeam = (team: Team) => !!accountId && isCurrentAccount() && teamShelf?.userId === accountId
     && !teamCopy(team.teamId) && !teamShelf.known.has(team.teamId);
   const historicalTeamIds = () => store.knownTeamIds();
@@ -306,6 +309,7 @@ export default function App() {
   /** One official scorer per game: on a cloud game this device does not hold, plays cannot be recorded (the server refuses them too). */
   const [gameLink, setGameLink] = useState<{ id: string; stamp: string; binding?: GameTeamBinding; readable: boolean } | null>(null);
   const pendingGameLink = useRef<{ id: string; binding: GameTeamBinding } | null>(null);
+  const pendingDeviceTeam = useRef<{ id: string; teamId: string } | null>(null);
   useEffect(() => {
     if (!game) return;
     let cancelled = false;
@@ -320,6 +324,11 @@ export default function App() {
   const checkedGame = gameLink?.id === game?.config.id && gameLink?.stamp === accessStamp ? gameLink : null;
   const pendingBinding = pendingGameLink.current?.id === game?.config.id ? pendingGameLink.current?.binding : undefined;
   const currentGameBinding = checkedGame?.binding ?? pendingBinding;
+  const statsGameTeamIds = useMemo(() => {
+    const bindings = new Map(visibleShelf?.bindings);
+    if (checkedGame?.readable && checkedGame.binding) bindings.set(checkedGame.id, checkedGame.binding.teamId);
+    return bindings;
+  }, [visibleShelf, checkedGame]);
   const wrongGameAccount = !!currentGameBinding && currentGameBinding.userId !== accountId;
   const checkingGameMembership = !!currentGameBinding && !wrongGameAccount && !membership;
   const restrictedGame = wrongGameAccount || (!!checkedGame && !checkingGameMembership && (!checkedGame.readable || (!!currentGameBinding && !canReadScopedGameTeam(currentGameBinding.teamId))));
@@ -427,8 +436,8 @@ export default function App() {
   }, [accessStamp, store]);
   /** v0.8.0 game library: read when Setup or a Stats view shows it (it changes only when a game is saved or removed). */
   const refreshLibrary = async () => {
-    try { const rows = await listLibrary(await gameScope()); if (isCurrentAccess()) setLibraryShelf({ userId: accountId, stamp: accessStamp, rows }); }
-    catch { if (isCurrentAccess()) setLibraryShelf({ userId: accountId, stamp: accessStamp, rows: [] }); }
+    try { const shelf = await readLibraryShelf(await gameScope()); if (isCurrentAccess()) setLibraryShelf({ userId: accountId, stamp: accessStamp, ...shelf }); }
+    catch { if (isCurrentAccess()) setLibraryShelf({ userId: accountId, stamp: accessStamp, rows: [], bindings: new Map() }); }
   };
   const libraryShown = !loading && (!game || setupTools || tab === 'stats' || route === 'stats' || route === 'home' || route === 'team');
   useEffect(() => { if (libraryShown) void refreshLibrary(); }, [libraryShown, game?.config.id, accessStamp]);
@@ -473,8 +482,11 @@ export default function App() {
         return eng && (!live || eng.version > live.version) ? eng : live;
       }) : () => !!scope && isCurrentAccess() && canReadGame(scope, state.config.id, linked) && (!linked || canReadScopedGameTeam(linked.teamId));
       if (!allow()) throw new Error('This account does not have access to change this scorebook.');
+      const deviceTeam = pendingDeviceTeam.current?.id === state.config.id ? pendingDeviceTeam.current : null;
       revision.current = source ? await saveCloudGame(state, revision.current, source, accountId, store, allow)
-        : await saveGame(state, revision.current, binding ?? existing, allow);
+        : await saveGame(state, revision.current, binding ?? existing, allow, deviceTeam?.teamId);
+      if (deviceTeam) pendingDeviceTeam.current = null;
+      if (binding || deviceTeam) void refreshLibrary();
       if (binding) {
         pendingGameLink.current = null;
         // The stamp is read live: this save started from an earlier render, and membership can change while it runs (a team just created, a role arriving).
@@ -557,6 +569,7 @@ export default function App() {
       const result = createGame(config); if (!result.ok) { setError(result.error.message); return; }
       const binding = copy && accountId ? { userId: accountId, teamId: copy.team.teamId } : undefined;
       pendingGameLink.current = binding ? { id: config.id, binding } : null;
+      pendingDeviceTeam.current = teamId && !copy ? { id: config.id, teamId } : null;
       setError(''); accept(result.state); setBasics(null); setSetupMounted(false); setPending(null); setDialog(null); setSavedPlay(null); setTab('score');
       if (await persist(result.state) && from) {
         remember(config, from);
@@ -821,8 +834,12 @@ export default function App() {
     if (!game) return;
     try {
       const scope = await gameScope();
-      if (!canReadGame(scope, game.config.id, await gameTeamBinding(game.config.id)) || !isCurrentAccount()) return;
-      const { games } = libraryGames(await listLibrary(scope), game, importBackup), view = seasonView(games, seasonKey(game.config.teamName, game.config.date));
+      const binding = await gameTeamBinding(game.config.id);
+      if (!canReadGame(scope, game.config.id, binding) || !isCurrentAccess()) return;
+      const { rows, bindings } = await readLibraryShelf(scope);
+      if (binding) bindings.set(game.config.id, binding.teamId);
+      const { games } = libraryGames(rows, game, importBackup, { teams, gameTeamIds: bindings });
+      const view = seasonView(games, seasonKey(game.config.teamName, game.config.date));
       if (view && isCurrentAccess()) downloadCsv(`season-stats-${game.config.teamName.replace(/[^A-Za-z0-9]+/gu, '-').replace(/^-|-$/gu, '') || 'team'}-${game.config.date.slice(0, 4)}.csv`, seasonCsv(view));
     } catch (e) { setError(e instanceof Error ? e.message : 'Season stats not exported.'); }
   };
@@ -1007,7 +1024,7 @@ export default function App() {
       : legacyView ? <LegacyView schema={legacyView.schema} state={legacyView.state} onClose={() => setLegacyView(null)} onDownload={legacyDownload(legacyView)} />
       : route === 'rules' ? <RuleProfiles key={accountId ?? 'guest'} profiles={currentTemplates} legacyProfiles={legacyProfiles}
           gateway={cloud?.gateway ?? null} onPublished={templatePublished} onBack={() => back(accountId ? 'account' : 'home', 'setup', 'lineup', 'confirm')} />
-      : route === 'stats' ? <StatsScreen libraryNote={libraryNote} game={null} records={library} busy={disabled} onRemove={removeGame} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onDownloadCsv={downloadStatsCsv} onBack={() => back('home', 'setup', 'lineup', 'confirm', 'teams')} />
+      : route === 'stats' ? <StatsScreen libraryNote={libraryNote} game={null} records={library} teams={teams} gameTeamIds={statsGameTeamIds} busy={disabled} onRemove={removeGame} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onDownloadCsv={downloadStatsCsv} onBack={() => back('home', 'setup', 'lineup', 'confirm', 'teams')} />
       : route === 'team' ? (dashboardTeam && dashboardEntry && teamRoute
           ? <TeamDashboard
               key={`${dashboardTeam.teamId}:${accountId ?? 'device'}`}
@@ -1082,7 +1099,7 @@ export default function App() {
           {ours && openEarly && <button className="quiet full" disabled={scoringDisabled} onClick={openEarly}>End half early · reason required</button>}
         </section>}
         {tab === 'box-score' && <BoxScore state={game} />}
-        {tab === 'stats' && <StatsScreen initialTab={showGames ? 'games' : 'season'} libraryNote={libraryNote} game={game} records={library} busy={disabled} onRemove={removeGame} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onDownloadCsv={downloadStatsCsv} />}
+        {tab === 'stats' && <StatsScreen initialTab={showGames ? 'games' : 'season'} libraryNote={libraryNote} game={game} records={library} teams={teams} gameTeamIds={statsGameTeamIds} busy={disabled} onRemove={removeGame} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onDownloadCsv={downloadStatsCsv} />}
         {tab === 'book' && <Scorebook state={game} disabled={scoringDisabled} run={run} />}
         {tab === 'score' && <ScoreDetails state={game} />}
         {/* v0.9.2: the scattered game labels (date, side, rules, statistics, ROE) are one quiet "Game info" line; the full rules are in Game ⋯ → Rules. */}

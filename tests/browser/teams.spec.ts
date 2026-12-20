@@ -3,8 +3,8 @@
 import { expect, test } from '@playwright/test';
 import type { Browser, Page } from '@playwright/test';
 import { backup, fixture } from './fixtures.ts';
-import { dialog, score, storedGame, tap, gameTab, rowAction } from './support.ts';
-import { batters, bench, names, openSetup, startGame, toConfirm, coedOn, toLineup } from './setup-helpers.ts';
+import { dialog, openGameStats, score, storedGame, tap, gameTab, rowAction } from './support.ts';
+import { batters, bench, names, openSetup, startGame, toConfirm, coedOn, toLineup, sideButton } from './setup-helpers.ts';
 import { parseTeamsImport } from '../../src/domain/teams.ts';
 import type { Team } from '../../src/domain/teams.ts';
 import { backupJson } from '../../src/domain/export.ts';
@@ -212,9 +212,12 @@ test.describe('Saved team in game setup', () => {
     const team = (await storedTeams(page))[0];
     await tap(page, '← Back to setup');
     await page.getByLabel('Playing for').selectOption({ label: 'Sluggers · 2 active' });
+    await sideButton(page, 'away').click();
     await toLineup(page); await batters(page).nth(0).locator('input:not(.jersey)').fill('Ann (game only)');
     await toConfirm(page); await startGame(page);
     expect((await storedTeams(page))[0].players[0].name, 'edits made in Setup stay in that game').toBe('Ann');
+    await tap(page, /^1B/);
+    await expect.poll(async () => (await storedGame(page)).view.stats[team.players[0].id]?.H).toBe(1);
     // Rename Ann in the team, then play a second game.
     page.once('dialog', d => void d.accept());
     await gameTab(page, 'More').click(); await tap(page, 'Set up a new game');
@@ -222,12 +225,23 @@ test.describe('Saved team in game setup', () => {
     await openTeams(page); await openRosterEditor(page, 'Sluggers');
     await tap(page, /^Edit player 1,/);
     await page.getByLabel('Player 1 name').fill('Annie');
+    await page.getByLabel('Player 1 number').fill('29');
     await saveTeam(page); await backToSetupFromEditor(page);
     await page.getByLabel('Opponent').fill('Owls');
+    await page.getByLabel('Game date').fill('2026-11-19');
     await page.getByLabel('Playing for').selectOption({ label: 'Sluggers · 2 active' });
+    await sideButton(page, 'away').click();
     await toConfirm(page); await startGame(page);
     const game = await storedGame(page);
-    expect(game.config.roster[0]).toMatchObject({ id: team.players[0].id, name: 'Annie', number: '7' });
+    expect(game.config.roster[0]).toMatchObject({ id: team.players[0].id, name: 'Annie', number: '29' });
+    await tap(page, /^1B/);
+    await expect.poll(async () => (await storedGame(page)).view.stats[team.players[0].id]?.H).toBe(1);
+    await openGameStats(page);
+    const rows = page.locator('table.season-table tbody tr');
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first().getByRole('rowheader')).toHaveText('Annie #29');
+    await expect(rows.first().getByRole('cell').first()).toHaveText('2'); // GP
+    await expect(page.locator('.leader-list .jersey-badge').first()).toHaveText('29');
   });
 
   test('without choosing a team, game setup still starts with the sample lineup', async ({ page }) => {

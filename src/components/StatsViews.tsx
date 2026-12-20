@@ -3,6 +3,7 @@ import { importBackup } from '../domain/export.ts';
 import { filterGames, opponentsOf, formatLeader, formatRate, leaderMetrics, leaders, libraryGames, matchup, seasonCsv, seasonKey, seasons, seasonView } from '../domain/library.ts';
 import { seasonStatsLabel } from '../domain/statLabels.ts';
 import type { GamesFilter, LeaderMetric, LibraryGame, LibraryRecord, SeasonFilter } from '../domain/library.ts';
+import type { Team } from '../domain/teams.ts';
 import type { GameState } from '../domain/types.ts';
 import { seasonBatting } from '../domain/boxScore.ts';
 import { BattingTable } from './BattingTable.tsx';
@@ -14,6 +15,7 @@ import type { ClutchSort, ClutchThresholds } from '../domain/clutch.ts';
 type StatsTab = 'season' | 'games';
 interface Props {
   initialTab?: StatsTab;
+  teams: readonly Team[]; gameTeamIds: ReadonlyMap<string, string>;
   game: GameState | null; records: LibraryRecord[] | null; busy: boolean;
   /** v0.8.1: Discard (asks first): deletes the game from this device, whichever game it is. */
   onRemove: (gameId: string, label: string) => Promise<boolean>; onDownload: (state: GameState) => void; onBack?: () => void;
@@ -37,11 +39,11 @@ function GameRow({ g, onOpen }: { g: LibraryGame; onOpen: () => void }) {
     <span className="game-row-score">{s.us}–{s.them}</span></button></li>;
 }
 
-export function StatsScreen({ initialTab = 'season', game, records, busy, onRemove, onDownload, onBack, onExportAll, onImportAll, onDownloadCsv, libraryNote }: Props) {
+export function StatsScreen({ initialTab = 'season', game, records, teams, gameTeamIds, busy, onRemove, onDownload, onBack, onExportAll, onImportAll, onDownloadCsv, libraryNote }: Props) {
   const [tab, setTab] = useState<StatsTab>(initialTab);
   const [openId, setOpenId] = useState<string | null>(null);
   /** Replay each saved game once. The game in the active slot always comes from memory, so it is never behind the screen. */
-  const { games, unreadable } = useMemo(() => libraryGames(records, game, importBackup), [records, game]);
+  const { games, unreadable } = useMemo(() => libraryGames(records, game, importBackup, { teams, gameTeamIds }), [records, game, teams, gameTeamIds]);
   // In-game Stats starts with the active team and year, including its latest saved play.
   const list = useMemo(() => seasons(games), [games]);
   const [picked, setPicked] = useState<string | null>(null);

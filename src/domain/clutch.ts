@@ -1,10 +1,10 @@
 // B-212 (v1.0.0 clutch hitting analytics): RISP and SR3B statistics derived from the Engine's plate appearance records.
 // Pure domain module: no UI, storage or sync imports. Rules: docs/project/domain-rules.md, D-59.
-// Dependency is one-way: clutch.ts imports personKey from library.ts; library.ts never imports clutch.ts.
+// Dependency is one-way: clutch.ts imports season identity from library.ts; library.ts never imports clutch.ts.
 import { rates, zeroStats } from './engine.ts';
-import { personKey } from './library.ts';
+import { personKey, seasonPlayer } from './library.ts';
 import type { SeasonView } from './library.ts';
-import type { GameState, PlateAppearanceRecord, PlayerStats } from './types.ts';
+import type { GameState, PlateAppearanceRecord, Player, PlayerStats } from './types.ts';
 
 /** null = undefined rate (zero denominator), shown as a dash. Pending is a separate row flag. */
 export type ClutchRate = number | null;
@@ -69,13 +69,13 @@ export function gameClutch(state: GameState): Readonly<Record<string, ClutchCoun
 
 /** Counters for any set of games (one season or a career) by Person_Key, the same person rule as seasonView. Counters are summed
  *  before any rate is computed, and addition is commutative, so the result does not depend on the order of the games. */
-export function aggregateClutch(states: readonly GameState[]): Map<string, ClutchCounters> {
+export function aggregateClutch(states: readonly GameState[], keyFor: (state: GameState, player: Player) => string = (_, p) => personKey(p.name, p.number)): Map<string, ClutchCounters> {
   const out = new Map<string, ClutchCounters>();
   for (const state of states) {
     const roster = new Map(state.config.roster.map(p => [p.id, p]));
     for (const [playerId, counters] of Object.entries(gameClutch(state))) {
       const p = roster.get(playerId); if (!p) continue;
-      const k = personKey(p.name, p.number);
+      const k = keyFor(state, p);
       out.set(k, addCounters(out.get(k) ?? zeroClutch(), counters));
     }
   }
@@ -117,7 +117,9 @@ const cell = (v: ClutchRate, meets: boolean): ClutchCell => !meets ? { missing: 
 /** Rows for the season's games (already limited by Last 5 games) and players (already filtered by search, Min 10 PA and Women).
  *  A player is listed with a RISP PA meeting Min RISP AB, or a 3B opportunity meeting Min 3B OPP (Requirement 11.3). */
 export function clutchView(season: SeasonView, thresholds: ClutchThresholds, sort: ClutchSort): ClutchView {
-  const all = aggregateClutch(season.games.map(g => g.state)), rows: ClutchRow[] = [];
+  const games = new Map(season.games.map(g => [g.state, g]));
+  const all = aggregateClutch(season.games.map(g => g.state), (state, player) => seasonPlayer(games.get(state), player).key);
+  const rows: ClutchRow[] = [];
   for (const p of season.players) {
     const c = all.get(p.key); if (!c) continue;
     const rispOk = c.AB >= thresholds.minRispAB, oppOk = c.opp3B >= thresholds.min3BOpp;

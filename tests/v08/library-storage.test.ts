@@ -107,3 +107,23 @@ test('unreadable library records are skipped, never repaired or deleted', async 
   assert.ok(v072.stores.get('snapshots')!.has('game:broken'));
   assert.equal((await p.loadGame()).state!.config.id, 'second-game', 'the active slot still loads');
 });
+
+
+test('a device team association survives scoring and switching games, and is dropped for a different setup', async () => {
+  const { revision } = await p.loadGame();
+  const first = other('bound-device-game');
+  const scored = play(first, '1B');
+  const stored = async () => (await p.listLibrary()).find(row => row.gameId === first.config.id);
+  await p.saveGame(first, revision, undefined, undefined, 'device-team');
+  await p.saveGame(scored, revision + 1);
+  assert.equal((await stored())?.deviceTeamId, 'device-team');
+  await p.saveGame(other('new-quick-game'), revision + 2);
+  assert.equal((await stored())?.deviceTeamId, 'device-team');
+  const extended = play(scored, 'K');
+  await p.importLibrary([{ state: extended, json: backupJson(extended), savedAt: '2026-12-20' }]);
+  assert.equal((await stored())?.deviceTeamId, 'device-team');
+  const replacement = createGame({ ...first.config, opponent: 'Different setup' });
+  assert.ok(replacement.ok);
+  await p.saveGame(replacement.state, revision + 3);
+  assert.equal((await stored())?.deviceTeamId, undefined);
+});

@@ -4,8 +4,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { clutchView, DEFAULT_CLUTCH_SORT, DEFAULT_DIRECTION, OPP_3B_OPTIONS, RISP_AB_OPTIONS, sortClutchRows, zeroClutch } from '../../src/domain/clutch.ts';
 import type { ClutchCell, ClutchRow, ClutchSort, ClutchThresholds } from '../../src/domain/clutch.ts';
+import { backupJson, csvCell, importBackup } from '../../src/domain/export.ts';
+import { createTeam } from '../../src/domain/teams.ts';
 import { createGame } from '../../src/domain/engine.ts';
-import { NO_FILTER, seasonKey, seasonView, summarize } from '../../src/domain/library.ts';
+import { leaders, libraryGames, libraryRecord, NO_FILTER, seasonCsv, seasonKey, seasonView, summarize } from '../../src/domain/library.ts';
 import type { LibraryGame, SeasonFilter, SeasonView } from '../../src/domain/library.ts';
 import { reviewRuling } from '../../src/domain/review.ts';
 import { draftFor, exec, makeConfig, play, withBases } from '../v05/helpers.ts';
@@ -15,10 +17,10 @@ import type { GameState } from '../../src/domain/types.ts';
 const ANY: ClutchThresholds = { minRispAB: 0, min3BOpp: 0 };
 let day = 0;
 /** A new game on its own date (later dates are newer, for Last 5 games). */
-function fresh(b: Build = {}): GameState {
+function fresh(b: Build = {}, editConfig: (config: GameState['config']) => GameState['config'] = config => config): GameState {
   day++;
   const date = new Date(Date.UTC(2026, 0, day)).toISOString().slice(0, 10);
-  const r = createGame({ ...makeConfig(b), id: `g${day}`, date });
+  const r = createGame({ ...editConfig(makeConfig(b)), id: `g${day}`, date });
   if (!r.ok) throw Error(r.error.message); return r.state;
 }
 const lib = (state: GameState): LibraryGame => ({ summary: summarize(state), state, current: false, savedAt: '2026-06-01' });
@@ -166,4 +168,49 @@ test('B-212 R10.2/R10.3: the player column sorts by name A to Z, reversed Z to A
   const v = view([rich()]);
   assert.deepEqual(names(clutchView(v, ANY, { column: 'player', direction: 'desc' }).rows), ['P4', 'P3', 'P2', 'P1']);
   assert.deepEqual(names(clutchView(v, ANY, { column: 'ops', direction: 'asc' }).rows), ['P2', 'P1', 'P4', 'P3']);
+});
+
+
+test('season batting, leaders, search and Clutch share a verified team player through roster edits', () => {
+  const scored = (name: string, number: string, playerId = 'p1') => {
+    const state = fresh({}, config => ({
+      ...config,
+      roster: config.roster.map(p => p.id === 'p1' ? { ...p, id: playerId, name, number } : p),
+      lineup: config.lineup.map(slot => slot.playerId === 'p1' ? { ...slot, playerId } : slot),
+    }));
+    return play(play(withBases(state, 0b010), '1B'), 'K');
+  };
+  const old = scored('Rob B', ''), newer = scored('Rob B', '12');
+  const otherTeamGame = scored('Rob B', ''), unlinked = scored('Rob B', '');
+  const guest = scored('Guest Rob', '29', 'sub-today');
+  const team = createTeam('Us', 'team-a', '2026-01-01'), otherTeam = createTeam('Us', 'team-b', '2026-01-01');
+  otherTeam.players = [{ id: 'p1', name: 'Robert from Team B', number: '', active: true }];
+  const gameTeamIds = new Map([[old.config.id, team.teamId], [otherTeamGame.config.id, otherTeam.teamId], [guest.config.id, team.teamId]]);
+  const records = [old, newer, otherTeamGame, unlinked, guest].map(g => libraryRecord(
+    g, backupJson(g), g.config.date, g === newer || g === otherTeamGame ? team.teamId : undefined,
+  ));
+  const key = seasonKey('Us', '2026-01-01');
+
+  let previousKey: string | undefined;
+  for (const [name, number] of [['Rob B', '29'], ['Robert Brown', '31'], ['Robert Brown', '']]) {
+    team.players = [{ id: 'p1', name, number, active: false }];
+    const { games } = libraryGames(records, number === '29' ? newer : null, importBackup, { teams: [team, otherTeam], gameTeamIds });
+    const season = seasonView(games, key);
+    assert.ok(season);
+    const rob = season.players.find(p => p.games === 2 && p.name === name);
+    assert.ok(rob);
+    assert.equal(rob.number, number);
+    assert.equal(rob.stats.H, 2);
+    if (previousKey) assert.equal(rob.key, previousKey);
+    previousKey = rob.key;
+    assert.equal(leaders(season.players, 'H').find(l => l.line.key === rob.key)?.value, 2);
+    assert.equal(clutchView(season, ANY, DEFAULT_CLUTCH_SORT).rows.find(r => r.key === rob.key)?.rispAB, 2);
+    assert.ok(seasonView(games, key, { ...NO_FILTER, search: number || 'Robert Brown' })?.players.some(p => p.key === rob.key));
+    assert.ok(seasonCsv(season).includes([name, number, 2].map(csvCell).join(',') + ','));
+    assert.equal(season.players.find(p => p.name === 'Robert from Team B')?.stats.H, 1);
+    assert.ok(season.players.some(p => p.key === 'rob b#' && p.games === 1));
+    assert.ok(season.players.some(p => p.key === 'guest rob#29' && p.games === 1));
+    assert.equal(games.find(g => g.state.config.id === old.config.id)?.state.config.roster.find(p => p.id === 'p1')?.number, '');
+    assert.equal(newer.config.roster.find(p => p.id === 'p1')?.number, '12');
+  }
 });
