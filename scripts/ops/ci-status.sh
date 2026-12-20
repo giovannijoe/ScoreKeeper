@@ -21,6 +21,7 @@ if gh run view "$ID" --repo "$R" --json jobs --jq '.jobs[] | select(.name | test
   if visual_diffs "$ID" "$T" > "$T/list"; then
     log "VISUAL_DIFFS=$(wc -l < "$T/list" | tr -d ' ') (approve with: Approve vX.Y.Z visual differences; then release-baselines.sh vX.Y.Z $ID)"
     sed 's/^/  /' "$T/list" >> "$SK_LOG"
+    log "  view them on one page: scripts/ops/visual-gallery.sh $ID"
   else
     log "VISUAL_DIFFS=unknown (diagnostics artifact missing: a publishing problem, not a test result)"
   fi
