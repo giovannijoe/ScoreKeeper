@@ -250,6 +250,10 @@ test.describe('v0.9.6 Team dashboard', () => {
       await expectPrimary(captain.page, 'Start Scoring');
       await startPreparedGame(captain.page, 'Captain Owls', '2026-12-21');
       await strikeout(captain.page);
+      // B-219: the upload finishing removes the "Upload pending" pill and shrinks the header by a row. If that happens
+      // between mouse-down and mouse-up, the Resume button moves out from under the pointer and the click is lost.
+      // Wait for the settled state (as cloud-visual.spec.ts does) so this test exercises the Captain workflow, not that race.
+      await expect(pill(captain.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
 
       // The open non-Final game makes the dashboard's action Resume Scoring.
       await openTeamFromHome(captain.page, team);
