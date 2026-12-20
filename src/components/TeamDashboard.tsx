@@ -46,6 +46,8 @@ export interface TeamDashboardProps {
   /** League profiles available to scheduled games, and the season stats path. */
   profiles?: LeagueProfile[];
   onOpenStats?: () => void;
+  /** D-67: import a games file into this team (Scorer or higher). A cloud team's games then upload; a Device_Team's stay on this device. */
+  onImportGames?: (file: File | undefined) => void;
   /** Access section (Captain or Owner): the cloud gateway, this account and discarded-game restore. */
   gateway?: CloudGateway | null;
   myId?: string;
@@ -83,6 +85,7 @@ export function TeamDashboard({
   draftContext = null,
   profiles = [],
   onOpenStats,
+  onImportGames,
   gateway = null,
   myId = '',
   onRestoreGame,
@@ -249,6 +252,10 @@ export function TeamDashboard({
       canEdit={canEdit && caps.schedule}
       canStart={caps.score}
       onStartPlan={onStartPlan ? plan => onStartPlan(current, plan) : undefined} />
+    {caps.score && onImportGames && <div className="library-file"><h3>Import games</h3>
+      <p className="muted">{deviceOnly ? `Games in the file are added to ${current.name} on this device.` : `Games in the file are added to ${current.name} and upload to the cloud for every member.`}</p>
+      <div className="button-row"><label className="secondary file-picker">Import games (JSON)<input type="file" accept="application/json,.json" disabled={busy}
+        onChange={e => { onImportGames(e.target.files?.[0]); e.target.value = ''; }} /></label></div></div>}
     {saveActions}
   </section>;
 

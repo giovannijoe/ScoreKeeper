@@ -248,7 +248,10 @@ export async function discardGame(gameId: string, expectedRevision: number): Pro
 /** v0.8.1: adds the games of an all-games backup to the library in one transaction. A game this device does not have is added; a newer
  *  copy of one it has replaces it; a copy that would drop plays the device has is kept as it is. The active slot is never written:
  *  the game in it is restored through Restore, which asks first. */
-export async function importLibrary(games: readonly (ParsedLibraryGame & { binding?: GameTeamBinding })[], access?: string | null | GameReadScope, allow = () => true): Promise<LibraryImportResult> {
+/** `linkReadable` (D-67, a signed-in user's own import into a team): a copy already on this device with no team link, which this
+ *  account can read, is linked to the game's binding too, so games imported earlier without a team can still be added to it. A copy
+ *  linked to another team, or one this account cannot read, is never relinked. Off by default (cloud downloads keep the stricter rule). */
+export async function importLibrary(games: readonly (ParsedLibraryGame & { binding?: GameTeamBinding })[], access?: string | null | GameReadScope, allow = () => true, options: { linkReadable?: boolean } = {}): Promise<LibraryImportResult> {
   const db = await database();
   return new Promise((resolve, reject) => {
     const tx = db.transaction('snapshots', 'readwrite'), store = tx.objectStore('snapshots'), result: LibraryImportResult = { added: 0, updated: 0, unchanged: 0, kept: 0, skippedActive: 0 };
@@ -267,15 +270,18 @@ export async function importLibrary(games: readonly (ParsedLibraryGame & { bindi
           const get = store.get(key);
           get.onsuccess = () => {
             const existing = readLibraryRecord(get.result);
-            if (verified && !old && get.result) { result.kept += 1; return; } // unproven legacy bytes never acquire another account’s provenance
+            const relink = !!verified && !old && !!get.result && options.linkReadable === true && typeof access === 'object' && access !== null && canReadGame(access, id, undefined);
+            if (verified && !old && get.result && !relink) { result.kept += 1; return; } // unproven legacy bytes never acquire another account’s provenance
             let events: { id: string }[] | null = null;
             if (existing) { try { events = JSON.parse(existing.json).events ?? []; } catch { events = []; } }
             const decision = importDecision(events, g.state.events);
-            if (decision === 'add' || decision === 'update') {
+            const writes = decision === 'add' || decision === 'update';
+            if (writes || relink) {
               if (!allow()) { tx.abort(); return; }
               if (verified && !old) store.put(storedGameBinding(id, verified), gameTeamKey(id));
-              store.put(libraryRecord(g.state, g.json, g.savedAt), key);
+              if (writes) store.put(libraryRecord(g.state, g.json, g.savedAt), key);
             }
+            if (options.linkReadable && verified && (old ? sameGameBinding(old, verified) : writes || relink)) result.linked = (result.linked ?? 0) + 1;
             result[decision === 'add' ? 'added' : decision === 'update' ? 'updated' : decision === 'unchanged' ? 'unchanged' : 'kept'] += 1;
           };
         };

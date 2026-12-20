@@ -113,6 +113,8 @@ export default function App() {
   const updateLockRef = useRef(false);
   const { hash, go, back } = useAppRoute();
   const [pending, setPending] = useState<PendingPlay | null>(null);
+  /** D-67: an import file waiting for the signed-in user to choose the team its games belong to. */
+  const [importChoice, setImportChoice] = useState<{ file: File; teams: { teamId: string; name: string }[] } | null>(null);
   const saves = useRef(new SaveController()); const [savedPlay, setSavedPlay] = useState<string | null>(null);
   const [scorerLink, setScorerLink] = useState(false);
   const [dialog, setDialog] = useState<'lineup' | 'controls' | 'early' | 'last' | 'courtesy' | null>(null); const [endPreset, setEndPreset] = useState<GameEndReason | undefined>();
@@ -725,14 +727,35 @@ export default function App() {
     try { const records = await listLibrary(await gameScope()); if (!isCurrentAccess()) return; download(`diamond-ledger-games-${new Date().toISOString().slice(0, 10)}.json`, libraryExportJson(records, new Date().toISOString()), 'application/json'); }
     catch (e) { setError(e instanceof Error ? e.message : 'Games not backed up.'); }
   };
-  const importAll = async (file: File | undefined) => {
+  /** D-67: cloud teams this account may add games to (Scorer or higher, from the Server's roles through the mirror). */
+  const importTargets = () => accountId ? teams.filter(t => !!teamCopy(t.teamId) && canStartTeam(t)) : [];
+  /** Import a games file. Signed in, the games join a cloud team and upload: `target` is the team in focus (Team dashboard), or the
+   *  user is asked which team (Stats). 'device' keeps them on this device only, as does any import while signed out (D-67). */
+  const importAll = async (file: File | undefined, target?: { teamId: string } | 'device') => {
     if (!file) return;
+    if (target === undefined) {
+      const choices = importTargets();
+      if (choices.length) {
+        const focus = cloudGame?.teamId;
+        setImportChoice({ file, teams: [...choices].sort((a, b) => Number(b.teamId === focus) - Number(a.teamId === focus)).map(t => ({ teamId: t.teamId, name: t.name })) });
+        return;
+      }
+    }
+    const teamId = target && target !== 'device' ? target.teamId : null;
+    const team = teamId ? importTargets().find(t => t.teamId === teamId) : undefined;
+    if (teamId && (!team || !accountId)) { setError('This account cannot add games to that team. Ask a Captain for the Scorer role.'); return; }
     const parsed = parseLibraryImport(await file.text(), importBackup, new Date().toISOString());
     if (!parsed.ok) { setError(parsed.error); return; }
     try {
       if (!isCurrentAccount()) return;
-      const r = await importLibrary(parsed.games, await gameScope(), isCurrentAccount); await refreshLibrary(); setError('');
+      const binding = team && accountId ? { userId: accountId, teamId: team.teamId } : undefined;
+      const r = await importLibrary(binding ? parsed.games.map(g => ({ ...g, binding })) : parsed.games, await gameScope(), isCurrentAccount, { linkReadable: !!binding });
+      await refreshLibrary(); setError('');
+      if (binding && r.linked) nudge();
+      const missed = parsed.games.length - (r.linked ?? 0) - r.skippedActive;
       setInfo([`Imported ${r.added} new game${r.added === 1 ? '' : 's'}, updated ${r.updated}, ${r.unchanged} already here.`,
+        team ? `${r.linked ?? 0} added to ${team.name}; they upload to the cloud when it can be reached.` : '',
+        team && missed > 0 ? `${missed} already belong to another team or account and were left as they are.` : '',
         r.kept ? `${r.kept} kept as they are: this device has plays the file does not.` : '', r.skippedActive ? 'The game in progress was left as it is (use Restore to replace it).' : ''].filter(Boolean).join(' '));
     } catch (e) { setError(e instanceof Error ? e.message : 'Games not imported.'); }
   };
@@ -978,6 +1001,7 @@ export default function App() {
               draftContext={accountId}
               profiles={profiles}
               onOpenStats={() => go('stats')}
+              onImportGames={file => void importAll(file, teamCopy(dashboardTeam.teamId) ? { teamId: dashboardTeam.teamId } : 'device')}
               gateway={cloud?.gateway ?? null}
               myId={accountId ?? ''}
               onRestoreGame={cloud?.engine ? id => cloud.engine!.restoreGame(id) : undefined} />
@@ -1114,5 +1138,11 @@ export default function App() {
     {gameRoute && !accountOpen && dialog === 'early' && game && gameVisible && <EarlyEndSheet state={game} note={earlyNote} onNote={setEarlyNote}
       disabled={scoringDisabled} onClose={() => setDialog(null)}
       onConfirm={() => void run({ type: 'endHalf', reason: 'early', note: earlyNote.trim() }).then(ok => { if (ok) setDialog(null); })} />}
+    {importChoice && <Dialog title="Add imported games to a team" onClose={() => setImportChoice(null)}>
+      <p>Choose the team these games belong to. Games added to a team upload to the cloud, where every member of the team can see them.</p>
+      <div className="button-row import-teams">{importChoice.teams.map(t => <button key={t.teamId} type="button" className="secondary"
+        onClick={() => { const { file } = importChoice; setImportChoice(null); void importAll(file, { teamId: t.teamId }); }}>Add to {t.name}</button>)}
+        <button type="button" className="quiet" onClick={() => { const { file } = importChoice; setImportChoice(null); void importAll(file, 'device'); }}>Keep on this device only</button></div>
+    </Dialog>}
   </div></PreviousGame.Provider>;
 }

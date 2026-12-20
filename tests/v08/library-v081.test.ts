@@ -114,6 +114,38 @@ test('importing: new games are added, newer copies replace older ones, a copy th
   assert.equal(again.skippedActive, 1);
 });
 
+test('D-67: a signed-in import into a team links new games and this account’s unlinked copies, never another team’s or account’s', async () => {
+  const scope = { userId: 'u1', legacyKnown: new Set(['t-foreign']), canReadTeam: (t: string) => t === 'iht' };
+  const binding = { userId: 'u1', teamId: 'iht' };
+  const fresh = play(other('t-new'), '1B');        // not on this device yet
+  const earlier = play(other('t-earlier'), 'K');   // imported earlier without a team (the reported case)
+  const elsewhere = play(other('t-other'), 'BB');  // already linked to another team
+  const foreign = play(other('t-foreign'), '1B');  // another account's copy on this device
+  const row = (s: GameState, b?: typeof binding) => ({ state: s, json: backupJson(s), savedAt: NOW, ...(b ? { binding: b } : {}) });
+  await p.importLibrary([row(earlier), row(foreign)]);
+  await p.importLibrary([row(elsewhere, { userId: 'u1', teamId: 'xyz' })]);
+  const file = [fresh, earlier, elsewhere, foreign].map(s => row(s, binding));
+  const strict = await p.importLibrary([row(earlier, binding)], scope);
+  assert.equal(strict.kept, 1, 'without linkReadable an unlinked copy never acquires a team (cloud downloads keep this rule)');
+  assert.equal(strict.linked, undefined);
+  assert.equal((await p.gameTeamAssignments('u1')).has('t-earlier'), false);
+  const r = await p.importLibrary(file, scope, () => true, { linkReadable: true });
+  assert.equal(r.linked, 2, 'the new game and the earlier unlinked copy join the team');
+  const links = await p.gameTeamAssignments('u1');
+  assert.equal(links.get('t-new'), 'iht');
+  assert.equal(links.get('t-earlier'), 'iht');
+  assert.equal(links.get('t-other'), 'xyz', 'a game in another team is never moved');
+  assert.equal(links.has('t-foreign'), false, "another account's copy is never claimed");
+  const byId = new Map((await p.listLibrary()).map(x => [x.gameId, x]));
+  assert.equal(byId.get('t-earlier')!.json, backupJson(earlier), 'linking does not rewrite the play log');
+  const again = await p.importLibrary(file, scope, () => true, { linkReadable: true });
+  assert.equal(again.linked, 2, 'importing the same file again reports the same games in the team and changes nothing');
+  assert.deepEqual(await p.gameTeamAssignments('u1'), links);
+  const late = play(other('t-late'), 'K');
+  const refused = await p.importLibrary([row(late, binding)], scope, () => false, { linkReadable: true }).then(() => 'resolved', () => 'rejected');
+  assert.equal(refused, 'rejected', 'an import that loses its account mid-way writes nothing');
+  assert.equal((await p.gameTeamAssignments('u1')).has('t-late'), false);
+});
 test('importDecision and parseLibraryImport guard the library', () => {
   const ev = (...ids: string[]) => ids.map(id => ({ id }));
   assert.equal(importDecision(null, ev('1')), 'add');

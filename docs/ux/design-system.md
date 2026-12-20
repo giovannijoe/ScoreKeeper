@@ -18,7 +18,7 @@ History: UX Phase 1 (v0.7.0) introduced the tokens and fonts, v0.7.1 the live sc
 | `src/components/Home.tsx` | Signed-in Home dashboard. Sections come from the pure `homeSections` selector (`src/domain/teamActions.ts`). |
 | `src/components/TeamRoster.tsx` | Team settings, team type, editable and read-only team rows. |
 | `src/components/ScheduledGame.tsx` | The same saved plan summary on Home, Overview and Games. |
-| `src/components/TeamDashboard.tsx` | Team Dashboard: Overview (record, Primary_Action, next game, recent results), Roster, Games, Access. |
+| `src/components/TeamDashboard.tsx` | Team Dashboard: Overview (record, Primary_Action, next game, recent results), Roster, Games (with Import games for Scorer or higher, D-67), Access. |
 | `src/components/StatsViews.tsx` | `StatsScreen` opens Season and Games. Figures come from `src/domain/library.ts`. |
 | `src/components/BoxScore.tsx` | Shared matchup, line score and batting details for current, finished and saved games. |
 | `src/domain/boxScore.ts` | Official game totals, extra-base summary and game and season strikeouts from replay. |

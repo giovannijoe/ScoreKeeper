@@ -217,7 +217,8 @@ export function parseLibraryImport(text: string, replay: (json: string) => { ok:
   if (new Set(out.map(g => g.state.config.id)).size !== out.length) return { ok: false, error: 'This backup lists the same game twice. Nothing was imported.' };
   return { ok: true, games: out };
 }
-export interface LibraryImportResult { added: number; updated: number; unchanged: number; kept: number; skippedActive: number }
+export interface LibraryImportResult { added: number; updated: number; unchanged: number; kept: number; skippedActive: number;
+  /** D-67: with `linkReadable`, the games of the file that now belong to the chosen team (newly linked or already in it). */ linked?: number }
 /** What importing one game does to the library copy this device holds. 'kept': the device copy has plays the file does not, so it stays. */
 export function importDecision(existing: readonly { id: string }[] | null, incoming: readonly { id: string }[]): 'add' | 'update' | 'unchanged' | 'kept' {
   if (!existing) return 'add';
