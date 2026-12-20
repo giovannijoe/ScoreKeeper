@@ -13,6 +13,11 @@ async function shot(page: Page, name: string) {
   await page.evaluate(() => document.fonts.ready); await page.evaluate(() => window.scrollTo(0, 0)); await page.mouse.move(0, 0);
   // Emails, sync times and "Signed in as" differ on every run: masked, so only the layout and fixed text are compared.
   const mask = [page.getByText(/@example\.com/)];
+  // Mask whole login-dependent blocks, not only the email span. The header line's team text flows after the email, the avatar
+  // shows the email's initials, and the Account email sits inside "Signed in as": all move or change with a different test login.
+  mask.push(page.locator('.account-identity').filter({ hasText: /@example\.com/ }));
+  mask.push(page.getByRole('button', { name: /^Signed in: / }));
+  mask.push(page.locator('p.signed-in'));
   const accountStatus = page.getByRole('region', { name: 'Account and sync' }).locator('p.muted[role="status"]');
   if (await accountStatus.count()) mask.push(accountStatus);
   await expect.soft(page).toHaveScreenshot(`${name}.png`, { fullPage: true, stylePath: FULL_PAGE_CSS, mask });
