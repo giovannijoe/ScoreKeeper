@@ -1,6 +1,7 @@
 // B-212 (v1.0.0 clutch hitting analytics), Requirements 7.4, 10 and 11: the Season clutch table data (clutchView, sortClutchRows).
 // Seasons are built with seasonView from games scripted through the Engine; sort edge cases also use hand-made rows.
 import assert from 'node:assert/strict';
+import { seasonBatting } from '../../src/domain/boxScore.ts';
 import test from 'node:test';
 import { clutchView, DEFAULT_CLUTCH_SORT, DEFAULT_DIRECTION, OPP_3B_OPTIONS, RISP_AB_OPTIONS, sortClutchRows, zeroClutch } from '../../src/domain/clutch.ts';
 import type { ClutchCell, ClutchRow, ClutchSort, ClutchThresholds } from '../../src/domain/clutch.ts';
@@ -193,7 +194,10 @@ test('season batting, leaders, search and Clutch share a verified team player th
 
   let previousKey: string | undefined;
   for (const [name, number] of [['Rob B', '29'], ['Robert Brown', '31'], ['Robert Brown', '']]) {
-    team.players = [{ id: 'p1', name, number, active: false }];
+    team.players = [
+      { id: 'p1', name, number, active: false },
+      { id: 'p2', name: 'Pat Updated', number: '11', active: true },
+    ];
     const { games } = libraryGames(records, number === '29' ? newer : null, importBackup, { teams: [team, otherTeam], gameTeamIds });
     const season = seasonView(games, key);
     assert.ok(season);
@@ -201,6 +205,7 @@ test('season batting, leaders, search and Clutch share a verified team player th
     assert.ok(rob);
     assert.equal(rob.number, number);
     assert.equal(rob.stats.H, 2);
+    assert.equal(seasonBatting(season).find(p => p.name === 'Pat Updated')?.SO, 3);
     if (previousKey) assert.equal(rob.key, previousKey);
     previousKey = rob.key;
     assert.equal(leaders(season.players, 'H').find(l => l.line.key === rob.key)?.value, 2);

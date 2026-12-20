@@ -3,7 +3,7 @@
 import { includedRecords } from './clutch.ts';
 import { zeroStats } from './engine.ts';
 import { officialProjection, STAT_FIELDS } from './export.ts';
-import { pendingFor, personKey, type SeasonView } from './library.ts';
+import { pendingFor, seasonPlayer, type SeasonView } from './library.ts';
 import type { CreditField, GameState } from './types.ts';
 
 function strikeouts(state: GameState) {
@@ -18,12 +18,12 @@ function strikeouts(state: GameState) {
 
 export function seasonBatting(view: SeasonView) {
   const counts = new Map<string, number>();
-  for (const { state } of view.games) {
-    const byId = strikeouts(state);
-    for (const player of state.config.roster) {
+  for (const game of view.games) {
+    const byId = strikeouts(game.state);
+    for (const player of game.state.config.roster) {
       const count = byId.get(player.id);
       if (!count) continue;
-      const key = personKey(player.name, player.number);
+      const { key } = seasonPlayer(game, player);
       counts.set(key, (counts.get(key) ?? 0) + count);
     }
   }
