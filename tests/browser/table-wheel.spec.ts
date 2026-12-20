@@ -1,0 +1,36 @@
+// Regression: a mouse wheel or trackpad scroll over a statistics table must scroll the page. `.table-scroll` used the
+// `overscroll-behavior: contain` shorthand, which also stopped vertical scrolling from reaching the page, so over the Box Score
+// and Season batting tables (which fill most of a phone screen) the wheel did nothing in Chrome. Sideways overscroll stays contained.
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { fixture, play, SEASON_GAMES, seasonGame } from './fixtures.ts';
+import { gameTab, openGame, openGameStats, restoreDuringGame } from './support.ts';
+import { withBases } from '../v05/helpers.ts';
+
+/** Wheel down with the pointer over the first batting table; the page itself must move. */
+async function wheelOverTable(page: Page) {
+  const table = page.locator('.batting-scroll').first();
+  await expect(table).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const box = (await table.boundingBox())!;
+  const y = Math.min(box.y + box.height / 2, page.viewportSize()!.height - 120);
+  expect(await page.evaluate(([x, py]) => !!document.elementFromPoint(x, py)?.closest('.table-scroll'), [box.x + box.width / 2, y]), 'the pointer is over the table').toBe(true);
+  await page.mouse.move(box.x + box.width / 2, y);
+  await page.mouse.wheel(0, 300);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  expect(await table.evaluate(e => getComputedStyle(e).overscrollBehaviorX)).toBe('contain');
+}
+
+test('the wheel scrolls the page over the Box Score batting table', async ({ page }) => {
+  await openGame(page, play(play(withBases(fixture(), 0b001), 'HRI'), 'K'));
+  await gameTab(page, 'Box Score').click();
+  await wheelOverTable(page);
+});
+
+test('the wheel scrolls the page over the Season batting table', async ({ page }) => {
+  await openGame(page, seasonGame(SEASON_GAMES[0]));
+  for (const g of [...SEASON_GAMES.slice(1).map(seasonGame), play(play(withBases(fixture(), 0b001), 'HRI'), 'K')]) await restoreDuringGame(page, g);
+  await openGameStats(page);
+  await page.getByRole('group', { name: 'Stats views' }).getByRole('button', { name: 'Season', exact: true }).click();
+  await wheelOverTable(page);
+});

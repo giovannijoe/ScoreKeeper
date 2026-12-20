@@ -430,7 +430,8 @@ summary {
 }
 .table-scroll {
   overflow-x: auto;
-  overscroll-behavior: contain;
+  /* Contain sideways overscroll only: the shorthand also kept vertical wheel and trackpad scrolling from reaching the page. */
+  overscroll-behavior-x: contain;
 }
 table {
   width: 100%;
