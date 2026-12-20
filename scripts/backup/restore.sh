@@ -40,7 +40,11 @@ catalog_count() {
 }
 
 refuse_nonempty() {
-  echo "REFUSED: the target already holds $1 users, teams, or template versions. Restore only into a new, empty project." >&2
+  if [ "$1" != 0 ]; then
+    echo "REFUSED: the target already holds $1 users and teams. Restore only into a new, empty project." >&2
+  else
+    echo "REFUSED: the target already holds $2 published template versions. Restore only into a new, empty project." >&2
+  fi
   exit 3
 }
 
@@ -57,8 +61,7 @@ if [ "$TARGET" = url ]; then
   fi
   catalog=$(catalog_count)
   [[ "$catalog" =~ ^[0-9]+$ ]] || { echo "Could not count rule templates." >&2; exit 2; }
-  held=$((held + catalog))
-  [ "$held" = 0 ] || refuse_nonempty "$held"
+  if [ "$held" != 0 ] || [ "$catalog" != 0 ]; then refuse_nonempty "$held" "$catalog"; fi
 fi
 
 if [ "$MIGRATE" = yes ]; then
@@ -71,13 +74,12 @@ q "select 1 from public.teams limit 1" >/dev/null 2>&1 || { echo "The target has
 held=$(q "select (select count(*) from auth.users) + (select count(*) from public.teams)")
 catalog=$(catalog_count)
 [[ "$held" =~ ^[0-9]+$ && "$catalog" =~ ^[0-9]+$ ]] || { echo "Could not establish target emptiness." >&2; exit 2; }
-held=$((held + catalog))
-if [ "$held" != 0 ]; then
+if [ "$held" != 0 ] || [ "$catalog" != 0 ]; then
   if [ "$TEST_STACK" = yes ]; then
-    echo "Wiping the local test stack ($held users, teams, and template versions)"
+    echo "Wiping the local test stack ($held users and teams, $catalog published template versions)"
     q "truncate public.teams cascade; truncate private.signup_allowlist, private.rate_events, public.captain_account_requests, public.league_admins, public.rule_template_publishers, public.rule_templates, public.client_mutations, public.audit_log, public.client_error_reports; delete from auth.users;"
   else
-    refuse_nonempty "$held"
+    refuse_nonempty "$held" "$catalog"
   fi
 else
   # A fresh project from the migrations alone has no rows here; the seed's development owner exists only on local stacks.

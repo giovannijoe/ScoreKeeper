@@ -129,6 +129,31 @@ else for (const match of sql.matchAll(/select '([a-z_.]+) '\\|\\|count/g)) conso
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('restore refuses a nonempty catalog before migrations and preserves the existing user/team refusal', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'scorekeeper-restore-guard-'));
+  try {
+    const backup = join(dir, 'restore.sql');
+    writeFileSync(backup, '-- ScoreKeeper restore file\n');
+    writeFileSync(join(dir, 'psql'), `#!/usr/bin/env node
+const sql = process.argv.at(-1);
+if (sql.includes("to_regclass(")) console.log('t');
+else if (sql.includes('count(*) from auth.users')) console.log(process.env.RECOVERY_TEST_USERS);
+else if (sql.includes('count(*) from public.teams')) console.log('0');
+else if (sql.includes('count(*) from public.rule_templates')) console.log('2');
+else process.exit(79);
+`, { mode: 0o700 });
+    writeFileSync(join(dir, 'supabase'), '#!/bin/sh\nexit 79\n', { mode: 0o700 });
+    const script = fileURLToPath(new URL('../../scripts/backup/restore.sh', import.meta.url));
+    for (const [users, expected] of [['3', '3 users and teams'], ['0', '2 published template versions']]) {
+      assert.throws(() => execFileSync('bash', [script, backup, 'url', '--apply-migrations'], {
+        encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: {
+          ...process.env, PATH: `${dir}:${process.env.PATH}`, SK_TARGET_DB_URL: 'local-test', RECOVERY_TEST_USERS: users,
+        },
+      }), { status: 3, stderr: `REFUSED: the target already holds ${expected}. Restore only into a new, empty project.\n` });
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('the check replays every game with the engine and verifies its hash chain, members and owners', () => {
   const ok = checkDump(parseDump(filterDump(parseDump(dumpText(spec())))));
   assert.deepEqual(ok.problems, []);
