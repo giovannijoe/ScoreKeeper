@@ -50,7 +50,8 @@ test.describe('Quick setup · returning user', () => {
     await expect(summary(page)).toContainText('ON (team default)');
     await expect(summary(page).getByLabel('Rules that may need an umpire ruling')).toContainText('absent batter policy'); // v0.8.1: MLS is based on NSA, which settles the over-limit fence penalty
     expect(await lineupNames(page)).toEqual(['Bo', 'Ann', 'Cy', 'Di']); expect(await benchNames(page)).toEqual(['Ed', 'Flo']);
-    await toLineup(page); await expect(batters(page).nth(1).getByRole('button', { name: 'F', pressed: true }), 'M/F comes from the roster').toBeVisible();
+    await toLineup(page);
+    await expect(batters(page).nth(1).getByRole('button', { name: 'F', exact: true })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: '3 · League rules' })).toHaveCount(0);
     const first = await storedGame(page);
     await startQuick(page);

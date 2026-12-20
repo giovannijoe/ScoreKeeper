@@ -21,7 +21,7 @@ test('published rule versions are available to guests and an existing schedule k
   await expect(page.getByRole('status').filter({ hasText: `Published ${name} v1.` })).toBeVisible();
 
   await makeTeam(page, 'Template team');
-  await appLink(page, 'HOME').click();
+  await page.locator('a.brand').click();
   await tap(page, 'Open Template team');
   await page.getByRole('button', { name: 'Games', exact: true }).click();
   await tap(page, '+ Schedule a game');
@@ -40,13 +40,13 @@ test('published rule versions are available to guests and an existing schedule k
   await guest.page.goto('./#/setup');
   const choices = guest.page.getByLabel('League rules').locator('option').filter({ hasText: name });
   await expect(choices).toHaveCount(1);
-  await expect(choices).toHaveText(/v2/);
+  await expect(choices).toContainText(' · v2 ·');
 
   await appLink(page, 'HOME').click(); await tap(page, 'Open Template team');
   await page.getByRole('button', { name: 'Games', exact: true }).click();
   await tap(page, 'Start scoring', { exact: true });
   await toConfirm(page);
-  await expect(page.getByText(`Scheduled rules: ${name} · v1`)).toBeVisible();
+  await expect(page.getByRole('paragraph').filter({ hasText: `Scheduled rules: ${name} · v1` })).toBeVisible();
   await page.getByRole('group', { name: 'ROE for this game' }).getByRole('button', { name: 'ROE OFF' }).click();
   await tap(page, 'Start game →');
   await expect(page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();

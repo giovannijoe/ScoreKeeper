@@ -22,7 +22,7 @@ test.describe('No secure context · crypto.randomUUID unavailable', () => {
     expect(await page.evaluate(() => typeof crypto.randomUUID)).toBe('undefined');
     await toConfirm(page);
     await tap(page, 'Edit rules');
-    await page.getByLabel('Run cap / half').fill('9');
+    await page.getByRole('region', { name: 'Scheduled innings', exact: true }).getByLabel('Run cap / half').fill('9');
     await startGame(page);
     expect((await storedGame(page)).config.league.gameplay.runCap).toBe(9);
     expect(await storedProfiles(page)).toEqual([]);
