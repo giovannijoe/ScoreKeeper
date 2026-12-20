@@ -2,7 +2,7 @@
 Status: advisory. Agent-maintained; Giovanni decides scheduling. IDs are never reused.
 - When an item is scheduled for a release, add it to that release's spec (`.kiro/specs/vX.Y.Z-<name>/requirements.md`) with the same ID and mark it here as `Scheduled vX.Y.Z`. Remove it from this file once the release is merged.
 - When a question is answered, write the decision into `decisions.md` with a new D- ID and delete the question here (the D- row names it).
-- Next IDs: B-220, Q-36, E-09.
+- Next IDs: B-221, Q-36, E-09.
 
 Types: Bug (observed wrong behaviour), Finding (new need), Design, Wording, Hardening, Planned, Investigation. Sizes: S / M / L.
 
@@ -27,6 +27,7 @@ Types: Bug (observed wrong behaviour), Finding (new need), Design, Wording, Hard
 | B-217 | Clutch figures in the This game box score; B-212 shows them on the Season view only (D-59) | Planned | S–M | Deferred from B-212; only if Giovanni schedules it |
 | B-218 | Update all 35 exact `✓ Cloud Saved` references across 10 files in `tests/browser` to `Cloud Saved` (D-64). Keep the sync-state assertions and timeouts. Run the affected functional and visual checks before approving the refreshed screenshots. Updating images alone will leave text assertions failing. | Planned | S | v1.0 baseline refresh commit, deferred by Giovanni |
 | B-219 | Team Dashboard "Resume Scoring" tap was lost when the strikeout's upload finished between mouse-down and mouse-up: the "Upload pending" pill left the header, the status strip shrank 32px and the button moved out from under the pointer. Proven from CI run 50588294829's trace and a local delayed-`append_game_events` reproduction; the resume logic was not at fault. `v096-team-dashboard.spec.ts` now waits for Cloud Saved before opening the dashboard, as `cloud-visual.spec.ts` does. Remaining UI hardening: keep the header geometry stable while the pending pill appears and disappears, so a tap during sync is not lost (related to B-213) | Bug | S | Giovanni to schedule; a visual change needs baseline approval (D-58) |
+| B-220 | Team Dashboard → Access: show pending invitations with recipient, role, creation and expiry times, and history with accepted, expired or revoked status and the acceptance time. Let Captains revoke or replace pending invitations under existing permissions. Replacing an invitation invalidates the previous code and reveals the new code once. Only the team's Owner can replace an invitation that grants Captain. | Finding | M | Backlog, release to be scheduled by Giovanni |
 | JF-2 | Joint finding 2: "Use the cloud game → The cloud cannot be reached" while Sync works. Likely the fetch-verify-then-download order in `Cloud.tsx` `resolveGame` (unproven) | Bug | S–M | After evidence E-02 |
 | JF-4 | Joint finding 4 hardening: H1 keep an in-progress setup lineup across reconnect; H2 name lost lineups before "Keep my team" | Hardening | M | After evidence E-03 |
 
