@@ -34,6 +34,8 @@ jobs:
         run: npm run typecheck
       - name: Release script helpers (draft runs never count as tested)
         run: bash scripts/ops/test-lib.sh
+      - name: Game troubleshooting script guards (read only, development pooler only)
+        run: bash scripts/ops/test-game-diag.sh
       - name: Engine and storage tests
         run: npm test
       - name: Production build

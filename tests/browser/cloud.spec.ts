@@ -167,6 +167,13 @@ test.describe('Two devices', () => {
     await openAccount(a.page);
     const conflicts = a.page.getByRole('region', { name: 'Conflicts' });
     await expect(conflicts).toContainText('Scoring was taken over by another device while this device was scoring offline.');
+    // Sync details for troubleshooting: collapsed by default, it explains why this game stopped uploading and holds the copyable report.
+    const details = a.page.getByRole('region', { name: 'Sync details' });
+    await expect(details.getByRole('button', { name: 'Copy report' })).toBeHidden();
+    await details.getByText('Sync details for troubleshooting').click();
+    await expect(details.getByRole('list', { name: 'Why games are or are not uploading' })).toContainText('Uploads for this game are paused by a Conflict (C4).');
+    await expect(details.getByRole('textbox', { name: 'Full report' })).toHaveValue(/scorer: another device \S+ \(this account\)[\s\S]*Conflict: C4 \|/);
+    await expect(details.getByRole('button', { name: 'Copy report' })).toBeEnabled();
     const download = a.page.waitForEvent('download'); await conflicts.getByRole('button', { name: 'Download my version' }).click();
     const mine = JSON.parse(await (await (await download).createReadStream()).toArray().then(c => Buffer.concat(c).toString('utf8')));
     expect(mine.events).toHaveLength(2);

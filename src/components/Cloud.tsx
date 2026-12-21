@@ -24,6 +24,7 @@ import { backupJson } from '../domain/export.ts';
 import type { GameTeamBinding } from '../storage/persistence.ts';
 import { conflictExportJson, mayExportSharedTeam } from '../storage/scopedAccess.ts';
 import { Dialog } from './Dialog.tsx';
+import { SyncDetails } from './SyncDetails.tsx';
 
 export interface CloudApi { auth: AuthClient; store: SyncStore; session: Session | null; membership: RosterRoleSnapshot | null; snap: SyncSnapshot | null; engine: SyncEngine | null; gateway: CloudGateway | null }
 
@@ -491,8 +492,10 @@ function AppAdminPanel({ gateway, busy }: { gateway: CloudGateway; busy: boolean
   </section>;
 }
 
-export function AccountSync({ cloud, teams, activeId, focusGame, busy, onBack, onDownload, onOpenGame, canReadTeam, canShareTeam, onOpenTeam }: {
+export function AccountSync({ cloud, teams, activeId, focusGame, busy, onBack, onDownload, onOpenGame, canReadTeam, canShareTeam, onOpenTeam, appVersion = '' }: {
   cloud: CloudApi; teams: Team[]; activeId: string | null; focusGame?: boolean; busy: boolean; onBack: () => void;
+  /** Shown in the Sync details report. */
+  appVersion?: string;
   onDownload: (name: string, json: string) => boolean | void;
   canReadTeam: (teamId: string) => boolean;
   canShareTeam: (team: Team) => boolean;
@@ -652,6 +655,7 @@ export function AccountSync({ cloud, teams, activeId, focusGame, busy, onBack, o
           <div className="button-row"><button type="button" className="primary" disabled={working} onClick={() => void accept(preview)}>Join this team</button><button type="button" className="quiet" disabled={working} onClick={() => setPreview(null)}>Cancel</button></div></div>}
         {note('join')}</form>
     </section>
+    <SyncDetails engine={engine} appVersion={appVersion} />
   </>;
 }
 

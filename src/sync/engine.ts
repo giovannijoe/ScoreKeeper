@@ -21,6 +21,8 @@ import { adoptCloudGame, adoptCloudTeam, becomeScorer, downloadGame, hasUnsentTe
 import type { SyncContext, UploadResult } from './operations.ts';
 import { conflictLocalGameId, readableTeam } from './syncStore.ts';
 import type { ConflictCopy, RosterRoleSnapshot } from './syncStore.ts';
+import { shortId } from './diagnostics.ts';
+import type { GameFacts, GameLink, SyncDiagnostics } from './diagnostics.ts';
 
 /** The device's own database (src/storage/persistence.ts in the app; in memory in tests). Sync never writes the active slot. */
 export interface LocalData {
@@ -553,6 +555,60 @@ export class SyncEngine {
     if (!row) return neverUploaded ? 'this-device' : 'unknown';
     if (!row.scorer_device_id) return 'nobody';
     return row.scorer_device_id === this.ctx.gateway.deviceId && row.scorer_user_id === this.ctx.userId ? 'this-device' : 'other-device';
+  }
+  /** Sync details for troubleshooting (src/sync/diagnostics.ts). Reads only: no upload, retry, claim or conflict change. Lists the open
+   *  game, every game linked to a cloud team for this account, and games in progress on another device, newest first. */
+  async diagnostics(meta: { app: string; online: boolean | null; at?: string; limit?: number }): Promise<SyncDiagnostics> {
+    const { store, userId, gateway } = this.ctx;
+    const acks = new Map((await store.listAcks(userId)).map(a => [a.gameId, a]));
+    const assigned = await store.assignments(userId);
+    for (const [gameId, teamId] of await this.o.local.gameAssignments?.() ?? []) assigned.set(gameId, teamId);
+    const hidden = await store.hiddenGames(userId), conflicts = await store.listConflicts(userId);
+    const active = await this.o.local.activeGame();
+    const local = new Map<string, GameState>();
+    for (const s of await this.o.local.libraryGames()) local.set(s.config.id, s);
+    if (active) local.set(active.config.id, active);
+    const cloudOf = (row: CloudGameRow | undefined): GameFacts['cloud'] => row ? {
+      version: row.version, final: row.status === 'complete', epoch: row.authority_epoch, scorer: this.scorerOf(row.id),
+      scorerAccount: row.scorer_user_id ? (row.scorer_user_id === userId ? 'this account' : 'another account') : null,
+      scorerDevice: row.scorer_device_id ? shortId(row.scorer_device_id) : null, discarded: !!row.discarded_at,
+    } : null;
+    const games: (GameFacts & { sortKey: string })[] = [];
+    for (const [id, s] of local) {
+      const ack = acks.get(id) ?? null, row = this.rows.get(id), open = active?.config.id === id;
+      const link: GameLink = ack || assigned.has(id) ? 'uploads' : row ? 'downloaded' : 'device-only';
+      if (!open && link === 'device-only') continue;
+      const teamId = ack?.teamId ?? assigned.get(id) ?? row?.team_id ?? null;
+      const u = link === 'uploads' ? deriveUnsynced(s.config, s.events, ack) : null;
+      const unsynced = !u ? 0 : u.kind === 'events' ? u.events.length : u.kind === 'not-uploaded' ? s.events.length : 0;
+      games.push({
+        gameId: id, label: label(s), teamId, open, link, localPlays: s.events.length, localFinal: s.view.status === 'complete', unsynced,
+        ack: ack ? { version: ack.ackVersion, epoch: ack.epoch, ...(ack.review ? { review: ack.review } : {}) } : null,
+        cloud: cloudOf(row), role: teamId ? this.role(teamId) : null,
+        conflicts: conflicts.filter(c => c.gameId === id || conflictLocalGameId(c) === id).map(c => ({ case: c.case, detail: c.detail ?? '', createdAt: c.createdAt })),
+        problem: this.problems.get(id) ?? null, hidden: hidden.has(id), uploading: this.inFlight.has(id),
+        sortKey: `${open ? '1' : '0'}${row?.updated_at ?? s.config.date ?? ''}`,
+      });
+    }
+    for (const row of this.rows.values()) {
+      if (local.has(row.id) || hidden.has(row.id) || !inProgressElsewhere(row)) continue;
+      const teamName = this.roles.get(row.team_id)?.name ?? 'Team';
+      games.push({
+        gameId: row.id, label: `${teamName} ${row.side === 'home' ? 'vs' : '@'} ${row.opponent ?? ''} · ${row.game_date ?? ''}`, teamId: row.team_id, open: false,
+        link: 'cloud-only', localPlays: null, localFinal: null, unsynced: 0, ack: null, cloud: cloudOf(row), role: this.role(row.team_id), conflicts: [],
+        problem: this.problems.get(row.id) ?? null, hidden: false, uploading: false, sortKey: `0${row.updated_at}`,
+      });
+    }
+    games.sort((a, b) => b.sortKey.localeCompare(a.sortKey));
+    const limit = meta.limit ?? 12, shown = games.slice(0, limit).map(({ sortKey: _k, ...g }) => g);
+    const snap = this.snap;
+    return {
+      at: meta.at ?? new Date(this.now()).toISOString(), app: meta.app, online: meta.online,
+      device: shortId(gateway.deviceId), account: shortId(userId), phase: snap.phase, message: snap.message,
+      lastSyncAt: snap.lastSyncAt, nextRetryAt: snap.nextRetryAt === null ? null : new Date(snap.nextRetryAt).toISOString(),
+      teams: snap.teams.map(t => ({ teamId: t.teamId, name: t.name, role: t.role, status: t.status, problem: t.problem })),
+      games: shown, omitted: games.length - shown.length,
+    };
   }
   /** This device's own copy of a game (the open game or a library copy). */
   async localGame(gameId: string): Promise<GameState | null> {

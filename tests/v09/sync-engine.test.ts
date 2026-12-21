@@ -11,6 +11,7 @@ const { SyncStore, conflictLocalGameId } = await import('../../src/sync/syncStor
 const { SyncEngine, retryDelay, RETRY_MAX_MS, RETRY_MIN_MS } = await import('../../src/sync/engine.ts');
 import type { LocalData } from '../../src/sync/engine.ts';
 import { GatewayError } from '../../src/sync/gateway.ts';
+import { explainGame, formatDiagnostics } from '../../src/sync/diagnostics.ts';
 import type { Role } from '../../src/sync/gateway.ts';
 import { createGame, replay } from '../../src/domain/engine.ts';
 import { statsCsv, importBackup, backupJson } from '../../src/domain/export.ts';
@@ -652,4 +653,42 @@ test('a final recorded offline carries the same due batter to another device aft
   assert.ok(received);
   assert.deepEqual(rollPreviousLineup(received, ['p0', 'p1', 'p2']), ['p2', 'p0', 'p1']);
   assert.deepEqual(received.view.stats, s.view.stats);
+});
+// Sync details for troubleshooting: the read-only report explains, per game, why a device is or is not uploading.
+const facts = async (d: { engine: InstanceType<typeof SyncEngine> }, id: string) => (await d.engine.diagnostics({ app: 'test', online: true })).games.find(g => g.gameId === id);
+test('sync details: a game scored on another device is a downloaded copy that never uploads, and the report says the cloud has every play', async () => {
+  const w = world(); const a = w.device(w.owner, 'a'), b = w.device(w.mate, 'b');
+  await a.engine.shareTeam(team('t-dg')); await invite(w, a, 't-dg', w.mate, 'scorer');
+  const s = scoreMore(newGame('g-dg'), 9); b.local.score(s); await b.engine.syncNow(); // b has the team; b scores
+  await b.engine.assign('g-dg', 't-dg'); await b.engine.syncNow();
+  await a.engine.syncNow();
+  const onB = await facts(b, 'g-dg'), onA = await facts(a, 'g-dg');
+  assert.equal(onB?.link, 'uploads'); assert.equal(onB?.unsynced, 0); assert.equal(onB?.cloud?.scorer, 'this-device');
+  assert.match(explainGame(onB!, 'idle'), /^Cloud Saved: the cloud has all 9 plays/);
+  assert.equal(onA?.link, 'downloaded', 'the Captain\'s device holds a downloaded copy');
+  assert.equal(onA?.localPlays, 9); assert.equal(onA?.cloud?.version, 9); assert.equal(onA?.cloud?.scorer, 'other-device');
+  assert.equal(onA?.cloud?.scorerAccount, 'another account');
+  assert.match(explainGame(onA!, 'idle'), /never uploads it\. It has all 9 plays the cloud has/);
+  const text = formatDiagnostics(await a.engine.diagnostics({ app: 'v-test', online: true, at: NOW }));
+  assert.match(text, /Game id: g-dg/); assert.match(text, /Link: downloaded copy/); assert.doesNotMatch(text, /@example\.com/, 'no email address');
+});
+test('sync details: plays scored after another device took over are explained as paused by a C4 Conflict, and reading the details changes nothing', async () => {
+  const w = world(); const a = w.device(w.owner, 'a'), a2 = w.device(w.owner, 'a2');
+  await a.engine.shareTeam(team('t-dc'));
+  const s = scoreMore(newGame('g-dc'), 5); a.local.score(s); await a.engine.assign('g-dc', 't-dc'); await a.engine.syncNow();
+  w.cloud.offline = true; a.local.score(scoreMore(s, 4)); await a.engine.syncNow(); w.cloud.offline = false;
+  const waiting = await facts(a, 'g-dc');
+  assert.equal(waiting?.unsynced, 4); assert.match(explainGame(waiting!, 'offline'), /4 plays waiting: the cloud cannot be reached/);
+  await a2.engine.syncNow(); const took = await a2.engine.becomeScorer('g-dc', 'take-over'); assert.ok('state' in took);
+  a2.local.score(scoreMore((took as { state: GameState }).state, 2)); await a2.engine.syncNow();
+  await a.engine.syncNow();
+  const before = { cloud: cloudIds(w, 'g-dc').length, acks: JSON.stringify(await a.ctx.store.listAcks(w.owner.id)), conflicts: (await a.ctx.store.listConflicts(w.owner.id)).length };
+  const g = await facts(a, 'g-dc');
+  assert.equal(g?.link, 'uploads'); assert.deepEqual(g?.conflicts.map(c => c.case), ['C4']);
+  assert.equal(g?.cloud?.scorer, 'other-device'); assert.equal(g?.cloud?.scorerAccount, 'this account', 'the same account on another device');
+  assert.equal(g?.localPlays, 9); assert.equal(g?.cloud?.version, 7);
+  assert.match(explainGame(g!, 'idle'), /paused by a Conflict \(C4\)\. Nothing was lost/);
+  assert.match(formatDiagnostics(await a.engine.diagnostics({ app: 't', online: true })), /Conflict: C4 \| /);
+  assert.deepEqual({ cloud: cloudIds(w, 'g-dc').length, acks: JSON.stringify(await a.ctx.store.listAcks(w.owner.id)), conflicts: (await a.ctx.store.listConflicts(w.owner.id)).length }, before, 'diagnostics only read');
+  const onA2 = await facts(a2, 'g-dc'); assert.equal(onA2?.cloud?.scorer, 'this-device'); assert.match(explainGame(onA2!, 'idle'), /^Cloud Saved/);
 });
