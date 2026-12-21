@@ -163,11 +163,11 @@ the result. Then delete the drill project. It needs no change to GitHub or the a
    is lost, choose **Download my version** first, then **Keep my game** or **Use the cloud game**), **another device is the scorer**
    (take over or claim first), or a **downloaded copy** (this phone follows a game scored elsewhere and never uploads it; "Saved on this
    device" in the status strip is then expected).
-2. **Server side:** `SK_DEV_DB_URL='<session pooler string>' scripts/ops/game-diag.sh <game id or prefix>` (game id from the report;
-   no argument lists the 10 most recently changed games). Read only: one READ ONLY transaction, rolled back. It shows plays stored,
-   the scorer device and account, which device wrote which plays, every claim, hand-off and take-over from the audit log, the
-   scheduled plan, and app error reports around the game. Device ids match the reports' 8 characters. Needs Docker (Colima); the
-   connection string is never printed or logged. Log: `/tmp/sk-ops/game-diag.log`.
+2. **What the cloud holds:** Supabase dashboard → the development project → **SQL Editor** → New query. Paste
+   `scripts/ops/game-diagnostics.sql`, put the game id from the report (or its first characters) between the quotes on the line
+   marked `<<<`, and press **Run**. Empty quotes list the 10 most recently changed games with their ids. It is one read-only
+   SELECT: the game's status and score, plays in the cloud, who is scoring, which device sent which plays, every claim, hand-off
+   and take-over, the scheduled game it started from, and app errors around it. Device and account ids match the reports' 8 characters.
 3. Do not choose **Use the cloud game** or **Discard** on a phone until the reports show which one holds plays the cloud lacks.
 ---
 

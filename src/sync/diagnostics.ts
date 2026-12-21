@@ -1,6 +1,6 @@
 // Sync details for troubleshooting during a game. Read-only: what this device knows about each cloud game, why it is or is not
 // uploading, and a plain-text report a person can copy from each phone and compare. Nothing here writes, retries or resolves.
-// The report holds no email address, token or play content: game and team ids in full (the ops script game-diag.sh takes them),
+// The report holds no email address, token or play content: game and team ids in full (scripts/ops/game-diagnostics.sql takes the game id),
 // device and account ids shortened to 8 characters, which is enough to tell two phones apart.
 import type { Phase, Scorer } from './engine.ts';
 import type { Role } from './gateway.ts';
