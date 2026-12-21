@@ -46,7 +46,7 @@ export const isGatewayError = (e: unknown, kind?: GatewayErrorKind): e is Gatewa
 export interface GameHead { version: number; head_hash: string; authority_epoch: number; scorer_user_id: string | null; scorer_device_id: string | null; discarded: boolean; /** v0.9.4 */ status?: 'active' | 'complete'; /** v0.9.4 */ reopened_at?: string | null }
 
 export interface CloudTeam { id: string; name: string; player_order: string[]; default_lineup: { lineup: string[]; bench: string[] } | null; team_type?: TeamType | null; roe_default?: boolean | null; /** v0.9.6: the accountable Owner; optional because a v0.9.5 server does not have the column. */ owned_by?: string | null; row_version: number; created_at: string; updated_at: string; role: Role }
-export interface CloudPlayer { player_id: string; name: string; number: string; category: 'M' | 'F' | null; active: boolean; roster_status?: RosterStatus | null; removed_at: string | null; row_version: number }
+export interface CloudPlayer { imported_player_ids?: string[]; player_id: string; name: string; number: string; category: 'M' | 'F' | null; active: boolean; roster_status?: RosterStatus | null; removed_at: string | null; row_version: number }
 export interface CloudPreset { preset_id: string; name: string; lineup: string[]; bench: string[]; row_version: number; deleted_at: string | null }
 export interface CloudProfile { profile_id: string; version: number; body: LeagueProfile; content_hash: string }
 /** v0.9.5: one prepared game, as stored in public.scheduled_games. */

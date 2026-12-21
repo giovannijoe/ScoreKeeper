@@ -106,6 +106,39 @@ test('call-up filtering uses the linked current roster and keeps unlinked and lo
   assert.deepEqual(filtered.kpis, full.kpis);
 });
 
+test('confirmed imported IDs use the linked team’s current call-up in both opponent splits', () => {
+  const first = play(make('first', { opponent: 'Outcasts' }), '1B');
+  const second = play(make('second', { opponent: 'Pacific Maul' }), 'K');
+  const imported = first.config.roster[0];
+  const player = { id: 'saved-player', name: 'Renamed player', number: '', active: true,
+    rosterStatus: 'call_up' as const, importedPlayerIds: [imported.id] };
+  const team = { teamId: 'team', name: 'Sluggers', createdAt: '', updatedAt: '', players: [player] };
+  const records = [first, second].map(state => libraryRecord(state, backupJson(state), '2026-06-01', team.teamId));
+  const read = (teams: typeof team[]) => libraryGames(records, null, importBackup, { teams, gameTeamIds: new Map() }).games;
+  const games = read([team]);
+  const full = seasonView(games, 'sluggers|2026')!;
+  const [line] = full.players;
+  assert.equal(line.key, JSON.stringify([team.teamId, player.id]));
+  assert.deepEqual([line.name, line.games, line.stats.PA, line.stats.H], [player.name, 2, 2, 1]);
+  assert.deepEqual(opponentViews(full).map(split => split.view.players[0].key), [line.key, line.key]);
+  const filtered = seasonView(games, full.season.key, { ...NO_FILTER, excludeCallUps: true })!;
+  assert.deepEqual(leaders(filtered.players, 'OPS'), []);
+  assert.deepEqual(filtered.kpis, full.kpis);
+  for (const teams of [[{ ...team, teamId: 'another-team' }], [{ ...team, players: [player, { ...player, id: 'other' }] }]]) {
+    assert.equal(seasonView(read(teams), full.season.key)!.players[0].key, personKey(imported.name, imported.number));
+  }
+});
+
+test('native and imported IDs on the same scorecard count once toward games played', () => {
+  const state = play(play(make('same-game'), '1B'), 'K');
+  const [native, imported] = state.config.roster;
+  const team = { teamId: 't', name: 'Sluggers', createdAt: '', updatedAt: '',
+    players: [{ ...native, active: true, importedPlayerIds: [imported.id] }] };
+  const result = libraryGames([], state, importBackup, { teams: [team], gameTeamIds: new Map([['same-game', 't']]) });
+  const { players } = seasonView(result.games, 'sluggers|2026')!;
+  assert.deepEqual(players.map(p => [p.name, p.games, p.stats.PA]), [[native.name, 1, 2]]);
+});
+
 test('opponent splits group repeat matchups, respect the game window and recompute rates from totals', () => {
   const game = (id: string, day: string, opponent: string, results: Outcome[]) =>
     lib(oneInning(make(id, { date: `2026-06-${day}`, opponent }), results, 0));

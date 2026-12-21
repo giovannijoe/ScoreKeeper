@@ -300,3 +300,17 @@ The new team update RPC preserves the existing validated roster update and inclu
 | Publisher assignment or removal | League Admin foreign-key check on grant, publisher row, then audit entry. A deleted account cascades through League Admin to its assignments |
 
 This additive migration replaces no database objects. Rolling back the app leaves the catalog and team defaults stored for a future rollout. Verify catalog grants and scope in pgTAP, then run the same publisher and ROE contract against FakeCloud and Supabase. Browser coverage checks publication from Account, latest-only guest choices, starting a pinned schedule, and game-only overrides. Review the Setup, team settings, schedule editor, and Account layouts at 360px and 390px before approving any visual changes.
+
+## Confirming an imported player for season stats
+
+After migration `20261220000100_imported_player_ids.sql`, an operator can add a confirmed scorebook player ID to `team_players.imported_player_ids` for its saved team and player. Verify the team, game appearances and both IDs before recording a match. A blank jersey or similar name alone cannot establish identity.
+
+```sql
+update public.team_players
+set imported_player_ids = array_append(imported_player_ids, '<imported player ID>')
+where team_id = '<saved team ID>' and player_id = '<saved player ID>'
+  and removed_at is null and not ('<imported player ID>' = any(imported_player_ids))
+returning name, roster_status, imported_player_ids;
+```
+
+On the next team sync, season stats use the current roster name, jersey and call-up status for games linked to that team. The original game and its scoring events keep their recorded IDs. A roster ID takes precedence over an alias. If multiple roster players claim an alias, stats retain the historical entry until the mapping is corrected.

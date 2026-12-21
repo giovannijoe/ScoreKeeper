@@ -22,7 +22,7 @@ export const rosterStatusOf = (p: { active: boolean; rosterStatus?: RosterStatus
 /** Changing the status keeps `active` in step with it (a call-up can start a game; only Inactive stays out of new games). */
 export const withRosterStatus = (p: RosterPlayer, status: RosterStatus): RosterPlayer => ({ ...p, rosterStatus: status, active: status !== 'inactive' });
 
-export interface RosterPlayer { id: string; name: string; number: string; category?: RuleCategory; active: boolean; rosterStatus?: RosterStatus }
+export interface RosterPlayer { id: string; name: string; number: string; category?: RuleCategory; active: boolean; rosterStatus?: RosterStatus; importedPlayerIds?: string[] }
 /** `players` order is the default batting order when the team is loaded into Setup. */
 export interface Team { teamId: string; name: string; players: RosterPlayer[]; createdAt: string; updatedAt: string; teamType?: TeamType; roeDefault?: boolean; defaultLineup?: LineupSpec; presets?: LineupPreset[]; scheduledGames?: ScheduledPlan[] }
 /** v0.9.5 (SK-10): a prepared game. Metadata and a per-game lineup only; the active play log is a separate game once started.
@@ -91,7 +91,7 @@ export function pruneSpec(spec: LineupSpec, team: Pick<Team, 'players'>): Lineup
 /** Trim text fields; drop an unset category instead of storing `undefined`. */
 export function cleanTeam(team: Team, now: string): Team {
   const { defaultLineup, presets, scheduledGames, ...rest } = team;
-  const cleaned: Team = { ...rest, name: team.name.trim(), updatedAt: now, players: team.players.map(p => ({ id: p.id, name: p.name.trim(), number: p.number.trim(), ...(p.category ? { category: p.category } : {}), active: p.rosterStatus ? p.rosterStatus !== 'inactive' : p.active, ...(p.rosterStatus ? { rosterStatus: p.rosterStatus } : {}) })) };
+  const cleaned: Team = { ...rest, name: team.name.trim(), updatedAt: now, players: team.players.map(p => ({ ...(p.importedPlayerIds?.length ? { importedPlayerIds: [...p.importedPlayerIds] } : {}), id: p.id, name: p.name.trim(), number: p.number.trim(), ...(p.category ? { category: p.category } : {}), active: p.rosterStatus ? p.rosterStatus !== 'inactive' : p.active, ...(p.rosterStatus ? { rosterStatus: p.rosterStatus } : {}) })) };
   // Removing a player from the roster also removes them from saved lineups; an inactive player keeps their saved place for when they return.
   if (defaultLineup) cleaned.defaultLineup = pruneSpec(defaultLineup, cleaned);
   if (presets?.length) cleaned.presets = presets.map(x => ({ id: x.id, name: x.name.trim(), ...pruneSpec(x, cleaned) }));
@@ -172,13 +172,17 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const isoTime = (v: unknown): v is string => typeof v === 'string' && v.length <= 40 && !Number.isNaN(Date.parse(v));
 function readPlayer(raw: unknown): RosterPlayer | null {
   if (!isObject(raw)) return null;
-  const { id, name, number, category, active, rosterStatus } = raw;
+  const { id, name, number, category, active, rosterStatus, importedPlayerIds } = raw;
+  // Ignore unusable alias metadata so a malformed entry cannot hide the entire saved team.
+  const aliases = Array.isArray(importedPlayerIds)
+    ? importedPlayerIds.filter((value): value is string => typeof value === 'string' && !!value.trim() && value.length <= 100)
+    : [];
   if (typeof id !== 'string' || !id || id.length > 100 || typeof name !== 'string' || typeof number !== 'string') return null;
   if (category !== undefined && category !== 'M' && category !== 'F') return null;
   if (typeof active !== 'boolean') return null;
   if (rosterStatus !== undefined && !ROSTER_STATUSES.includes(rosterStatus as RosterStatus)) return null;
   // `active` always follows an explicit status, so an edited or imported file cannot hold two answers.
-  return { id, name, number, ...(category ? { category } : {}), active: rosterStatus ? rosterStatus !== 'inactive' : active, ...(rosterStatus ? { rosterStatus: rosterStatus as RosterStatus } : {}) };
+  return { ...(aliases.length ? { importedPlayerIds: aliases } : {}), id, name, number, ...(category ? { category } : {}), active: rosterStatus ? rosterStatus !== 'inactive' : active, ...(rosterStatus ? { rosterStatus: rosterStatus as RosterStatus } : {}) };
 }
 /** Strict structural check used for imported files and for records read back from storage. */
 export function readTeam(raw: unknown): Team | null {

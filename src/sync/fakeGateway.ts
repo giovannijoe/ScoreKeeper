@@ -198,7 +198,7 @@ export class FakeGateway implements CloudGateway {
         // A status wins over `active`; a device that sends only `active` leaves a call-up a call-up and moves players to or from inactive.
         const status = r.roster_status ?? null; const active = status ? status !== 'inactive' : r.active;
         const kept = status ?? (active && old?.roster_status !== 'inactive' ? old?.roster_status ?? null : null);
-        const row: CloudPlayer = { player_id: r.player_id, name: r.name, number: r.number ?? '', category: r.category, active, roster_status: kept, removed_at: r.removed ? (old?.removed_at ?? now) : null, row_version: (old?.row_version ?? 0) + 1 };
+        const row: CloudPlayer = { imported_player_ids: old?.imported_player_ids ?? [], player_id: r.player_id, name: r.name, number: r.number ?? '', category: r.category, active, roster_status: kept, removed_at: r.removed ? (old?.removed_at ?? now) : null, row_version: (old?.row_version ?? 0) + 1 };
         next.set(r.player_id, row); versions[r.player_id] = row.row_version;
       }
       if ([...next.values()].filter(p => p.removed_at === null).length > 60) throw invalid('a roster holds at most 60 players');

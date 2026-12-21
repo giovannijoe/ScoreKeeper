@@ -102,11 +102,11 @@ export function pendingFor(state: GameState) {
 /** Legacy identity for games without a verified roster match. Hand-entered Setup rows can reuse player IDs. */
 export const personKey = (name: string, number: string): string => `${norm(name)}#${number.trim()}`;
 
-/** An exact roster ID only counts inside its verified team. The game still supplies its original scoring data. */
+/** A confirmed imported ID resolves to the same identity as the saved roster ID. The game still supplies its original scoring data. */
 export function seasonPlayer(game: LibraryGame | undefined, player: Player) {
   const roster = game?.roster, current = roster?.players.get(player.id);
   return current && roster
-    ? { key: JSON.stringify([roster.teamId, player.id]), name: current.name, number: current.number, callUp: current.rosterStatus === 'call_up' }
+    ? { key: JSON.stringify([roster.teamId, current.id]), name: current.name, number: current.number, callUp: current.rosterStatus === 'call_up' }
     : { key: personKey(player.name, player.number), name: player.name, number: player.number };
 }
 
@@ -130,6 +130,7 @@ export function seasonView(all: readonly LibraryGame[], key: string, filter: Sea
     const ended = g.state.view.control.ended, cr = courtesyAllowed(g.state.config);
     const uses = cr ? (g.state.view.courtesy ?? []).filter(u => ended?.treatment !== 'revert' || u.inning <= ended.officialCutoff) : [];
     if (cr) hasCourtesy = true;
+    const played = new Set<string>();
     for (const p of g.state.config.roster) {
       const st = stats[p.id]; if (!st) continue;
       for (const f of STAT_FIELDS) team[f] += st[f];
@@ -140,7 +141,11 @@ export function seasonView(all: readonly LibraryGame[], key: string, filter: Sea
       line.CR += ran;
       if (callUp) line.callUp = true;
       line.name = name; line.number = number; if (p.category) line.category = p.category; else delete line.category;
-      if (st.PA > 0 || st.R > 0 || pending.some(x => x.playerId === p.id)) line.games++;   // v0.9.4: a courtesy run alone is not a game played
+      // Two confirmed scorebook IDs can describe one person in the same game.
+      if ((!g.roster?.players.has(p.id) || !played.has(k)) && (st.PA > 0 || st.R > 0 || pending.some(x => x.playerId === p.id))) {
+        played.add(k);
+        line.games++;
+      }
       for (const f of STAT_FIELDS) line.stats[f] += st[f];
       if (pending.some(x => x.playerId === p.id)) line.pending = true;
       lines.set(k, line);
@@ -258,11 +263,25 @@ export function importDecision(existing: readonly { id: string }[] | null, incom
 }
 
 // ---- v0.8.1: the games the Stats views and exports use, and the season stats CSV ----
+function rosterForStats(team: Team) {
+  const players = new Map(team.players.map(player => [player.id, player]));
+  const aliases = new Map<string, RosterPlayer | null>();
+  for (const player of team.players) {
+    for (const id of player.importedPlayerIds ?? []) {
+      if (players.has(id)) continue; // An existing roster identity always wins.
+      const previous = aliases.get(id);
+      aliases.set(id, previous === undefined || previous === player ? player : null);
+    }
+  }
+  for (const [id, player] of aliases) {
+    if (player) players.set(id, player); // Conflicting claims keep their historical identity.
+  }
+  return { teamId: team.teamId, players };
+}
+
 /** Every saved game, replayed, plus the game in memory (always the newest copy of itself). Unreadable records are counted, never repaired. */
 export function libraryGames(records: readonly Pick<LibraryRecord, 'gameId' | 'json' | 'savedAt' | 'deviceTeamId'>[] | null, current: GameState | null, replay: (json: string) => { ok: true; state: GameState } | { ok: false }, rosterSource?: { teams: readonly Team[]; gameTeamIds: ReadonlyMap<string, string> }): { games: LibraryGame[]; unreadable: number } {
-  const rosters = new Map(rosterSource?.teams.map(team => [team.teamId, {
-    teamId: team.teamId, players: new Map(team.players.map(player => [player.id, player])),
-  }]));
+  const rosters = new Map(rosterSource?.teams.map(team => [team.teamId, rosterForStats(team)]));
   const rosterFor = (id: string, deviceTeamId?: string) => {
     const teamId = rosterSource?.gameTeamIds.get(id) ?? deviceTeamId;
     return teamId ? rosters.get(teamId) : undefined;

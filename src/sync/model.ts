@@ -199,7 +199,12 @@ export function teamFromCloud(row: CloudTeam, players: readonly CloudPlayer[], p
   const live = players.filter(p => p.removed_at === null);
   const order = new Map(row.player_order.map((id, i) => [id, i]));
   const sorted = [...live].sort((a, b) => (order.get(a.player_id) ?? Infinity) - (order.get(b.player_id) ?? Infinity));
-  const roster: RosterPlayer[] = sorted.map(p => ({ id: p.player_id, name: p.name, number: p.number, ...(p.category ? { category: p.category } : {}), active: p.active, ...(p.roster_status ? { rosterStatus: p.roster_status } : {}) }));
+  const roster: RosterPlayer[] = sorted.map(p => ({
+    ...(p.imported_player_ids?.length ? { importedPlayerIds: [...p.imported_player_ids] } : {}),
+    id: p.player_id, name: p.name, number: p.number,
+    ...(p.category ? { category: p.category } : {}),
+    active: p.active, ...(p.roster_status ? { rosterStatus: p.roster_status } : {}),
+  }));
   for (const p of players) synced.set(`player:${p.player_id}`, { rowVersion: p.row_version, hash: p.removed_at === null ? contentHash(playerShape(roster.find(r => r.id === p.player_id)!)) : REMOVED });
   const livePresets = presets.filter(x => x.deleted_at === null);
   for (const x of presets) synced.set(`preset:${x.preset_id}`, { rowVersion: x.row_version, hash: x.deleted_at === null ? contentHash({ name: x.name, lineup: x.lineup, bench: x.bench }) : REMOVED });

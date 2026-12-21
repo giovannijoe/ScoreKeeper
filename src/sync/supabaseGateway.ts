@@ -100,7 +100,8 @@ export class SupabaseGateway implements CloudGateway {
   async teamRecords(teamId: string): Promise<TeamRecords> {
     const t = this.eq(teamId);
     const [players, presets, profiles, plans] = await Promise.all([
-      this.selectNewColumns<CloudPlayer>('team_players', 'player_id,name,number,category,active,roster_status,removed_at,row_version', 'player_id,name,number,category,active,removed_at,row_version', `team_id=${t}&order=player_id.asc`, 'roster_status'),
+      // Optional roster metadata varies by server version. Request the row as deployed.
+      this.select<CloudPlayer>('team_players', `select=*&team_id=${t}&order=player_id.asc`),
       this.select<CloudPreset>('lineup_presets', `select=preset_id,name,lineup,bench,row_version,deleted_at&team_id=${t}&order=preset_id.asc`),
       this.select<{ profile_id: string; version: number; body: LeagueProfile; content_hash: string }>('league_profiles', `select=profile_id,version,body,content_hash&team_id=${t}&order=profile_id.asc,version.asc`),
       this.select<CloudScheduledPlan>('scheduled_games', `select=plan_id,opponent,game_date,game_time,side,profile_id,profile_version,lineup,bench,not_attending,status,started_game_id,row_version,deleted_at&team_id=${t}&order=plan_id.asc`),

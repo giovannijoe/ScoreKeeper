@@ -213,8 +213,10 @@ export function runContract(env: ContractEnv): void {
     const o = await env.newUser('owner'); const g = o.device('o1'); const team = uniq('team');
     assert.ok((await g.createTeam(team, 'Statuses')).ok);
     const base = (id: string, name: string, extra: Partial<PlayerWrite> = {}): PlayerWrite => ({ player_id: id, name, number: '', category: null, active: true, removed: false, expected_row_version: 0, ...extra });
-    const saved = await g.savePlayers(team, [base('r1', 'Ann', { roster_status: 'call_up', active: false }), base('r2', 'Bo')]); assert.ok(saved.ok);
+    const callUp = { ...base('r1', 'Ann', { roster_status: 'call_up', active: false }), imported_player_ids: ['unconfirmed'] };
+    const saved = await g.savePlayers(team, [callUp, base('r2', 'Bo')]); assert.ok(saved.ok);
     let rows = new Map((await g.teamRecords(team)).players.map(p => [p.player_id, p]));
+    assert.deepEqual(rows.get('r1')?.imported_player_ids, [], 'a roster write cannot confirm an imported ID');
     assert.equal(rows.get('r1')?.roster_status, 'call_up'); assert.equal(rows.get('r1')?.active, true, 'a call-up is active: the status wins over the flag');
     assert.equal(rows.get('r2')?.roster_status ?? null, null, 'a player saved without a status has none');
     assert.ok((await g.savePlayers(team, [base('r1', 'Ann 2', { expected_row_version: 1 })])).ok);
