@@ -3,15 +3,17 @@ Update this file in the same commit that changes the state (release merged, rele
 
 ## Releases
 - Last release: **v1.0.0**, mobile UX (v0.9.7–v0.9.9 foundation, live scoring and team management, B-212 clutch hitting), merge commit `d790659` on `main`, annotated tag `v1.0.0`. PR #26 CI green (run 50699471653); main has no push CI (D-55).
-- Development site: https://scorekeeper-dev.pages.dev, deployed from `deploy/development` (v1.0.0 content, `877465b`, deploy run 50762430578, 2026-12-21).
+- Development site: https://scorekeeper-dev.pages.dev, deployed from `deploy/development` (v1.1 head `2957340`, deploy run 51062137627, 2026-12-22).
 - Production: no instance yet (D-14). `deploy/production` is never pushed without Giovanni's separate approval.
-- In progress: **v1.1** on `feature/v1.1-pilot-feedback` (name confirmed 2026-12-22). Queued: the sync scroll-jump fix (`fix/sync-scroll-jump`), sync diagnostics and B-222 (`feature/sync-diagnostics`), B-221 late-arrival lineup (`fix/b-221-late-arrival-lineup`). v1.0 is merged and tagged.
+- In progress: **v1.1** on `feature/v1.1-pilot-feedback` (name confirmed 2026-12-22), PR #28, CI green on `2957340` (run 51060637107). Merged into it: the sync scroll-jump fix and sync diagnostics. Queued: B-221 late-arrival lineup (tests only, local branch `fix/b-221-late-arrival-lineup`). Pilot feedback from 2026-12-20 is B-221 to B-232 in the backlog.
 
 ## Pending approvals
-- None. v1.0 baselines approved at `606642e` (D-66); `877465b` deployed to the development site for user testing before the merge.
+- v1.1 baselines approved and committed at `2957340`, deployed to the development site. Merge to `main` needs his exact "Merge v1.1.0".
 
 ## Open items waiting on Giovanni
 - Q-10 (discard two duplicate games), evidence E-02 to E-05. Detail: `docs/project/backlog.md`.
+- Confirm the 2026-12-21 pilot data corrections ran: Outcasts original discard (B-223), Started-plan removal (B-224), Oso and Salman ID aliases (B-231).
+- Behaviour decisions before building: B-221 go-ahead, B-223, B-226, B-227.
 
 ## Where things live
 - Decisions (normative, append-only): `docs/project/decisions.md`
