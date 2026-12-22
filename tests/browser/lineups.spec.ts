@@ -169,6 +169,7 @@ test.describe('Default lineup and presets', () => {
     await expect(note(page).filter({ hasText: 'Saved as the default' })).toBeVisible();
     await tap(page, 'Manage teams & rosters'); await tap(page, 'Edit Sluggers');
     await page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Roster', exact: true }).click();
+    await tap(page, /^Edit player 1,/);
     await page.getByLabel('Player 1 name').fill('Annie');       // rename Ann
     await rowAction(page, 'Remove player 2'); // remove Bo
     await tap(page, '+ Add player');
@@ -192,10 +193,13 @@ test.describe('Games, substitutions and history', () => {
     const strip = page.locator('.upcoming li').first();
     await expect(strip).toContainText('Ann'); await expect(strip).toContainText('#7'); await expect(strip).toContainText('NOW · First time up');
     await tap(page, 'Manage lineup / substitutes');
-    const slot = (n: number) => dialog(page).locator('ol.book-list > li').nth(n - 1);
+    const slot = (n: number) => dialog(page).getByRole('list', { name: 'Batting order' }).getByRole('listitem').nth(n - 1);
     await expect(slot(1)).toContainText('1. Ann #7'); await expect(slot(4)).toContainText('4. Di #9');
-    await expect(dialog(page)).toContainText('Bench: Ed #21, Flo #5.');
-    await slot(2).getByRole('button', { name: 'Replace' }).click();
+    await tap(page, /^Bench \(2\)/);
+    await expect(dialog(page).getByRole('list', { name: 'Bench' }).getByRole('listitem')).toHaveText([/^Ed #21/, /^Flo #5/]);
+    await tap(page, 'Batting order');
+    await slot(2).getByLabel(/^Actions for/).click();
+    await slot(2).getByRole('button', { name: 'Substitute player' }).click();
     await dialog(page).getByLabel('Replace with').selectOption({ label: 'Ed #21' });
     await tap(page, 'Confirm substitution');
     await expect(slot(2)).toContainText('2. Ed #21');
@@ -219,6 +223,7 @@ test.describe('Games, substitutions and history', () => {
     await expect(note(page).filter({ hasText: 'Saved as the default' })).toBeVisible();
     await tap(page, 'Manage teams & rosters'); await tap(page, 'Edit Sluggers');
     await page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Roster', exact: true }).click();
+    await tap(page, /^Edit player 1,/);
     await page.getByLabel('Player 1 name').fill('Annie'); await page.getByLabel('Player 1 number').fill('77');
     await rowAction(page, 'Remove player 3');
     await tap(page, 'Save team');

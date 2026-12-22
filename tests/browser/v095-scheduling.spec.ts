@@ -23,7 +23,7 @@ test.describe('scheduled games', () => {
     await page.getByRole('button', { name: 'Move Flo to batting order' }).click();
     await tap(page, 'Done');
     await tap(page, 'Save scheduled game');
-    await tap(page, 'Save team');
+    await expect(page.getByText('Device draft', { exact: true })).toHaveCount(0); // D-68: Save scheduled game saved the team; no Save team step
     await expect(page.getByText('Draft saved on this device only. Select Save team to commit these changes.')).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'Sluggers' })).toBeVisible();
 
@@ -82,7 +82,7 @@ test.describe('scheduled games', () => {
     await editor.getByLabel('Opponent').fill('Offline Owls');
     await editor.getByLabel('Game date').fill('2026-12-21');
     await tap(owner.page, 'Save scheduled game');
-    await tap(owner.page, 'Save team');
+    await expect(owner.page.getByText('Device draft', { exact: true })).toHaveCount(0); // D-68: Save scheduled game saved the team; no Save team step
     await expect(owner.page.getByText('Draft saved on this device only. Select Save team to commit these changes.')).toHaveCount(0);
     await expect(owner.page.getByRole('heading', { name: team })).toBeVisible();
     await openTeams(owner.page);
@@ -90,7 +90,7 @@ test.describe('scheduled games', () => {
     // Wait for the Captain's plan to reach the cloud before the Scorer pulls it.
     await openAccount(owner.page);
     await tap(owner.page, 'Sync now');
-    await expect(pill(owner.page)).toHaveText('✓ Cloud Saved', { timeout: 30_000 });
+    await expect(pill(owner.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
     await back(owner.page);
 
     // The Scorer starts it with the cloud unreachable. The plan marker is written in the account-scoped copy.
@@ -118,7 +118,7 @@ test.describe('scheduled games', () => {
     await scorer.context.setOffline(false);
     await openAccount(scorer.page);
     await tap(scorer.page, 'Sync now');
-    await expect(pill(scorer.page)).toHaveText('✓ Cloud Saved', { timeout: 30_000 });
+    await expect(pill(scorer.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
     await back(scorer.page);
     await gameTab(scorer.page, 'Teams').click();
     await tap(scorer.page, `Upcoming games for ${team}`);

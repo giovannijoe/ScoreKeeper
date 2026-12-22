@@ -65,8 +65,12 @@ function rpc(fn: string, a: A, userId: string): Promise<unknown> {
   const g = cloud.gateway(userId, (a.p_device_id as string | undefined) ?? 'none');
   switch (fn) {
     case 'create_team': return g.createTeam(a.p_team_id, a.p_name);
-    case 'update_team': return g.updateTeam(a.p_team_id, a.p_expected_row_version, a.p_name, a.p_player_order, a.p_default_lineup, a.p_mutation_id ?? undefined, (a.p_team_type || undefined) as never);
+    case 'update_team_with_roe':
+    case 'update_team': return g.updateTeam(a.p_team_id, a.p_expected_row_version, a.p_name, a.p_player_order, a.p_default_lineup, a.p_mutation_id ?? undefined, (a.p_team_type || undefined) as never, a.p_roe_default);
     case 'can_create_teams': return g.canCreateTeams();
+    case 'rule_template_access': return g.ruleTemplateAccess();
+    case 'publish_rule_template': return g.publishRuleTemplate(a.p_profile);
+    case 'set_rule_template_publisher': return g.setRuleTemplatePublisher(a.p_template_id, a.p_email, a.p_grant);
     case 'account_status': return g.accountStatus();
     case 'request_league_admin': return g.requestLeagueAdmin(a.p_note ?? '');
     case 'transfer_team_ownership': return g.transferTeamOwnership(a.p_team_id, a.p_email);
@@ -140,6 +144,10 @@ const server = createServer(async (req, res) => {
     // ---- Data API (PostgREST) ----
     const m = /^\/rest\/v1\/(rpc\/)?([a-z_]+)$/.exec(path);
     if (!m) return send(res, 404, { message: 'not found' });
+    if (req.method === 'GET' && path === '/rest/v1/rule_templates') {
+      const templates = [...cloud.ruleTemplates.values()].sort((a, b) => a.profileId.localeCompare(b.profileId) || a.version - b.version);
+      return send(res, 200, page(templates.map(body => ({ body })), url.searchParams));
+    }
     const t = access.get((req.headers.authorization ?? '').replace(/^Bearer /, ''));
     if (!t) return send(res, 401, { code: '42501', message: 'permission denied' }); // anonymous: no grants
     if (t.expires <= Date.now()) return send(res, 401, { code: 'PGRST301', message: 'JWT expired' });

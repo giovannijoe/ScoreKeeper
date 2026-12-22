@@ -1,7 +1,7 @@
 const PATHS = {
   home: '/home', setup: '/setup', lineup: '/setup/lineup', confirm: '/setup/confirm',
   teams: '/teams', rules: '/rules', stats: '/stats', account: '/account',
-  'game/score': '/game/score', 'game/teams': '/game/teams', 'game/stats': '/game/stats',
+  'game/score': '/game/score', 'game/box-score': '/game/box-score', 'game/teams': '/game/teams', 'game/stats': '/game/stats',
   'game/book': '/game/book', 'game/more': '/game/more', 'game/account': '/game/account',
 } as const;
 export const TEAM_SECTIONS = ['overview', 'roster', 'games', 'access'] as const;

@@ -15,6 +15,7 @@ import type { Role } from '../../src/sync/gateway.ts';
 import { createGame, replay } from '../../src/domain/engine.ts';
 import { statsCsv, importBackup, backupJson } from '../../src/domain/export.ts';
 import { importDecision } from '../../src/domain/library.ts';
+import { rollPreviousLineup } from '../../src/domain/rollingLineup.ts';
 import type { GameState } from '../../src/domain/types.ts';
 import type { GameTeamBinding } from '../../src/storage/persistence.ts';
 import type { Team } from '../../src/domain/teams.ts';import type { LeagueProfile } from '../../src/domain/profiles.ts';
@@ -628,4 +629,27 @@ test('v0.9.5 scheduled plans and later plan-only edits reach a teammate through 
   await b.engine.syncNow();
   const pulled = (await b.local.teams()).find(x => x.teamId === 't-plan-pull');
   assert.equal(pulled?.scheduledGames?.[0]?.time, '19:00', 'a later plan-only edit is not mistaken for no team change');
+});
+
+test('a final recorded offline carries the same due batter to another device after sync', async () => {
+  const w = world(), a = w.device(w.owner, 'a'), b = w.device(w.mate, 'b');
+  await a.engine.shareTeam(team('t-roll'));
+  await invite(w, a, 't-roll', w.mate, 'scorer');
+  await b.engine.syncNow();
+  let s = play(newGame('g-roll'), 'K');
+  a.local.score(s);
+  await a.engine.assign('g-roll', 't-roll');
+  await a.engine.syncNow();
+  w.cloud.offline = true;
+  s = play(s, '1B');
+  s = exec(s, { type: 'endGame', reason: 'umpire', treatment: 'actual', note: 'Rain' });
+  a.local.score(s);
+  await a.engine.syncNow();
+  w.cloud.offline = false;
+  await a.engine.syncNow();
+  await b.engine.syncNow();
+  const received = b.local.game('g-roll');
+  assert.ok(received);
+  assert.deepEqual(rollPreviousLineup(received, ['p0', 'p1', 'p2']), ['p2', 'p0', 'p1']);
+  assert.deepEqual(received.view.stats, s.view.stats);
 });

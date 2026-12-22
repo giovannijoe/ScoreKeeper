@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 export const RESTORE_ORDER = [
   'auth.users', 'auth.identities',
   'private.signup_allowlist', 'public.captain_account_requests', 'public.league_admins',
+  'public.rule_templates', 'public.rule_template_publishers',
   'public.teams', 'public.team_members', 'public.team_invitations', 'public.team_players', 'public.lineup_presets', 'public.league_profiles',
   'public.games', 'public.scheduled_games', 'public.game_events', 'public.game_event_ids', 'public.client_mutations', 'public.audit_log', 'public.client_error_reports',
 ] as const;
@@ -64,10 +65,16 @@ const seqSchema = (line: string) => unquote((/setval\('([^']+)'/.exec(line)?.[1]
 export function filterDump(d: Dump): string {
   const unknown = [...d.tables.keys()].filter(n => ['public', 'private'].includes(schemaOf(n)) && !(RESTORE_ORDER as readonly string[]).includes(n) && !(NOT_RESTORED as readonly string[]).includes(n));
   if (unknown.length) throw new Error(`The dump has app tables the backup does not restore yet: ${unknown.join(', ')}. Add them to RESTORE_ORDER in scripts/backup/dump.ts.`);
-  const missing = RESTORE_ORDER.filter(n => !d.tables.has(n));
+  const migrations = d.tables.get('supabase_migrations.schema_migrations');
+  const catalogTables = ['public.rule_templates', 'public.rule_template_publishers'];
+  const appliedVersions = migrations ? rowsOf(migrations).map(row => row.version) : [];
+  const beforeCatalog = appliedVersions.length > 0
+    && appliedVersions.every(version => version && /^\d{14}$/.test(version) && version < '20261219000100')
+    && catalogTables.every(name => !d.tables.has(name));
+  const missing = RESTORE_ORDER.filter(n => !d.tables.has(n) && !(beforeCatalog && catalogTables.includes(n)));
   if (missing.length) throw new Error(`The dump has no data section for: ${missing.join(', ')}. Was it made with --data-only --use-copy of the whole database?`);
   const out = ['-- ScoreKeeper restore file (scripts/backup/dump.ts). Load into a database that has the migrations applied and no data:', '--   psql "$TARGET" -v ON_ERROR_STOP=1 --single-transaction -f restore.sql', 'SET client_encoding = \'UTF8\';', 'SET standard_conforming_strings = on;', ''];
-  for (const n of RESTORE_ORDER) { const t = d.tables.get(n)!; out.push(t.header, ...t.lines, '\\.', ''); }
+  for (const n of RESTORE_ORDER) { const t = d.tables.get(n); if (t) out.push(t.header, ...t.lines, '\\.', ''); }
   out.push(...d.setvals.filter(l => ['public', 'private'].includes(seqSchema(l))), '');
   return out.join('\n');
 }

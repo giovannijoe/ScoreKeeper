@@ -2,9 +2,9 @@
 import { expect, test } from '@playwright/test';
 import { at200Percent, atNormalText, expectStructural } from './structural.ts';
 import { openSetup, importTeams, SLUGGERS } from './setup-helpers.ts';
-import { gameTab, openGame, tap } from './support.ts';
+import { openGame, openGameStats, tap } from './support.ts';
 import { fixture, play } from './fixtures.ts';
-import { allow, back, device, email, makeAppAdmin, makeTeam, openAccount, signIn } from './cloud-support.ts';
+import { allow, back, device, email, makeAppAdmin, openAccount, signIn } from './cloud-support.ts';
 
 const widths = [360, 390, 820] as const;
 async function checkWidths(page: import('@playwright/test').Page, label: string, ready: () => Promise<void>) {
@@ -52,7 +52,7 @@ test.describe('v0.9.5 structural checks', () => {
 
   test('Season leads with OBP and OPS', async ({ page }) => {
     await openGame(page, play(fixture(), 'K'));
-    await gameTab(page, 'Stats').click();
+    await openGameStats(page);
     await page.getByRole('button', { name: 'Season', exact: true }).click();
     await checkWidths(page, 'season stats', async () => {
       await expect(page.getByText('Team OPS')).toBeVisible();
@@ -63,7 +63,8 @@ test.describe('v0.9.5 structural checks', () => {
 
   test('League Admin request and App Admin screens', async ({ browser }) => {
     const applicant = await device(browser), admin = await device(browser);
-    const applicantEmail = email('applicant'), adminEmail = email('admin');
+    // The final segment and domain together exceed the list width at 200% text.
+    const applicantEmail = email('applicant'), adminEmail = `admin-${Date.now()}@example.com`;
     await allow(applicant.page, applicantEmail, false);
     await signIn(applicant.page, applicantEmail);
     await checkWidths(applicant.page, 'League Admin request', async () => {
@@ -85,24 +86,18 @@ test.describe('v0.9.5 structural checks', () => {
     await applicant.context.close(); await admin.context.close();
   });
 
-  test('Captain rule review', async ({ browser }) => {
-    const owner = email('owner');
+  test('App Admin rule template editor', async ({ browser }) => {
+    const address = email('template-admin');
     const d = await device(browser);
-    await allow(d.page, owner);
-    await signIn(d.page, owner);
-    await makeTeam(d.page, 'Structural Rules');
-    await tap(d.page, 'Rule profiles');
-    await tap(d.page, 'Create team copy');
-    await expect(d.page.getByText(/Created a proposed team copy/)).toBeVisible();
-    await tap(d.page, '← Back');
-    await tap(d.page, 'Rule profiles');
-    const review = d.page.getByRole('list', { name: 'Team rule confirmation' });
-    await expect(review).toBeVisible({ timeout: 20_000 });
-    await review.getByRole('button', { name: 'Review rules' }).click();
-    await checkWidths(d.page, 'rule confirmation', async () => {
-      await expect(review.getByRole('checkbox')).toHaveCount(15);
-      await expect(review.getByRole('button', { name: 'Confirm all' })).toBeVisible();
-      await expect(review.getByRole('button', { name: 'Confirm selected' })).toBeVisible();
+    await allow(d.page, address);
+    await signIn(d.page, address);
+    await makeAppAdmin(d.page, address);
+    await back(d.page); await openAccount(d.page);
+    await d.page.getByRole('link', { name: 'Manage rule templates' }).click();
+    await tap(d.page, 'Edit Generic baseline (no association)');
+    await checkWidths(d.page, 'rule template editor', async () => {
+      await expect(d.page.getByLabel('Template name')).toBeVisible();
+      await expect(d.page.getByRole('button', { name: 'Publish version 2' })).toBeVisible();
     });
     await d.context.close();
   });

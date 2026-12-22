@@ -1,6 +1,6 @@
 import type {
   Action, Activity, Base, Command, ControlAction, CourtesyUse, CreditField, EndReason, GameConfig, GameEvent, GameState, GroupChild, InningScore,
-  CaughtKind, Movement, Outcome, Participant, PendingCredit, PlayAction, PlayerStats, PlayProposal, ReplayResult, Runner, TransitionResult, UnitSummary, ViewState,
+  CaughtKind, ClutchCreditField, Movement, Outcome, Participant, PendingCredit, PlateAppearanceRecord, PlayAction, PlayerStats, PlayProposal, ReplayResult, Runner, TransitionResult, UnitSummary, ViewState,
 } from './types.ts';
 import { awardDestinations, availableActions, capFor, defaultRbi, groundForceDP, HIT_BASES, isCaught, isOurHalf, requiredBatterKind, sacFlyEligible, sacFlyRuleOf, TIMING_KINDS, validatePlayRules } from './rules.ts';
 import { bbAward, entitlementAfterBB2 } from './coed.ts';
@@ -61,13 +61,20 @@ function validateConfig(config: GameConfig) {
 export function zeroStats(): PlayerStats { return { PA: 0, AB: 0, H: 0, '2B': 0, '3B': 0, BB: 0, TB: 0, R: 0, RBI: 0, SF: 0, GIDP: 0, HR_F: 0, HR_I: 0, BB2: 0 }; }
 const zeroActivity = (): Activity => ({ BB2: 0, electedBB: 0, skips: 0, autoOuts: 0, subsIn: 0 });
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
-type MutableView = Omit<Mutable<ViewState>, 'bases' | 'innings' | 'stats' | 'activity' | 'creditedRuns' | 'membership' | 'availability' | 'autoOuts' | 'everInLineup' | 'departed' | 'pending' | 'fence' | 'statsAtInning' | 'customLabels' | 'courtesy' | 'outsBy'> & {
+type MutableView = Omit<Mutable<ViewState>, 'bases' | 'innings' | 'stats' | 'activity' | 'creditedRuns' | 'membership' | 'availability' | 'autoOuts' | 'everInLineup' | 'departed' | 'pending' | 'fence' | 'statsAtInning' | 'customLabels' | 'courtesy' | 'outsBy' | 'plateAppearances'> & {
   bases: Partial<Record<Base, Runner>>; innings: InningScore[]; stats: Record<string, PlayerStats>; activity: Record<string, Activity>;
   creditedRuns: Record<string, readonly string[]>; membership: Record<string, string>; availability: Record<string, { available: boolean; reason: string }>;
   autoOuts: Record<string, number>; everInLineup: string[]; departed: string[]; pending: PendingCredit[]; fence: Mutable<ViewState['fence'][number]>[];
   statsAtInning: Record<number, Record<string, PlayerStats>>; customLabels: string[];
   courtesy: CourtesyUse[]; outsBy: string[];
+  plateAppearances: Mutable<PlateAppearanceRecord>[];
 };
+/** B-212: credit fields carried by a plate appearance record. */
+const CLUTCH_FIELDS: readonly ClutchCreditField[] = ['PA', 'AB', 'H', '2B', '3B', 'HR_F', 'HR_I', 'TB', 'BB', 'SF', 'RBI', 'GIDP'];
+const clutchCredit = (after: PlayerStats, before?: PlayerStats): Record<ClutchCreditField, number> =>
+  Object.fromEntries(CLUTCH_FIELDS.map(f => [f, after[f] - (before ? before[f] : after[f])])) as Record<ClutchCreditField, number>;
+const basesSnapshot = (bases: Partial<Record<Base, Runner>>): PlateAppearanceRecord['basesBefore'] =>
+  Object.fromEntries(BASES.flatMap(b => bases[b] ? [[b, { runnerId: bases[b]!.id, playerId: bases[b]!.playerId }]] : []));
 function initialView(config: GameConfig): MutableView {
   const g = config.league.gameplay;
   const view: MutableView = {
@@ -77,7 +84,7 @@ function initialView(config: GameConfig): MutableView {
     everInLineup: config.lineup.map(s => s.playerId), departed: [], halfRuns: 0, halfUnits: 0, opponentMode: 'live', quickScoreRecorded: false,
     stats: Object.create(null) as Record<string, PlayerStats>, activity: Object.create(null) as Record<string, Activity>, creditedRuns: Object.create(null) as Record<string, readonly string[]>,
     pending: [], fence: [], control: { scheduledFinal: g.innings, finalInning: g.innings, finalOpen: g.openLastInning, timer: { startedAt: null, pausedAt: null, pausedMs: 0, adjustMs: 0, minutes: g.time.minutes } },
-    statsAtInning: {}, customLabels: [], courtesy: [], outsBy: [],
+    statsAtInning: {}, customLabels: [], courtesy: [], outsBy: [], plateAppearances: [],
   };
   for (const player of config.roster) { view.stats[player.id] = zeroStats(); view.activity[player.id] = zeroActivity(); }
   beginHalf(config, view);
@@ -191,7 +198,8 @@ export function proposePlay(state: GameState, outcome: Outcome, eventId: string,
 }
 // ---------- narrative ----------
 const OUTCOME_TEXT: Record<Outcome, string> = { '1B': 'single', '2B': 'double', '3B': 'triple', HR: 'fence HR', HRI: 'inside-the-park HR', BB: 'walk', airout: 'caught out', groundout: 'ground out', K: 'strikeout', GIDP: 'ground force DP', IFF: 'infield fly', FC: 'fielder’s choice', ROE: 'reached on error', XFR: 'umpire fence ruling' };
-const CAUGHT_TEXT = { fly: 'fly out', line: 'line out', pop: 'pop out' } as const;
+// The existing default 'fly' code also represents unclassified catches from the Caught button.
+const CAUGHT_TEXT = { fly: 'caught out', line: 'line out', pop: 'pop out' } as const;
 const KIND_TEXT: Record<string, string> = { force: 'force', tag: 'tag', appeal: 'appeal', ruling: 'umpire ruling', caught: 'caught', strikeout: 'strikeout', 'infield-fly': 'infield fly', 'batter-before-first': 'out at 1B' };
 const CAUSE_TEXT: Record<string, string> = { 'batted-ball': 'on the hit', 'tag-up': 'on tag-up', throw: 'on throw', error: 'on error', award: 'on umpire award' };
 const destText = (to: Movement['to'] | Movement['outAt']) => to === 'home' ? 'home' : `${to}B`;
@@ -245,6 +253,7 @@ function applyPlay(config: GameConfig, view: MutableView, id: string, action: Pl
     else expireEntitlement(view, 'turn started without an authorized walk');
   } else if (view.entitlement?.status === 'pending') expireEntitlement(view, 'an intervening turn was recorded');
   const s = view.stats[batterId], labels: string[] = [];
+  const basesBefore = basesSnapshot(view.bases), prior = { ...s }; // B-212: situation before the play
   s.PA += 1;
   const pending: CreditField[] = [];
   if (action.outcome === 'BB') {
@@ -277,6 +286,8 @@ function applyPlay(config: GameConfig, view: MutableView, id: string, action: Pl
   }
   if (action.outcome === 'XFR' && credited.length) pending.push('RBI');
   s.RBI += rbi;
+  view.plateAppearances.push({ unitId: id, kind: 'play', outcome: action.outcome, batterId, inning: view.inning, half: view.half, outsBefore, basesBefore,
+    batterOut: action.movements.find(m => m.runnerId === list[0].runner.id)?.to === 'out', countedRunIds: credited, credit: clutchCredit(s, prior), pending: [...pending] });
   if (pending.length) view.pending.push({ unitId: id, playerId: batterId, fields: pending, reason: 'Umpire fence ruling: league statistical treatment not confirmed.', maxRbi: credited.length, inning: view.inning, half: view.half });
   if (labels.includes('custom extra throw/error RBI') && !view.customLabels.includes('custom extra throw/error RBI')) view.customLabels.push('custom extra throw/error RBI');
   view.creditedRuns[id] = credited;
@@ -505,6 +516,8 @@ function applyControl(config: GameConfig, view: MutableView, id: string, at: str
         return unit('slotSkip', `Slot ${order} ${name(player)} skipped (absent) — no PA, no AB, no out.${action.note ? ` Umpire: ${action.note}` : ''}`, { playerIds: [player] });
       }
       assert(treatment !== 'skip', g.absence.policy === 'skip' ? 'This game skips absent slots; no out is added.' : 'One-time auto-out already applied for this slot; later turns are skipped.');
+      view.plateAppearances.push({ unitId: id, kind: 'absent-out', batterId: player, inning: view.inning, half: view.half, outsBefore: view.outs ?? 0, basesBefore: basesSnapshot(view.bases),
+        batterOut: true, countedRunIds: [], credit: clutchCredit(view.stats[player]), pending: g.absence.stat === 'pending' ? ['PA', 'AB'] : [] }); // B-212
       view.outs = (view.outs ?? 0) + 1; view.autoOuts[slot.slotId] = (view.autoOuts[slot.slotId] ?? 0) + 1;
       view.cursor = (view.cursor + 1) % config.lineup.length; view.activity[player].autoOuts += 1; view.halfUnits += 1;
       const pendingAttribution = g.absence.stat === 'pending';
@@ -557,6 +570,8 @@ function applyControl(config: GameConfig, view: MutableView, id: string, at: str
       const ended = view.control.ended;
       if (view.officialStats && ended && entry.inning <= ended.officialCutoff) { const official = view.officialStats as Record<string, PlayerStats>; for (const f of entry.fields) official[entry.playerId][f] += v[f]; }
       view.pending.splice(index, 1);
+      const record = view.plateAppearances.find(r => r.unitId === action.targetId && r.batterId === entry.playerId); // B-212
+      if (record) { const credit = { ...record.credit }; for (const f of entry.fields) credit[f] += v[f]; record.credit = credit; record.pending = record.pending.filter(f => !entry.fields.includes(f)); }
       return unit('statResolve', `Statistical credit resolved for ${name(entry.playerId)}: ${entry.fields.map(f => `${f} ${v[f]}`).join(', ')}. Basis: ${action.basis}. (Credit only — bases, outs, score and fence counts unchanged.)`, { playerIds: [entry.playerId] });
     }
     case 'endGame': {

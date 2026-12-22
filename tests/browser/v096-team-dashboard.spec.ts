@@ -57,7 +57,7 @@ async function makeCloudTeam(page: Page, team: string) {
   await makeTeam(page, team);
   await openAccount(page);
   await tap(page, 'Sync now');
-  await expect(pill(page)).toHaveText('✓ Cloud Saved', { timeout: 30_000 });
+  await expect(pill(page)).toHaveText('Cloud Saved', { timeout: 30_000 });
 }
 async function join(page: Page, address: string, code: string, team: string, role: 'Captain' | 'Co-Captain' | 'Scorer' | 'Viewer') {
   await allow(page, address, false);
@@ -101,13 +101,13 @@ async function schedulePlan(page: Page, team: string, opponent: string, date: st
     await expect(editor.getByRole('button', { name: /^Edit lineup · 0 batting/ })).toBeVisible();
   }
   await tap(page, 'Save scheduled game');
-  await tap(page, 'Save team');
+  await expect(page.getByText('Device draft', { exact: true })).toHaveCount(0); // D-68: Save scheduled game saved the team; no Save team step
   await expect(page.getByText('Draft saved on this device only. Select Save team to commit these changes.')).toHaveCount(0);
   await expect(page.getByRole('list', { name: 'Upcoming games' })).toContainText(opponent);
   // The plan must reach the cloud before another account's dashboard can show its Primary_Action.
   await openAccount(page);
   await tap(page, 'Sync now');
-  await expect(pill(page)).toHaveText('✓ Cloud Saved', { timeout: 30_000 });
+  await expect(pill(page)).toHaveText('Cloud Saved', { timeout: 30_000 });
 }
 async function restoreAsSignedIn(page: Page, state: ReturnType<typeof seasonGame>) {
   await goHome(page);
@@ -243,13 +243,17 @@ test.describe('v0.9.6 Team dashboard', () => {
       await editor.getByLabel('Game date').fill('2026-12-21');
       await editor.getByLabel('Time (optional)').fill('18:30');
       await tap(captain.page, 'Save scheduled game');
-      await tap(captain.page, 'Save team');
+      await expect(captain.page.getByText('Device draft', { exact: true })).toHaveCount(0); // D-68: Save scheduled game saved the team; no Save team step
       await expect(captain.page.getByRole('list', { name: 'Upcoming games' })).toContainText('Captain Owls');
 
       await section(captain.page, 'Overview').click();
       await expectPrimary(captain.page, 'Start Scoring');
       await startPreparedGame(captain.page, 'Captain Owls', '2026-12-21');
       await strikeout(captain.page);
+      // B-219: the upload finishing removes the "Upload pending" pill and shrinks the header by a row. If that happens
+      // between mouse-down and mouse-up, the Resume button moves out from under the pointer and the click is lost.
+      // Wait for the settled state (as cloud-visual.spec.ts does) so this test exercises the Captain workflow, not that race.
+      await expect(pill(captain.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
 
       // The open non-Final game makes the dashboard's action Resume Scoring.
       await openTeamFromHome(captain.page, team);
@@ -274,6 +278,7 @@ test.describe('v0.9.6 Team dashboard', () => {
     await expect(page.getByRole('heading', { name: 'Quick links' })).toBeVisible();
 
     await section(page, 'Roster').click();
+    await tap(page, /^Edit player 1,/);
     await expect(page.getByLabel('Player 1 name')).toHaveValue('Ann');
     await expect(page.getByRole('button', { name: '+ Add player' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Saved lineups' })).toBeVisible();
@@ -300,7 +305,7 @@ test.describe('v0.9.6 Team dashboard', () => {
       await schedulePlan(owner.page, team, 'Offline Owls', '2026-12-22', '18:30');
       await openAccount(owner.page);
       await tap(owner.page, 'Sync now');
-      await expect(pill(owner.page)).toHaveText('✓ Cloud Saved', { timeout: 30_000 });
+      await expect(pill(owner.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
 
       const code = await invite(owner.page, team, scorerEmail, 'scorer');
       await join(scorer.page, scorerEmail, code, team, 'Scorer');

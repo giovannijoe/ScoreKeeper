@@ -1,5 +1,4 @@
-// v0.9.1: a team's league profiles in the cloud are shown to its members, read-only, from the team data already on the device.
-// v0.9.1 had stopped reading them, so every account saw only the built-in templates. Nothing is written to the device profile list.
+// Older clients saved private rule profiles. Keep exact versions available for existing schedules.
 import { expect, test } from '@playwright/test';
 import { SEED_PROFILES } from '../../src/domain/profiles.ts';
 import { tap } from './support.ts';
@@ -16,7 +15,7 @@ const profileStoreSize = (page: import('@playwright/test').Page) => page.evaluat
 
 test.describe('Team league profiles', () => {
   test.describe.configure({ timeout: 180_000 });
-  test('an owner and an invited member both see the team profiles on the rules step, and none is written to the device', async ({ browser }) => {
+  test('legacy team profiles stay out of new-game pickers and still resolve an existing schedule', async ({ browser }) => {
     const owner = email('owner'), mate = email('mate'), team = `Hawks ${nextSeq()}`;
     const a = await device(browser), b = await device(browser);
     await allow(a.page, owner);
@@ -40,18 +39,39 @@ test.describe('Team league profiles', () => {
     await b.page.getByLabel('Invitation code').fill(code); await tap(b.page, 'Join');
     await expect(b.page.getByRole('group', { name: 'Confirm joining' })).toContainText('You are joining'); await tap(b.page, 'Join this team');
     await expect(b.page.getByText(/^You joined /)).toBeVisible();
-    for (const { page, who } of [{ page: b.page, who: 'the member' }, { page: a.page, who: 'the owner' }]) {
+    for (const page of [b.page, a.page]) {
       await openSetupFromHome(page);
       const value = await page.getByLabel('Playing for').locator('option', { hasText: team }).getAttribute('value');
       await page.getByLabel('Playing for').selectOption(value!);
       await page.getByLabel('Opponent').fill('Northside Owls'); await page.getByLabel('Game date').fill('2026-11-29');
       await tap(page, 'Next · lineup →'); await tap(page, 'Next · confirm league rules →');
       const choose = page.getByLabel('League profile');
-     
-      await expect(choose.locator('option', { hasText: 'Thursday league (2027 tweaks)' }), `${who} sees the team's newest version`).toHaveCount(1, { timeout: 20_000 });
-      await expect(choose.locator('option', { hasText: 'Friday night' })).toHaveCount(1);
-      await expect(choose.locator('option', { hasText: SEED_PROFILES[0].name }).first(), `${who} still has the built-in templates`).toBeAttached();
+
+      await expect(choose.locator('option', { hasText: 'Thursday league' })).toHaveCount(0);
+      await expect(choose.locator('option', { hasText: 'Friday night' })).toHaveCount(0);
+      await expect(choose.locator('option', { hasText: SEED_PROFILES[0].name })).toBeAttached();
     }
+    const scheduled = await a.page.evaluate(async ([sim, teamId]) => {
+      const session = JSON.parse(localStorage.getItem('scorekeeper-cloud-session-1') ?? 'null');
+      const headers = { apikey: 'x', Authorization: `Bearer ${session.accessToken}`, 'Content-Type': 'application/json' };
+      const players = await (await fetch(`${sim}/rest/v1/team_players?select=player_id&team_id=eq.${teamId}`, { headers })).json();
+      const date = new Date();
+      const p_game_date = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+      const res = await fetch(`${sim}/rest/v1/rpc/save_scheduled_game`, { method: 'POST', headers, body: JSON.stringify({
+        p_team_id: teamId, p_plan_id: 'old-plan', p_expected_row_version: 0, p_opponent: 'Legacy Owls',
+        p_game_date, p_game_time: '', p_side: 'away', p_profile_id: 'thursday-league', p_profile_version: 1,
+        p_lineup: players.map((p: { player_id: string }) => p.player_id), p_bench: [], p_not_attending: [],
+      }) });
+      return res.json();
+    }, [SIM_URL, teamId] as const);
+    expect(scheduled).toMatchObject({ ok: true });
+    await a.page.goto('./#/account'); await tap(a.page, 'Sync now');
+    await a.page.locator('a.brand').click();
+    await tap(a.page, `Open ${team}`);
+    await a.page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Games', exact: true }).click();
+    await tap(a.page, 'Start scoring', { exact: true });
+    await tap(a.page, 'Next · lineup →'); await tap(a.page, 'Next · confirm league rules →');
+    await expect(a.page.getByRole('paragraph').filter({ hasText: 'Scheduled rules: Thursday league · v1' })).toBeVisible();
     expect(await profileStoreSize(b.page), 'nothing from the cloud is written to the device profile list').toBe(0);
     await a.context.close(); await b.context.close();
   });

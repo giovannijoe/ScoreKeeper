@@ -17,6 +17,8 @@ test('legacy bare entry can resume, but explicit Home and standalone screens nev
 test('unusable and unknown deep links fall back without interpreting a URL as active-slot intent', () => {
   assert.equal(resolveAppRoute('#/unknown', established), 'home');
   assert.equal(resolveAppRoute('#/game/score', noData), 'home');
+  assert.equal(resolveAppRoute('#/game/box-score', noData), 'home');
+  assert.equal(resolveAppRoute('#/game/box-score', established), 'game/box-score');
   assert.equal(resolveAppRoute('#/game/stats', noData), 'stats');
   assert.equal(resolveAppRoute('#/game/teams', noData), 'teams');
   assert.equal(resolveAppRoute('#/setup/confirm', established), 'setup');
@@ -63,7 +65,7 @@ test('invalid team sections and malformed hashes fall back to Home', () => {
 });
 
 test('navFor picks Game_Nav for every game route and App_Nav only for a signed-in app destination', () => {
-  for (const route of ['game/score', 'game/teams', 'game/stats', 'game/book', 'game/more', 'game/account'] as const) {
+  for (const route of ['game/score', 'game/box-score', 'game/teams', 'game/stats', 'game/book', 'game/more', 'game/account'] as const) {
     assert.equal(navFor(route, false), 'game');
     assert.equal(navFor(route, true), 'game');
   }
@@ -85,7 +87,7 @@ test('appDestinationFor marks Home, Teams, Stats and Account, with team dashboar
   assert.equal(appDestinationFor('stats'), 'stats');
   assert.equal(appDestinationFor('account'), 'account');
   assert.equal(appDestinationFor('rules'), 'account');
-  for (const route of ['setup', 'lineup', 'confirm', 'game/score', 'game/teams', 'game/stats', 'game/book', 'game/more', 'game/account'] as const) {
+  for (const route of ['setup', 'lineup', 'confirm', 'game/score', 'game/box-score', 'game/teams', 'game/stats', 'game/book', 'game/more', 'game/account'] as const) {
     assert.equal(appDestinationFor(route), null, route);
   }
   assert.equal(appDestinationFor(null), null);

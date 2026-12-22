@@ -19,7 +19,8 @@ test.describe('Opponent Quick Score', () => {
     expect(await score(page)).toEqual({ us: '0', them: '3' });
     expect(await halfStat(page, 0)).toBe('—');
     await expect(page.locator('.half-summary .label').first()).toHaveText('OUTS UNTRACKED');
-    await expect(page.getByText('▼ BOTTOM 1 of 3 · NORTHSIDE OWLS BATTING')).toBeVisible();
+    await expect(page.getByText('▼ BOTTOM 1 of 3', { exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Score', exact: true }).getByText('Northside Owls', { exact: true })).toBeVisible();
     // Not advanced until confirmed (inning is still 1, the opponent's half).
     await tap(page, /Confirm End Half/);
     await expect(page.getByText(/▲ TOP 2 of 3 · OUR HALF/)).toBeVisible();
@@ -101,10 +102,11 @@ test.describe('Opponent Quick Score', () => {
     await openGame(page, finishOurHalf(fixture({ runCap: 5, innings: 3 })));
     await quickMode(page);
     await tap(page, 'Track live instead');
-    await expect(page.getByText(/LIVE · Northside Owls batting/)).toBeVisible();
-    await tap(page, '+1 Run');
+    await expect(page.getByRole('heading', { name: 'Opponent scoring' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Score', exact: true }).getByText('Northside Owls', { exact: true })).toBeVisible();
+    await tap(page, '+ Run');
     await expect(page.getByRole('button', { name: 'Quick Score instead' }), 'switching is only allowed at the start of the half').toHaveCount(0);
-    await tap(page, '↶ Undo');
+    await tap(page, 'Undo last');
     await expect(page.getByRole('button', { name: 'Quick Score instead' })).toBeVisible();
     await quickMode(page);
     await finalRuns(page).fill('4');
@@ -115,4 +117,41 @@ test.describe('Opponent Quick Score', () => {
     expect(await score(page)).toEqual({ us: '0', them: '0' });
     await expect(page.getByText('QUICK SCORE')).toBeVisible();
   });
+});
+
+test('live opponent actions keep the actual top half, outs, fence allowance and run cap through undo', async ({ page }) => {
+  await openGame(page, fixture({ side: 'home', profile: 'seed-mls', innings: 6, runCap: 3 }));
+  await expect(page.getByText('▲ TOP 1 of 6', { exact: true })).toBeVisible();
+  const undo = page.getByRole('button', { name: 'Undo last', exact: true });
+  await expect(undo).toBeDisabled();
+  await tap(page, '+ Run');
+  await tap(page, '+ Out');
+  expect(await halfStat(page, 0)).toBe('1/3');
+  await undo.click();
+  expect(await halfStat(page, 0)).toBe('0/3');
+  expect(await halfStat(page, 1)).toBe('1');
+  await tap(page, /^Fence HR…/);
+  await tap(page, 'Solo');
+  await expect(page.getByText('1 of 2 used')).toBeVisible();
+  expect(await score(page)).toEqual({ us: '0', them: '2' });
+  await undo.click();
+  await expect(page.getByText('0 of 2 used')).toBeVisible();
+  await tap(page, '+ Run');
+  await tap(page, '+ Run');
+  await expect(page.getByRole('heading', { name: 'Half complete — run cap reached' })).toBeVisible();
+  expect(await score(page)).toEqual({ us: '0', them: '3' });
+  await tap(page, /Confirm End Half/);
+  await expect(page.getByText('▼ BOTTOM 1 of 6 · OUR HALF')).toBeVisible();
+});
+
+test('cancelling a Quick Score draft records no runs or fence credits and no-fence games omit fence actions', async ({ page }) => {
+  await openGame(page, fixture({ side: 'home', runCap: 6, gameplay: g => ({ ...g, fence: { ...g.fence, mode: 'none' } }) }));
+  await expect(page.getByRole('button', { name: /^Fence HR/ })).toHaveCount(0);
+  await quickMode(page);
+  await expect(page.getByRole('region', { name: 'Opponent fence HR count' })).toHaveCount(0);
+  await finalRuns(page).fill('4');
+  await tap(page, 'Track live instead');
+  expect(await score(page)).toEqual({ us: '0', them: '0' });
+  expect(await halfStat(page, 0)).toBe('0/3');
+  expect(await storedEventCount(page)).toBe(2); // only the two mode changes
 });

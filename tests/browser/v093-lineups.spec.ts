@@ -141,20 +141,17 @@ test.describe('Team lineups (v0.9.3, F5)', () => {
   });
 });
 
-test('F8: League rules and Rule profiles list the current version of each profile only; older versions stay stored', async ({ page }) => {
+test('F8: a game-only change leaves the rule template directory and profile store unchanged', async ({ page }) => {
   await openSetup(page); await toConfirm(page);
-  await page.getByText('Save these rules as a profile version').click();
-  await tap(page, 'Save as Generic baseline (no association) v2');
-  await expect(page.getByRole('status').filter({ hasText: 'Saved Generic baseline (no association) v2.' })).toBeVisible();
-  const labels = await page.getByLabel('League profile').locator('option').allTextContents();
-  expect(labels.filter(l => l.startsWith('Generic baseline'))).toEqual(['Generic baseline (no association) · v2 · draft']);
+  await tap(page, 'Edit rules');
+  await page.getByRole('region', { name: 'Scheduled innings', exact: true }).getByLabel('Run cap / half').fill('8');
   await tap(page, '← Lineup'); await tap(page, '← Game');
   await tap(page, 'Rule profiles');
-  const region = page.getByRole('region', { name: 'Rule profiles' });
-  const generic = region.getByRole('list', { name: 'Built-in profiles' }).getByRole('listitem').filter({ hasText: 'Generic baseline' });
+  const region = page.getByRole('region', { name: 'Rule templates' });
+  const generic = region.getByRole('list', { name: 'Current rule templates' }).getByRole('listitem').filter({ hasText: 'Generic baseline' });
   await expect(generic).toHaveCount(1);
-  await expect(generic).toContainText('v2 · draft'); await expect(generic).toContainText('your saved version');
-  expect((await storedProfiles(page)).filter(p => p.name === 'Generic baseline (no association)').map(p => p.version), 'the saved version stays stored').toEqual([2]);
+  await expect(generic).toContainText('v1');
+  expect(await storedProfiles(page)).toEqual([]);
 });
 
 test('F6: NOW shows the batter\'s line in this game where "slot N" was; On deck and In the hole keep name and number; the strip does not grow', async ({ page }) => {

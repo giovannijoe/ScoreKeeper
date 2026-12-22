@@ -36,9 +36,11 @@ test('15 partial rows recover after hard refresh, Back and Forward without commi
   expect(await storedTeams(page)).toEqual([]);
   await page.reload();
   await tap(page, /Resume draft · Weekend Owls/);
+  await tap(page, /^Edit player 1,/);
   await expect(page.getByLabel('Player 1 name', { exact: true })).toHaveValue('');
   await expect(page.getByLabel('Player 1 number', { exact: true })).toHaveValue('99');
   await expect(page.getByRole('button', { name: 'Player 1 female' })).toHaveAttribute('aria-pressed', 'true');
+  await tap(page, /^Edit player 15,/);
   await expect(page.getByLabel('Player 15 name', { exact: true })).toHaveValue('Name 14');
   await page.goBack();
   await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
@@ -47,6 +49,7 @@ test('15 partial rows recover after hard refresh, Back and Forward without commi
   await tap(page, 'Save team');
   await expect(page.getByRole('alert')).toContainText('Player 1 needs a name.');
   expect(await storedTeams(page)).toEqual([]);
+  await tap(page, /^Edit player 1,/);
   await page.getByLabel('Player 1 name', { exact: true }).fill('New Captain');
   await page.once('dialog', d => void d.dismiss());
   await tap(page, 'Discard draft');
@@ -67,6 +70,7 @@ test('a concurrent saved roster never gets replaced by a stale draft; failed com
   await tap(page, 'Manage teams & rosters');
   await tap(page, 'Edit Sluggers');
   await page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Roster', exact: true }).click();
+  await page.getByText('Team settings', { exact: true }).click();
   await page.getByLabel('Team name').fill('Uncommitted name');
   const anotherTab = await context.newPage();
   await anotherTab.goto(page.url());
@@ -84,6 +88,7 @@ test('a concurrent saved roster never gets replaced by a stale draft; failed com
   await expect(page.getByText('Team not saved. Your roster draft was kept.')).toBeVisible();
   expect((await storedTeams(page))[0].name).toBe('Other tab roster');
   await page.reload();
+  await page.getByText('Team settings', { exact: true }).click();
   await expect(page.getByLabel('Team name')).toHaveValue('Uncommitted name');
   await expect(page.getByRole('button', { name: 'Save team' })).toBeDisabled();
   await page.once('dialog', d => void d.accept());

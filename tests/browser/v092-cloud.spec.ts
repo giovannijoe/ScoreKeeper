@@ -17,9 +17,9 @@ test.describe('Cloud: identity, team admins and invitations', () => {
     await a.page.goto('./');
     await expect(a.page.locator('.identity-text')).toHaveText(`Signed in: ${owner}`);
     await expect(a.page.getByRole('button', { name: new RegExp(`^Signed in: ${owner.replace(/[.+*?^${}()|[\]\\]/g, '\\$&')}\\. Open Account & sync$`) })).toBeVisible();
-    await expect(pill(a.page)).toHaveText('✓ Cloud Saved', { timeout: 20_000 }); // no game open: the status of the account's teams
+    await expect(pill(a.page)).toHaveText('Cloud Saved', { timeout: 20_000 }); // no game open: the status of the account's teams
     await startFor(a.page, team); await strikeout(a.page);
-    await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
+    await expect(pill(a.page)).toHaveText('Cloud Saved');
     await expect(a.page.locator('.identity-text')).toHaveText(`Signed in: ${owner} · ${team} · Captain`);
     await expect(a.page.getByText('Offline shell cached')).toHaveCount(0);
     await a.context.close();

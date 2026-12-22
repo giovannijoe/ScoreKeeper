@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGame, replay } from '../../src/domain/engine.ts';
-import type { Team } from '../../src/domain/teams.ts';
+import { cleanTeam, readTeam, type Team } from '../../src/domain/teams.ts';
 import { chainHashes } from '../../src/sync/canonical.ts';
 import { classifyAppend, compareLogs, deriveUnsynced, gameSummary, holdsAuthority, planBatches, planTeamPush, REMOVED, STATUS_LABEL, syncStatus, teamFromCloud } from '../../src/sync/model.ts';
 import type { CloudTeam } from '../../src/sync/gateway.ts';
@@ -92,6 +92,21 @@ test('team mapping round trip: the cloud rows rebuild exactly the same local tea
   const { team: back, synced } = teamFromCloud(row(t), t.players.map(p => ({ player_id: p.id, name: p.name, number: p.number, category: p.category ?? null, active: p.active, removed_at: null, row_version: 2 })), [{ preset_id: 'x', name: 'Playoffs', lineup: ['b', 'a'], bench: [], row_version: 4, deleted_at: null }]);
   assert.deepEqual(back, t);
   assert.deepEqual(planTeamPush(t, synced), { team: null, players: [], presets: [] });
+});
+
+test('confirmed imported IDs survive a cloud pull, roster edit and offline reload', () => {
+  const now = '2026-12-06T12:00:00Z';
+  const cloud = { ...row(team()), created_at: now, updated_at: now };
+  const { team: pulled, synced } = teamFromCloud(cloud, [{
+    player_id: 'a', name: 'Ann', number: '', category: null, active: true, roster_status: 'call_up',
+    imported_player_ids: ['gc-import-ann'], removed_at: null, row_version: 2,
+  }], []);
+  pulled.players[0].name = 'Anne';
+  const saved = readTeam(JSON.parse(JSON.stringify(cleanTeam(pulled, now))))!;
+  assert.deepEqual(saved.players[0].importedPlayerIds, ['gc-import-ann']);
+  const [write] = planTeamPush(saved, synced).players;
+  assert.equal(write.name, 'Anne');
+  assert.ok(!('imported_player_ids' in write));
 });
 
 test('only changed records are sent, each with the row version it was based on; removals are soft', () => {

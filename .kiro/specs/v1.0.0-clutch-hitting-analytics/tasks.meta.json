@@ -1,0 +1,171 @@
+{
+  "pbtResults": {},
+  "executionHistory": {
+    "1. Branch, backlog and decisions": [
+      {
+        "executionId": "91979714-db7e-4012-b07c-2260c5e9029d",
+        "chatSessionId": "sess_9707d670-7517-4354-aeda-e4fa64bfdb23",
+        "timestamp": 1797614266552
+      },
+      {
+        "executionId": "91979714-db7e-4012-b07c-2260c5e9029d",
+        "chatSessionId": "sess_9707d670-7517-4354-aeda-e4fa64bfdb23",
+        "timestamp": 1797614270541
+      }
+    ],
+    "2.1 Add `PlateAppearanceRecord`, `ClutchCreditField` and `ViewState.plateAppearances?` to `src/domain/types.ts`; record plays in `applyPlay`, absent-outs and statResolve updates in `applyControl`, and initialise in `initialView` (`src/domain/engine.ts`)": [
+      {
+        "executionId": "91979714-db7e-4012-b07c-2260c5e9029d",
+        "chatSessionId": "sess_9707d670-7517-4354-aeda-e4fa64bfdb23",
+        "timestamp": 1797614266599
+      }
+    ],
+    "2.2 Write a random legal game generator and Property 1 in `tests/v09/clutch-properties.test.ts`": [
+      {
+        "executionId": "91979714-db7e-4012-b07c-2260c5e9029d",
+        "chatSessionId": "sess_9707d670-7517-4354-aeda-e4fa64bfdb23",
+        "timestamp": 1797614266641
+      }
+    ],
+    "2.3 Write Property 2 in `tests/v09/clutch-properties.test.ts`": [
+      {
+        "executionId": "91979714-db7e-4012-b07c-2260c5e9029d",
+        "chatSessionId": "sess_9707d670-7517-4354-aeda-e4fa64bfdb23",
+        "timestamp": 1797614266709
+      }
+    ],
+    "2.4 Write Property 3 in `tests/v09/clutch-properties.test.ts`": [
+      {
+        "executionId": "91979714-db7e-4012-b07c-2260c5e9029d",
+        "chatSessionId": "sess_9707d670-7517-4354-aeda-e4fa64bfdb23",
+        "timestamp": 1797614266748
+      }
+    ],
+    "3.1 Implement predicates, counters and rates in `src/domain/clutch.ts` (`isRisp`, `isThirdBaseOpportunity`, `isSr3b`, `zeroClutch`, `addRecord`, `addCounters`, `clutchRates`, `formatPercent`)": [
+      {
+        "executionId": "91979714-db7e-4012-b07c-2260c5e9029d",
+        "chatSessionId": "sess_9707d670-7517-4354-aeda-e4fa64bfdb23",
+        "timestamp": 1797614266790
+      }
+    ],
+    "3.2 Implement `includedRecords`, `gameClutch` and `aggregateClutch` in `src/domain/clutch.ts`": [
+      {
+        "executionId": "91979714-db7e-4012-b07c-2260c5e9029d",
+        "chatSessionId": "sess_9707d670-7517-4354-aeda-e4fa64bfdb23",
+        "timestamp": 1797614266826
+      }
+    ],
+    "3.3 Implement `clutchView`, `sortClutchRows`, the threshold options and the default sort in `src/domain/clutch.ts`": [
+      {
+        "executionId": "91979714-db7e-4012-b07c-2260c5e9029d",
+        "chatSessionId": "sess_9707d670-7517-4354-aeda-e4fa64bfdb23",
+        "timestamp": 1797614266868
+      }
+    ],
+    "3.4 Write Property 4 in `tests/v09/clutch-properties.test.ts`": [
+      {
+        "executionId": "91979714-db7e-4012-b07c-2260c5e9029d",
+        "chatSessionId": "sess_9707d670-7517-4354-aeda-e4fa64bfdb23",
+        "timestamp": 1797614266909
+      }
+    ],
+    "3.5 Write Property 5 in `tests/v09/clutch-properties.test.ts`": [
+      {
+        "executionId": "91979714-db7e-4012-b07c-2260c5e9029d",
+        "chatSessionId": "sess_9707d670-7517-4354-aeda-e4fa64bfdb23",
+        "timestamp": 1797614266948
+      }
+    ],
+    "3.6 Write Property 6 in `tests/v09/clutch-properties.test.ts`": [
+      {
+        "executionId": "91979714-db7e-4012-b07c-2260c5e9029d",
+        "chatSessionId": "sess_9707d670-7517-4354-aeda-e4fa64bfdb23",
+        "timestamp": 1797614266993
+      }
+    ],
+    "3.7 Write Property 7 in `tests/v09/clutch-properties.test.ts`": [
+      {
+        "executionId": "91979714-db7e-4012-b07c-2260c5e9029d",
+        "chatSessionId": "sess_9707d670-7517-4354-aeda-e4fa64bfdb23",
+        "timestamp": 1797614267042
+      }
+    ],
+    "3.8 Write Property 8 in `tests/v09/clutch-properties.test.ts`": [
+      {
+        "executionId": "91979714-db7e-4012-b07c-2260c5e9029d",
+        "chatSessionId": "sess_9707d670-7517-4354-aeda-e4fa64bfdb23",
+        "timestamp": 1797614267082
+      }
+    ],
+    "4. Checkpoint: domain complete": [
+      {
+        "executionId": "91979714-db7e-4012-b07c-2260c5e9029d",
+        "chatSessionId": "sess_9707d670-7517-4354-aeda-e4fa64bfdb23",
+        "timestamp": 1797614267124
+      }
+    ],
+    "5.1 Create `src/components/ClutchTable.tsx` and append the commented B-212 block to `src/styles.css` (`.sort-header`, `.clutch-table`, `.clutch-help`; tokens only; hover inside `@media (hover: hover)`)": [
+      {
+        "executionId": "91979714-db7e-4012-b07c-2260c5e9029d",
+        "chatSessionId": "sess_9707d670-7517-4354-aeda-e4fa64bfdb23",
+        "timestamp": 1797614267167
+      }
+    ],
+    "5.2 Add the Batting / Clutch category control to `Season` in `src/components/StatsViews.tsx`, rendering `ClutchTable` in place of the Season batting table while Clutch is pressed": [
+      {
+        "executionId": "91979714-db7e-4012-b07c-2260c5e9029d",
+        "chatSessionId": "sess_9707d670-7517-4354-aeda-e4fa64bfdb23",
+        "timestamp": 1797614267208
+      }
+    ],
+    "5.3 Write `tests/browser/stats-clutch.spec.ts` (functional project; runs in CI)": [
+      {
+        "executionId": "91979714-db7e-4012-b07c-2260c5e9029d",
+        "chatSessionId": "sess_9707d670-7517-4354-aeda-e4fa64bfdb23",
+        "timestamp": 1797614267243
+      }
+    ],
+    "6. Documentation and handoff": [
+      {
+        "executionId": "91979714-db7e-4012-b07c-2260c5e9029d",
+        "chatSessionId": "sess_9707d670-7517-4354-aeda-e4fa64bfdb23",
+        "timestamp": 1797614267281
+      }
+    ],
+    "7. Checkpoint: local checks and independent review": [
+      {
+        "executionId": "91979714-db7e-4012-b07c-2260c5e9029d",
+        "chatSessionId": "sess_9707d670-7517-4354-aeda-e4fa64bfdb23",
+        "timestamp": 1797614267325
+      }
+    ],
+    "8. Pull request and CI": [
+      {
+        "executionId": "91979714-db7e-4012-b07c-2260c5e9029d",
+        "chatSessionId": "sess_9707d670-7517-4354-aeda-e4fa64bfdb23",
+        "timestamp": 1797614267365
+      }
+    ],
+    "9. Visual differences and acceptance (D-58)": [
+      {
+        "executionId": "91979714-db7e-4012-b07c-2260c5e9029d",
+        "chatSessionId": "sess_9707d670-7517-4354-aeda-e4fa64bfdb23",
+        "timestamp": 1797614267410
+      }
+    ],
+    "10. Merge into `feature/v1.0-mobile-ux`": [
+      {
+        "executionId": "91979714-db7e-4012-b07c-2260c5e9029d",
+        "chatSessionId": "sess_9707d670-7517-4354-aeda-e4fa64bfdb23",
+        "timestamp": 1797614267451
+      }
+    ],
+    "11. Close-out": [
+      {
+        "executionId": "91979714-db7e-4012-b07c-2260c5e9029d",
+        "chatSessionId": "sess_9707d670-7517-4354-aeda-e4fa64bfdb23",
+        "timestamp": 1797614267491
+      }
+    ]
+  }
+}

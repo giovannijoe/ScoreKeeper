@@ -214,6 +214,14 @@ export function currentProfiles<T extends Pick<LeagueProfile, 'profileId' | 'ver
   for (const p of list) { const b = best.get(p.profileId); if (!b || p.version > b.version) best.set(p.profileId, p); }
   return list.filter(p => best.get(p.profileId) === p);
 }
+/** Available for new games. Existing schedules resolve against the complete version history. */
+export function ruleTemplateChoices(list: readonly LeagueProfile[]): LeagueProfile[] {
+  const published = new Set(list.filter(p => p.profileId.startsWith('template-')).map(p => p.profileId));
+  const choices = currentProfiles(list.filter(p => p.profileId.startsWith('template-')
+    || (p.profileId.startsWith('seed-') && !isUserProfile(p) && !published.has(`template-${p.profileId}`))));
+  const generic = choices.find(p => ['seed-generic', 'template-seed-generic'].includes(p.profileId));
+  return generic ? [generic, ...choices.filter(p => p !== generic)] : choices;
+}
 /** Plain-language preview of the fence rule used at Confirm Game and in Why panels. */
 export function fencePreview(g: GameplayRules): string {
   const f = g.fence; const scope = f.scope === 'game' ? 'across the game' : 'within each half';

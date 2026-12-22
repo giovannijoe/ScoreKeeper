@@ -283,7 +283,7 @@ export async function pushTeam(ctx: SyncContext, team: Team, createName: string 
     }
     if (push.team && !conflicts.length) {
       const s = push.team.shape, hash = contentHash(s), base = synced.get(`team:${team.teamId}`)!.rowVersion;
-      const r = await ctx.gateway.updateTeam(team.teamId, base, s.name, s.playerOrder, s.defaultLineup, mutationId(ctx.userId, 'update_team', team.teamId, base, hash), s.teamType);
+      const r = await ctx.gateway.updateTeam(team.teamId, base, s.name, s.playerOrder, s.defaultLineup, mutationId(ctx.userId, 'update_team', team.teamId, base, hash), s.teamType, s.roeDefault ?? null);
       if (r.ok) { synced.set(`team:${team.teamId}`, { rowVersion: r.row_version, hash }); sent++; await ctx.store.setRecords(ctx.userId, team.teamId, synced); }
       else if (r.code === 'ROW_VERSION_CONFLICT') conflicts.push(`team:${team.teamId}`);
       else return { kind: 'refused', code: r.code, detail: r.detail };

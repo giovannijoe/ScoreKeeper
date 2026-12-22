@@ -110,7 +110,8 @@ test.describe('Restore', () => {
     expect(await storedEventCount(page)).toBe(1);
     page.once('dialog', d => void d.accept());
     await restoreInput(page).setInputFiles(file('other.json', backup(other)));
-    await expect(page.getByText('▼ BOTTOM 1 of 3 · NORTHSIDE OWLS BATTING')).toBeVisible();
+    await expect(page.getByText('▼ BOTTOM 1 of 3', { exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Score', exact: true }).getByText('Northside Owls', { exact: true })).toBeVisible();
     expect(await score(page)).toEqual({ us: '2', them: '0' });
     expect(await storedEventCount(page)).toBe(3);
   });

@@ -1,5 +1,6 @@
 // v0.9.0 Milestone 4: Account & sync (email-code sign-in, sync status, unsynced changes, conflicts, team access, joining a team)
 // and the scoring-authority notice. Shown only when the cloud is configured (src/sync/cloud.ts); otherwise the app is v0.8.1.
+import { EmailAddress } from './EmailAddress.tsx';
 import { installErrorReports } from '../sync/errorReports.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AuthClient, localSessionStorage, SESSION_KEY } from '../sync/auth.ts';
@@ -74,18 +75,20 @@ export function useCloud(config: CloudConfig | null, local: (userId: string, isC
   return auth && store ? { auth, store, session, membership: membership?.epoch === membershipEpoch ? membership.snapshot : null, snap: current ? snap : null, engine: current ? engine : null, gateway: current ? gateway : null } : null;
 }
 
-const PILL: Record<SyncStatus, string> = { 'not-saved': '● NOT SAVED', conflict: '▲ Conflict', syncing: '◌ Syncing', 'local-saved': '● Local Saved', 'cloud-saved': '✓ Cloud Saved' };
+const PILL: Record<SyncStatus, string> = { 'not-saved': '● NOT SAVED', conflict: '▲ Conflict', syncing: '◌ Syncing', 'local-saved': '● Local Saved', 'cloud-saved': 'Cloud Saved' };
+export type SavePill = { text: string; className: string; cloudSaved?: boolean };
+
 /** The first status pill in cloud mode (signed in, game in a cloud team). Null: show the v0.8.1 text. */
-export function cloudPill(cloud: CloudApi | null, gameId: string | null, localEvents?: number): { text: string; className: string } | null {
+export function cloudPill(cloud: CloudApi | null, gameId: string | null, localEvents?: number): SavePill | null {
   const g = gameId ? cloud?.snap?.games.find(x => x.gameId === gameId) : undefined;
   if (!g) return null;
   // The status was worked out for a different number of plays (one was just saved or undone): never claim Cloud Saved for it yet.
   const status = g.status === 'cloud-saved' && localEvents !== undefined && g.localEvents !== null && g.localEvents !== localEvents ? 'local-saved' : g.status;
-  return { text: PILL[status], className: status === 'cloud-saved' ? 'is-ok' : status === 'conflict' ? 'status-bad' : status === 'syncing' ? '' : 'is-warn' };
+  return { text: PILL[status], cloudSaved: status === 'cloud-saved', className: status === 'cloud-saved' ? 'is-ok' : status === 'conflict' ? 'status-bad' : status === 'syncing' ? '' : 'is-warn' };
 }
 
 /** v0.9.2 (SK-06): the sync state when no game is open (Setup, Teams, Home): the same words as a game's pill, worked out from the account's teams. */
-export function accountPill(cloud: CloudApi | null): { text: string; className: string } | null {
+export function accountPill(cloud: CloudApi | null): SavePill | null {
   if (!cloud?.session) return null;
   const s = cloud.snap;
   if (!s || s.phase === 'syncing') return { text: PILL.syncing, className: '' };
@@ -94,7 +97,7 @@ export function accountPill(cloud: CloudApi | null): { text: string; className: 
   if (s.phase === 'signed-out') return { text: '● Signed out · changes saved on this device', className: 'is-warn' };
   if (s.teams.length === 0) return { text: '● Signed in', className: '' };
   if (s.teams.some(t => t.status !== 'cloud-saved')) return { text: PILL['local-saved'], className: 'is-warn' };
-  return { text: PILL['cloud-saved'], className: 'is-ok' };
+  return { text: PILL['cloud-saved'], cloudSaved: true, className: 'is-ok' };
 }
 
 export const TEAM_STATUS_LABEL: Record<TeamStatus, string> = { 'cloud-saved': 'In the cloud', pending: 'Saved on this device · Upload pending', offline: 'Saved on this device · Offline, waiting to upload', unverified: 'Saved on this device · Cloud access not verified', conflict: 'Conflict · Changes kept on this device', blocked: 'Not uploading · Saved on this device' };
@@ -146,16 +149,16 @@ export function ScoringElsewhere({ game, role, isMe, scorerRole, busy, onBecome,
   const canTake = !final && game.scorer === 'other-device' && hasRole(role, 'scorer') && (role === 'owner' || isMe);
   const follower = !hasRole(role, 'scorer');
   // v0.9.4 (B-104): say who is scoring, and why there is no take-over button when there is none.
-  const why = follower ? 'You can follow it here; plays cannot be recorded on this device.'
+  const why = follower ? 'Following only.'
     : final ? 'This game is Final. To change it, a Captain or Co-Captain reopens it in Game info.'
     : game.scorer === 'other-device' && !canTake ? 'Ask them to hand off scoring on their device, or ask the Captain to take over.'
-    : 'Plays cannot be recorded here unless this device becomes the scorer.';
-  return <div className="notice" role="status" aria-label="Scoring authority">
-    <strong>{game.scorer === 'nobody' ? 'Nobody is scoring this game.' : `Scoring: ${scorerName(isMe, scorerRole)}, on another device.`}</strong> {why}
+    : '';
+  return <div className="notice scoring-authority" role="status" aria-label="Scoring authority">
+    <strong>Read-only · {game.scorer === 'nobody' ? 'Nobody is scoring this game.' : `Scoring: ${scorerName(isMe, scorerRole)}, on another device.`}</strong> {why}
     <div className="button-row">
       {canClaim && <button className="secondary small" disabled={busy} onClick={() => onBecome('claim')}>Score this game</button>}
       {canTake && <button className="secondary small" disabled={busy} onClick={() => { if (window.confirm('Take over scoring on this device? Plays the other device has not uploaded yet will not be added automatically; they stay on that device as a conflict copy.')) onBecome('take-over'); }}>Take over scoring</button>}
-      {onLoadNewer && <button className="secondary small" disabled={busy} onClick={onLoadNewer}>A newer copy is in the cloud: Load it</button>}
+      {onLoadNewer && <button className="secondary small" disabled={busy} onClick={onLoadNewer}>Load newer copy</button>}
     </div></div>;
 }
 
@@ -269,6 +272,7 @@ function LeagueAdminPanel({ gateway, busy, teams, onOpenTeam, onChanged }: {
   onChanged?: () => void;
 }) {
   const [status, setStatus] = useState<AccountStatus | null>(null);
+  const [canPublishTemplates, setCanPublishTemplates] = useState(false);
   const [serverTeams, setServerTeams] = useState<{ teamId: string; name: string; role: Role; isOwner: boolean }[] | null>(null);
   const [note, setNote] = useState('');
   const [message, setMessage] = useState('');
@@ -281,6 +285,7 @@ function LeagueAdminPanel({ gateway, busy, teams, onOpenTeam, onChanged }: {
   };
   useEffect(() => {
     let live = true;
+    void gateway.ruleTemplateAccess().then(access => { if (live) setCanPublishTemplates(access.template_ids.length > 0); }).catch(() => {});
     void gateway.accountStatus().then(s => { if (live) setStatus(s); }).catch(e => { if (live) setMessage(commandFailure(e)); });
     void gateway.listTeams().then(rows => { if (live) setServerTeams(rows.map(t => ({ teamId: t.id, name: t.name, role: t.role, isOwner: t.owned_by != null && t.owned_by === gateway.userId }))); }).catch(() => {});
     return () => { live = false; };
@@ -314,7 +319,8 @@ function LeagueAdminPanel({ gateway, busy, teams, onOpenTeam, onChanged }: {
         {active ? <p>This account is a <strong>League Admin</strong>.</p>
           : revoked ? <p>This account’s League Admin access is <strong>revoked</strong>. Teams it owns stay with it.</p>
           : <p>This account does not create its own cloud teams.</p>}
-        {status.league_admin && <ul className="summary-list" aria-label="Team allocation">
+        {active && canPublishTemplates && !status.is_app_admin && <a className="secondary small" href="#/rules">Manage rule templates</a>}
+        {status.league_admin && <ul className="team-allocation" aria-label="Team allocation">
           <li>Owned teams: <strong>{status.league_admin.owned_count}</strong></li>
           <li>Team quota: <strong>{status.league_admin.team_quota}</strong></li>
           <li>Remaining: <strong>{remaining}</strong>{remaining === 0 ? ' · No allocation left' : ''}</li>
@@ -420,10 +426,11 @@ function AppAdminPanel({ gateway, busy }: { gateway: CloudGateway; busy: boolean
   const disabled = busy || working;
   return <section className="panel" aria-label="App Admin">
     <h3>App Admin</h3>
+    <a className="secondary small" href="#/rules">Manage rule templates</a>
     <p className="muted">Approve League Admin requests, set team quotas, and review who owns each cloud team.</p>
     <h4>League Admin requests</h4>
     {requests.length === 0 ? <p className="muted">No League Admin requests.</p> : <ul className="summary-list" aria-label="League Admin requests">{requests.map(r => <li key={r.request_id}>
-      <strong>{r.email}</strong> · {r.status}{r.note ? ` · ${r.note}` : ''}{r.is_league_admin && r.status !== 'pending' ? ' · League Admin' : ''}
+      <strong><EmailAddress address={r.email} /></strong> · {r.status}{r.note ? ` · ${r.note}` : ''}{r.is_league_admin && r.status !== 'pending' ? ' · League Admin' : ''}
       <div className="button-row">
         {r.status === 'pending' && <>
           <button type="button" className="secondary small" aria-label={`Approve ${r.email}`} disabled={disabled} onClick={() => void act(async () => {
@@ -439,7 +446,7 @@ function AppAdminPanel({ gateway, busy }: { gateway: CloudGateway; busy: boolean
     </li>)}</ul>}
     <h4>League Admins</h4>
     {admins.length === 0 ? <p className="muted">No League Admins yet.</p> : <ul className="summary-list" aria-label="League Admins">{admins.map(a => <li key={a.user_id}>
-      <strong>{a.email}</strong> · {a.active ? 'Active' : 'Revoked'} · Owned teams: {a.owned_count} · Team quota: {a.team_quota}
+      <strong><EmailAddress address={a.email} /></strong> · {a.active ? 'Active' : 'Revoked'} · Owned teams: {a.owned_count} · Team quota: {a.team_quota}
       <div className="button-row">
         <label>Team quota<input type="number" min={0} max={50} aria-label={`Team quota for ${a.email}`} value={quotaDraft[a.email] ?? String(a.team_quota)} onChange={e => setQuotaDraft({ ...quotaDraft, [a.email]: e.target.value })} /></label>
         <button type="button" className="secondary small" disabled={disabled} onClick={() => void act(async () => {
@@ -466,7 +473,7 @@ function AppAdminPanel({ gateway, busy }: { gateway: CloudGateway; busy: boolean
       })}>Grant League Admin</button></div>
     <h4>Team ownership</h4>
     {ownership.length === 0 ? <p className="muted">No cloud teams yet.</p> : <ul className="summary-list" aria-label="Team ownership">{ownership.map(t => <li key={t.team_id}>
-      <strong>{t.name}</strong> · {t.owner_email ?? 'No owner'} · {t.member_count} {t.member_count === 1 ? 'member' : 'members'}
+      <strong>{t.name}</strong> · {t.owner_email != null ? <EmailAddress address={t.owner_email} /> : 'No owner'} · {t.member_count} {t.member_count === 1 ? 'member' : 'members'}
       {t.needs_review && <span className="badge">Needs review</span>}
       {!t.owner_is_league_admin && <span className="badge">Owner is not a League Admin</span>}
       <div className="button-row">
@@ -484,8 +491,8 @@ function AppAdminPanel({ gateway, busy }: { gateway: CloudGateway; busy: boolean
   </section>;
 }
 
-export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, onOpenGame, canReadTeam, canShareTeam, onOpenTeam }: {
-  cloud: CloudApi; teams: Team[]; activeId: string | null; busy: boolean; onBack: () => void;
+export function AccountSync({ cloud, teams, activeId, focusGame, busy, onBack, onDownload, onOpenGame, canReadTeam, canShareTeam, onOpenTeam }: {
+  cloud: CloudApi; teams: Team[]; activeId: string | null; focusGame?: boolean; busy: boolean; onBack: () => void;
   onDownload: (name: string, json: string) => boolean | void;
   canReadTeam: (teamId: string) => boolean;
   canShareTeam: (team: Team) => boolean;
@@ -500,10 +507,18 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
   // The text and the item it belongs to are set together when the action finishes, so overlapping actions can never show a result under the wrong item.
   const run = async (fn: () => Promise<string | null | void>, where: string | null = null) => { setWorking(true); setShown({ where: null, text: '' }); try { const r = await fn(); if (r) setShown({ where, text: r }); } catch (e) { setShown({ where, text: commandFailure(e) }); } finally { setWorking(false); } };
   const head = <div className="section-heading"><h2>Account &amp; sync</h2><button type="button" className="quiet small" onClick={onBack}>← Back</button></div>;
-  if (!session) return <>{<section className="panel" aria-label="Account and sync">{head}</section>}<SignIn auth={auth} /></>;
   const visibleTeam = (teamId: string | null) => !teamId || canReadTeam(teamId);
   const visibleGames = (snap?.games ?? []).filter(g => visibleTeam(g.teamId));
   const visibleConflicts = (snap?.conflicts ?? []).filter(c => visibleTeam(c.teamId));
+  // Switch scorer links directly to this game's existing server-authorized actions.
+  const scorerTarget = useRef<HTMLLIElement>(null);
+  const showTarget = focusGame && visibleGames.some(g => g.gameId === activeId);
+  useEffect(() => {
+    if (!showTarget) return;
+    scorerTarget.current?.focus({ preventScroll: true });
+    scorerTarget.current?.scrollIntoView({ block: 'center' });
+  }, [showTarget, activeId]);
+  if (!session) return <>{<section className="panel account-panel" aria-label="Account and sync">{head}</section>}<SignIn auth={auth} /></>;
   const unsyncedTotal = visibleGames.reduce((n, g) => n + g.unsynced, 0);
   const signOut = () => { if (window.confirm(`Sign out on this device? Your games and teams stay on this device. Account teams and pending uploads are available when you sign back in.${unsyncedTotal ? ` ${unsyncedTotal} plays not yet in the cloud upload after you sign in again.` : ''}`)) void (async () => { await auth.signOut(); await engine?.ctx.store.clearCache(session.userId).catch(() => {}); })(); };
   const cloudTeams = (snap?.teams ?? []).filter(t => t.accessRemoved || visibleTeam(t.teamId)), cloudIds = new Set(cloudTeams.map(t => t.teamId));
@@ -576,10 +591,10 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
     return (await onOpenGame(r.state, r.source)) ? (r.c10 ? 'This device is the scorer. The cloud is missing plays this device had uploaded: see Conflicts.' : 'This device is now the scorer.') : 'Not opened.';
   }, g.gameId);
   return <>
-    <section className="panel" aria-label="Account and sync">{head}
-      <p>Signed in as <strong>{session.email}</strong></p>
+    <section className="panel account-panel" aria-label="Account and sync">{head}
+      <p className="signed-in"><span className="muted">Signed in as </span><strong><EmailAddress address={session.email} /></strong></p>
       <p className="muted" role="status">{phase}</p>
-      <div className="button-row"><button className="secondary" disabled={!engine || working} onClick={() => void run(async () => { await engine!.syncNow(); })}>Sync now</button><button className="quiet" onClick={signOut}>Sign out</button></div>
+      <div className="button-row"><button className="primary" disabled={!engine || working} onClick={() => void run(async () => { await engine!.syncNow(); })}>Sync now</button><button className="quiet" onClick={signOut}>Sign out</button></div>
       {shown.text && (shown.where === null || !(shown.where === 'join' || visibleConflicts.some(c => c.id === shown.where) || visibleGames.some(g => g.gameId === shown.where) || cloudTeams.some(t => t.teamId === shown.where) || localOnly.some(t => t.teamId === shown.where))) && <p className="info" role="status">{shown.text}</p>}
     </section>
     {gateway && <LeagueAdminPanel gateway={gateway} busy={working || busy} teams={snap?.teams ?? []} onOpenTeam={onOpenTeam} onChanged={() => engine?.nudge(0)} />}
@@ -597,7 +612,7 @@ export function AccountSync({ cloud, teams, activeId, busy, onBack, onDownload, 
         </div>{note(c.id)}</li>; })}</ul></section>}
     <section className="panel" aria-label="Games and sync"><h3>Games in the cloud</h3>
       {!visibleGames.length ? <p className="muted">No games in a cloud team on this device yet. Choose a cloud team under “Playing for” when you set up a game.</p>
-        : <ul className="summary-list">{visibleGames.map(g => <li key={g.gameId}>
+        : <ul className="summary-list">{visibleGames.map(g => <li key={g.gameId} ref={focusGame && g.gameId === activeId ? scorerTarget : undefined} tabIndex={focusGame && g.gameId === activeId ? -1 : undefined}>
           <strong>{g.label}</strong> · {STATUS_LABEL[g.status]}{g.unsynced > 0 ? ` · ${g.unsynced} plays waiting to upload` : ''}{SCORER_TEXT[g.scorer] ? ` · ${SCORER_TEXT[g.scorer]}` : ''}
           {g.problem && <p className="muted">{g.problem}</p>}
           <div className="button-row">

@@ -1,3 +1,5 @@
+import type { LeagueProfile } from '../domain/profiles.ts';
+import { ScheduledGame } from './ScheduledGame.tsx';
 import { matchup } from '../domain/library.ts';
 import { homeSections, summaryOf } from '../domain/teamActions.ts';
 import type { DeviceGame, HomeTeamInput } from '../domain/teamActions.ts';
@@ -6,6 +8,8 @@ import { Monogram } from './RosterParts.tsx';
 
 export interface HomeProps {
   /** Cloud teams and Device_Teams already read from this device. */
+  profiles?: readonly LeagueProfile[];
+  onOpenSchedule?: (teamId: string) => void;
   teams?: readonly HomeTeamInput[];
   /** Every game this device holds, including the game in the active slot when present. */
   games?: readonly DeviceGame[];
@@ -27,7 +31,7 @@ const resultLabel = (result: 'W' | 'L' | 'T' | 'live'): string =>
  * Requirement 17 (B-206): the signed-in landing screen. All four lists come from the
  * pure homeSections selector; App supplies local data, so this never waits on the cloud.
  */
-export function Home({ teams = [], games = [], gameTeamIds = {}, busy = false, onQuickGame, onResume, onOpenTeam }: HomeProps) {
+export function Home({ profiles = [], onOpenSchedule, teams = [], games = [], gameTeamIds = {}, busy = false, onQuickGame, onResume, onOpenTeam }: HomeProps) {
   const sections = homeSections({ teams, games });
   const canResume = (game: DeviceGame): boolean => {
     const gameId = summaryOf(game).gameId;
@@ -44,21 +48,19 @@ export function Home({ teams = [], games = [], gameTeamIds = {}, busy = false, o
   };
 
   return <>
-    <section className="panel" aria-labelledby="home-heading">
+    <section className="section-heading home-heading" aria-labelledby="home-heading">
       <h1 id="home-heading">Home</h1>
-      <p className="muted">Your next games, unfinished games and recent results.</p>
-      <button type="button" className="primary big full" onClick={onQuickGame}>Start Quick Game</button>
+      <button type="button" className="primary" onClick={onQuickGame}>Start Quick Game</button>
     </section>
 
-    <section className="panel" aria-labelledby="home-upcoming-heading">
+    <section className="home-upcoming" aria-labelledby="home-upcoming-heading">
       <div className="section-heading"><h2 id="home-upcoming-heading">Upcoming games</h2></div>
       {sections.empty.upcoming ? <p className="muted">No upcoming games.</p>
-        : <ul className="home-list" aria-label="Upcoming games">{sections.upcoming.map(({ teamId, teamName, plan }) =>
+        : <ul className="plan-list" aria-label="Upcoming games">{sections.upcoming.map(({ teamId, teamName, plan }) =>
           <li key={`${teamId}:${plan.id}`}>
-            <div className="home-game-text">
-              <strong>{teamName} · {plan.side === 'home' ? 'vs' : '@'} {plan.opponent}</strong>
-              <span className="muted">{plan.date}{plan.time ? ` · ${plan.time}` : ''}</span>
-            </div>
+            <ScheduledGame teamName={teamName} plan={plan} profiles={profiles}>
+              {onOpenSchedule && <button type="button" className="secondary small" onClick={() => onOpenSchedule(teamId)}>View schedule</button>}
+            </ScheduledGame>
           </li>)}</ul>}
     </section>
 

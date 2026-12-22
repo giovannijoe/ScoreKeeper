@@ -15,6 +15,7 @@ test.describe('Review · error details', () => {
   test('choosing "On error" for a runner offers Error details; the saved play keeps the cause and the out the error saved him from', async ({ page }) => {
     await openGame(page, withBases(fixture(), ON_2B_3B));
     await tap(page, /^1B/);
+    await dialog(page).getByRole('button', { name: /^Edit runners/ }).click();
     const mike = actor(page, /Mike #10/);
     await expect(mike.getByRole('button', { name: 'Error details' }), 'no error cause chosen yet').toHaveCount(0);
     await mike.getByRole('button', { name: 'On error' }).click();
@@ -40,6 +41,7 @@ test.describe('Review · error details', () => {
   test('without a "saved out" choice the cause alone is saved; switching the cause away drops the saved-out choice', async ({ page }) => {
     await openGame(page, withBases(fixture(), ON_2B_3B));
     await tap(page, /^1B/);
+    await dialog(page).getByRole('button', { name: /^Edit runners/ }).click();
     const mike = actor(page, /Mike #10/);
     await mike.getByRole('button', { name: 'On error' }).click();
     await mike.getByRole('button', { name: 'Error details' }).click();
@@ -56,6 +58,7 @@ test.describe('Review · error details', () => {
     await openGame(page, withBases(fixture(), ON_2B_3B));
     const before = await storedEventCount(page);
     await tap(page, /^1B/);
+    await dialog(page).getByRole('button', { name: /^Edit runners/ }).click();
     await actor(page, /Mike #10/).getByRole('button', { name: 'On error' }).click();
     await actor(page, /Mike #10/).getByRole('button', { name: 'Error details' }).click();
     await dialog(page).locator('select').selectOption({ label: '3B' });
@@ -178,7 +181,7 @@ test.describe('Review · over-limit fence HR ruling (More → umpire ruling)', (
       expect(saved.view.stats.p3).toMatchObject({ HR_F: 0, H: 0 });
       expect(saved.view.pending).toHaveLength(1);
       expect(saved.view.pending[0]).toMatchObject({ playerId: 'p3', fields: ['AB', 'H', 'TB'] });
-      await gameTab(page, 'Stats').click();
+      await gameTab(page, 'Box Score').click();
       await expect(page.getByText(/1 pending credit entry: box score is INCOMPLETE/)).toBeVisible();
       await gameTab(page, 'Scorebook').click();
       const entry = page.locator('.book-list li').filter({ hasText: 'Alex — umpire fence ruling.' }).first();
@@ -196,6 +199,7 @@ test.describe('Review · over-limit fence HR ruling (More → umpire ruling)', (
     await expect(fenceRow(page)).toContainText('NEEDS REVIEW');
     await expect(page.locator('#why-HR'), 'v0.8.1: HR(F) stays tappable and says why it needs the umpire').toHaveText('NEEDS REVIEW');
     await tap(page, 'Game ⋯');
+    await page.getByRole('dialog').getByRole('button', { name: /^Fence counts/, exact: true }).click();
     const card = dialog(page).locator('.pending-card');
     await expect(card).toContainText('Sunday Sluggers · top 1: count unknown');
     await card.getByLabel('Count').fill('2');

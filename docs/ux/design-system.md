@@ -1,6 +1,6 @@
 # Scorekeeper design system: current implementation
 
-Status: descriptive, current as of v0.9.6. The durable rules are in `.kiro/steering/design-system.md`; this file records what the app looks like and how it is built today, so a change can be planned against the real baseline. It is not a ban on improvement: an approved UX change updates this file in the same commit (D-56).
+Status: descriptive, v0.9.9 team management checkpoint. The durable rules are in `.kiro/steering/design-system.md`; this file records what the app looks like and how it is built today, so a change can be planned against the real baseline. It is not a ban on improvement: an approved UX change updates this file in the same commit (D-56).
 
 History: UX Phase 1 (v0.7.0) introduced the tokens and fonts, v0.7.1 the live scoreboard and bottom bar, v0.7.2 setup, rosters, Teams and More, v0.8.0 Stats and the game library, v0.8.1 the field-feedback layout, and v0.9.6 Home, App_Nav and the Team Dashboard. Per-release screenshot notes: `docs/ux/<release>-visual-changes.md`. Visual reference: `docs/ux/Diamond Ledger UI Design Study.png`.
 
@@ -10,13 +10,20 @@ History: UX Phase 1 (v0.7.0) introduced the tokens and fonts, v0.7.1 the live sc
 | `src/tokens.css` | Every design token (CSS custom properties) and the two `@font-face` rules. Imported by `src/main.tsx` before `styles.css`. |
 | `src/styles.css` | Every style rule. The cascade order matters (see Legacy exceptions). |
 | `src/assets/fonts/` | Self-hosted Inter (variable, Latin) and Barlow Condensed 700 (Latin), with OFL licences and provenance (`README.md`). A font change is a visual change. |
+| `src/components/AppHeader.tsx` | Shared brand, account identity, game controls and save status. |
 | `src/components/BottomNav.tsx` | `BottomNav` (Game_Nav) and `AppNav` (App_Nav), sharing the `.bottom-nav` classes and inline SVG icons. |
 | `src/components/SetupParts.tsx` | `StepBar` (Game · Lineup · League rules), `Stepper` (number field with −/+), `SidePicker` (Away / Home pill). |
 | `src/components/RosterParts.tsx` | `RowMenu` (⋮ menu on a `<details>`), `Monogram` (two-letter mark, `initials()`), `useDragReorder` (pointer and arrow-key reordering). |
-| `src/components/Dialog.tsx` | Modal card or full-height sheet: focus trap, Escape, inert background, scroll lock, focus return. |
+| `src/components/Dialog.tsx` | Modal card or bottom sheet: focus trap, Escape, inert background, scroll lock, focus return. |
 | `src/components/Home.tsx` | Signed-in Home dashboard. Sections come from the pure `homeSections` selector (`src/domain/teamActions.ts`). |
-| `src/components/TeamDashboard.tsx` | Team Dashboard: Overview (record, Primary_Action, next game, recent results), Roster, Games, Access. |
-| `src/components/StatsViews.tsx` | `StatsScreen`: This game, Season and Games, and a past game's detail. Figures come from `src/domain/library.ts`. |
+| `src/components/TeamRoster.tsx` | Team settings, team type, editable and read-only team rows. |
+| `src/components/ScheduledGame.tsx` | The same saved plan summary on Home, Overview and Games. |
+| `src/components/TeamDashboard.tsx` | Team Dashboard: Overview (record, Primary_Action, next game, recent results), Roster, Games (with Import games for Scorer or higher, D-67), Access. |
+| `src/components/StatsViews.tsx` | `StatsScreen` opens Season and Games. Figures come from `src/domain/library.ts`. |
+| `src/components/BoxScore.tsx` | Shared matchup, line score and batting details for current, finished and saved games. |
+| `src/domain/boxScore.ts` | Official game totals, extra-base summary and game and season strikeouts from replay. |
+| `src/components/BattingTable.tsx` | Shared game and season box scores. Receives formatted values and pending flags from the owning view. |
+| `src/components/ClutchTable.tsx` | `ClutchTable` (B-212): the Season players panel's Clutch category. Min RISP AB and Min 3B OPP selects, the sortable clutch table and the *About clutch stats* help. Presentation only: rows, cells, thresholds and sorting come from `src/domain/clutch.ts`. |
 | `src/components/Cloud.tsx` | Account & sync, `TeamAccess`, `LeagueAdminPanel`, `AppAdminPanel`, the status pills. |
 
 ## Tokens
@@ -37,50 +44,72 @@ History: UX Phase 1 (v0.7.0) introduced the tokens and fonts, v0.7.1 the live sc
 | Motion | `--dur-fast 120ms · --dur-base 200ms · --ease-standard` |
 | Type | `--font-body --font-display · --text-3xs (scoreboard tile labels only) --text-2xs … --text-2xl · --display-sm … --display-xl · --weight-* · --leading-* · --tracking-*` |
 
-Contrast: ink 18.7:1; muted 8.4:1 on panel, 7.5:1 on bg, 7.2:1 on soft, 7.1:1 on tint (never below 6.4:1 on any surface); accent 11.5:1 with white; unfilled-control borders 3.8:1. Scoreboard: feature-ink 17.8:1 and feature-muted 9.1:1 on `--feature` (15.1:1 and 7.8:1 on `--feature-raised`); outs marks (`--feature-out`) 6.4:1 and 5.4:1. New screens are checked against WCAG 2.1 AA by `tests/browser/structural.ts`.
+On a white panel, ink measures 17.6∶1, muted text 8.1∶1, blue primary actions 6.5∶1 and input borders 3.7∶1. The selected navigation item pairs a pale blue surface with a heavier icon and text (5.4∶1). Check rendered text against WCAG 2.1 AA using `tests/browser/structural.ts`.
 
 Typography: body Inter; h1, h2, `.eyebrow` and numeric displays in Barlow Condensed Bold with tabular numerals. Form inputs use `--text-md` (16px at default size) so iOS does not zoom on focus.
 
 ## Shared primitives
 | Kind | Classes and components |
 |---|---|
-| Containers | `.panel` (radius 16, card shadow), nested cards (radius 12), `.setup-card` with `.card-label`, `Dialog` |
+| Containers | `.panel` (radius 16, card shadow), direct child panels without a second border or shadow, `.setup-card` with `.card-label`, `Dialog` |
 | Buttons | `.primary .secondary .quiet .danger`; sizes `.small` (44) · default (48) · `.big` (64) · `.full`; `.file-picker`; `.avatar-btn` |
-| Choices | `.seg` option groups; `.seg.side-pill` segmented pill (also `.stats-tabs` for Stats views and Team sections); `.chip` toggles in `.chip-row`; `.check` and `.check.switch`; `Stepper` |
+| Choices | `.seg` option groups; `.seg.side-pill` segmented pill (also `.stats-tabs` for Stats views and Team sections); `.chip` toggles in `.chip-row`; `.check.switch` for settings and `.check.rule-choice` for team rule selection (D-65); `Stepper` |
 | Status and labels | `.badge`, `.status-chip`, `.status-pill` (`.is-ok .is-warn .status-bad`, `.calm-status`), `.notice .info .error`, `.eyebrow`, `.section-heading` |
-| Lists and data | `.roster-row`, `.home-list`, `.info-list`, `.summary-list`, `.leader-list`, `.game-list`/`.game-row`, `table.line-score`, `table.season-table`, `.table-scroll` |
+| Lists and data | `.roster-row`, `.home-list`, `.info-list`, `.summary-list`, `.leader-list`, `.game-list`/`.game-row`, `table.line-score`, `table.season-table`, `.table-scroll`, `.sort-header` sortable column headers |
 | Layout | `.button-row`, `.form-grid`, `.stepper-grid`, `.sticky-actions`, `.filter-row` |
 | Identity | `Monogram`, `.team-identity`, `.team-card`, `.team-heading` |
 
 Invisible hit-area extensions (`::after`) keep compact controls at the 44px floor: `.brand`, `.check`, `.last-inning`.
 
+Sortable table header (B-212, `table.clutch-table`): each column header is `<th scope="col" aria-sort="ascending | descending | none">` containing `<button type="button" class="sort-header">` with the column label; activating it sorts by that column, and activating the current column reverses the direction. `.sort-header` inherits the header's font and colour, has no border or background, and keeps `min-block-size` and `min-inline-size` at `--tap-min` (44px). Focus is a 3px `--focus` outline at `:focus-visible`; the `--sunken` hover background sits inside `@media (hover: hover)` so touch screens show no sticky hover. A visually hidden `<caption>` names the current sort. The rules are the B-212 block at the end of `styles.css`.
+
 ## Navigation contexts (v0.9.6)
 | Context | Navigation | Notes |
 |---|---|---|
-| Any `game/*` route | **Game_Nav** (`Game views`): Score · Stats · Scorebook · Teams · More | Buttons with `aria-pressed`. Fixed to the bottom edge; `.app.has-nav` reserves its height. Below 28em of its own text the labels are visually hidden and stay the accessible names |
+| Any `game/*` route | **Game_Nav** (`Game views`): Score · Box Score · Scorebook · Teams · More | Buttons with `aria-pressed`. Fixed to the bottom edge; `.app.has-nav` reserves its height. Below 28em of its own text the labels are visually hidden and stay the accessible names |
 | Signed in, outside a game | **App_Nav** (`App views`): HOME · TEAMS · STATS · ACCOUNT | Links with `aria-current="page"`. A Team Dashboard keeps TEAMS current; Rule profiles sits under ACCOUNT |
 | Setup, Lineup, Confirm Game | None | Guest and signed-in alike |
 
 Route selection is pure (`src/appRoute.ts`: `resolveAppRoute`, `navFor`, `appDestinationFor`). A guest without an open game lands on Game Setup; a signed-in account lands on Home; a bare launch with an open game returns to Score. Hiding a navigation bar is presentation, never security.
 
 ## Screens
-**Header.** Brand link, account button (`Monogram`) or Sign in, and Game ⋯ during a game. The status strip shows the calm save/sync pill (fixed footprint), an Upload pending pill when needed, and the identity line (email, and the team and role while a cloud game is open).
+**Shell (v0.9.7).** The white header uses a 48px brand row above a 28px minimum status row. The account button still opens Account & sync. The ellipsis opens Game controls during play. Both navigation contexts share the 65px bar plus the bottom safe area. The selected tile includes the icon and label. Large text keeps accessible labels when the bar switches to icons.
+
+**Differences from the study.** SK-06 requires the actual signed-in email, plus team and role during cloud play. These can wrap and the account shortcut stays visible. The Captain role does not imply ownership. The local-only build omits account identity. B-113 reserves a consistent space for ordinary sync transitions, while long warnings and pending uploads can take extra lines to stay readable. D-06 and B-206 preserve both navigation contexts. The game keeps its 14 direct actions and the existing score and Undo content. Screen-specific redesigns are outside this checkpoint.
 
 **Home (signed in).** Start Quick Game (primary), then Upcoming games, Unfinished games (Resume only when the capability mirror allows scoring for a cloud-bound game; device games are always resumable), Recent scores, My Teams with Owner or Team_Role badges.
 
-**Team Dashboard.** Header with season eyebrow and badge, then the Team sections pill: Overview, Roster, Games, and Access only when the capability mirror allows it (never for a Device_Team). Overview shows the record, one Primary_Action (`primaryTeamAction`: Resume Scoring, Start Scoring, Prepare Lineup, Schedule Game or View Game Summary) inside the first screen, the next game and recent results. Roster and scheduling edits share one Save team action and a device-only draft.
+**Team Dashboard.** Header with season eyebrow and badge, then the Team sections pill: Overview, Roster, Games, and Access only when the capability mirror allows it (never for a Device_Team). Overview shows the record, one Primary_Action (`primaryTeamAction`: Resume Scoring, Start Scoring, Prepare Lineup, Schedule Game or View Game Summary) inside the first screen, the next game and recent results. Roster and saved-lineup edits share one Save team action and a device-only draft. Save scheduled game and Cancel game save the team at once (D-68), together with any draft changes, so the schedule uploads without a separate Save team.
+
+**Team management (v0.9.9).** Team settings holds the name and type. In Roster, tap a player to edit their details, drag the jersey or use its arrow keys to reorder, or use ⋮ to move or remove. Done closes the fields. Save team commits the draft. Regular, Call-up and Inactive describe the team relationship. Starter, Bench and Not attending apply to a single game. The signed-in Home schedule links to Games without starting play.
+
+**Differences from study screens 3 and 4.** B-206 keeps Overview and authorized Access in the dashboard, with saved lineups under Roster. The separate team editor retains its Lineups tab. The ⋮ controls preserve keyboard access and secondary actions. Games show the recorded date and local time, exact profile match and actual counts. Plans have no readiness flag or saved lineup name, so cards report Scheduled, Needs lineup, Started or the pending cloud link. Start scoring still opens Setup for a scheduled game. The role badge and navigation follow the signed-in, device or in-game context.
 
 **Account & sync.** Sign-in state and sync, `LeagueAdminPanel` (status, allocation, owned teams, transfer), `AppAdminPanel` (rendered only for an App Admin), conflicts, games and teams in the cloud, Join a team. `TeamAccess` offers Captain invitations and Captain role changes only to the team's Owner.
 
 **Setup.** Three stages on the `StepBar`: Game (cards: Team and league, This game, Format), Lineup (batting order, bench, not attending), League rules (Confirm Game). Game and Lineup are two pages of one form that stays mounted, so nothing typed is lost; Confirm Game is its own route. A returning user gets quick setup with a summary and Start game. Team configuration also happens outside Setup, on the Team Dashboard and in Teams.
 
-**Live scoring (Score view).** The live scoreboard on the dark feature surface is drawn on the Score view only. Below it, the `.scoring` panel: field and batter strip, then 14 play buttons in two labelled groups of seven (Hits, walks & errors; Outs), four columns normally and two at large text. The More disclosure holds declared infield fly, over-limit or umpire rulings and runner-out actions. A saved play shows one compact Edit / Undo line. The opponent half has live and Quick Score entry. Game info is one quiet disclosure.
+**Live scoring (v0.9.8).** Only the Score view shows the dark scoreboard. On Deck and In Hole use the compact saved-play padding even before a play, keeping the ordinary single-name rows below 40px (F6). A single strip holds outs, runs this half and the cap. Call last inning stays one tap away in the header. Active fence limits, warnings and the running timer stay visible for game decisions. The inning table and routine fence information follow the controls. The opponent retains live and Quick Score entry.
 
-**Other game views.** Stats (opens on This game, heading *Batting statistics*), Scorebook, Teams (roster editing that never changes the game in progress), More (Export: this game, season, every game; Account entry; Set up a new game; Restore).
+The diamond shows the player who reached and a CR tag when applicable. Lineup & subs opens the existing lineup manager. Courtesy runner appears separately when permitted. The game line, coed indicators and absence markers remain in the batting order. When another device owns scoring, the read-only notice uses the existing claim and takeover rules.
 
-**Stats outside a game.** App_Nav STATS and the Setup link open *Season stats and past games* (Season and Games only). `.season-card` (dark), leaders, chip filters and the games list.
+**Scoring controls (D-62, D-63).** Use three equal columns at normal phone text size. Hits / Walks contains 1B, 2B, 3B then HR(I), BB, HR(F). Outs / Other plays contains K, Caught, Ground out then GIDP, FC, ROE. Hide the final cell of each group when the game has no fence or disables ROE respectively. Never move another action into that space. Use bold Inter with blue hit, walk and error buttons, neutral grey outs and amber over-limit warnings. Caught saves immediately with empty bases or two outs. With runners and fewer than two outs, go directly to runner review for holds, tag-ups, double-ups and appeals. Show the fielder selector only for a crossing under an outfield-only sacrifice-fly rule. Never prompt for fly, line or pop.
 
-**Rosters.** A row is drag grip, order, jersey, name and a ⋮ `RowMenu` (move to the top / up / down / to the bottom, bench, remove, with names such as "Move Mike up"); M / F and call-up marks sit on a second line. One menu is open at a time; Escape or a tap outside closes it and focus returns to its ⋮.
+**Differences from the study.** HR(F) and ROE have dedicated positions. More retains explanations, umpire rulings and between-play outs. The saved-play bar retains Edit where supported and Undo. On a normal active turn at 360×800 and 390×844 the last scoring row must clear the fixed navigation, including after a strikeout. The saved state uses the 44px touch minimum. Large text, longer names and exceptional game prompts can increase height.
+
+**Play confirmation (v0.9.8).** Plays that need review open a content-sized bottom sheet. Each row gives the player, origin, destination and SAFE or OUT. Multiple outs appear in recorded order in the summary. Edit runners & outs opens the complete editor with stable player order, including any available double-play presets. Required decisions stay exposed. The footer shows resulting outs, official credit and any pending statistics. The save button names the play so the scorer can verify what will be recorded. Cancel keeps the existing nested-panel and edit behavior. The sheet allows vertical scrolling for complex plays and enlarged text. Direct-save plays still bypass review.
+
+**Supporting screens (v1.0.0).** Setup groups fields under display headings. The rules step keeps proposed and unconfirmed fields visible and shows the hashes together in the game snapshot. Rule templates show one current version per template. Account links App Admins and assigned publishers to the template editor, which publishes a new version. Game Setup describes edits as game-only. Team Settings holds the ROE default. A superseded scheduled version is displayed with an explicit update action. Account shows the session email, real sync phase and the returned allocation when available. Scorebook groups plays by half inning with the latest entry first.
+
+**Game navigation (D-61).** Box Score opens the current or just-finished game directly at `#/game/box-score`. Show the matchup, date, status, inning scores and batting totals together. Scorebook and Teams retain their existing roles. More includes *Season stats & past games*, exports, Account, new game setup and Restore.
+
+**Batting statistics (v1.0.0).** The info sheet holds explanations. Reverted projections, the scoring policy and pending credit remain visible. D-60 sets separate defaults. Box Score shows AB, R, H, RBI, BB and SO, a team total and a compact summary of doubles, triples, homers and total bases by player. The breakdown retains PA, BB2 and each home run type. Season shows GP, H, R, RBI, OBP and OPS. More columns sits above the list so full rosters cannot push it off the first screen at normal text size. It adds 2B, 3B, HR, SF, GIDP and TB for a game. Season groups AVG, OBP, SLG and OPS after the counting stats. The table scrolls independently with player names pinned.
+
+**Stats (D-61).** App_Nav STATS, the Setup link and More → Season stats & past games open Season by default. Games is the only other tab. Show a selector when multiple team seasons are available. In a game, `#/game/stats` keeps More selected and defaults to the active team and year. A saved game opens a read-only Box Score with *All games*, backup and discard actions. Viewing it never replaces the active game.
+
+**Season players: Batting / Clutch (B-212).** Leaders and the shared player filters sit above the Batting and Clutch tables and the season summary. Exclude Call-ups uses current roster status for players linked to a saved team. Batting starts sorted by OPS descending, with a stat selector and sort direction control. Player buttons in the leaderboard and batting table open a total and one line per opponent for the selected game window. Clutch shows the heading *Clutch hitting* and `ClutchTable`: Min RISP AB (Any, 5, 10, 20) and Min 3B OPP (Any, 3, 5, 10) selects in a `.filter-row`, a "N of M players" count, then Player, RISP AB, AVG/RISP, OPS/RISP, 3B OPP, SR3B and SR3B% in `table.season-table.clutch-table` inside `.table-scroll`, sorted by OPS/RISP descending at first. An undefined or below-minimum rate shows a dash with a visually hidden reason. A `<details class="clutch-help">` defines each term. The category, selects and sort are component state only. The Games pill opens the library. Home and browser history provide return paths from app-level Stats.
+
+**Setup rosters.** A row is drag grip, order, jersey, name and a ⋮ `RowMenu` (move to the top / up / down / to the bottom, bench, remove, with names such as "Move Mike up"); M / F and call-up marks sit on a second line. One menu is open at a time; Escape or a tap outside closes it and focus returns to its ⋮.
 
 ## Large text
 - `.scoreboard`, `.scoring`, `.bottom-nav`, `.rule-summary`, `.leader-list` and the game list are size containers; their queries use em of the container's own text.
@@ -89,7 +118,7 @@ Route selection is pure (`src/appRoute.ts`: `resolveAppRoute`, `navFor`, `appDes
 
 ## Legacy exceptions (known, not to be copied)
 - **Literals.** Older sections (shell, Setup and Confirm, scoring, Scorebook, Review) still hold font-size and spacing literals with no exact token (for example `.9rem`, `1.05rem`, 6 / 10 / 14px). Scoring field geometry and its 2 / 3 / 6px half-steps are intentional and commented. Shared tables keep their v0.6 padding. Convert them only as part of a planned change to that screen.
-- **Cascade.** Later rules override earlier ones on purpose, for example `.button-row > button` (140px, then 8.75rem), `.upcoming li`, `.roster-list li`, `.review-destinations` and the `.scoring` play-grid overrides. The index at the top of `styles.css` lists eight sections; later releases appended their own sections after it.
+- **Cascade.** Later rules override earlier ones on purpose, for example `.button-row > button` (140px, then 8.75rem), `.roster-list li` and the `.scoring` grid spacing. The index at the top of `styles.css` lists eight sections; later releases appended their own sections after it.
 - **Unused primitive.** `.tabs` still has CSS but no current component uses it; tabs are `.seg.side-pill.stats-tabs`.
 - **Text transformation.** `.eyebrow` and `.status-chip` use `text-transform: uppercase`. Tests should not depend on the transformed `innerText`.
 - **Comment drift.** The `--feature*` comment in `tokens.css` names only the scoreboard; the season summary also uses it.
@@ -99,3 +128,9 @@ Add one `:root[data-theme="dark"] { … }` (or `@media (prefers-color-scheme: da
 
 ## Visual changes
 The approval rules are in `.kiro/steering/release-process.md`: baselines change only through the container workflow, only for the screens Giovanni reviewed, after his exact approval phrase, and thresholds never change. The screenshot mechanics (pinned image, projects, full-page stylesheet) are in `tests/browser/README.md`. Record each release's changed screens in `docs/ux/<release>-visual-changes.md`. v1.0 checkpoints are not re-baselined; the v1.0 release does it once (D-58).
+
+### Rolling a scheduled lineup
+
+In **Edit lineup** and the scheduled game's **Lineup** step, **Roll Previous Lineup** sits above the batting order. It shows the source date and opponent, or explains why rolling is unavailable. The latest readable final on this device through the game date supplies the next batting slot. Same-day games use the last recorded event time so download order cannot change the selection. The draft keeps only today's batters, preserves the circular order of returning players and appends newcomers for manual placement. Bench and attendance stay unchanged.
+
+Pregame batting rows add **Set as Leadoff Batter** to the ⋮ menu. It rotates the full order around that player. **Move to the top** still moves only one row. Review, drag or edit before saving the scheduled lineup or starting the game. These are the only expected visual changes. Saved presets and live scoring controls are unchanged.

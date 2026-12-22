@@ -15,7 +15,7 @@ test.describe('Keep my game', () => {
     const owner = email('owner'), team = 'Keep Mine Team';
     const a = await device(browser), b = await device(browser);
     await allow(a.page, owner); await signIn(a.page, owner); await makeTeam(a.page, team);
-    await startFor(a.page, team); await strikeout(a.page); await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
+    await startFor(a.page, team); await strikeout(a.page); await expect(pill(a.page)).toHaveText('Cloud Saved');
     const oldId = await activeId(a.page);
     await a.context.setOffline(true); await strikeout(a.page); await strikeout(a.page);
     await signIn(b.page, owner);
@@ -23,7 +23,7 @@ test.describe('Keep my game', () => {
     await b.page.getByRole('region', { name: 'Games and sync' }).getByRole('button', { name: 'Take over scoring' }).click();
     await expect(b.page.getByRole('region', { name: 'Score', exact: true })).toBeVisible({ timeout: 20_000 });
     await strikeout(b.page); await strikeout(b.page);
-    await expect(pill(b.page)).toHaveText('✓ Cloud Saved', { timeout: 20_000 });
+    await expect(pill(b.page)).toHaveText('Cloud Saved', { timeout: 20_000 });
 
     await a.context.setOffline(false);
     await expect(pill(a.page)).toHaveText('▲ Conflict', { timeout: 30_000 });
@@ -42,7 +42,7 @@ test.describe('Keep my game', () => {
     const newId = await activeId(a.page);
     expect(newId).not.toBe(oldId);
     await expect.poll(() => cloudEvents(a.page, newId), { timeout: 30_000 }).toBe(3);
-    await expect(pill(a.page)).toHaveText('✓ Cloud Saved', { timeout: 30_000 });
+    await expect(pill(a.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
     const after = await gameRow(a.page, oldId);
     expect(after?.version).toBe(before!.version);
     expect(after?.head_hash).toBe(before!.head_hash);
@@ -72,7 +72,7 @@ test.describe('Keep my game', () => {
     await back(scorer.page);
     await startFor(scorer.page, team);
     await strikeout(scorer.page);
-    await expect(pill(scorer.page)).toHaveText('✓ Cloud Saved');
+    await expect(pill(scorer.page)).toHaveText('Cloud Saved');
     const oldId = await activeId(scorer.page);
     await scorer.context.setOffline(true);
     await strikeout(scorer.page); await strikeout(scorer.page);
@@ -98,7 +98,7 @@ test.describe('Keep my game', () => {
     await expect.poll(() => activeId(scorer.page), { timeout: 30_000 }).not.toBe(oldId);
     const after = await gameRow(owner.page, oldId);
     expect(after?.discarded_at).toBeNull();
-    await expect(pill(scorer.page)).toHaveText('✓ Cloud Saved', { timeout: 30_000 });
+    await expect(pill(scorer.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
     await owner.context.close(); await scorer.context.close();
   });
 });

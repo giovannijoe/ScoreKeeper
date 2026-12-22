@@ -150,6 +150,23 @@ export interface ViewState {
   customLabels: readonly string[];
   /** v0.9.3 (SK-11): courtesy runners used in this game, and who made each of our team's outs (in order), for the league's limits. */
   courtesy?: readonly CourtesyUse[]; outsBy?: readonly string[];
+  /** B-212: our team's plate appearances as replay saw them (derived from active events, never persisted). */
+  plateAppearances?: readonly PlateAppearanceRecord[];
+}
+/** B-212: the credit fields a plate appearance record carries. R and BB2 are excluded: runs belong to the runner who reached, BB2 is a subset of BB. */
+export type ClutchCreditField = 'PA' | 'AB' | 'H' | '2B' | '3B' | 'HR_F' | 'HR_I' | 'TB' | 'BB' | 'SF' | 'RBI' | 'GIDP';
+/** B-212: one plate appearance of our team, as replay saw it. Derived, never persisted. */
+export interface PlateAppearanceRecord {
+  unitId: string;                 // the play's event id (group child id for grouped plays)
+  kind: 'play' | 'absent-out';
+  outcome?: Outcome;              // kind 'play' only
+  batterId: string; inning: number; half: Half;
+  outsBefore: number;
+  basesBefore: Readonly<Partial<Record<Base, { runnerId: string; playerId: string }>>>;
+  batterOut: boolean;
+  countedRunIds: readonly string[];
+  credit: Readonly<Record<ClutchCreditField, number>>;
+  pending: readonly CreditField[];
 }
 export interface GameState { config: GameConfig; events: readonly GameEvent[]; version: number; view: ViewState; units: Readonly<Record<string, UnitSummary>> }
 export interface EngineError { code: 'INVALID' | 'STALE' | 'DUPLICATE' | 'REPLAY_INVALID'; message: string }

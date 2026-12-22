@@ -283,3 +283,34 @@ so nothing changes in existing statistics.
   (`tests/cloud/`, see `docs/cloud/client.md`), then re-applies the migrations from empty.
 - **On a Mac with Docker Desktop (optional):** `supabase start`, then `supabase test db`.
 - **Static checks (no database):** `node scripts/check-db-conventions.mjs` and `node scripts/check-no-secrets.mjs`.
+
+### Public rule templates and team ROE defaults (D-69)
+
+`20261219000100_v100_rule_templates.sql` adds two RLS-enabled tables and the nullable `teams.roe_default` column. Only the public catalog permits guest reads. The publisher assignments have no direct client grants. An App Admin assigns an exact template ID to an active League Admin. Publication rechecks the assignment and League Admin status every time. Published rows contain no author identity or team linkage. The App Admin audit entries record grants and publication separately.
+
+A publication appends one version. The unique key and expected next version refuse conflicting edits and accept retries of the same body. Published replacements for bundled seeds use a distinct catalog ID, so old schedules referring to bundled or device-saved seed versions can still resolve them. The app caches catalog versions by Supabase project for offline use. The database normalizes ROE and error-RBI preferences out of the catalog. Account publishing uses the same rule editor and writes through the publishing RPC. The editor can use an accessible legacy copy as a starting point.
+
+The new team update RPC preserves the existing validated roster update and includes the ROE default in its row-versioned transaction. The old RPC signature cannot change ROE. A null value asks before each game. A game override is frozen at Start and never saved back to the team. Existing team profiles remain readable for prepared games and older clients.
+
+| Write path | Lock order |
+|---|---|
+| Legacy team update | Expired client mutations, then team row |
+| Team update with ROE | Expired client mutations, team row, mutation insert. The wrapper reuses the legacy update on the same row |
+| Template publication | Catalog unique key, then audit entry |
+| Publisher assignment or removal | League Admin foreign-key check on grant, publisher row, then audit entry. A deleted account cascades through League Admin to its assignments |
+
+This additive migration replaces no database objects. Rolling back the app leaves the catalog and team defaults stored for a future rollout. Verify catalog grants and scope in pgTAP, then run the same publisher and ROE contract against FakeCloud and Supabase. Browser coverage checks publication from Account, latest-only guest choices, starting a pinned schedule, and game-only overrides. Review the Setup, team settings, schedule editor, and Account layouts at 360px and 390px before approving any visual changes.
+
+## Confirming an imported player for season stats
+
+After migration `20261220000100_imported_player_ids.sql`, an operator can add a confirmed scorebook player ID to `team_players.imported_player_ids` for its saved team and player. Verify the team, game appearances and both IDs before recording a match. A blank jersey or similar name alone cannot establish identity.
+
+```sql
+update public.team_players
+set imported_player_ids = array_append(imported_player_ids, '<imported player ID>')
+where team_id = '<saved team ID>' and player_id = '<saved player ID>'
+  and removed_at is null and not ('<imported player ID>' = any(imported_player_ids))
+returning name, roster_status, imported_player_ids;
+```
+
+On the next team sync, season stats use the current roster name, jersey and call-up status for games linked to that team. The original game and its scoring events keep their recorded IDs. A roster ID takes precedence over an alias. If multiple roster players claim an alias, stats retain the historical entry until the mapping is corrected.

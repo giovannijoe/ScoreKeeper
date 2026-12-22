@@ -44,7 +44,7 @@ export async function score(page: Page): Promise<{ us: string; them: string }> {
 }
 export async function halfStat(page: Page, index: 0 | 1 | 2): Promise<string> {
   await waitForLocalSaveToSettle(page);
-  return page.locator('.half-summary .value').nth(index).innerText();
+  return page.locator('.half-summary .value, .opponent-cap b').nth(index).innerText();
 }
 export const savedBar = (page: Page): Locator => page.locator('.saved-play-bar');
 /** v0.7.2: roster row actions (move up / down, bench, remove) live in each row's ⋮ menu. Opens the menu holding the button, then taps it. */
@@ -56,7 +56,12 @@ export async function rowAction(page: Page, name: string): Promise<void> {
   if (!(await menu.evaluate(d => (d as HTMLDetailsElement).open))) await menu.locator('summary').click();
   await page.getByRole('button', { name, exact: true }).click();
 }
-export const gameTab = (page: Page, name: 'Score' | 'Stats' | 'Scorebook' | 'Teams' | 'More') => page.getByRole('navigation', { name: 'Game views' }).getByRole('button', { name, exact: true });
+export const gameTab = (page: Page, name: 'Score' | 'Box Score' | 'Scorebook' | 'Teams' | 'More') => page.getByRole('navigation', { name: 'Game views' }).getByRole('button', { name, exact: true });
+export async function openGameStats(page: Page) {
+  await gameTab(page, 'More').click();
+  await page.getByRole('button', { name: 'Season stats & past games', exact: true }).click();
+}
+
 /** Read the persisted active game straight from IndexedDB (proves a change was saved, not only displayed). */
 export async function storedEventCount(page: Page): Promise<number> {
   return page.evaluate(() => new Promise<number>((resolve, reject) => {
@@ -66,14 +71,20 @@ export async function storedEventCount(page: Page): Promise<number> {
   }));
 }
 
-/** One player's row from the Stats tab, keyed by column header (PA, AB, H, 2B, RBI, ...). Returns to the Score tab afterwards. */
+/** One player's row from Box Score, keyed by column header (PA, AB, H, 2B, RBI, ...). Returns to the Score tab afterwards. */
 export async function statsRow(page: Page, name: string): Promise<Record<string, string>> {
-  await gameTab(page, 'Stats').click();
-  const table = page.locator('section.panel', { has: page.getByRole('heading', { name: 'Batting statistics' }) }).locator('table');
-  const headers = await table.locator('thead th').allInnerTexts();
-  const cells = await table.locator('tbody tr').filter({ has: page.locator('th', { hasText: new RegExp(`^${name}\\b`) }) }).first().locator('td').allInnerTexts();
+  await gameTab(page, 'Box Score').click();
+  await page.getByRole('button', { name: 'More columns', exact: true }).click();
+  await page.getByText('Plate appearances, BB2 and HR breakdown', { exact: true }).click();
+  const result: Record<string, string> = {};
+  for (const label of ['Game batting totals', 'Game batting breakdown']) {
+    const table = page.getByRole('region', { name: label });
+    const headers = await table.getByRole('columnheader').allInnerTexts();
+    const cells = await table.getByRole('row', { name: new RegExp(`^${name}\\b`) }).getByRole('cell').allInnerTexts();
+    headers.slice(1).forEach((field, i) => { result[field] = cells[i]; });
+  }
   await gameTab(page, 'Score').click();
-  return Object.fromEntries(headers.slice(1).map((h, i) => [h, cells[i]]));
+  return result;
 }
 /** Read the persisted active game from IndexedDB and replay it with the real engine (import), so tests assert saved outcomes, not only the screen. */
 export async function storedGame(page: Page): Promise<GameState> {

@@ -44,13 +44,14 @@ test.describe('Quick setup · returning user', () => {
     await expect(sideButton(page, 'home')).toHaveAttribute('aria-pressed', 'true');
     await expect(summary(page)).toContainText('Sluggers'); await expect(summary(page)).toContainText('Default lineup');
     await expect(summary(page)).toContainText('4 batting · 2 on the bench');
-    await expect(summary(page)).toContainText('Coed game');
+    await expect(summary(page)).toContainText('Not coed');
     await expect(summary(page)).toContainText('7 innings · 5 runs per half');
-    await expect(summary(page)).toContainText('Friday Rec v1');
-    await expect(summary(page)).toContainText('ON (saved in this profile)');
+    await expect(summary(page)).toContainText('MLS Coed v1');
+    await expect(summary(page)).toContainText('ON (team default)');
     await expect(summary(page).getByLabel('Rules that may need an umpire ruling')).toContainText('absent batter policy'); // v0.8.1: MLS is based on NSA, which settles the over-limit fence penalty
     expect(await lineupNames(page)).toEqual(['Bo', 'Ann', 'Cy', 'Di']); expect(await benchNames(page)).toEqual(['Ed', 'Flo']);
-    await toLineup(page); await expect(batters(page).nth(1).getByRole('button', { name: 'F', pressed: true }), 'M/F comes from the roster').toBeVisible();
+    await toLineup(page);
+    await expect(batters(page).nth(1).getByRole('button', { name: 'F', exact: true })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: '3 · League rules' })).toHaveCount(0);
     const first = await storedGame(page);
     await startQuick(page);
@@ -59,23 +60,23 @@ test.describe('Quick setup · returning user', () => {
     expect(g.config).toMatchObject({ teamName: 'Sluggers', opponent: 'Owls', date: '2026-11-25', side: 'home' });
     expect(g.config.lineup).toEqual([{ slotId: 'slot-b', playerId: 'b' }, { slotId: 'slot-a', playerId: 'a' }, { slotId: 'slot-c', playerId: 'c' }, { slotId: 'slot-d', playerId: 'd' }]);
     expect(g.config.roster.map(p => [p.id, p.number, p.category])).toEqual([['b', '12', 'M'], ['a', '7', 'F'], ['c', '3', 'M'], ['d', '9', 'F'], ['e', '21', 'M'], ['f', '5', 'F']]);
-    expect(g.config.league).toMatchObject({ profileName: 'Friday Rec', profileVersion: 1 });
-    expect(g.config.league.gameplay).toMatchObject({ roeEnabled: true, coed: { enabled: true }, fence: { mode: 'match', initial: 2, lead: 1 } });
-    expect(g.config.league.valueOrigins.roe).toBe('profile');
+    expect(g.config.league).toMatchObject({ profileName: 'MLS Coed', profileVersion: 1 });
+    expect(g.config.league.gameplay).toMatchObject({ roeEnabled: true, coed: { enabled: false }, fence: { mode: 'match', initial: 2, lead: 1 } });
+    expect(g.config.league.valueOrigins.roe).toBe('override');
     expect(g.events).toHaveLength(0);
     // We are home, so the opponent bats first.
     await expect(page.locator('.half-label')).toContainText('TOP 1');
   });
 
-  test('remembered selections survive a reload: team, preset, side, coed and rules', async ({ page }) => {
+  test('remembered selections survive a reload: team, preset, side, and the chosen template', async ({ page }) => {
     await returningUser(page, { preset: 'Night', side: 'away' });
     await reloadToNewGame(page);
     await expect(page.getByText('Quick setup', { exact: true })).toBeVisible();
     await expect(summary(page)).toContainText('Night');
     expect(await lineupNames(page)).toEqual(['Di', 'Flo', 'Ed', 'Ann']); expect(await benchNames(page)).toEqual(['Bo', 'Cy']);
     await expect(sideButton(page, 'away')).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByRole('checkbox', { name: /Coed game/ })).toBeChecked();
-    await expect(page.getByLabel('League rules').locator('option:checked')).toHaveText(/^Friday Rec · v1/);
+    await expect(page.getByRole('checkbox', { name: /Coed game/ })).not.toBeChecked();
+    await expect(page.getByLabel('League rules').locator('option:checked')).toHaveText(/^MLS Coed · v1/);
     await expect(page.getByLabel('Playing for')).toHaveValue('team-sluggers');
     await expect(page.getByLabel('Lineup')).toHaveValue('preset-night');
   });
@@ -99,22 +100,26 @@ test.describe('Quick setup · returning user', () => {
 
   test('any saved selection can be changed before Start: league rules, team and lineup; the new choice is remembered', async ({ page }) => {
     await returningUser(page);
-    // A seed profile has no saved ROE: quick Start explains and creates nothing.
+    // This team's unset ROE default requires a game choice.
+    await page.getByLabel('Playing for').selectOption({ label: 'Owls B · 2 active' });
     await page.getByLabel('League rules').selectOption({ label: 'Generic baseline (no association) · v1 · draft' });
     await expect(summary(page)).toContainText('Generic baseline (no association) v1');
-    await expect(summary(page)).toContainText('Not saved in this profile');
-    await expect(summary(page).locator('.notice')).toContainText('ROE is not saved in this profile');
+    await expect(summary(page)).toContainText('Ask before this game');
+    await expect(summary(page).locator('.notice')).toContainText('Choose whether to track ROE');
     const before = await storedGame(page);
     await page.getByLabel('Opponent').fill('Owls');
     await quickStart(page).click();
-    await expect(page.getByRole('alert')).toContainText('ROE is not saved in “Generic baseline (no association)”');
+    await expect(page.getByRole('alert')).toContainText('Choose whether to track ROE');
     expect((await storedGame(page)).config.id, 'nothing was created').toBe(before.config.id);
-    // Back to the saved profile; switch the team and its lineup.
-    await page.getByLabel('League rules').selectOption({ label: 'Friday Rec · v1 · partly confirmed' });
+    // Choose a different template, then review the game and make the one-time ROE choice.
+    await page.getByLabel('League rules').selectOption({ label: 'MLS Coed · v1 · partly confirmed' });
     await page.getByLabel('Playing for').selectOption({ label: 'Owls B · 2 active' });
     await expect(summary(page)).toContainText('Owls B'); await expect(summary(page)).toContainText('2 batting · 0 on the bench');
     await expect(page.getByLabel('Our team')).toHaveValue('Owls B');
-    await startQuick(page, 'Hawks');
+    await page.getByLabel('Opponent').fill('Hawks');
+    await toLineup(page); await tap(page, 'Next · confirm league rules →');
+    await page.getByRole('group', { name: 'ROE for this game' }).getByRole('button', { name: 'ROE OFF' }).click();
+    await tap(page, 'Start game →'); await expect(page.getByText('● Saved on this device')).toBeVisible();
     const g = await storedGame(page);
     expect(g.config).toMatchObject({ teamName: 'Owls B', opponent: 'Hawks' }); expect(g.config.roster.map(p => p.id)).toEqual(['o1', 'o2']);
     page.once('dialog', d => void d.accept()); await gameTab(page, 'More').click(); await tap(page, 'Set up a new game');
@@ -127,6 +132,7 @@ test.describe('Quick setup · returning user', () => {
     await quickStart(page).click(); // no opponent yet
     await expect(page.getByRole('alert')).toContainText('Enter the opponent.');
     await page.getByLabel('Opponent').fill('Owls');
+    await page.getByRole('checkbox', { name: /Coed game/ }).check();
     await toLineup(page); await tap(page, '+ Add bench player');
     await bench(page).nth(2).locator('input:not(.jersey)').fill('Guest');
     await tap(page, '← Game'); await expect(summary(page).locator('.notice')).toContainText('Coed: tap M or F for Guest'); await toLineup(page);
@@ -150,7 +156,7 @@ test.describe('Quick setup · returning user', () => {
     page.once('dialog', d => void d.accept()); await gameTab(page, 'More').click(); await tap(page, 'Set up a new game');
     await page.getByLabel('Opponent').fill('Owls'); await page.getByLabel('Game date').fill('2026-11-25');
     await toConfirm(page);
-    await expect(page.getByLabel('League profile').locator('option:checked')).toHaveText(/^Friday Rec · v1/);
+    await expect(page.getByLabel('League profile').locator('option:checked')).toHaveText(/^MLS Coed · v1/);
     await expect(page.getByRole('group', { name: 'ROE for this game' }).getByRole('button', { name: 'ROE ON' })).toHaveAttribute('aria-pressed', 'true');
     await tap(page, 'Start game →');
     await expect(page.getByText('● Saved on this device')).toBeVisible();

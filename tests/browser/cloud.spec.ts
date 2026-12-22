@@ -3,7 +3,7 @@
 // rules behind Supabase's HTTP endpoints; see playwright.config.ts). Sign-in codes are read from the simulator instead of an inbox.
 // Covers definition-of-done items 1-8; item 9 (v0.8.1 unchanged) is every other spec, which runs the build without cloud settings.
 import { expect, test } from '@playwright/test';
-import { gameTab, tap } from './support.ts';
+import { gameTab, openGameStats, tap } from './support.ts';
 
 import { activeId, allow, appLink, back, cloudEvents, CLOUD_URL, device, email, LOCAL_URL, makeTeam, nextSeq, openAccount, openSetupFromHome, openTeams, pill, signIn, SIM_URL, startFor, strikeout } from './cloud-support.ts';
 
@@ -18,15 +18,17 @@ test.describe('Cloud off and signed out', () => {
     await gameTab(page, 'More').click(); await expect(page.getByRole('button', { name: /Account & sync/ })).toHaveCount(0);
     expect(outside).toEqual([]);
   });
-  test('a cloud build makes no request to the cloud until someone signs in, and scores exactly as before', async ({ browser }) => {
+  test('a signed-out cloud build reads only the public catalog and scores locally', async ({ browser }) => {
     const { context, page } = await device(browser);
-    const cloudCalls: string[] = []; page.on('request', r => { if (r.url().startsWith(SIM_URL)) cloudCalls.push(r.url()); });
+    const cloudCalls: { method: string; path: string }[] = [];
+    page.on('request', r => { if (r.url().startsWith(SIM_URL)) cloudCalls.push({ method: r.method(), path: new URL(r.url()).pathname }); });
     await page.goto('./'); await expect(page.getByRole('button', { name: 'Account & sync · sign in' })).toBeVisible();
     await page.getByLabel('Opponent').fill('Owls'); await tap(page, 'Next · lineup →'); await tap(page, 'Next · confirm league rules →');
     await page.getByRole('group', { name: 'ROE for this game' }).getByRole('button', { name: 'ROE OFF' }).click(); await tap(page, 'Start game →');
     await strikeout(page); await expect(pill(page)).toHaveText('● Saved on this device');
     await page.reload(); await expect(pill(page)).toHaveText('● Saved on this device');
-    expect(cloudCalls).toEqual([]);
+    expect(cloudCalls.length).toBeGreaterThan(0);
+    expect(new Set(cloudCalls.map(r => r.method + ' ' + r.path))).toEqual(new Set(['GET /rest/v1/rule_templates']));
     await context.close();
   });
   test('sign-in is invitation-only: an email that was not invited gets a clear refusal and no account', async ({ browser }) => {
@@ -71,7 +73,7 @@ test.describe('Two devices', () => {
     // 3. A scorer creates a game; every play is saved on the device first, then in the cloud.
     await startFor(a.page, team);
     const gameId = await activeId(a.page);
-    await strikeout(a.page); await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
+    await strikeout(a.page); await expect(pill(a.page)).toHaveText('Cloud Saved');
     // 7. A temporary network outage: plays stay Local Saved, then upload by themselves when the network is back.
     await a.context.setOffline(true);
     await strikeout(a.page); await strikeout(a.page);
@@ -80,18 +82,19 @@ test.describe('Two devices', () => {
     await expect(a.page.getByRole('region', { name: 'Games and sync' })).toContainText('2 plays waiting to upload');
     await back(a.page); await gameTab(a.page, 'Score').click();
     await a.context.setOffline(false);
-    await expect(pill(a.page)).toHaveText('✓ Cloud Saved', { timeout: 20_000 });
+    await expect(pill(a.page)).toHaveText('Cloud Saved', { timeout: 20_000 });
     expect(await cloudEvents(a.page, gameId)).toBe(3);
     // 3 (cont.). The scorer completes the game.
     await tap(a.page, 'Game ⋯');
     const dlg = a.page.getByRole('dialog');
+    await dlg.getByRole('button', { name: 'End game', exact: true }).click();
     await dlg.getByRole('button', { name: /^Keep actual score/ }).click(); await dlg.getByLabel(/Reason \/ umpire decision \(required\)/).fill('Rain');
     await dlg.getByRole('button', { name: 'End Game', exact: true }).click();
     await expect(a.page.getByText('Final', { exact: true })).toBeVisible();
-    await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
+    await expect(pill(a.page)).toHaveText('Cloud Saved');
     // 4. The game survives closing the browser, signing out and reopening.
     await a.page.close(); a.page = await a.context.newPage(); await a.page.goto('./');
-    await expect(a.page.getByText('Final', { exact: true })).toBeVisible(); await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
+    await expect(a.page.getByText('Final', { exact: true })).toBeVisible(); await expect(pill(a.page)).toHaveText('Cloud Saved');
     a.page.once('dialog', d => void d.accept());
     await openAccount(a.page); await tap(a.page, 'Sign out');
     await expect(a.page.getByRole('region', { name: 'Sign in' })).toBeVisible();
@@ -108,7 +111,8 @@ test.describe('Two devices', () => {
     await openAccount(b.page); await tap(b.page, 'Sync now');
     await appLink(b.page, 'STATS').click();
     await expect(b.page.getByRole('heading', { name: 'Season stats and past games' })).toBeVisible();
-    await expect(b.page.getByText(/Northside Owls/).first()).toBeVisible();
+    await b.page.getByRole('group', { name: 'Stats views' }).getByRole('button', { name: 'Games' }).click();
+    await expect(b.page.getByRole('button', { name: /Northside Owls/ }).first()).toBeVisible();
     await b.page.getByRole('group', { name: 'Stats views' }).getByRole('button', { name: 'Season' }).click();
     await expect(b.page.getByText('Ann').first()).toBeVisible();
     await a.context.close(); await b.context.close();
@@ -120,7 +124,7 @@ test.describe('Two devices', () => {
     await allow(a.page, owner); await allow(c.page, outsider);
     await signIn(a.page, owner); await makeTeam(a.page, team);
     await openAccount(a.page); await expect(a.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · In the cloud · Captain`);
-    await startFor(a.page, team); await strikeout(a.page); await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
+    await startFor(a.page, team); await strikeout(a.page); await expect(pill(a.page)).toHaveText('Cloud Saved');
     const teamId = await a.page.evaluate(() => new Promise<string>(resolve => { const o = indexedDB.open('diamond-ledger-v4'); o.onsuccess = () => { const r = o.result.transaction('teams', 'readonly').objectStore('teams').getAll(); r.onsuccess = () => resolve((r.result as { team: { teamId: string } }[])[0].team.teamId); }; }));
     const gameId = await activeId(a.page);
     await signIn(c.page, outsider);
@@ -146,7 +150,7 @@ test.describe('Two devices', () => {
     await allow(a.page, owner);
     await signIn(a.page, owner); await makeTeam(a.page, team);
     await openAccount(a.page); await expect(a.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · In the cloud · Captain`);
-    await startFor(a.page, team); await strikeout(a.page); await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
+    await startFor(a.page, team); await strikeout(a.page); await expect(pill(a.page)).toHaveText('Cloud Saved');
     await a.context.setOffline(true); await strikeout(a.page); await expect(pill(a.page)).toHaveText('● Local Saved');
     // The same owner on a second device takes over scoring (the phone with the game is "lost").
     await signIn(a2.page, owner);
@@ -154,7 +158,7 @@ test.describe('Two devices', () => {
     await expect(games).toContainText('Scoring on another device', { timeout: 15_000 });
     a2.page.once('dialog', d => void d.accept()); await games.getByRole('button', { name: 'Take over scoring' }).click();
     await expect(a2.page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
-    await strikeout(a2.page); await expect(pill(a2.page)).toHaveText('✓ Cloud Saved');
+    await strikeout(a2.page); await expect(pill(a2.page)).toHaveText('Cloud Saved');
     // The first device comes back: its offline play is not forced into the cloud, and it can no longer score this game.
     await a.context.setOffline(false);
     await expect(pill(a.page)).toHaveText('▲ Conflict', { timeout: 20_000 });
@@ -170,7 +174,7 @@ test.describe('Two devices', () => {
     const second = a.page.waitForEvent('download'); await conflicts.getByRole('button', { name: 'Use the cloud game' }).click(); await second;
     // The open game is now the cloud's copy (with the new scorer's play); this device follows it read-only.
     await expect(a.page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
-    await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
+    await expect(pill(a.page)).toHaveText('Cloud Saved');
     await expect(a.page.getByRole('status', { name: 'Scoring authority' })).toBeVisible();
     await openAccount(a.page); await expect(a.page.getByRole('region', { name: 'Conflicts' })).toHaveCount(0);
     await a.context.close(); await a2.context.close();
@@ -181,7 +185,7 @@ test.describe('Two devices', () => {
     const a = await device(browser);
     await allow(a.page, owner); await signIn(a.page, owner); await makeTeam(a.page, team);
     await openAccount(a.page); await expect(a.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · In the cloud · Captain`);
-    await startFor(a.page, team); await strikeout(a.page); await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
+    await startFor(a.page, team); await strikeout(a.page); await expect(pill(a.page)).toHaveText('Cloud Saved');
     await a.context.route(`${SIM_URL}/**`, r => r.fulfill({ status: 503, contentType: 'application/json', body: '{"message":"Project paused"}' }));
     await strikeout(a.page); await strikeout(a.page);
     await expect(pill(a.page)).toHaveText('● Local Saved');
@@ -190,7 +194,7 @@ test.describe('Two devices', () => {
     await expect(a.page.getByText(`Signed in as ${owner}`)).toBeVisible();
     await a.context.unroute(`${SIM_URL}/**`);
     await tap(a.page, 'Sync now'); await back(a.page);
-    await expect(pill(a.page)).toHaveText('✓ Cloud Saved', { timeout: 15_000 });
+    await expect(pill(a.page)).toHaveText('Cloud Saved', { timeout: 15_000 });
     await a.context.close();
   });
 
@@ -206,7 +210,7 @@ test.describe('Two devices', () => {
     await a.page.reload(); await expect(a.page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
     await a.context.unroute(`${SIM_URL}/**`);
     await a.page.evaluate(() => window.dispatchEvent(new Event('online')));
-    await expect(pill(a.page)).toHaveText('✓ Cloud Saved', { timeout: 20_000 });
+    await expect(pill(a.page)).toHaveText('Cloud Saved', { timeout: 20_000 });
     expect(await cloudEvents(a.page, gameId)).toBe(1);
     const b = await device(browser); await signIn(b.page, owner);
     await expect(b.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · In the cloud · Captain`);
@@ -222,7 +226,7 @@ test.describe('Two devices', () => {
     try {
       await allow(a.page, owner); await signIn(a.page, owner); await makeTeam(a.page, team);
       await startFor(a.page, team); await strikeout(a.page);
-      await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
+      await expect(pill(a.page)).toHaveText('Cloud Saved');
       await openAccount(a.page); await tap(a.page, 'Team access');
       await a.page.getByLabel('Their email').fill(mate); await a.page.getByLabel('Invite as').selectOption('viewer');
       await tap(a.page, 'Create invitation');
@@ -245,7 +249,7 @@ test.describe('Two devices', () => {
       const peer = await b.context.newPage();
       // Only the first tab can confirm removal online; the second must react without navigation or a server answer.
       await peer.route(`${SIM_URL}/**`, route => route.abort());
-      await peer.goto('./'); await gameTab(peer, 'Stats').click();
+      await peer.goto('./'); await openGameStats(peer);
       await peer.getByLabel('Team and season').selectOption({ label: `${team} · 2026 (1 game)` });
       const gamesTab = peer.getByRole('group', { name: 'Stats views' }).getByRole('button', { name: 'Games', exact: true });
       const sharedGame = peer.getByRole('heading', { name: /Northside Owls/ });

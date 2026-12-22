@@ -3,16 +3,17 @@ import { seasonKey, seasonView, sortGames } from '../domain/library.ts';
 import type { LibraryGame, LibrarySummary } from '../domain/library.ts';
 import { isFinalGame, primaryTeamAction, summaryOf, teamBadge } from '../domain/teamActions.ts';
 import type { DeviceGame } from '../domain/teamActions.ts';
-import { cleanTeam, defaultCategory, MAX_PLAYERS, newRosterPlayer, teamProblems, TEAM_TYPES, TEAM_TYPE_LABEL, upcomingPlans } from '../domain/teams.ts';
-import type { ScheduledPlan, Team, TeamType } from '../domain/teams.ts';
+import { cleanTeam, teamProblems, upcomingPlans } from '../domain/teams.ts';
+import type { ScheduledPlan, Team } from '../domain/teams.ts';
 import type { LeagueProfile } from '../domain/profiles.ts';
 import type { CloudGateway, Role } from '../sync/gateway.ts';
 import { teamCapabilities } from '../sync/permissions.ts';
 import type { TeamSection } from '../appRoute.ts';
-import { newId } from '../newId.ts';
+import { ReadOnlyRoster, SaveTeam, TeamRoster, TeamSettings, TeamTypeBadge } from './TeamRoster.tsx';
+import { ScheduledGame } from './ScheduledGame.tsx';
 import { rosterDraftStore, sameSavedTeam } from '../storage/rosterDrafts.ts';
 import type { DraftContext } from '../storage/rosterDrafts.ts';
-import { TeamGames, TeamLineups, TeamRosterList } from './Teams.tsx';
+import { TeamGames, TeamLineups } from './Teams.tsx';
 import { TeamAccess } from './Cloud.tsx';
 
 export interface TeamDashboardProps {
@@ -44,7 +45,10 @@ export interface TeamDashboardProps {
   draftContext?: DraftContext;
   /** League profiles available to scheduled games, and the season stats path. */
   profiles?: LeagueProfile[];
+  templates?: LeagueProfile[];
   onOpenStats?: () => void;
+  /** D-67: import a games file into this team (Scorer or higher). A cloud team's games then upload; a Device_Team's stay on this device. */
+  onImportGames?: (file: File | undefined) => void;
   /** Access section (Captain or Owner): the cloud gateway, this account and discarded-game restore. */
   gateway?: CloudGateway | null;
   myId?: string;
@@ -81,7 +85,9 @@ export function TeamDashboard({
   onSaveTeam,
   draftContext = null,
   profiles = [],
+  templates = [],
   onOpenStats,
+  onImportGames,
   gateway = null,
   myId = '',
   onRestoreGame,
@@ -129,15 +135,17 @@ export function TeamDashboard({
   const stale = canEdit && edit !== null && !sameSavedTeam(edit.baseline, team);
   const gameSummaries = useMemo<LibrarySummary[]>(() => teamGames.map(game => game.summary), [teamGames]);
 
-  const keepDraft = (next: { draft: Team; baseline: Team; token: string | null }) => {
+  const keepDraft = (next: { draft: Team; baseline: Team; token: string | null }): string | null => {
     setErrors([]);
     try {
       if (!store) throw new Error('Device storage is unavailable.');
       const entry = store.write({ team: next.draft, baseline: next.baseline }, next.token);
       setEdit({ draft: entry.draft.team, baseline: next.baseline, token: entry.token });
+      return entry.token;
     } catch (e) {
       // The edit stays in memory; say that a refresh would lose it.
       setEdit({ ...next, problem: e instanceof Error ? e.message : 'Device storage is unavailable.' });
+      return next.token;
     }
   };
   const update = (change: Partial<Team>) => keepDraft({
@@ -159,24 +167,36 @@ export function TeamDashboard({
       setErrors([e instanceof Error ? e.message : 'Draft not discarded.']);
     }
   };
-  const save = async () => {
-    if (!edit || !onSaveTeam || saving || busy) return;
-    const cleaned = cleanTeam(edit.draft, new Date().toISOString());
+  const saveEdit = async (target: { draft: Team; baseline: Team; token: string | null }): Promise<boolean> => {
+    if (!onSaveTeam || saving || busy) return false;
+    const cleaned = cleanTeam(target.draft, new Date().toISOString());
     const problems = teamProblems(cleaned);
     setErrors(problems);
-    if (problems.length) return;
+    if (problems.length) return false;
     setSaving(true);
     try {
-      if (edit.token !== null) store?.assertCurrent(team.teamId, edit.token);
-      const ok = await onSaveTeam(cleaned, false, edit.baseline);
-      if (!ok) { setErrors(['Team not saved. Your roster draft was kept.']); return; }
-      if (edit.token !== null) store?.discard(team.teamId, edit.token);
+      if (target.token !== null) store?.assertCurrent(team.teamId, target.token);
+      const ok = await onSaveTeam(cleaned, false, target.baseline);
+      if (!ok) { setErrors(['Team not saved. Your roster draft was kept.']); return false; }
+      if (target.token !== null) store?.discard(team.teamId, target.token);
       setEdit(null); setErrors([]);
+      return true;
     } catch (e) {
       setErrors([e instanceof Error ? e.message : 'Team not saved. Your roster draft was kept.']);
+      return false;
     } finally {
       setSaving(false);
     }
+  };
+  const save = async () => { if (edit) await saveEdit(edit); };
+  /** D-68: saving or cancelling a scheduled game saves the team at once, so it uploads; other draft changes are saved with it.
+   *  A draft made before the saved team changed is never saved over it: the change is kept in the draft and the conflict is shown. */
+  const commit = async (next: Team): Promise<boolean> => {
+    if (saving || busy) return false;
+    const target = { draft: next, baseline: edit?.baseline ?? team, token: edit?.token ?? null };
+    const token = keepDraft(target);
+    if (stale) { setErrors(['The saved team changed since this draft began, so it was not saved. Your change is kept in the draft.']); return false; }
+    return saveEdit({ ...target, token });
   };
 
   const sections: [TeamSection, string][] = [
@@ -187,7 +207,7 @@ export function TeamDashboard({
   if (caps.access) sections.push(['access', 'Access']);
   // A Device_Team has no Access section (Requirement 9.6); a stale deep link shows Overview.
   const shownSection: TeamSection = section === 'access' && !caps.access ? 'overview' : section;
-  const sectionNav = <div className="seg side-pill stats-tabs" role="group" aria-label="Team sections">
+  const sectionNav = <div className="seg side-pill team-sections" role="group" aria-label="Team sections">
     {sections.map(([key, label]) => <button type="button" key={key} aria-pressed={shownSection === key}
       onClick={() => onSectionChange?.(key)}>{label}</button>)}
   </div>;
@@ -226,38 +246,33 @@ export function TeamDashboard({
     {dirty && <p className="muted" role="status">{edit?.problem ? `Draft not saved on this device. ${edit.problem} Do not refresh or close the browser.` : 'Draft saved on this device only. Select Save team to commit these changes.'}</p>}
     {errors.length > 0 && <div className="error" role="alert"><ul className="summary-list">{errors.map(e => <li key={e}>{e}</li>)}</ul></div>}
     {stale && <p className="notice" role="status">The saved team changed since this draft began. You can review the draft, but it cannot replace the saved roster. Discard this draft and reopen the team to edit the latest roster.</p>}
-    <button type="button" className="primary full big" disabled={busy || saving || stale} onClick={() => void save()}>Save team</button>
+    <SaveTeam dirty={dirty} problem={edit?.problem} stale={stale} disabled={!dirty || busy || saving} onSave={save} />
     {dirty && <button type="button" className="quiet" disabled={saving} onClick={discard}>Discard draft</button>}
   </> : null;
 
-  const rosterSection = <section className="panel" aria-labelledby="team-roster-heading">
-    <div className="section-heading"><h2 id="team-roster-heading">Roster</h2>
-      <span className="muted">{current.players.filter(p => p.active).length} active of {current.players.length}</span></div>
-    {canEdit ? <>
-      <label>Team name<input value={current.name} maxLength={100} onChange={e => update({ name: e.target.value })} /></label>
-      <label>Team type<select value={current.teamType ?? ''} onChange={e => update({ teamType: (e.target.value || undefined) as TeamType | undefined })}>
-        {!team.teamType && <option value="">Not set</option>}
-        {TEAM_TYPES.map(t => <option key={t} value={t}>{TEAM_TYPE_LABEL[t]}</option>)}
-      </select></label>
-      <p className="muted">{current.teamType ? `New players start as ${defaultCategory(current.teamType)}${current.teamType === 'coed' ? ' (tap F to switch)' : ''}. Players already on the roster are never changed when you change the type.` : 'Choose a type to speed up roster entry: Men’s teams start new players as M, Women’s as F, Co-ed as M with one tap to F.'}</p>
-      <p className="muted">Players are listed in default batting order. A <strong>Regular</strong> or <strong>Call-up</strong> can be put in a game lineup; an <strong>Inactive</strong> player stays on the roster, with their history, but is not loaded into a new game. Starter, bench and not attending are chosen when you set up each game. M / F is optional here and only used for coed games.</p>
-      <TeamRosterList players={current.players} onChange={players => update({ players })} />
-      <button type="button" className="secondary" disabled={saving || current.players.length >= MAX_PLAYERS}
-        onClick={() => update({ players: [...current.players, newRosterPlayer(newId(), current.teamType)] })}>+ Add player</button>
-    </> : <>
-      <p className="muted">Players are listed in default batting order. Starter, bench and not attending are chosen when you set up each game.</p>
-      <ol className="summary-list" aria-label={`${team.name} roster`}>{current.players.map(player => <li key={player.id}>{player.name}{player.number ? ` · #${player.number}` : ''}{player.active ? '' : ' · Inactive'}</li>)}</ol>
-    </>}
+  const rosterSection = <section className="team-content" aria-labelledby="team-roster-heading">
+    <div className="team-title">
+      <h2 id="team-roster-heading">Roster</h2>
+      <span className="muted">{current.players.filter(p => p.active).length} active of {current.players.length}</span>
+      {canEdit && <TeamSettings team={current} allowUnset={!team.teamType} update={update} />}
+    </div>
+    {canEdit ? <TeamRoster team={current} disabled={saving} onChange={players => update({ players })} />
+      : <ReadOnlyRoster team={current} />}
     <TeamLineups team={current} onChange={update} disabled={!canEdit || saving} />
     {saveActions}
   </section>;
 
-  const gamesSection = <section className="panel" aria-label="Games">
-    <TeamGames team={current} games={gameSummaries} onOpenStats={onOpenStats} profiles={profiles}
+  const gamesSection = <section className="team-content" aria-label="Games">
+    <TeamGames team={current} games={gameSummaries} onOpenStats={onOpenStats} profiles={profiles} templates={templates}
       onChange={canEdit && caps.schedule ? replaceDraft : undefined}
+      onCommit={canEdit && caps.schedule ? commit : undefined}
       canEdit={canEdit && caps.schedule}
       canStart={caps.score}
       onStartPlan={onStartPlan ? plan => onStartPlan(current, plan) : undefined} />
+    {caps.score && onImportGames && <div className="library-file"><h3>Import games</h3>
+      <p className="muted">{deviceOnly ? `Games in the file are added to ${current.name} on this device.` : `Games in the file are added to ${current.name} and upload to the cloud for every member.`}</p>
+      <div className="button-row"><label className="secondary file-picker">Import games (JSON)<input type="file" accept="application/json,.json" disabled={busy}
+        onChange={e => { onImportGames(e.target.files?.[0]); e.target.value = ''; }} /></label></div></div>}
     {saveActions}
   </section>;
 
@@ -268,25 +283,26 @@ export function TeamDashboard({
       : <p className="muted">Team access loads when the cloud is available.</p>}
   </section>;
 
-  if (shownSection !== 'overview') {
-    return <>
-      <section className="panel" aria-labelledby="team-section-heading">
-        <div className="section-heading">
-          <div><span className="eyebrow">{seasonYear} season</span><h1 id="team-section-heading">{team.name}</h1></div>
-          {badge && <span className="badge">{badge}</span>}
-        </div>
-        {sectionNav}
-      </section>
+  const overview = shownSection === 'overview';
+  const heading = overview ? 'team-overview-heading' : 'team-section-heading';
+  const identity = <div className="section-heading team-heading-row">
+    <div>
+      <div className="team-meta">{seasonYear} season {badge && <span className="badge">{badge}</span>}</div>
+      <h1 id={heading}>{team.name}</h1>
+    </div>
+    <TeamTypeBadge type={current.teamType} />
+  </div>;
+
+  if (!overview) {
+    return <div className="team-dashboard">
+      <section aria-labelledby={heading}>{identity}{sectionNav}</section>
       {shownSection === 'roster' ? rosterSection : shownSection === 'games' ? gamesSection : accessSection}
-    </>;
+    </div>;
   }
 
   return <>
-    <section className="panel" aria-labelledby="team-overview-heading">
-      <div className="section-heading">
-        <div><span className="eyebrow">{seasonYear} season</span><h1 id="team-overview-heading">{team.name}</h1></div>
-        {badge && <span className="badge">{badge}</span>}
-      </div>
+    <section className="panel" aria-labelledby={heading}>
+      {identity}
       {sectionNav}
       <dl className="info-list">
         <div><dt>Record (W–L–T)</dt><dd>{kpis?.wins ?? 0}–{kpis?.losses ?? 0}–{kpis?.ties ?? 0}</dd></div>
@@ -300,7 +316,7 @@ export function TeamDashboard({
     <section className="panel" aria-labelledby="team-next-heading">
       <div className="section-heading"><h2 id="team-next-heading">Next game</h2></div>
       {nextPlan
-        ? <p><strong>{nextPlan.side === 'home' ? 'vs' : '@'} {nextPlan.opponent}</strong><span className="muted"> · {nextPlan.date}{nextPlan.time ? ` · ${nextPlan.time}` : ''}</span></p>
+        ? <ScheduledGame plan={nextPlan} profiles={profiles} />
         : <p className="muted">No upcoming games.</p>}
     </section>
 

@@ -3,8 +3,8 @@
 import { expect, test } from '@playwright/test';
 import type { Browser, Page } from '@playwright/test';
 import { backup, fixture } from './fixtures.ts';
-import { dialog, score, storedGame, tap, gameTab, rowAction } from './support.ts';
-import { batters, bench, names, openSetup, startGame, toConfirm, coedOn, toLineup } from './setup-helpers.ts';
+import { dialog, openGameStats, score, storedGame, tap, gameTab, rowAction } from './support.ts';
+import { batters, bench, names, openSetup, startGame, toConfirm, coedOn, toLineup, sideButton } from './setup-helpers.ts';
 import { parseTeamsImport } from '../../src/domain/teams.ts';
 import type { Team } from '../../src/domain/teams.ts';
 import { backupJson } from '../../src/domain/export.ts';
@@ -17,7 +17,7 @@ const openTeams = async (page: Page) => {
   }
   await expect(list).toBeVisible();
 };
-const row = (page: Page, n: number) => page.locator('section[aria-labelledby="team-roster-heading"] ol.roster-list > li').nth(n - 1);
+const row = (page: Page, n: number) => page.locator('section[aria-labelledby="team-roster-heading"] ol.team-roster > li').nth(n - 1);
 async function createTeam(page: Page, name: string): Promise<void> {
   await page.getByLabel('New team name').fill(name);
   await tap(page, 'Create team');
@@ -84,10 +84,14 @@ test.describe('Team Management', () => {
     await openTeams(page);
     await expect(teamItem(page, 'Sluggers')).toContainText('2 active / 3 players');
     await openRosterEditor(page, 'Sluggers');
+    await page.getByText('Team settings', { exact: true }).click();
     await expect(page.getByLabel('Team name')).toHaveValue('Sluggers');
+    await tap(page, /^Edit player 1,/);
     await expect(page.getByLabel('Player 1 name')).toHaveValue('Ann');
-    await expect(page.getByLabel('Player 2 number')).toHaveValue('12');
     await expect(page.getByRole('button', { name: 'Player 1 female' })).toHaveAttribute('aria-pressed', 'true');
+    await tap(page, /^Edit player 2,/);
+    await expect(page.getByLabel('Player 2 number')).toHaveValue('12');
+    await tap(page, /^Edit player 3,/);
     await expect(page.getByLabel('Player 3 roster status')).toHaveValue('inactive');
   });
 
@@ -95,13 +99,15 @@ test.describe('Team Management', () => {
     await openSetup(page); await openTeams(page); await makeSluggers(page);
     const before = (await storedTeams(page))[0];
     await openRosterEditor(page, 'Sluggers');
+    await page.getByText('Team settings', { exact: true }).click();
     await page.getByLabel('Team name').fill('Sluggers 2');
+    await tap(page, /^Edit player 1,/);
     await page.getByLabel('Player 1 name').fill('Annie');
     await page.getByLabel('Player 1 number').fill('17');
     await page.getByRole('button', { name: 'Player 1 female' }).click(); // tap again clears M/F
     await rowAction(page, 'Move player 2 up');
     await rowAction(page, 'Remove player 3');
-    await expect(page.locator('section[aria-labelledby="team-roster-heading"] ol.roster-list > li')).toHaveCount(2);
+    await expect(page.locator('section[aria-labelledby="team-roster-heading"] ol.team-roster > li')).toHaveCount(2);
     await saveTeam(page);
     const after = (await storedTeams(page))[0];
     expect(after.teamId).toBe(before.teamId); expect(after.createdAt).toBe(before.createdAt);
@@ -112,6 +118,7 @@ test.describe('Team Management', () => {
     // Only explicit, confirmed discard throws the draft away.
     await backToTeamList(page);
     await openRosterEditor(page, 'Sluggers 2');
+    await page.getByText('Team settings', { exact: true }).click();
     await page.getByLabel('Team name').fill('Never saved');
     page.once('dialog', d => void d.accept());
     await tap(page, 'Discard draft');
@@ -163,7 +170,8 @@ test.describe('Team Management on small phones', () => {
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${label}: horizontal overflow`).toBe(true);
       };
       await small('team list');
-      await openRosterEditor(page, 'Sluggers'); await small('roster editor');
+      await openRosterEditor(page, 'Sluggers'); await small('roster list');
+      await tap(page, /^Edit player 1,/); await small('roster editor');
       const rowButtons = await row(page, 1).locator('button').evaluateAll(bs => bs.map(b => Math.round(b.getBoundingClientRect().width)));
       expect(Math.min(...rowButtons), 'row buttons at least 44px wide').toBeGreaterThanOrEqual(43);
     });
@@ -195,7 +203,7 @@ test.describe('Saved team in game setup', () => {
     await expect(upcoming).toContainText('Ann'); await expect(upcoming).toContainText('#7'); await expect(upcoming).toContainText('NOW · First time up');
     expect(await page.locator('body').innerText()).not.toContain('slot-');
     await tap(page, 'Manage lineup / substitutes');
-    await expect(dialog(page).locator('ol.book-list > li').first()).toContainText('1. Ann #7');
+    await expect(dialog(page).getByRole('list', { name: 'Batting order' }).getByRole('listitem').first()).toContainText('1. Ann #7');
     expect(await dialog(page).innerText()).not.toContain('slot-');
   });
 
@@ -204,21 +212,43 @@ test.describe('Saved team in game setup', () => {
     const team = (await storedTeams(page))[0];
     await tap(page, '← Back to setup');
     await page.getByLabel('Playing for').selectOption({ label: 'Sluggers · 2 active' });
+    await sideButton(page, 'away').click();
     await toLineup(page); await batters(page).nth(0).locator('input:not(.jersey)').fill('Ann (game only)');
     await toConfirm(page); await startGame(page);
     expect((await storedTeams(page))[0].players[0].name, 'edits made in Setup stay in that game').toBe('Ann');
+    await tap(page, /^1B/);
+    await expect.poll(async () => (await storedGame(page)).view.stats[team.players[0].id]?.H).toBe(1);
     // Rename Ann in the team, then play a second game.
     page.once('dialog', d => void d.accept());
     await gameTab(page, 'More').click(); await tap(page, 'Set up a new game');
     await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
     await openTeams(page); await openRosterEditor(page, 'Sluggers');
+    await tap(page, /^Edit player 1,/);
     await page.getByLabel('Player 1 name').fill('Annie');
+    await page.getByLabel('Player 1 number').fill('29');
+    await page.getByLabel('Player 1 roster status').selectOption('call_up');
     await saveTeam(page); await backToSetupFromEditor(page);
     await page.getByLabel('Opponent').fill('Owls');
+    await page.getByLabel('Game date').fill('2026-11-19');
     await page.getByLabel('Playing for').selectOption({ label: 'Sluggers · 2 active' });
+    await sideButton(page, 'away').click();
     await toConfirm(page); await startGame(page);
     const game = await storedGame(page);
-    expect(game.config.roster[0]).toMatchObject({ id: team.players[0].id, name: 'Annie', number: '7' });
+    expect(game.config.roster[0]).toMatchObject({ id: team.players[0].id, name: 'Annie', number: '29' });
+    await tap(page, /^1B/);
+    await expect.poll(async () => (await storedGame(page)).view.stats[team.players[0].id]?.H).toBe(1);
+    await openGameStats(page);
+    const rows = page.locator('table.season-table tbody tr');
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first().getByRole('rowheader')).toHaveText('Annie #29');
+    await expect(rows.first().getByRole('cell').first()).toHaveText('2'); // GP
+    await expect(page.locator('.leader-list .jersey-badge').first()).toHaveText('29');
+    const filters = page.getByRole('group', { name: 'Player filters' });
+    await filters.getByRole('button', { name: 'Exclude Call-ups' }).click();
+    await expect(rows).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Season leaders' }).getByRole('list')).toHaveCount(0);
+    await filters.getByRole('button', { name: 'All players' }).click();
+    await expect(rows).toHaveCount(1);
   });
 
   test('without choosing a team, game setup still starts with the sample lineup', async ({ page }) => {

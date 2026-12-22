@@ -7,13 +7,14 @@ import type { GameConfig, GameEvent } from '../domain/types.ts';
 import type { AuthClient, Fetch } from './auth.ts';
 import { canonicalJson, eventPayload } from './canonical.ts';
 import { GatewayError, isGatewayError } from './gateway.ts';
-import type { CloudEvent, CloudGameRow, CloudGateway, CloudPlayer, CloudPreset, CloudProfile, CloudScheduledPlan, CloudTeam, AccountStatus, CaptainAccountRequest, CaptainAccountStatus, GameHead, GameSummary, InvitationPreview, LeagueAdmin, LeagueAdminRequest, Member, PlayerWrite, Refusal, Result, Role, ScheduledPlanWrite, TeamOwnership, TeamRecords } from './gateway.ts';
+import type { CloudEvent, CloudGameRow, CloudGateway, CloudPlayer, CloudPreset, CloudProfile, CloudScheduledPlan, CloudTeam, AccountStatus, CaptainAccountRequest, CaptainAccountStatus, GameHead, GameSummary, InvitationPreview, LeagueAdmin, LeagueAdminRequest, Member, PlayerWrite, Refusal, Result, Role, RuleTemplateAccess, ScheduledPlanWrite, TeamOwnership, TeamRecords } from './gateway.ts';
 
 const PAGE = 1000; // supabase/config.toml max_rows
 const GAME_COLUMNS = 'id,team_id,config_hash,version,head_hash,status,us,them,result,game_date,opponent,side,scorer_user_id,scorer_device_id,authority_epoch,discarded_at,reopened_at,updated_at';
 
 export class SupabaseGateway implements CloudGateway {
   readonly deviceId: string; private auth: AuthClient; private fetchFn: Fetch;
+  private teamRoeSupported = false;
   private readonly accountId: string | null;
   constructor(auth: AuthClient, deviceId: string, fetchFn: Fetch = (i, init) => globalThis.fetch(i, init)) { this.auth = auth; this.deviceId = deviceId; this.fetchFn = fetchFn; this.accountId = auth.session()?.userId ?? null; }
   get userId(): string | null { return this.auth.session()?.userId === this.accountId ? this.accountId : null; }
@@ -72,6 +73,13 @@ export class SupabaseGateway implements CloudGateway {
     const v096 = 'id,name,player_order,default_lineup,team_type,owned_by,row_version,created_at,updated_at';
     const v095 = 'id,name,player_order,default_lineup,team_type,row_version,created_at,updated_at';
     const v091 = 'id,name,player_order,default_lineup,row_version,created_at,updated_at';
+    try {
+      const rows = await this.select<Omit<CloudTeam, 'role'>>('teams', `select=${v096},roe_default&order=id.asc`);
+      this.teamRoeSupported = true;
+      return rows;
+    } catch (e) {
+      if (!(isGatewayError(e, 'server') && e.status === 400 && /roe_default|owned_by|team_type/.test(e.message))) throw e;
+    }
     try { return await this.select<Omit<CloudTeam, 'role'>>('teams', `select=${v096}&order=id.asc`); }
     catch (e) {
       if (!(isGatewayError(e, 'server') && e.status === 400 && (e.message.includes('owned_by') || e.message.includes('team_type')))) throw e;
@@ -92,7 +100,8 @@ export class SupabaseGateway implements CloudGateway {
   async teamRecords(teamId: string): Promise<TeamRecords> {
     const t = this.eq(teamId);
     const [players, presets, profiles, plans] = await Promise.all([
-      this.selectNewColumns<CloudPlayer>('team_players', 'player_id,name,number,category,active,roster_status,removed_at,row_version', 'player_id,name,number,category,active,removed_at,row_version', `team_id=${t}&order=player_id.asc`, 'roster_status'),
+      // Optional roster metadata varies by server version. Request the row as deployed.
+      this.select<CloudPlayer>('team_players', `select=*&team_id=${t}&order=player_id.asc`),
       this.select<CloudPreset>('lineup_presets', `select=preset_id,name,lineup,bench,row_version,deleted_at&team_id=${t}&order=preset_id.asc`),
       this.select<{ profile_id: string; version: number; body: LeagueProfile; content_hash: string }>('league_profiles', `select=profile_id,version,body,content_hash&team_id=${t}&order=profile_id.asc,version.asc`),
       this.select<CloudScheduledPlan>('scheduled_games', `select=plan_id,opponent,game_date,game_time,side,profile_id,profile_version,lineup,bench,not_attending,status,started_game_id,row_version,deleted_at&team_id=${t}&order=plan_id.asc`),
@@ -116,8 +125,13 @@ export class SupabaseGateway implements CloudGateway {
 
   // ---- Teams, rosters, presets, league profiles ----
   createTeam(teamId: string, name: string) { return this.rpc<Result<{ created: boolean; team_id: string; row_version: number }>>('create_team', { p_team_id: teamId, p_name: name }); }
-  updateTeam(teamId: string, expectedRowVersion: number, name: string, playerOrder: string[], defaultLineup: { lineup: string[]; bench: string[] } | null, mutationId?: string, teamType?: TeamType) {
-    return this.rpc<Result<{ row_version: number }> | (Refusal & { row_version?: number })>('update_team', { p_team_id: teamId, p_expected_row_version: expectedRowVersion, p_name: name, p_player_order: playerOrder, p_default_lineup: defaultLineup, p_mutation_id: mutationId ?? null, ...(teamType ? { p_team_type: teamType } : {}) });
+  updateTeam(teamId: string, expectedRowVersion: number, name: string, playerOrder: string[], defaultLineup: { lineup: string[]; bench: string[] } | null, mutationId?: string, teamType?: TeamType, roeDefault?: boolean | null) {
+    const withRoe = typeof roeDefault === 'boolean' || (this.teamRoeSupported && roeDefault === null);
+    return this.rpc<Result<{ row_version: number }> | (Refusal & { row_version?: number })>(withRoe ? 'update_team_with_roe' : 'update_team', {
+      p_team_id: teamId, p_expected_row_version: expectedRowVersion, p_name: name, p_player_order: playerOrder,
+      p_default_lineup: defaultLineup, p_mutation_id: mutationId ?? null,
+      ...(withRoe ? { p_team_type: teamType ?? '', p_roe_default: roeDefault } : teamType ? { p_team_type: teamType } : {}),
+    });
   }
   savePlayers(teamId: string, players: PlayerWrite[], mutationId?: string) {
     return this.rpc<Result<{ row_versions: Record<string, number> }> | (Refusal & { conflicts?: { player_id: string; row_version: number }[] })>('save_players', { p_team_id: teamId, p_players: players, p_mutation_id: mutationId ?? null });
@@ -156,6 +170,13 @@ export class SupabaseGateway implements CloudGateway {
 
   // ---- v0.9.6 League Admin, account status and accountable ownership ----
   accountStatus() { return this.rpc<AccountStatus>('account_status', {}); }
+  ruleTemplateAccess() { return this.rpc<RuleTemplateAccess>('rule_template_access', {}); }
+  publishRuleTemplate(profile: LeagueProfile) {
+    return this.rpc<Result<{ created: boolean }>>('publish_rule_template', { p_profile: profile });
+  }
+  setRuleTemplatePublisher(templateId: string, email: string, grant: boolean) {
+    return this.rpc<void>('set_rule_template_publisher', { p_template_id: templateId, p_email: email, p_grant: grant });
+  }
   requestLeagueAdmin(note = '') { return this.rpc<Result<{ request_id?: number; status: CaptainAccountStatus['status']; created_at?: string; already_league_admin?: boolean }>>('request_league_admin', { p_note: note }); }
   transferTeamOwnership(teamId: string, email: string) { return this.rpc<Result<{ owned_by_email: string; previous_owner?: string; new_owner?: string; prior_role?: Role | null }>>('transfer_team_ownership', { p_team_id: teamId, p_email: email }); }
   adminListLeagueAdminRequests() { return this.rpc<LeagueAdminRequest[]>('admin_list_league_admin_requests', {}); }

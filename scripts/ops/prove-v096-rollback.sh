@@ -18,6 +18,8 @@ LOG_FILE="$LOG_DIR/prove-v096-rollback.log"
 exec > >(tee "$LOG_FILE") 2>&1
 
 TEST_DIR="$ROOT/supabase/tests/database"
+MIGRATIONS="$ROOT/supabase/migrations"
+LAST_V096_MIGRATION=20261216000100
 ROLLBACK="$ROOT/supabase/rollback/v096_rollback.sql"
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/v096-rollback-tests.XXXXXX")"
 
@@ -25,11 +27,15 @@ echo "START prove-v096-rollback $(date -u +%Y-%m-%dT%H:%M:%SZ) head=$(git rev-pa
 
 # Save the v0.9.6 tests before the trap is armed: a failed copy must leave the working tree untouched.
 cp -a "$TEST_DIR" "$TMP_DIR/database"
+mkdir -p "$TMP_DIR/later-migrations"
 restore_tests() {
   rm -rf "$TEST_DIR"
   cp -a "$TMP_DIR/database" "$TEST_DIR"
+  for file in "$TMP_DIR"/later-migrations/*.sql; do
+    [ ! -f "$file" ] || mv "$file" "$MIGRATIONS/"
+  done
   rm -rf "$TMP_DIR"
-  # Locally, put the stack back on the v0.9.6 schema for the next local-db-test.sh run.
+  # Locally, put the stack back on the current schema for the next local-db-test.sh run.
   # CI resets in its own next step, so it skips this.
   if [ -z "${CI:-}" ]; then
     echo "Restoring the local database to the v0.9.6 schema"
@@ -58,6 +64,15 @@ git archive v0.9.5 supabase/tests/database | tar -x -C "$ROOT"
 git show v0.9.5:supabase/tests/database/01_privileges.test.sql > "$TEST_DIR/01_privileges.test.sql"
 git show v0.9.5:supabase/tests/database/09_v095_scheduling_admin.test.sql > "$TEST_DIR/09_v095_scheduling_admin.test.sql"
 echo "v0.9.5 tests in place: $(find "$TEST_DIR" -maxdepth 1 -name '*.test.sql' | wc -l | tr -d ' ') files"
+
+# Prove the v0.9.6 rollback from the v0.9.6 schema, even on branches with later migrations.
+for file in "$MIGRATIONS"/*.sql; do
+  name=${file##*/}
+  version=${name%%_*}
+  if [[ "$version" =~ ^[0-9]{14}$ ]] && [ "$version" -gt "$LAST_V096_MIGRATION" ]; then
+    mv "$file" "$TMP_DIR/later-migrations/"
+  fi
+done
 
 echo "Resetting local database to an empty v0.9.6 schema before rollback (discarding contract-test data)"
 supabase db reset

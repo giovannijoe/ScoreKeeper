@@ -7,7 +7,7 @@ import { chainHashes, configHash, payloadHash } from '../../src/sync/canonical.t
 import type { GameState } from '../../src/domain/types.ts';
 import { finishOurHalf, game, play, quick } from '../v05/helpers.ts';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,13 +37,15 @@ function spec(g: GameState = GAME, teamName = 'Mavs\tA\\B\nC'): Spec {
     'public.team_members': { columns: ['team_id', 'user_id', 'role'], rows: [['t1', U1, 'owner'], ['t1', U2, 'viewer'], ['t2', U3, 'owner']] },
     'public.team_invitations': empty(['id']), 'public.team_players': empty(['team_id', 'player_id']), 'public.lineup_presets': empty(['team_id']),
     'public.captain_account_requests': empty(['id']),
-    'public.league_admins': empty(['user_id', 'active', 'team_quota', 'granted_at', 'granted_by', 'revoked_at', 'revoked_by', 'updated_at']),
+    'public.league_admins': { columns: ['user_id', 'active'], rows: [[U1, 't']] },
     'public.league_profiles': empty(['team_id']),
+    'public.rule_templates': { columns: ['template_id', 'version', 'body'], rows: [['template-snl', '1', '{"name":"SNL"}']] },
+    'public.rule_template_publishers': { columns: ['template_id', 'user_id'], rows: [['template-snl', U1]] },
     'public.games': { columns: ['id', 'team_id', 'config', 'config_hash', 'version', 'head_hash', 'status', 'discarded_at'], rows: [['g1', 't1', JSON.stringify(config), configHash(config), String(events.length), chain[events.length], 'active', null]] },
     'public.scheduled_games': empty(['team_id', 'plan_id']),
     'public.game_events': { columns: ['game_id', 'seq', 'team_id', 'event_id', 'at', 'action', 'payload_hash', 'chain_hash'], rows: events.map((e, i) => ['g1', String(i + 1), 't1', e.id, e.at, JSON.stringify(e.action), payloadHash(e), chain[i + 1]]) },
     'public.game_event_ids': empty(['game_id', 'id']), 'public.client_mutations': empty(['user_id']), 'public.audit_log': empty(['id']), 'public.client_error_reports': empty(['id']),
-    'supabase_migrations.schema_migrations': { columns: ['version', 'name'], rows: [['20261129000100', 'v090_schema']] },
+    'supabase_migrations.schema_migrations': { columns: ['version', 'name'], rows: [['20261129000100', 'v090_schema'], ['20261219000100', 'v100_rule_templates']] },
   };
 }
 /** Writes a dump the way pg_dump --data-only --quote-all-identifiers does (tables in alphabetical order, not restore order). */
@@ -81,7 +83,7 @@ test('the test-stack wipe before a restore empties every restored app table (v0.
   assert.ok(wipe, 'restore.sh has a truncate statement for --test-stack');
   assert.ok(wipe.includes('truncate public.teams cascade'), 'team tables are emptied through the cascade from public.teams');
   // Restored tables with no foreign key to public.teams are not reached by that cascade, so the wipe must name each one.
-  const outsideTeamCascade = ['private.signup_allowlist', 'public.captain_account_requests', 'public.league_admins', 'public.client_mutations', 'public.audit_log', 'public.client_error_reports'];
+  const outsideTeamCascade = ['private.signup_allowlist', 'public.captain_account_requests', 'public.league_admins', 'public.rule_template_publishers', 'public.rule_templates', 'public.client_mutations', 'public.audit_log', 'public.client_error_reports'];
   for (const t of outsideTeamCascade) {
     assert.ok((RESTORE_ORDER as readonly string[]).includes(t), `${t} is restored`);
     assert.ok(wipe.includes(t), `the wipe names ${t}`);
@@ -93,6 +95,63 @@ test('a table a later migration adds is never silently left out of backups', () 
   const m = spec(); delete m['public.games'];
   assert.throws(() => filterDump(parseDump(dumpText(m))), /no data section for: public\.games/);
   assert.throws(() => parseDump('COPY "public"."teams" ("id") FROM stdin;\nt1\n'), /incomplete/);
+});
+
+test('pre-catalog backups can be read, but a current dump missing catalog tables is refused', () => {
+  const backup = spec();
+  delete backup['public.rule_templates'];
+  delete backup['public.rule_template_publishers'];
+  assert.throws(() => filterDump(parseDump(dumpText(backup))), /no data section.*public.rule_templates/);
+  backup['supabase_migrations.schema_migrations'].rows.pop();
+  const restored = parseDump(filterDump(parseDump(dumpText(backup))));
+  assert.equal(restored.tables.has('public.rule_templates'), false);
+  assert.deepEqual(checkDump(restored).problems, []);
+});
+
+test('recovery checks every catalog table and reports zero for a genuinely pre-catalog target', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'scorekeeper-recovery-'));
+  try {
+    writeFileSync(join(dir, 'psql'), `#!/usr/bin/env node
+const sql = process.argv.at(-1);
+if (sql.startsWith('select case')) console.log(process.env.RECOVERY_TEST_CATALOG);
+else for (const match of sql.matchAll(/select '([a-z_.]+) '\\|\\|count/g)) console.log(match[1] + ' 1');
+`, { mode: 0o700 });
+    const script = fileURLToPath(new URL('../../scripts/ops/expected-sql.sh', import.meta.url));
+    for (const catalog of ['present', 'older']) {
+      const out = execFileSync('bash', [script], { encoding: 'utf8', env: {
+        ...process.env, PATH: `${dir}:${process.env.PATH}`, SK_TARGET_DB_URL: 'local-test', RECOVERY_TEST_CATALOG: catalog,
+      } });
+      assert.deepEqual(out.trim().split('\n').sort(), RESTORE_ORDER.map(name => {
+        const count = catalog === 'older' && name.startsWith('public.rule_template') ? 0 : 1;
+        return `${name} ${count}`;
+      }).sort());
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('restore refuses a nonempty catalog before migrations and preserves the existing user/team refusal', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'scorekeeper-restore-guard-'));
+  try {
+    const backup = join(dir, 'restore.sql');
+    writeFileSync(backup, '-- ScoreKeeper restore file\n');
+    writeFileSync(join(dir, 'psql'), `#!/usr/bin/env node
+const sql = process.argv.at(-1);
+if (sql.includes("to_regclass(")) console.log('t');
+else if (sql.includes('count(*) from auth.users')) console.log(process.env.RECOVERY_TEST_USERS);
+else if (sql.includes('count(*) from public.teams')) console.log('0');
+else if (sql.includes('count(*) from public.rule_templates')) console.log('2');
+else process.exit(79);
+`, { mode: 0o700 });
+    writeFileSync(join(dir, 'supabase'), '#!/bin/sh\nexit 79\n', { mode: 0o700 });
+    const script = fileURLToPath(new URL('../../scripts/backup/restore.sh', import.meta.url));
+    for (const [users, expected] of [['3', '3 users and teams'], ['0', '2 published template versions']]) {
+      assert.throws(() => execFileSync('bash', [script, backup, 'url', '--apply-migrations'], {
+        encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: {
+          ...process.env, PATH: `${dir}:${process.env.PATH}`, SK_TARGET_DB_URL: 'local-test', RECOVERY_TEST_USERS: users,
+        },
+      }), { status: 3, stderr: `REFUSED: the target already holds ${expected}. Restore only into a new, empty project.\n` });
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('the check replays every game with the engine and verifies its hash chain, members and owners', () => {

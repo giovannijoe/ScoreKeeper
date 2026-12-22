@@ -4,7 +4,7 @@
 import { expect, test } from '@playwright/test';
 import type { Browser, Page } from '@playwright/test';
 import { finishOurHalf, fixture, play, SEASON_GAMES, seasonGame } from './fixtures.ts';
-import { dialog, freezeClock, openGame, openWithLibrary, tap } from './support.ts';
+import { dialog, freezeClock, gameTab, openGame, openGameStats, openWithLibrary, tap } from './support.ts';
 import { withBases } from '../v05/helpers.ts';
 import type { GameState } from '../../src/domain/types.ts';
 import { allow, device, email, signIn } from './cloud-support.ts';
@@ -68,7 +68,7 @@ for (const viewport of VIEWPORTS) {
     test.use({ viewport });
 
     test('Score screen: scoring buttons, tabs, Game, More, Call last inning, brand link', async ({ page }) => {
-      await reach(page, withBases(fixture({ profile: 'seed-mls', innings: 5 }), 0b101));
+      await reach(page, withBases(fixture({ profile: 'seed-mls', innings: 5, gameplay: g => ({ ...g, roeEnabled: true }) }), 0b101));
       await page.locator('details.more > summary').click();
       const hits = await expectTouchable(page);
       const inning = hits.find(h => h.label.includes('Call last inning'))!;
@@ -108,6 +108,7 @@ for (const viewport of VIEWPORTS) {
       await reach(page, withBases(fixture(), 0b110));
       await tap(page, /^1B/);
       await expect(dialog(page)).toBeVisible();
+      await dialog(page).getByRole('button', { name: /^Edit runners/ }).click();
       const hits = await expectTouchable(page, '.review-sheet');
       expect(hits.filter(h => h.label.includes('SAFE')).length).toBeGreaterThanOrEqual(12);
       const save = hits.find(h => h.label.includes('Save single'))!;
@@ -118,6 +119,7 @@ for (const viewport of VIEWPORTS) {
       await reach(page, withBases(fixture(), 0b011));
       await tap(page, /^GIDP/);
       await expect(dialog(page)).toBeVisible();
+      await dialog(page).getByRole('button', { name: /^Edit runners/ }).click();
       await expectTouchable(page, '.review-sheet');
       const out = page.locator('.review-destinations button.dest-out[aria-pressed="true"]').first();
       const edit = page.getByRole('button', { name: /^Edit out for/ }).first();
@@ -126,12 +128,16 @@ for (const viewport of VIEWPORTS) {
       expect(e!.y - (o!.y + o!.height), 'gap between the OUT destination and Edit').toBeGreaterThanOrEqual(5.5);
     });
 
-    test('Play Confirmation sheet keeps its footprint: still a full-height sheet with its Save row on screen', async ({ page }) => {
+    test('Play Confirmation fits its contents at the bottom with Cancel and Save on screen', async ({ page }) => {
       await reach(page, withBases(fixture(), 0b110));
       await tap(page, /^1B/);
       const sheet = page.locator('.review-sheet');
       const box = (await sheet.boundingBox())!;
-      expect(Math.round(box.height)).toBe(viewport.height);
+      expect(Math.round(box.y + box.height)).toBe(viewport.height);
+      expect(box.height).toBeLessThan(viewport.height * 0.9);
+      await expect(sheet.getByRole('button', { name: 'Cancel' })).toBeInViewport({ ratio: 1 });
+      await expect(sheet.getByRole('button', { name: /^Save single/ })).toBeInViewport({ ratio: 1 });
+      await expectTouchable(page, '.review-sheet');
       await expect(page.getByRole('button', { name: /^Save single/ })).toBeInViewport();
     });
 
@@ -153,10 +159,13 @@ for (const viewport of VIEWPORTS) {
       const hits = await expectTouchable(page, '[role=dialog]');
       expect(hits.find(h => h.label.includes('Cancel and close'))!.w).toBeGreaterThanOrEqual(MIN);
       const box = hits.find(h => h.label.startsWith('input'))!;
-      expect(box.rect.w, 'the checkbox itself keeps its 22px look').toBeLessThanOrEqual(22.5);
-      expect(box.h, 'but its label row is tappable at 44px').toBeGreaterThanOrEqual(MIN - TOLERANCE);
-      await dialog(page).locator('label.check').click({ position: { x: 150, y: -8 } }); // inside the invisible extension above the text
-      await expect(dialog(page).locator('label.check input')).toBeChecked();
+      expect(box.rect.w, 'the switch track is 44px wide').toBeCloseTo(44, 0);
+      expect(box.h, 'the entire label row is tappable at 44px or more').toBeGreaterThanOrEqual(MIN - TOLERANCE);
+      const toggle = dialog(page).getByRole('checkbox', { name: /Open inning/ });
+      await dialog(page).getByText(/Open inning — no run cap/).click();
+      await expect(toggle).toBeChecked();
+      await toggle.press('Space');
+      await expect(toggle).not.toBeChecked();
     });
 
     // v0.7.2: the controls that moved to the More view keep the 44 px check they had on the Score screen; the new Setup controls get one.
@@ -201,15 +210,19 @@ for (const viewport of VIEWPORTS) {
       void play;
     });
 
-    // v0.8.0: the Stats views (Season: search, filter and measure chips, recent games; Games: chips and game rows; a past game's actions).
+    // Season controls and leaderboard, Games controls and rows, and a past game's actions.
     test('Stats: Season and Games views, and a past game', async ({ page }) => {
       await freezeClock(page);
       await openWithLibrary(page, SEASON_GAMES.map(seasonGame), play(fixture(), 'K'));
-      await page.getByRole('navigation', { name: 'Game views' }).getByRole('button', { name: 'Stats', exact: true }).click();
+      await gameTab(page, 'Box Score').click();
+      const box = await expectTouchable(page, 'main');
+      expect(box.some(h => h.label.includes('More columns'))).toBe(true);
+      await openGameStats(page);
       await tap(page, 'Season', { exact: true });
       const season = await expectTouchable(page, 'main');
-      for (const name of ['This game', 'Games', 'Name or number', 'All players', 'Min 10 PA', 'Last 5 games', 'AVG', 'RBI', 'All games →']) expect(season.some(h => h.label.includes(name)), name).toBe(true);
-      expect(season.filter(h => h.label.startsWith('button.game-row')).length, 'three recent games').toBe(3);
+      for (const name of ['Season', 'Games', 'Name or number', 'All players', 'Min 10 PA', 'Exclude Call-ups', 'Last 5 games', 'AVG', 'RBI', 'High to low']) expect(season.some(h => h.label.includes(name)), name).toBe(true);
+      expect(season.filter(h => h.label.startsWith('button.leader-row'))).toHaveLength(5);
+      expect(season.filter(h => h.label.startsWith('button.game-row'))).toHaveLength(0);
       await tap(page, 'Games', { exact: true });
       const games = await expectTouchable(page, 'main');
       expect(games.filter(h => h.label.startsWith('button.game-row')).length).toBe(4);

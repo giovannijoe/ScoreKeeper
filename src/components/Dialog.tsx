@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
-export function Dialog({ title, children, onClose, sheet = false }: { title: string; children: ReactNode; onClose: () => void; sheet?: boolean }) {
+export function Dialog({ title, children, onClose, sheet = false, screen = false }: { title: string; children: ReactNode; onClose: () => void; sheet?: boolean; screen?: boolean }) {
   const backdrop = useRef<HTMLDivElement>(null), dialog = useRef<HTMLDivElement>(null);
   const close = useRef(onClose); close.current = onClose;
   useEffect(() => {
@@ -30,7 +30,7 @@ export function Dialog({ title, children, onClose, sheet = false }: { title: str
       if (previous?.isConnected) previous.focus();
     };
   }, []);
-  return createPortal(<div ref={backdrop} className={`modal-backdrop${sheet ? ' review-backdrop' : ''}`}><div ref={dialog} className={sheet ? 'review-sheet' : 'modal panel'} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}>
-    {!sheet && <div className="section-heading"><h2>{title}</h2><button className="quiet" aria-label="Cancel and close" onClick={onClose}>✕</button></div>}{children}
+  return createPortal(<div ref={backdrop} className={screen ? 'dialog-screen' : `modal-backdrop${sheet ? ' review-backdrop' : ''}`}><div ref={dialog} className={screen ? 'dialog-page' : sheet ? 'review-sheet' : 'modal panel'} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}>
+    {!sheet && !screen && <div className="section-heading"><h2>{title}</h2><button className="quiet" aria-label="Cancel and close" onClick={onClose}>✕</button></div>}{children}
   </div></div>, document.body);
 }

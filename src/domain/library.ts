@@ -7,7 +7,8 @@ import { seasonStatsLabel } from './statLabels.ts';
 import { rates, zeroStats } from './engine.ts';
 import type { RateValue } from './engine.ts';
 import { STAT_FIELDS } from './export.ts';
-import type { GameState, PlayerStats, RuleCategory, Side } from './types.ts';
+import type { GameState, Player, PlayerStats, RuleCategory, Side } from './types.ts';
+import type { RosterPlayer, Team } from './teams.ts';
 
 export const LIBRARY_KIND = 'diamond-ledger-library-1';
 /** Library records share the 'snapshots' store with the active slot ('active'); their keys never collide with it. */
@@ -17,7 +18,11 @@ export interface LibrarySummary {
   gameId: string; teamName: string; opponent: string; date: string; side: Side;
   status: 'active' | 'complete'; us: number; them: number; result: GameResult; detail: string; statLabel: 'strict' | 'custom';
 }
-export interface LibraryRecord extends LibrarySummary { kind: typeof LIBRARY_KIND; savedAt: string; json: string }
+export interface LibraryRecord extends LibrarySummary {
+  kind: typeof LIBRARY_KIND; savedAt: string; json: string;
+  /** The saved device team selected at Start, outside the frozen game backup. */
+  deviceTeamId?: string;
+}
 
 /** The official score when the game was ended by a call (a reverted score counts as called); otherwise the score on the board. */
 export function finalScore(state: GameState): { us: number; them: number } {
@@ -33,8 +38,8 @@ export function summarize(state: GameState): LibrarySummary {
     statLabel: c.stat.label,
   };
 }
-export function libraryRecord(state: GameState, json: string, savedAt: string): LibraryRecord {
-  return { kind: LIBRARY_KIND, ...summarize(state), savedAt, json };
+export function libraryRecord(state: GameState, json: string, savedAt: string, deviceTeamId?: string): LibraryRecord {
+  return { kind: LIBRARY_KIND, ...summarize(state), savedAt, json, ...(deviceTeamId ? { deviceTeamId } : {}) };
 }
 const isText = (x: unknown): x is string => typeof x === 'string';
 const isCount = (x: unknown): x is number => Number.isSafeInteger(x) && (x as number) >= 0;
@@ -45,11 +50,15 @@ export function readLibraryRecord(raw: unknown): LibraryRecord | null {
   if (r.kind !== LIBRARY_KIND || ![r.gameId, r.teamName, r.opponent, r.date, r.detail, r.savedAt, r.json].every(isText)) return null;
   if (!isCount(r.us) || !isCount(r.them) || (r.side !== 'home' && r.side !== 'away') || (r.status !== 'active' && r.status !== 'complete')) return null;
   if (!['W', 'L', 'T', 'live'].includes(r.result as string) || (r.statLabel !== 'strict' && r.statLabel !== 'custom')) return null;
+  if (r.deviceTeamId !== undefined && (!isText(r.deviceTeamId) || !r.deviceTeamId)) {
+    const { deviceTeamId: _invalid, ...legacy } = r;
+    return legacy as unknown as LibraryRecord;
+  }
   return r as unknown as LibraryRecord;
 }
 
 /** A game the Stats views can use: its replayed state and whether it is the game in the active slot. */
-export interface LibraryGame { summary: LibrarySummary; state: GameState; current: boolean; savedAt: string }
+export interface LibraryGame { summary: LibrarySummary; state: GameState; current: boolean; savedAt: string; roster?: { teamId: string; players: ReadonlyMap<string, Player & Pick<RosterPlayer, 'rosterStatus'>> } }
 /** Newest first: by game date, then by when it was last saved. */
 export function sortGames(games: readonly LibraryGame[]): LibraryGame[] {
   return [...games].sort((a, b) => b.summary.date.localeCompare(a.summary.date) || b.savedAt.localeCompare(a.savedAt) || a.summary.gameId.localeCompare(b.summary.gameId));
@@ -68,10 +77,10 @@ export function seasons(games: readonly LibraryGame[]): Season[] {
   return [...map.values()];
 }
 
-export interface SeasonFilter { search: string; minPA: number; women: boolean; lastN: number | null }
+export interface SeasonFilter { search: string; minPA: number; women: boolean; lastN: number | null; excludeCallUps?: boolean }
 export const NO_FILTER: SeasonFilter = { search: '', minPA: 0, women: false, lastN: null };
 export interface SeasonLine {
-  key: string; name: string; number: string; category?: RuleCategory; games: number; stats: PlayerStats; pending: boolean;
+  key: string; name: string; number: string; category?: RuleCategory; games: number; stats: PlayerStats; pending: boolean; callUp?: boolean;
   AVG: RateValue; OBP: RateValue; SLG: RateValue; OPS: RateValue; HR: number;
   /** v0.9.4 (B-103): times this person ran as a courtesy runner (CR), across the season. */
   CR: number;
@@ -85,15 +94,21 @@ export interface SeasonView {
 }
 
 /** Pending credit that counts toward the official figures (a reverted game ignores pending entries after its cut-off inning). */
-function pendingFor(state: GameState): ReadonlyArray<{ playerId: string }> {
+export function pendingFor(state: GameState) {
   const ended = state.view.control.ended;
   return ended?.treatment === 'revert' ? state.view.pending.filter(p => p.inning <= ended.officialCutoff) : state.view.pending;
 }
 
-/** One person across games = the same name and jersey number (case and spacing ignored). Player ids are not used: Setup's sample rows
- *  keep fixed ids however they are renamed, so an id can belong to different people in different games. A renamed or renumbered
- *  player therefore starts a new season line. */
+/** Legacy identity for games without a verified roster match. Hand-entered Setup rows can reuse player IDs. */
 export const personKey = (name: string, number: string): string => `${norm(name)}#${number.trim()}`;
+
+/** A confirmed imported ID resolves to the same identity as the saved roster ID. The game still supplies its original scoring data. */
+export function seasonPlayer(game: LibraryGame | undefined, player: Player) {
+  const roster = game?.roster, current = roster?.players.get(player.id);
+  return current && roster
+    ? { key: JSON.stringify([roster.teamId, current.id]), name: current.name, number: current.number, callUp: current.rosterStatus === 'call_up' }
+    : { key: personKey(player.name, player.number), name: player.name, number: player.number };
+}
 
 export function seasonView(all: readonly LibraryGame[], key: string, filter: SeasonFilter = NO_FILTER): SeasonView | null {
   const season = seasons(all).find(s => s.key === key);
@@ -115,16 +130,22 @@ export function seasonView(all: readonly LibraryGame[], key: string, filter: Sea
     const ended = g.state.view.control.ended, cr = courtesyAllowed(g.state.config);
     const uses = cr ? (g.state.view.courtesy ?? []).filter(u => ended?.treatment !== 'revert' || u.inning <= ended.officialCutoff) : [];
     if (cr) hasCourtesy = true;
+    const played = new Set<string>();
     for (const p of g.state.config.roster) {
       const st = stats[p.id]; if (!st) continue;
       for (const f of STAT_FIELDS) team[f] += st[f];
       const ran = uses.filter(u => u.byPlayerId === p.id).length;
       // v0.9.3 (SK-11): a run alone (no plate appearance) still puts a player in the season line. v0.9.4 (B-103): so does a courtesy run.
       if (st.PA === 0 && st.R === 0 && !ran && !pending.some(x => x.playerId === p.id)) continue;
-      const k = personKey(p.name, p.number), line = lines.get(k) ?? { key: k, name: '', number: '', games: 0, stats: zeroStats(), pending: false, AVG: 0, OBP: 0, SLG: 0, OPS: 0, HR: 0, CR: 0 };
+      const { key: k, name, number, callUp } = seasonPlayer(g, p), line = lines.get(k) ?? { key: k, name: '', number: '', games: 0, stats: zeroStats(), pending: false, AVG: 0, OBP: 0, SLG: 0, OPS: 0, HR: 0, CR: 0 };
       line.CR += ran;
-      line.name = p.name; line.number = p.number; if (p.category) line.category = p.category; else delete line.category;
-      if (st.PA > 0 || st.R > 0 || pending.some(x => x.playerId === p.id)) line.games++;   // v0.9.4: a courtesy run alone is not a game played
+      if (callUp) line.callUp = true;
+      line.name = name; line.number = number; if (p.category) line.category = p.category; else delete line.category;
+      // Two confirmed scorebook IDs can describe one person in the same game.
+      if ((!g.roster?.players.has(p.id) || !played.has(k)) && (st.PA > 0 || st.R > 0 || pending.some(x => x.playerId === p.id))) {
+        played.add(k);
+        line.games++;
+      }
       for (const f of STAT_FIELDS) line.stats[f] += st[f];
       if (pending.some(x => x.playerId === p.id)) line.pending = true;
       lines.set(k, line);
@@ -140,8 +161,23 @@ export function seasonView(all: readonly LibraryGame[], key: string, filter: Sea
     .filter(l => !q || norm(l.name).includes(q) || l.number.trim() === q)
     .filter(l => l.stats.PA >= filter.minPA)
     .filter(l => !filter.women || l.category === 'F')
+    .filter(l => !filter.excludeCallUps || !l.callUp)
     .sort((a, b) => a.name.localeCompare(b.name) || a.number.localeCompare(b.number));
   return { season, games, kpis, label: labels.size > 1 ? 'mixed' : labels.has('custom') ? 'custom' : 'strict', pendingGames, players, allPlayers: lines.size, hasCoed, hasCourtesy };
+}
+
+/** Reuse official season aggregation for each opponent within the selected game window. */
+export function opponentViews(view: Pick<SeasonView, 'season' | 'games'>): { key: string; opponent: string; view: SeasonView }[] {
+  const groups = new Map<string, LibraryGame[]>();
+  for (const game of sortGames(view.games)) {
+    const key = norm(game.summary.opponent), group = groups.get(key);
+    if (group) group.push(game); else groups.set(key, [game]);
+  }
+  return [...groups].map(([key, games]) => ({
+    key,
+    opponent: games[0].summary.opponent.trim() || 'Unknown opponent',
+    view: seasonView(games, view.season.key)!,
+  })).sort((a, b) => a.opponent.localeCompare(b.opponent, 'en', { sensitivity: 'base' }));
 }
 
 export type LeaderMetric = 'OBP' | 'OPS' | 'AVG' | 'H' | 'R' | 'RBI' | 'HR' | 'CR';
@@ -217,7 +253,8 @@ export function parseLibraryImport(text: string, replay: (json: string) => { ok:
   if (new Set(out.map(g => g.state.config.id)).size !== out.length) return { ok: false, error: 'This backup lists the same game twice. Nothing was imported.' };
   return { ok: true, games: out };
 }
-export interface LibraryImportResult { added: number; updated: number; unchanged: number; kept: number; skippedActive: number }
+export interface LibraryImportResult { added: number; updated: number; unchanged: number; kept: number; skippedActive: number;
+  /** D-67: with `linkReadable`, the games of the file that now belong to the chosen team (newly linked or already in it). */ linked?: number }
 /** What importing one game does to the library copy this device holds. 'kept': the device copy has plays the file does not, so it stays. */
 export function importDecision(existing: readonly { id: string }[] | null, incoming: readonly { id: string }[]): 'add' | 'update' | 'unchanged' | 'kept' {
   if (!existing) return 'add';
@@ -226,18 +263,39 @@ export function importDecision(existing: readonly { id: string }[] | null, incom
 }
 
 // ---- v0.8.1: the games the Stats views and exports use, and the season stats CSV ----
+function rosterForStats(team: Team) {
+  const players = new Map(team.players.map(player => [player.id, player]));
+  const aliases = new Map<string, RosterPlayer | null>();
+  for (const player of team.players) {
+    for (const id of player.importedPlayerIds ?? []) {
+      if (players.has(id)) continue; // An existing roster identity always wins.
+      const previous = aliases.get(id);
+      aliases.set(id, previous === undefined || previous === player ? player : null);
+    }
+  }
+  for (const [id, player] of aliases) {
+    if (player) players.set(id, player); // Conflicting claims keep their historical identity.
+  }
+  return { teamId: team.teamId, players };
+}
+
 /** Every saved game, replayed, plus the game in memory (always the newest copy of itself). Unreadable records are counted, never repaired. */
-export function libraryGames(records: readonly Pick<LibraryRecord, 'gameId' | 'json' | 'savedAt'>[] | null, current: GameState | null, replay: (json: string) => { ok: true; state: GameState } | { ok: false }): { games: LibraryGame[]; unreadable: number } {
+export function libraryGames(records: readonly Pick<LibraryRecord, 'gameId' | 'json' | 'savedAt' | 'deviceTeamId'>[] | null, current: GameState | null, replay: (json: string) => { ok: true; state: GameState } | { ok: false }, rosterSource?: { teams: readonly Team[]; gameTeamIds: ReadonlyMap<string, string> }): { games: LibraryGame[]; unreadable: number } {
+  const rosters = new Map(rosterSource?.teams.map(team => [team.teamId, rosterForStats(team)]));
+  const rosterFor = (id: string, deviceTeamId?: string) => {
+    const teamId = rosterSource?.gameTeamIds.get(id) ?? deviceTeamId;
+    return teamId ? rosters.get(teamId) : undefined;
+  };
   const list: LibraryGame[] = []; let bad = 0;
   for (const r of records ?? []) {
     if (current && r.gameId === current.config.id) continue;
     const replayed = replay(r.json);
-    if (replayed.ok) list.push({ summary: summarize(replayed.state), state: replayed.state, current: false, savedAt: r.savedAt }); else bad++;
+    if (replayed.ok) list.push({ summary: summarize(replayed.state), state: replayed.state, current: false, savedAt: r.savedAt, roster: rosterFor(replayed.state.config.id, r.gameId === replayed.state.config.id ? r.deviceTeamId : undefined) }); else bad++;
   }
-  if (current) list.push({ summary: summarize(current), state: current, current: true, savedAt: '9999' });
+  if (current) list.push({ summary: summarize(current), state: current, current: true, savedAt: '9999', roster: rosterFor(current.config.id, records?.find(r => r.gameId === current.config.id)?.deviceTeamId) });
   return { games: sortGames(list), unreadable: bad };
 }
-/** Season batting as a spreadsheet: one row per player (same person = same name and number), the team record above it. */
+/** Season batting as a spreadsheet: one row per season player, the team record above it. */
 export function seasonCsv(view: SeasonView): string {
   const k = view.kpis, rate = (v: RateValue) => formatRate(v);
   const rows: (string | number)[][] = [

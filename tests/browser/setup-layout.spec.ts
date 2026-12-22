@@ -127,7 +127,7 @@ test.describe('v0.7.2 roster rows', () => {
 test.describe('v0.7.2 bottom bar', () => {
   test('five views; the exports, Set up a new game and Restore are in More, not on the Score view', async ({ page }) => {
     await openGame(page, play(fixture(), 'K'));
-    await expect(page.getByRole('navigation', { name: 'Game views' }).getByRole('button')).toHaveText(['Score', 'Stats', 'Scorebook', 'Teams', 'More']);
+    await expect(page.getByRole('navigation', { name: 'Game views' }).getByRole('button')).toHaveText(['Score', 'Box Score', 'Scorebook', 'Teams', 'More']);
     await expect(page.getByRole('region', { name: 'Export' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Set up a new game' })).toHaveCount(0);
     await gameTab(page, 'More').click();

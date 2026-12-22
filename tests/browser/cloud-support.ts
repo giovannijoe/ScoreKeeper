@@ -77,7 +77,7 @@ export async function makeTeam(page: Page, name: string) {
   if (await home.isVisible()) await tap(page, 'Start Quick Game');
   await expect(setup).toBeVisible();
 }
-export async function startFor(page: Page, team: string) {
+export async function startFor(page: Page, team: string, options?: { courtesy?: boolean }) {
   await page.goto('./');
   // A signed-in bare launch lands on Home; wait for it instead of racing the local-data render.
   await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
@@ -87,6 +87,11 @@ export async function startFor(page: Page, team: string) {
   await page.getByLabel('Playing for').selectOption(value!);
   await page.getByLabel('Opponent').fill('Northside Owls'); await page.getByLabel('Game date').fill('2026-11-29');
   await tap(page, 'Next · lineup →'); await tap(page, 'Next · confirm league rules →');
+  if (options?.courtesy) {
+    await tap(page, 'Edit rules');
+    await page.getByRole('region', { name: 'Courtesy runners' }).getByLabel('Courtesy runners').selectOption('unlimited');
+    await tap(page, 'Done editing rules');
+  }
   await page.getByRole('group', { name: 'ROE for this game' }).getByRole('button', { name: 'ROE OFF' }).click();
   await tap(page, 'Start game →'); await expect(page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
 }

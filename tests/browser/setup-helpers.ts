@@ -47,7 +47,7 @@ export async function openRules(page: Page): Promise<void> {
   await expect(page.getByRole('button', { name: 'Done editing rules' })).toBeVisible();
 }
 
-// ---- v0.6 Task 4: a returning user, built through the real screens (import a team, start one game from it with a saved profile). ----
+// ---- v0.6 Task 4: a returning user, built through the real screens (import a team, start one game from it with a team ROE default). ----
 const AT = '2026-11-01T10:00:00.000Z';
 const pl = (id: string, name: string, number: string, category: 'M' | 'F', active = true) => ({ id, name, number, category, active });
 /** Sluggers: default lineup Bo, Ann, Cy, Di (Ed and Flo on the bench); preset "Night": Di, Flo, Ed, Ann (Bo, Cy on the bench). Gus inactive. */
@@ -61,21 +61,17 @@ export async function importTeams(page: Page, teams: Team[] = [SLUGGERS, OWLS]):
   await expect(page.getByRole('status').filter({ hasText: /Imported/ })).toBeVisible();
   await tap(page, '← Back to setup');
 }
-/** First game: Sluggers (default lineup unless `preset`), coed, home, MLS rules saved as "Friday Rec" with ROE ON. Leaves the page on the NEW game's setup. */
+/** First game: Sluggers (default lineup unless `preset`), coed, home, MLS rules and ROE ON from the team default. Leaves the page on the NEW game's setup. */
 export async function returningUser(page: Page, opts: { preset?: string; side?: 'home' | 'away' } = {}): Promise<void> {
   await openSetup(page);
-  await importTeams(page);
+  await importTeams(page, [{ ...SLUGGERS, roeDefault: true }, OWLS]);
   await page.getByLabel('Playing for').selectOption({ label: 'Sluggers · 6 active' });
   if (opts.preset) { await toLineup(page); await page.getByRole('combobox', { name: /^Lineup/ }).selectOption({ label: opts.preset }); await tap(page, '← Game'); }
   await sideButton(page, opts.side ?? 'home').click();
   await page.getByRole('checkbox', { name: /Coed game/ }).check();
   await toConfirm(page);
   await page.getByLabel('League profile').selectOption({ label: 'MLS Coed · v1 · partly confirmed' });
-  await page.getByRole('group', { name: 'ROE for this game' }).getByRole('button', { name: 'ROE ON' }).click();
-  await page.getByText('Save these rules as a profile version').click();
-  await page.getByLabel('New profile name (clone)').fill('Friday Rec');
-  await tap(page, 'Save as new profile');
-  await expect(page.getByRole('status').filter({ hasText: 'Saved Friday Rec v1.' })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'ROE for this game' }).getByRole('button', { name: 'ROE ON' })).toHaveAttribute('aria-pressed', 'true');
   await tap(page, 'Start game →');
   await expect(page.getByText('● Saved on this device')).toBeVisible();
   page.once('dialog', d => void d.accept());

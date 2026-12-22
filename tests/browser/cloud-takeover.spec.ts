@@ -24,7 +24,7 @@ test.describe('Take over scoring with a separate copy on this browser', () => {
     const a = await device(browser), b = await device(browser);
     await allow(a.page, owner);
     await signIn(a.page, owner); await makeTeam(a.page, team);
-    await startFor(a.page, team); await strikeout(a.page); await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
+    await startFor(a.page, team); await strikeout(a.page); await expect(pill(a.page)).toHaveText('Cloud Saved');
     const gameId = await activeId(a.page);
     // The second browser holds an older, unlinked copy of the same game: its saved record plus a link to some other account.
     const saved = await record(a.page, `game:${gameId}`) as { json: string };
@@ -47,7 +47,7 @@ test.describe('Take over scoring with a separate copy on this browser', () => {
     expect(messages[1]).toContain('downloaded first');
     expect(await archived(b.page)).toEqual([saved.json]); // the replaced copy is kept inside the browser, byte for byte
     expect(await record(b.page, `cloud-team:${gameId}`)).toMatchObject({ userId: expect.not.stringMatching(/^someone-else$/), gameId });
-    await strikeout(b.page); await expect(pill(b.page)).toHaveText('✓ Cloud Saved');
+    await strikeout(b.page); await expect(pill(b.page)).toHaveText('Cloud Saved');
     await expect.poll(() => cloudEvents(b.page, gameId), { timeout: 20_000 }).toBe(2);
     await a.context.close(); await b.context.close();
   });
@@ -57,7 +57,7 @@ test.describe('Take over scoring with a separate copy on this browser', () => {
     const a = await device(browser), b = await device(browser);
     await allow(a.page, owner);
     await signIn(a.page, owner); await makeTeam(a.page, team);
-    await startFor(a.page, team); await strikeout(a.page); await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
+    await startFor(a.page, team); await strikeout(a.page); await expect(pill(a.page)).toHaveText('Cloud Saved');
     const gameId = await activeId(a.page);
     const saved = await record(a.page, `game:${gameId}`) as { json: string };
     await b.page.goto('./'); await expect(b.page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
@@ -83,7 +83,7 @@ test.describe('Take over scoring with a separate copy on this browser', () => {
     const a = await device(browser), b = await device(browser);
     await allow(a.page, owner);
     await signIn(a.page, owner); await makeTeam(a.page, team);
-    await startFor(a.page, team); await strikeout(a.page); await expect(pill(a.page)).toHaveText('✓ Cloud Saved');
+    await startFor(a.page, team); await strikeout(a.page); await expect(pill(a.page)).toHaveText('Cloud Saved');
     const gameId = await activeId(a.page);
     const saved = await record(a.page, `game:${gameId}`) as { json: string };
     await b.page.goto('./'); await expect(b.page.getByRole('heading', { name: '1 · Game' })).toBeVisible();

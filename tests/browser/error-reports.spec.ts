@@ -1,5 +1,6 @@
 // v0.9.0 Milestone 5: basic error monitoring in the real app. Signed in to a cloud build, an uncaught error is reported once, cleaned
 // (no email address), with the app version; signed out, nothing is sent.
+import pkg from '../../package.json' with { type: 'json' };
 import { expect, test } from '@playwright/test';
 import { allow, device, email, SIM_URL, signIn } from './cloud-support.ts';
 
@@ -20,6 +21,6 @@ test('an uncaught error is reported once, cleaned and with the app version, only
   expect(reports).toHaveLength(1);
   expect(reports[0].p_kind).toBe('error');
   expect(reports[0].p_message).toBe('Error: Score failed for <email>');
-  expect(reports[0].p_app_version).toMatch(/^v0\.\d+\.\d+$/);
+  expect(reports[0].p_app_version).toBe(`v${pkg.version}`);
   await context.close();
 });

@@ -4,7 +4,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { fixture, play, SEASON_GAMES, seasonGame } from './fixtures.ts';
-import { freezeClock, gameTab, openWithLibrary, tap } from './support.ts';
+import { freezeClock, openGame, openGameStats, openWithLibrary, tap } from './support.ts';
 import { importTeams, openSetup, toLineup } from './setup-helpers.ts';
 import { withBases } from '../v05/helpers.ts';
 import type { Team } from '../../src/domain/teams.ts';
@@ -30,12 +30,14 @@ const pressed = (page: Page, n: number, sex: 'male' | 'female') => page.getByRol
 test.describe('Team type and roster status', () => {
   test('the team type decides what a new player starts as; changing it never rewrites a player already on the roster', async ({ page }) => {
     await openSetup(page); await newTeam(page, 'Pioneers', 'womens');
+    await page.getByText('Team settings', { exact: true }).click();
     await expect(page.getByLabel('Team type')).toHaveValue('womens');
     await addPlayer(page, 1, 'Ann', '7');
     await expect(pressed(page, 1, 'female')).toHaveAttribute('aria-pressed', 'true');
     await page.getByLabel('Team type').selectOption('mens');
     await addPlayer(page, 2, 'Bo', '12');
     await expect(pressed(page, 2, 'male')).toHaveAttribute('aria-pressed', 'true');
+    await tap(page, /^Edit player 1,/);
     await expect(pressed(page, 1, 'female'), 'Ann was not rewritten by the type change').toHaveAttribute('aria-pressed', 'true');
     await page.getByLabel('Team type').selectOption('coed');
     await addPlayer(page, 3, 'Cy', '3');
@@ -58,8 +60,11 @@ test.describe('Team type and roster status', () => {
   test('Regular, Call-up and Inactive are saved on the roster; a call-up is active, marked in game setup, and an untouched player keeps no status', async ({ page }) => {
     await openSetup(page); await newTeam(page, 'Pioneers', 'coed');
     await addPlayer(page, 1, 'Ann', '7'); await addPlayer(page, 2, 'Bo', '12'); await addPlayer(page, 3, 'Cy', '3');
+    await tap(page, /^Edit player 2,/);
     await page.getByLabel('Player 2 roster status').selectOption('call_up');
+    await tap(page, /^Edit player 3,/);
     await page.getByLabel('Player 3 roster status').selectOption('inactive');
+    await tap(page, /^Edit player 1,/);
     await expect(page.getByLabel('Player 1 roster status')).toHaveValue('regular');
     await tap(page, 'Save team'); await expect(page.getByRole('region', { name: 'Teams and rosters' })).toBeVisible();
     const [team] = await storedTeams(page);
@@ -124,7 +129,7 @@ test.describe('Games library filters', () => {
   const PAST = SEASON_GAMES.map(seasonGame);
   const current = () => play(play(withBases(fixture(), 0b001), 'HRI'), 'K');
   test('pick an opponent from a list, or a date range, instead of typing; Clear filters resets', async ({ page }) => {
-    await freezeClock(page); await openWithLibrary(page, PAST, current()); await gameTab(page, 'Stats').click();
+    await freezeClock(page); await openWithLibrary(page, PAST, current()); await openGameStats(page);
     await page.getByRole('group', { name: 'Stats views' }).getByRole('button', { name: 'Games', exact: true }).click();
     const rows = page.locator('.game-list .game-row'); await expect(rows).toHaveCount(4);
     const opponent = page.getByLabel('Opponent');
@@ -139,6 +144,14 @@ test.describe('Games library filters', () => {
 });
 
 test.describe('Copy that follows the real state', () => {
+  test('About points to the game file in the scoring menu', async ({ page }) => {
+    await openGame(page, fixture());
+    const about = page.locator('details.about');
+    await about.locator('summary').click();
+    await expect(about).toContainText('Save game file (JSON)');
+    await tap(page, 'Game ⋯');
+    await expect(page.getByRole('button', { name: 'Save game file (JSON)' })).toBeVisible();
+  });
   test('the status strip no longer carries the offline-shell message; About says what is true about saving and offline use', async ({ page }) => {
     await openSetup(page);
     await expect(page.locator('.status-strip')).not.toContainText('Offline shell');
@@ -147,7 +160,9 @@ test.describe('Copy that follows the real state', () => {
     await expect(about).toContainText('Games and teams are saved on this device only.');
     await expect(about).toContainText('Works offline:');
     await expect(about).not.toContainText('in this browser');
-    await expect(about).toContainText('Not supported yet: interference, obstruction and appeals.');
+    await expect(about).toContainText('Use Left early for a tag-up appeal.');
+    await expect(about).toContainText('interference, obstruction or other unsupported appeals');
+    await expect(about).toContainText('Back up all games');
     // v0.9.3 (F7): the version is inside About, never on the closed summary that every screenshot shows.
     await expect(about.locator('summary')).toHaveText('About Diamond Ledger');
     await expect(about).toContainText(/Version: v\d+\.\d+\.\d+/);
@@ -155,14 +170,11 @@ test.describe('Copy that follows the real state', () => {
 });
 
 test.describe('Rule profiles', () => {
-  test('built-in profiles are listed as protected; signed out, nothing can be shared; Back returns to setup', async ({ page }) => {
+  test('guests can browse templates and Back returns to setup', async ({ page }) => {
     await openSetup(page); await tap(page, 'Rule profiles');
-    const region = page.getByRole('region', { name: 'Rule profiles' });
-    // v0.9.3 (F8): the protection note is said once for the section, not on every row.
-    await expect(region).toContainText('Built into the app and protected: they cannot be edited or replaced.');
-    await expect(region.getByRole('list', { name: 'Built-in profiles' }).getByRole('listitem').first()).not.toContainText('protected');
-    await expect(region.getByRole('button', { name: /^Share/ })).toHaveCount(0);
-    await expect(region).toContainText('None yet.');
+    const region = page.getByRole('region', { name: 'Rule templates' });
+    await expect(region.getByRole('list', { name: 'Current rule templates' }).getByRole('listitem')).toHaveCount(8);
+    await expect(region.getByRole('button', { name: /^(Edit|Create|Publish)/ })).toHaveCount(0);
     await expect(page).toHaveURL(/#\/rules$/);
     await tap(page, '← Back'); await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
   });

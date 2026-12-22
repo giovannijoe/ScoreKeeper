@@ -80,7 +80,7 @@ test('quickPlan: a saved profile with saved ROE starts with no extra input; the 
 });
 test('quickPlan blocks what still needs a decision: a seed or unsaved ROE, missing M/F, invalid values', () => {
   const s = quickPlan(basics(), seed('seed-generic'), GLOBAL_DEFAULTS, 'g');
-  assert.equal(s.roe, null); assert.equal(s.config, null); assert.match(s.problems.join(), /ROE is not saved in “Generic baseline/);
+  assert.equal(s.roe, null); assert.equal(s.config, null); assert.match(s.problems.join(), /Choose whether to track ROE/);
   assert.deepEqual(s.unresolved.map(u => u.field), ['absence', 'reentry', 'calledScore'], 'unresolved rules are reported, not hidden');
   assert.equal(quickPlan(basics(), mine({ roeConfigured: undefined }), GLOBAL_DEFAULTS, 'g').config, null, 'a v0.5-saved profile asks once');
   assert.equal(quickPlan(basics({ opponent: '' }), mine(), GLOBAL_DEFAULTS, 'g').config, null);

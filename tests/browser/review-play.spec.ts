@@ -73,6 +73,7 @@ test.describe('Review · double plays and out sequencing', () => {
   test('with two runners the scorer picks the complete double-play sequence; the order decides force versus tag', async ({ page }) => {
     await openGame(page, withBases(fixture(), ON_1B_2B));
     await tap(page, /^GIDP/);
+    await dialog(page).getByRole('button', { name: /^Edit runners/ }).click();
     const forceFirst = dialog(page).getByRole('button', { name: /^Giovanni #11 · on 1B: force at 2B → batter before first/ });
     const batterFirst = dialog(page).getByRole('button', { name: /^Batter before first → Giovanni #11 · on 1B: tag at 2B \(force removed\)/ });
     await expect(forceFirst).toHaveAttribute('aria-pressed', 'true');
@@ -93,11 +94,19 @@ test.describe('Review · double plays and out sequencing', () => {
       const before = outs(withBases(fixture(), ON_1B_2B), startingOuts);
       await openGame(page, before);
       await tap(page, startingOuts ? /^Ground out/ : /^GIDP/);
+      await dialog(page).getByRole('button', { name: /^Edit runners/ }).click();
       const review = dialog(page);
       const preset = review.getByRole('button', { name: /^Third to first/ });
       await preset.click();
       await expect(actor(page, /Mike #10/)).toContainText('OUT at 3B · Force');
       await expect(actor(page, /Giovanni #11/).getByRole('button', { name: /SAFE 2B/ })).toHaveAttribute('aria-pressed', 'true');
+      await tap(page, 'Hide edits');
+      await expect(review.getByText('2 outs after play', { exact: true })).toHaveCount(startingOuts ? 0 : 1);
+      await expect(review.getByText(`${startingOuts + 2} outs after play`)).toBeVisible();
+      await expect(actor(page, /Giovanni #11/)).toContainText('To 2B');
+      await expect(actor(page, /Giovanni #11/)).toContainText('SAFE');
+      await expect(actor(page, /Mike #10/)).toContainText('OUT at 3B · Force');
+      await tap(page, 'Edit runners');
       for (const outcome of ['Ground out', 'Ground force DP']) {
         await tap(page, 'Change');
         await review.getByRole('button', { name: outcome, exact: true }).click();
@@ -130,6 +139,7 @@ test.describe('Review · double plays and out sequencing', () => {
   test('a ground out where the scorer also retires the runner becomes a two-out sequence that can be re-ordered', async ({ page }) => {
     await openGame(page, withBases(fixture(), ON_1B));
     await tap(page, /^Ground out/);
+    await dialog(page).getByRole('button', { name: /^Edit runners/ }).click();
     await expect(footer(page)).toHaveText('Crossed 0 · Credited 0 · +1 out · RBI 0');
     await dialog(page).getByRole('button', { name: /Mike #10.*: OUT/ }).click();
     await expect(dialog(page)).toContainText('1. Giovanni #11 · Batter before first → 2. Mike #10 · Tag');
@@ -161,6 +171,7 @@ test.describe('Review · runner movement and credit', () => {
   test('a single with runners on 2B and 3B: defaults, then the scorer sends the second runner home; RBI and run credit follow', async ({ page }) => {
     await openGame(page, withBases(fixture(), ON_2B_3B));
     await tap(page, /^1B/);
+    await dialog(page).getByRole('button', { name: /^Edit runners/ }).click();
     await expect(actor(page, /Mike #10/).getByRole('button', { name: /Mike.*SAFE Home/ })).toHaveAttribute('aria-pressed', 'true');
     await expect(actor(page, /Giovanni #11/).getByRole('button', { name: /Giovanni.*SAFE 3B/ })).toHaveAttribute('aria-pressed', 'true');
     await expect(footer(page)).toHaveText('Crossed 1 · Credited 1 · +0 outs · RBI 1');
@@ -184,6 +195,7 @@ test.describe('Review · runner movement and credit', () => {
   test('a runner can be held back or put out on the play; an out ends the crossing', async ({ page }) => {
     await openGame(page, withBases(fixture(), ON_2B_3B));
     await tap(page, /^1B/);
+    await dialog(page).getByRole('button', { name: /^Edit runners/ }).click();
     await actor(page, /Mike #10/).getByRole('button', { name: /Mike.*: OUT/ }).click();
     await expect(footer(page)).toHaveText(/\+1 out/);
     await expect(footer(page)).toHaveText(/Crossed 0 · Credited 0/);
@@ -196,6 +208,7 @@ test.describe('Review · runner movement and credit', () => {
   test('throw / error causes change the RBI rule text: custom policy versus strict policy', async ({ page }) => {
     await openGame(page, withBases(fixture(), ON_2B_3B));
     await tap(page, /^1B/);
+    await dialog(page).getByRole('button', { name: /^Edit runners/ }).click();
     await actor(page, /Mike #10/).getByRole('button', { name: 'On throw' }).click();
     await expect(actor(page, /Mike #10/)).toContainText('Custom policy: extra throw/error run RBI-eligible.');
     await tap(page, 'Cancel');
@@ -204,6 +217,7 @@ test.describe('Review · runner movement and credit', () => {
   test('strict extra-error policy: an RBI after a throw is only for a run that would have scored anyway', async ({ page }) => {
     await openGame(page, withBases(fixture({ extra: 'off' }), ON_2B_3B));
     await tap(page, /^1B/);
+    await dialog(page).getByRole('button', { name: /^Edit runners/ }).click();
     await actor(page, /Mike #10/).getByRole('button', { name: 'On throw' }).click();
     await expect(actor(page, /Mike #10/)).toContainText('Strict: RBI only if Mike #10 would have scored without the throw.');
   });
@@ -211,6 +225,7 @@ test.describe('Review · runner movement and credit', () => {
   test('Change → hit credit follows the batter\'s final base: unavailable while he holds 1B, selectable once he is sent to 2B', async ({ page }) => {
     await openGame(page, withBases(fixture(), ON_2B_3B));
     await tap(page, /^1B/);
+    await dialog(page).getByRole('button', { name: /^Edit runners/ }).click();
     await tap(page, 'Change');
     await expect(dialog(page).getByRole('heading', { name: 'Change scorer decision' })).toBeVisible();
     await expect(dialog(page).getByRole('button', { name: '1B', exact: true })).toHaveAttribute('aria-pressed', 'true');
