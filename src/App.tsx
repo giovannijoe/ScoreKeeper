@@ -223,7 +223,10 @@ export default function App() {
   const removedTeamStamp = membership ? JSON.stringify([...membership.seen].filter(teamId => !membership.roles.has(teamId)).sort()) : '';
   const accessStamp = `${accountId ?? 'device'}:${membership ? 'checked' : 'loading'}:${membershipStamp}:${gameAccessEpoch}`;
   const liveAccessStamp = useRef(accessStamp); liveAccessStamp.current = accessStamp;
-  const visibleShelf = libraryShelf?.userId === accountId && libraryShelf.stamp === accessStamp ? libraryShelf : null;
+  // A sync that only adds or replaces game copies bumps the epoch. Keep showing the result checked under the same account and
+  // membership while it is re-read, so the screen does not blank out and jump to the top. A changed account or membership still hides it at once.
+  const sameAccess = (stamp: string) => stamp === accessStamp || stamp.slice(0, stamp.lastIndexOf(':')) === accessStamp.slice(0, accessStamp.lastIndexOf(':'));
+  const visibleShelf = libraryShelf?.userId === accountId && sameAccess(libraryShelf.stamp) ? libraryShelf : null;
   const library = visibleShelf?.rows ?? null;
   const isCurrentAccount = (userId: string | null = accountId) => (cloud?.auth.session()?.userId ?? null) === userId;
   const isCurrentAccess = () => isCurrentAccount() && liveAccessStamp.current === accessStamp;
@@ -321,7 +324,7 @@ export default function App() {
     }).catch(() => { if (!cancelled && isCurrentAccess()) setGameLink({ id, stamp: accessStamp, readable: false }); });
     return () => { cancelled = true; };
   }, [game?.config.id, accessStamp]);
-  const checkedGame = gameLink?.id === game?.config.id && gameLink?.stamp === accessStamp ? gameLink : null;
+  const checkedGame = gameLink?.id === game?.config.id && !!gameLink && sameAccess(gameLink.stamp) ? gameLink : null;
   const pendingBinding = pendingGameLink.current?.id === game?.config.id ? pendingGameLink.current?.binding : undefined;
   const currentGameBinding = checkedGame?.binding ?? pendingBinding;
   const statsGameTeamIds = useMemo(() => {
