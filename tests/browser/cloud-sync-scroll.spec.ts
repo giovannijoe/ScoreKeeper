@@ -36,7 +36,7 @@ test('the Scorebook keeps its scroll position when a sync downloads a teammate\'
   });
 
   // A teammate scores another game for the team; this device downloads it on its next sync.
-  await startFor(b.page, team); await strikeout(b.page);
+  await startFor(b.page, team, { opponent: 'Harbour Cats', date: '2026-11-30' }); await strikeout(b.page);
   await expect(pill(b.page)).toHaveText('Cloud Saved');
   const otherId = await activeId(b.page);
   await a.page.evaluate(() => window.dispatchEvent(new Event('online'))); // sync now, as when the network returns
