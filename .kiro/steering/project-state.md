@@ -2,13 +2,13 @@
 Update this file in the same commit that changes the state (release merged, release started, approval pending). Keep it under 40 lines; history belongs in git and `docs/project/decisions.md`.
 
 ## Releases
-- Last release: **v0.9.6**, authorization + information-architecture redesign (B-205, B-206), merge commit `8757ca2` on `main`, annotated tag `v0.9.6`. Main CI green (run 49996995662).
-- Development site: https://scorekeeper-dev.pages.dev, deployed from `deploy/development` (v1.0.0 mobile UX for user testing with D-67, D-68 and the table scroll fix, `f7fbd7b`, D-66).
+- Last release: **v1.0.0**, mobile UX (v0.9.7–v0.9.9 foundation, live scoring and team management, B-212 clutch hitting), merge commit `d790659` on `main`, annotated tag `v1.0.0`. PR #26 CI green (run 50699471653); main has no push CI (D-55).
+- Development site: https://scorekeeper-dev.pages.dev, deployed from `deploy/development` (v1.0.0 content, `877465b`, deploy run 50762430578, 2026-12-21).
 - Production: no instance yet (D-14). `deploy/production` is never pushed without Giovanni's separate approval.
-- In progress: v1.0.0 mobile UX on `feature/v1.0-mobile-ux`. v0.9.7 foundation and shell landed on the feature branch at `0c47e91`. v0.9.8 live scoring and play confirmation landed at `bd9c2eb` with screenshot approval. v0.9.9 team management landed at `50a9b85`. B-212 clutch hitting analytics merged into the feature branch at `6868276` (PR #25); not deployed to `deploy/development` (D-58). Open: B-213 (flaky browser test), B-214 (fence penalty default), B-219 (Resume tap ignored once in CI; PR #26 red on it).
+- In progress: **v1.1** on `feature/v1.1-pilot-feedback` (name confirmed 2026-12-22). Queued: the sync scroll-jump fix (`fix/sync-scroll-jump`), sync diagnostics and B-222 (`feature/sync-diagnostics`), B-221 late-arrival lineup (`fix/b-221-late-arrival-lineup`). v1.0 is merged and tagged.
 
 ## Pending approvals
-- v1.0 baselines approved and committed at `606642e` (D-66); PR #26 CI green (run 50559876070). Giovanni is user-testing on the development site. Merge to `main` needs his exact "Merge v1.0.0".
+- None. v1.0 baselines approved at `606642e` (D-66); `877465b` deployed to the development site for user testing before the merge.
 
 ## Open items waiting on Giovanni
 - Q-10 (discard two duplicate games), evidence E-02 to E-05. Detail: `docs/project/backlog.md`.

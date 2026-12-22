@@ -1,6 +1,6 @@
 # Implementation Plan: Clutch hitting analytics (B-212)
 
-Status: merged into feature/v1.0-mobile-ux (merge 6868276); ships in v1.0.0
+Status: shipped in v1.0.0 (merge d790659, 2026-12-22); merged into feature/v1.0-mobile-ux at 6868276
 
 ## Overview
 

@@ -1,6 +1,6 @@
 # Decisions log
 Status: normative. Binding until Giovanni changes them. Append-only: a later entry wins over an earlier one, and IDs are never reused.
-To change a decision, add a new row that names the one it supersedes. Next ID: D-71.
+To change a decision, add a new row that names the one it supersedes. Next ID: D-72.
 Release mechanics (merge commits, typed phrases, baselines): `.kiro/steering/release-process.md`. Open questions: `backlog.md`.
 Entries D-01 to D-40 were moved from the retired handover pack (v9); "Handoff", "assessment" and "kit" sources refer to that archive.
 
@@ -75,3 +75,4 @@ Entries D-01 to D-40 were moved from the retired handover pack (v9); "Handoff", 
 | D-68 | 2026-12-20 | Save scheduled game and Cancel game save the team at once, on the Team Dashboard and in the Teams editor, so a scheduled game and its lineup upload without a separate Save team. Any other changes in the open draft are saved with it. A draft whose saved team changed since it began is not saved; the change stays in the draft and the Conflict notice applies. Supersedes the scheduling part of "one Save team action" in the v0.9.5 and v0.9.6 draft workflow; roster and saved-lineup edits keep Save team. | Chat |
 | D-69 | 2026-12-20 | B-201 template publishing moves into the v1.0 pilot. App Admins publish catalog revisions and delegate specific template IDs to active League Admins. Published versions are immutable, visible to guests, and only current versions appear for new selections. Existing scheduled games retain their exact version unless explicitly updated. Game Setup overrides apply to one game. The team can set its own ROE default (ask, on, or off) without changing how the engine records or credits ROE. A game freezes the effective rules at Start. | Chat |
 | D-70 | 2026-12-20 | Season statistics group roster players by verified team and player ID and show the current roster name and jersey number. New device-only games started for a saved team retain the team association in the local library. Games and players without verified roster identity keep the existing name-and-number grouping. Existing game snapshots and scoring credit stay intact. Updates the season-player rule established in D-57. | Chat |
+| D-71 | 2026-12-22 | v1.0.0 merged ("Merge v1.0.0") after the development deploy of 877465b and Giovanni's device testing; merge commit d790659, annotated tag v1.0.0, PR #26, CI run 50699471653. Main has no push CI (D-55); no production deploy | Chat |
