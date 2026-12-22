@@ -95,6 +95,9 @@ export type ControlAction =
   | { type: 'opponentFence'; runs: number; umpireOverride?: string }
   | { type: 'quickScore'; runs: number; fenceHR: number | null }
   | { type: 'fenceReconcile'; side: 'us' | 'opponent'; inning: number; half: Half; count: number; note: string }
+  /** v1.1 (B-227, D-72): the correct total of the opponent's runs in one completed half, with the reason. Appended after the fact;
+   *  the original entries stay in the log. Our own runs are corrected only through the plays. */
+  | { type: 'opponentRunsCorrection'; inning: number; runs: number; note: string }
   | { type: 'endHalf'; reason: EndReason; note?: string }
   | { type: 'substitute'; slotId: string; playerId: string; note?: string }
   /** v0.9.3 (SK-11): playerId runs for the runner on base (not a substitution). Only when the game's league rules allow courtesy runners. */

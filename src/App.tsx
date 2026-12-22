@@ -519,7 +519,7 @@ export default function App() {
     setInfo('');
     const ok = await saves.current.submit(saveContext(), action, eventId, gameRef.current?.version ?? 0, new Date().toISOString());
     // The saved bar (with Undo / Edit) follows scoring units; half changes and settings do not push the next half's buttons down.
-    if (ok) setSavedPlay(['undo', 'endHalf', 'opponentMode', 'timer', 'substitute', 'availability', 'fenceReconcile', 'statResolve', 'endGame'].includes(action.type) ? null : eventId);
+    if (ok) setSavedPlay(['undo', 'endHalf', 'opponentMode', 'timer', 'substitute', 'availability', 'fenceReconcile', 'opponentRunsCorrection', 'statResolve', 'endGame'].includes(action.type) ? null : eventId);
     return ok;
   };
   /** Remember the selections behind a started game (v0.6 quick setup). Teams and league profiles are never written here. */
