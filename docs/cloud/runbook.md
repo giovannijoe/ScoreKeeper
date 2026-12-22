@@ -157,6 +157,20 @@ the result. Then delete the drill project. It needs no change to GitHub or the a
 
 ---
 
+## Troubleshooting a game (scoring stuck on Local Saved, two devices disagree)
+1. **On each phone:** Account & sync → **Sync details for troubleshooting** → **Copy report**, and paste both into one message. The
+   **Why** line says what stops the upload. The usual ones: a **Conflict** (plays made after another device took over scoring: nothing
+   is lost, choose **Download my version** first, then **Keep my game** or **Use the cloud game**), **another device is the scorer**
+   (take over or claim first), or a **downloaded copy** (this phone follows a game scored elsewhere and never uploads it; "Saved on this
+   device" in the status strip is then expected).
+2. **What the cloud holds:** Supabase dashboard → the development project → **SQL Editor** → New query. Paste
+   `scripts/ops/game-diagnostics.sql`, put the game id from the report (or its first characters) between the quotes on the line
+   marked `<<<`, and press **Run**. Empty quotes list the 10 most recently changed games with their ids. It is one read-only
+   SELECT: the game's status and score, plays in the cloud, who is scoring, which device sent which plays, every claim, hand-off
+   and take-over, the scheduled game it started from, and app errors around it. Device and account ids match the reports' 8 characters.
+3. Do not choose **Use the cloud game** or **Discard** on a phone until the reports show which one holds plays the cloud lacks.
+---
+
 ## When Supabase Free pauses
 
 Supabase pauses a Free project after about a week with too little activity, and emails a warning first.
