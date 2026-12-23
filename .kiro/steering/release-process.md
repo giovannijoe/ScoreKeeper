@@ -5,13 +5,13 @@ inclusion: manual
 Normative. Changes only by Giovanni. These rules outrank convenience, speed and credit savings.
 
 ## Flow for a release vX.Y.Z
-1. **Plan.** Create the release spec `.kiro/specs/vX.Y.Z-<name>/` (see `specs.md`). Giovanni approves requirements, design and tasks. Confirm the branch name `feature/vX.Y.Z` before creating anything (D-05).
+1. **Plan.** Give the release's issues the milestone `vX.Y.Z` (`project-management.md`). Create the release spec `.kiro/specs/vX.Y.Z-<name>/` (see `specs.md`). Giovanni approves requirements, design and tasks. Confirm the branch name `feature/vX.Y.Z` before creating anything (D-05).
 2. **Build.** Work in a separate worktree from verified `origin/main`. Small commits; targeted local checks only.
 3. **PR.** Push the branch and open one draft PR to `main`. A draft skips every CI job; mark it ready for review (`gh pr ready <pr>`) when the work should be judged, and convert it back to draft to batch more work (D-55). Check it with `scripts/ops/ci-status.sh`.
 4. **Visual differences.** Expected visual failures are listed for Giovanni from the `ci-status.sh` log; `scripts/ops/visual-gallery.sh <ci-run-id>` puts all of them on one HTML page for his review. Baselines change only after he types exactly **"Approve vX.Y.Z visual differences"**, then: `SK_APPROVAL="<his exact words>" scripts/ops/release-baselines.sh vX.Y.Z <ci-run-id>`. Exception (D-58): v1.0 regenerates baselines once, at the v1.0 release; interim checkpoints on `feature/v1.0-mobile-ux` are not re-baselined, their visual job stays blocking and red, and they are not deployed to `deploy/development` until v1.0 (test them with a local `npm run preview`). D-66 brings that single v1.0 re-baseline forward so the branch can be deployed to `deploy/development` for user testing. Any later visual change before the merge still needs the approval above.
 5. **Dev deploy.** With PR CI green: `scripts/ops/deploy-dev.sh` (normal fast-forward push to `deploy/development`; the workflow applies migrations before the site). Giovanni accepts on his devices.
 6. **Merge.** Only after he types exactly **"Merge vX.Y.Z"** (paraphrases such as "ready to merge" do not count): `SK_APPROVAL="<his exact words>" scripts/ops/merge-release.sh vX.Y.Z <pr> <head-sha>`. It merges with a merge commit, verifies parents and tree and pushes an annotated tag. Main does not run CI again: the merge tree equals the PR head tree that CI passed (D-55).
-7. **Close.** Mark the spec's tasks done, update `project-state.md`, record decisions in `docs/project/decisions.md`, move finished backlog items out of `backlog.md`. One small docs commit.
+7. **Close.** Mark the spec's tasks done, update `project-state.md`, record decisions in `docs/project/decisions.md`, close the release's issues (Status Done) and its milestone. One small docs commit.
 
 ## Rules
 | Area | Rule |

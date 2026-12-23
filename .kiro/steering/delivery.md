@@ -27,3 +27,4 @@ If no test changes are needed, say why.
 - Important behaviours not yet covered by tests
 - Possible regressions or unverified behaviour
 - Commit, branch, PR or CI run reference, when available
+- GitHub issues worked on, each with a link to its handoff comment (`project-management.md`)
