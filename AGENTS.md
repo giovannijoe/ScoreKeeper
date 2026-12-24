@@ -20,6 +20,9 @@ At the start of a task, read:
 - .kiro/steering/agents.md
 - .kiro/steering/project-state.md
 - .kiro/steering/cost-discipline.md
+- .kiro/steering/project-management.md
+- The GitHub issue for the task, with its latest handoff comment
+  (`gh issue view <n> --comments`)
 
 Read the relevant additional instructions before working:
 
@@ -32,6 +35,7 @@ Read the relevant additional instructions before working:
 | Specifications | .kiro/steering/specs.md |
 | Releases, merges, deployments, baselines | .kiro/steering/release-process.md |
 | Completion reports | .kiro/steering/delivery.md |
+| Backlog, planning, progress and handoffs | .kiro/steering/project-management.md |
 
 Follow referenced documents directly. Resolve Kiro file inclusions
 by reading their referenced files.
@@ -40,14 +44,24 @@ Preserve .kiro/ and its shipped specifications.
 
 ## Sources of truth
 
-- Decisions: docs/project/decisions.md
-- Backlog and open questions: docs/project/backlog.md
+- Decisions: docs/project/decisions.md (stays in Git, D-74)
+- Backlog, bugs, open questions and evidence requests: GitHub Issues
+- Planning and tracking (status, priority, size, schedule): the
+  private GitHub Project "Diamond Ledger"
+- Release scope: GitHub milestones and .kiro/specs/
+- Progress and handoffs: comments on the GitHub issue
+- Legacy backlog IDs to issues: docs/project/github-migration-map.md
 - Scoring requirements: docs/project/domain-rules.md
-- Current development state: .kiro/steering/project-state.md
+- Release facts (tags, merges, deploys, pending approvals):
+  .kiro/steering/project-state.md
 - Release specifications: .kiro/specs/
 - Design implementation: docs/ux/design-system.md
 
 Decisions are append-only. Never reuse backlog or decision IDs.
+Do not allocate new B-, JF-, Q- or E- IDs; cite new work by issue
+number (#45). D- IDs continue in decisions.md.
+Architecture, decision records and technical documentation stay in
+Git; never move them into issues.
 Historical documents describe their respective versions.
 
 If requirements conflict, identify the conflict and obtain
@@ -118,7 +132,8 @@ Visual re-baselining is deferred to the v1.0 release (D-58).
 
 Before editing:
 
-1. Inspect Git status and preserve existing work.
+1. Inspect Git status and preserve existing work. Find or create
+   the GitHub issue for the work and set its Project Status.
 2. Identify the responsible files, functions and existing tests.
 3. Read the applicable steering documents and decisions.
 4. Establish the smallest change that satisfies the request.
@@ -204,6 +219,8 @@ Report:
 - Important uncovered behaviour.
 - Possible regressions and unverified checks.
 - Relevant branch, commit, PR and CI references.
+- The GitHub issues worked on, each with a handoff comment
+  (.kiro/steering/project-management.md).
 
 Explain why no test changes were needed when applicable.
 
