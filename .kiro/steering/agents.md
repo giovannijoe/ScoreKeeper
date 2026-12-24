@@ -25,5 +25,6 @@ This is an existing, working slowpitch softball scorekeeping app in incremental 
 3. Never delete, skip, weaken or loosen a test to get green, and never fix a flaky test by re-running it.
 4. Run the relevant local checks (database changes: `scripts/ops/local-db-test.sh`), then let CI judge (see `cost-discipline.md`). Do not commit or merge failing changes.
 5. Before the completion report, read `.kiro/steering/delivery.md` and use its format.
+6. Work from a GitHub issue: keep its Project Status current and leave a handoff comment before stopping (`.kiro/steering/project-management.md`, D-74).
 
 Releases, merges, baselines and deploys: `.kiro/steering/release-process.md` (include it with `#release-process`).

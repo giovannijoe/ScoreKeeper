@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { activeId, allow, back, cloudEvents, device, email, makeTeam, nextSeq, pill, signIn, startFor, strikeout } from './cloud-support.ts';
+import { activeId, allow, back, cloudEvents, device, email, makeTeam, nextSeq, openAccount, pill, signIn, startFor, strikeout } from './cloud-support.ts';
 import { dialog, storedEventCount, tap } from './support.ts';
 
 test('Game controls syncs offline undo once, links to hand-off and blocks scoring until claim', async ({ browser }) => {
@@ -55,6 +55,11 @@ test('Game controls syncs offline undo once, links to hand-off and blocks scorin
     await expect(pill(page)).toHaveText('Cloud Saved');
     await page.reload();
     await expect(page.getByText('Final', { exact: true })).toBeVisible();
+    // A Final game cannot be handed off (domain-rules "Finished games"): the cloud row is still there, but the action is not.
+    await openAccount(page);
+    const finished = games.getByRole('listitem').filter({ hasText: team });
+    await expect(finished).toBeVisible();
+    await expect(finished.getByRole('button', { name: 'Hand off scoring' })).toHaveCount(0);
   } finally {
     await context.close();
   }

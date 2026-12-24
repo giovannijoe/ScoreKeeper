@@ -1,3 +1,5 @@
+> **Archived 2026-12-23 (D-74).** v0.1 design context, kept as history. Planning now lives in the Diamond Ledger GitHub Project (`.kiro/steering/project-management.md`).
+
 > Historical v0.1 design context. For implemented v0.2 rules and limits, see [scoring-audit.md](scoring-audit.md) and the root README.
 
 # Roadmap

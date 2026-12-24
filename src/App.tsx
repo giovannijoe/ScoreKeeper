@@ -223,7 +223,10 @@ export default function App() {
   const removedTeamStamp = membership ? JSON.stringify([...membership.seen].filter(teamId => !membership.roles.has(teamId)).sort()) : '';
   const accessStamp = `${accountId ?? 'device'}:${membership ? 'checked' : 'loading'}:${membershipStamp}:${gameAccessEpoch}`;
   const liveAccessStamp = useRef(accessStamp); liveAccessStamp.current = accessStamp;
-  const visibleShelf = libraryShelf?.userId === accountId && libraryShelf.stamp === accessStamp ? libraryShelf : null;
+  // A sync that only adds or replaces game copies bumps the epoch. Keep showing the result checked under the same account and
+  // membership while it is re-read, so the screen does not blank out and jump to the top. A changed account or membership still hides it at once.
+  const sameAccess = (stamp: string) => stamp === accessStamp || stamp.slice(0, stamp.lastIndexOf(':')) === accessStamp.slice(0, accessStamp.lastIndexOf(':'));
+  const visibleShelf = libraryShelf?.userId === accountId && sameAccess(libraryShelf.stamp) ? libraryShelf : null;
   const library = visibleShelf?.rows ?? null;
   const isCurrentAccount = (userId: string | null = accountId) => (cloud?.auth.session()?.userId ?? null) === userId;
   const isCurrentAccess = () => isCurrentAccount() && liveAccessStamp.current === accessStamp;
@@ -321,7 +324,7 @@ export default function App() {
     }).catch(() => { if (!cancelled && isCurrentAccess()) setGameLink({ id, stamp: accessStamp, readable: false }); });
     return () => { cancelled = true; };
   }, [game?.config.id, accessStamp]);
-  const checkedGame = gameLink?.id === game?.config.id && gameLink?.stamp === accessStamp ? gameLink : null;
+  const checkedGame = gameLink?.id === game?.config.id && !!gameLink && sameAccess(gameLink.stamp) ? gameLink : null;
   const pendingBinding = pendingGameLink.current?.id === game?.config.id ? pendingGameLink.current?.binding : undefined;
   const currentGameBinding = checkedGame?.binding ?? pendingBinding;
   const statsGameTeamIds = useMemo(() => {
@@ -516,7 +519,7 @@ export default function App() {
     setInfo('');
     const ok = await saves.current.submit(saveContext(), action, eventId, gameRef.current?.version ?? 0, new Date().toISOString());
     // The saved bar (with Undo / Edit) follows scoring units; half changes and settings do not push the next half's buttons down.
-    if (ok) setSavedPlay(['undo', 'endHalf', 'opponentMode', 'timer', 'substitute', 'availability', 'fenceReconcile', 'statResolve', 'endGame'].includes(action.type) ? null : eventId);
+    if (ok) setSavedPlay(['undo', 'endHalf', 'opponentMode', 'timer', 'substitute', 'availability', 'fenceReconcile', 'opponentRunsCorrection', 'statResolve', 'endGame'].includes(action.type) ? null : eventId);
     return ok;
   };
   /** Remember the selections behind a started game (v0.6 quick setup). Teams and league profiles are never written here. */
@@ -1020,7 +1023,7 @@ export default function App() {
     {info && <div className="info" role="status">{info} <button className="quiet small" onClick={() => setInfo('')}>Dismiss</button></div>}
     {gameVisible && (saveStatus === 'failed' || stale) && <div className="notice"><strong>{stale ? 'Scoring blocked to protect local data.' : saves.current.pending ? 'Accepted once but not saved. Scoring is locked; retry this exact state.' : 'Latest state may be unsaved.'}</strong> Export a JSON backup before closing. {game && <button className="small secondary" onClick={() => void withGameRead(game, () => download(BACKUP_NAME, backupJson(game), 'application/json'))}>Backup now</button>}{!stale && game && <button className="small secondary" disabled={busy} onClick={() => void retry()}>Retry save</button>}{stale && <button className="small secondary" onClick={() => window.location.reload()}>Reload latest</button>}</div>}
     <main>{loading ? <section className="panel"><h1>Opening your scorebook…</h1></section>
-      : accountOpen && cloud ? <AccountSync focusGame={scorerLink} key={accountId ?? 'device'} cloud={cloud} teams={teams} activeId={gameVisible ? game?.config.id ?? null : null} busy={disabled} onBack={() => route === 'game/account' ? back('game/more', ...(scorerLink ? ['game/score', 'game/box-score', 'game/book', 'game/teams'] as const : [])) : back('home', 'setup', 'lineup', 'confirm', 'teams')} onDownload={(name, json) => download(name, json, 'application/json')} onOpenGame={openGame} canReadTeam={canReadScopedGameTeam} canShareTeam={canShareTeam} onOpenTeam={teamId => { setTeamFocus(teamId); go('teams'); }} />
+      : accountOpen && cloud ? <AccountSync appVersion={BUILD} focusGame={scorerLink} key={accountId ?? 'device'} cloud={cloud} teams={teams} activeId={gameVisible ? game?.config.id ?? null : null} busy={disabled} onBack={() => route === 'game/account' ? back('game/more', ...(scorerLink ? ['game/score', 'game/box-score', 'game/book', 'game/teams'] as const : [])) : back('home', 'setup', 'lineup', 'confirm', 'teams')} onDownload={(name, json) => download(name, json, 'application/json')} onOpenGame={openGame} canReadTeam={canReadScopedGameTeam} canShareTeam={canShareTeam} onOpenTeam={teamId => { setTeamFocus(teamId); go('teams'); }} />
       : legacyView ? <LegacyView schema={legacyView.schema} state={legacyView.state} onClose={() => setLegacyView(null)} onDownload={legacyDownload(legacyView)} />
       : route === 'rules' ? <RuleProfiles key={accountId ?? 'guest'} profiles={currentTemplates} legacyProfiles={legacyProfiles}
           gateway={cloud?.gateway ?? null} onPublished={templatePublished} onBack={() => back(accountId ? 'account' : 'home', 'setup', 'lineup', 'confirm')} />

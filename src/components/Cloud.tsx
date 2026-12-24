@@ -24,6 +24,7 @@ import { backupJson } from '../domain/export.ts';
 import type { GameTeamBinding } from '../storage/persistence.ts';
 import { conflictExportJson, mayExportSharedTeam } from '../storage/scopedAccess.ts';
 import { Dialog } from './Dialog.tsx';
+import { SyncDetails } from './SyncDetails.tsx';
 
 export interface CloudApi { auth: AuthClient; store: SyncStore; session: Session | null; membership: RosterRoleSnapshot | null; snap: SyncSnapshot | null; engine: SyncEngine | null; gateway: CloudGateway | null }
 
@@ -491,8 +492,10 @@ function AppAdminPanel({ gateway, busy }: { gateway: CloudGateway; busy: boolean
   </section>;
 }
 
-export function AccountSync({ cloud, teams, activeId, focusGame, busy, onBack, onDownload, onOpenGame, canReadTeam, canShareTeam, onOpenTeam }: {
+export function AccountSync({ cloud, teams, activeId, focusGame, busy, onBack, onDownload, onOpenGame, canReadTeam, canShareTeam, onOpenTeam, appVersion = '' }: {
   cloud: CloudApi; teams: Team[]; activeId: string | null; focusGame?: boolean; busy: boolean; onBack: () => void;
+  /** Shown in the Sync details report. */
+  appVersion?: string;
   onDownload: (name: string, json: string) => boolean | void;
   canReadTeam: (teamId: string) => boolean;
   canShareTeam: (team: Team) => boolean;
@@ -617,7 +620,7 @@ export function AccountSync({ cloud, teams, activeId, focusGame, busy, onBack, o
           {g.problem && <p className="muted">{g.problem}</p>}
           <div className="button-row">
             {g.unsynced > 0 && <button className="secondary small" onClick={() => void run(async () => { const s = await engineGame(cloud, g.gameId); if (s && visibleTeam(g.teamId) && auth.session()?.userId === session.userId) onDownload(fileName(g, 'unsynced'), s.json); return s ? 'Saved as a file. Nothing else changed: the plays are still waiting to upload.' : 'Not found on this device.'; }, g.gameId)}>Download unsynced changes</button>}
-            {g.scorer === 'this-device' && g.row && g.unsynced === 0 && g.status === 'cloud-saved' && <button className="secondary small" disabled={working} onClick={() => void run(() => engine!.release(g.gameId).then(r => r ?? 'Scoring handed off. Another scorer can now score this game.'), g.gameId)}>Hand off scoring</button>}
+            {g.scorer === 'this-device' && g.row && g.row.status !== 'complete' && g.unsynced === 0 && g.status === 'cloud-saved' && <button className="secondary small" disabled={working} onClick={() => void run(() => engine!.release(g.gameId).then(r => r ?? 'Scoring handed off. Another scorer can now score this game.'), g.gameId)}>Hand off scoring</button>}
             {g.scorer === 'nobody' && g.row?.status !== 'complete' && hasRole(engine?.role(g.teamId), 'scorer') && <button className="secondary small" disabled={working || busy} onClick={() => void become(g, 'claim')}>Score this game here</button>}
             {g.scorer === 'other-device' && g.row?.status !== 'complete' && (engine?.role(g.teamId) === 'owner' || (hasRole(engine?.role(g.teamId), 'scorer') && g.row?.scorer_user_id === session.userId)) && <button className="secondary small" disabled={working || busy} onClick={() => { if (window.confirm('Take over scoring on this device? Plays the other device has not uploaded yet will not be added automatically.')) void become(g, 'take-over'); }}>Take over scoring</button>}
           </div>{note(g.gameId)}</li>)}</ul>}
@@ -652,6 +655,7 @@ export function AccountSync({ cloud, teams, activeId, focusGame, busy, onBack, o
           <div className="button-row"><button type="button" className="primary" disabled={working} onClick={() => void accept(preview)}>Join this team</button><button type="button" className="quiet" disabled={working} onClick={() => setPreview(null)}>Cancel</button></div></div>}
         {note('join')}</form>
     </section>
+    <SyncDetails engine={engine} appVersion={appVersion} />
   </>;
 }
 

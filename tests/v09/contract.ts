@@ -280,6 +280,32 @@ export function runContract(env: ContractEnv): void {
     assert.deepEqual(seen.state.view.stats, s.view.stats, 'the teammate replays identical statistics');
   });
 
+  t('v1.1 opponent-run correction (B-227): the holder corrects a Final game that stays Final; a teammate replays the corrected score and result', async () => {
+    const owner = await env.newUser('owner'), mate = await env.newUser('viewer');
+    const { installed } = await syncStores();
+    const teamId = uniq('team'), ctxA = { gateway: owner.device('phone-a'), store: installed('a'), userId: owner.userId };
+    assert.ok((await ctxA.gateway.createTeam(teamId, 'Correction')).ok);
+    const created = engineGame({ ...makeConfig({ innings: 1 }), id: uniq('game') });
+    if (!created.ok) throw Error(created.error.message);
+    // One inning, we are away: 1 run in the top, then they walk off with 2 in the bottom.
+    let s = play(created.state, 'HR'); for (let i = 0; i < 3; i++) s = play(s, 'K');
+    s = exec(s, { type: 'endHalf', reason: 'three-outs' });
+    if (s.view.opponentMode !== 'live') s = exec(s, { type: 'opponentMode', mode: 'live' });
+    s = exec(exec(s, { type: 'opponentRun', amount: 1 }), { type: 'opponentRun', amount: 1 }); s = exec(s, { type: 'endHalf', reason: 'walkoff' });
+    assert.equal(s.view.status, 'complete');
+    const first = await uploadGame(ctxA, teamId, s); assert.equal(first.kind, 'cloud-saved');
+    const fixed = exec(s, { type: 'opponentRunsCorrection', inning: 1, runs: 1, note: 'second run not scored' });
+    const up = await uploadGame(ctxA, teamId, fixed); assert.equal(up.kind, 'cloud-saved'); assert.equal(up.kind === 'cloud-saved' && up.version, fixed.events.length);
+    const listed = (await ctxA.gateway.listGames(teamId)).find(x => x.id === s.config.id);
+    assert.equal(listed?.status, 'complete', 'still Final'); assert.equal(listed?.them, 1);
+    const inv = await ctxA.gateway.createInvitation(teamId, mate.email, 'viewer'); assert.ok(inv.ok);
+    const ctxB = { gateway: mate.device('phone-b'), store: installed('b'), userId: mate.userId };
+    assert.ok((await ctxB.gateway.acceptInvitation(inv.code)).ok);
+    const seen = await downloadGame(ctxB, teamId, s.config.id);
+    assert.deepEqual(seen.state.view.control.ended?.official, { us: 1, opponent: 1 }, 'the teammate replays the corrected official score');
+    assert.equal(seen.state.view.innings[0].opponent, 1);
+    assert.deepEqual(seen.state.events.slice(0, s.events.length), s.events, 'the corrected entries are still in the log');
+  });
   t('one scoring device per game: take-over, release and claim move the authority; the old device is refused', async () => {
     const owner = await env.newUser('owner'), mate = await env.newUser('scorer'); const team = uniq('team');
     const oa = owner.device('owner-phone'), ob = owner.device('owner-tablet'), m = mate.device('mate-phone');

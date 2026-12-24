@@ -1,5 +1,5 @@
 import type {
-  Action, Activity, Base, Command, ControlAction, CourtesyUse, CreditField, EndReason, GameConfig, GameEvent, GameState, GroupChild, InningScore,
+  Action, Activity, Base, Command, ControlAction, CourtesyUse, CreditField, EndReason, GameConfig, GameEvent, GameState, GroupChild, Half, InningScore,
   CaughtKind, ClutchCreditField, Movement, Outcome, Participant, PendingCredit, PlateAppearanceRecord, PlayAction, PlayerStats, PlayProposal, ReplayResult, Runner, TransitionResult, UnitSummary, ViewState,
 } from './types.ts';
 import { awardDestinations, availableActions, capFor, defaultRbi, groundForceDP, HIT_BASES, isCaught, isOurHalf, requiredBatterKind, sacFlyEligible, sacFlyRuleOf, TIMING_KINDS, validatePlayRules } from './rules.ts';
@@ -453,6 +453,25 @@ function applyControl(config: GameConfig, view: MutableView, id: string, at: str
       fence.allowance = action.count; if (action.side === 'opponent') fence.credited = action.count;
       return unit('fenceReconcile', `Fence count reconciled: ${action.side === 'us' ? config.teamName : config.opponent} ${action.half} ${action.inning} = ${action.count}. Source: ${action.note}`);
     }
+    case 'opponentRunsCorrection': {
+      // B-227 (D-72): allowed in an active or Final game, for an opponent half that is already complete.
+      const target = correctableOpponentHalves(config, view as unknown as ViewState).find(h => h.inning === action.inning);
+      assert(target, 'Only a completed opponent half can be corrected. During their half, use +Run, +Out and Undo last.');
+      text(action.note, 'Correction reason', 300);
+      integer(action.runs, target.min, target.max, `Corrected ${config.opponent} runs for ${target.half} ${target.inning}`);
+      assert(action.runs !== target.runs, `${target.half === 'top' ? 'Top' : 'Bottom'} ${target.inning} already shows ${target.runs} run${target.runs === 1 ? '' : 's'}.`);
+      const before = resultOf(view), delta = action.runs - target.runs, prior = { ...(view.control.ended?.official ?? view.score) };
+      view.innings[action.inning - 1].opponent = action.runs; view.score.opponent += delta;
+      if (view.inning === action.inning && view.half === target.half) view.halfRuns = action.runs;
+      const ended = view.control.ended;
+      // The official score follows the correction for every inning it counts (all of them, or up to the cutoff of a reverted ending).
+      if (ended && action.inning <= ended.officialCutoff) view.control = { ...view.control, ended: { ...ended, official: { ...ended.official, opponent: ended.official.opponent + delta } } };
+      const after = resultOf(view), changed = view.status === 'complete' && before !== after;
+      // Regulation texts name the result ("tie", "walk-off"); a correction that changes the result replaces them.
+      if (changed && ended && (ended.reason === 'regulation' || ended.reason === 'called-last-inning')) view.completionReason = `${ended.reason === 'regulation' ? 'Regulation' : 'Called last inning'} · opponent runs corrected`;
+      const shown = view.control.ended?.official ?? view.score;
+      return unit('opponentRunsCorrection', `${config.opponent} runs corrected: ${target.half} ${target.inning} ${target.runs} → ${action.runs}. Score ${prior.us}–${prior.opponent} → ${shown.us}–${shown.opponent}${changed ? ` · result ${before} → ${after}` : ''}. Reason: ${action.note}`, { labels: ['opponent runs corrected'] });
+    }
     case 'substitute': {
       assert(view.status === 'active', 'The game is complete.');
       const slot = config.lineup.find(s => s.slotId === action.slotId); assert(slot, 'Unknown lineup slot.');
@@ -593,6 +612,29 @@ function applyControl(config: GameConfig, view: MutableView, id: string, at: str
   }
 }
 /** Opponent (home) batting in the bottom of the final inning: the most runs that can count (the winning run ends the game). null = no limit. */
+/** B-227 (D-72): W, L or T from the official score once the game has ended, else from the running score. */
+function resultOf(view: Pick<ViewState, 'score' | 'control'>): 'W' | 'L' | 'T' {
+  const s = view.control.ended ? view.control.ended.official : view.score;
+  return s.us > s.opponent ? 'W' : s.us < s.opponent ? 'L' : 'T';
+}
+/** B-227 (D-72): one completed opponent half and the totals a correction may set. */
+export interface CorrectableHalf { inning: number; half: Half; runs: number; min: number; max: number }
+/** Completed opponent halves with the totals a correction may set: at least their credited fence HRs; at most the half's run cap
+ *  (none in an open final inning, or when the half had a fence HR the league exempts from the cap) and, in their final-inning
+ *  home half, the winning run (unless the half had a fence HR the league exempts from it). The half in progress is not listed: +Run and Undo last cover it. */
+export function correctableOpponentHalves(config: GameConfig, view: ViewState): CorrectableHalf[] {
+  const half: Half = config.side === 'home' ? 'top' : 'bottom', fence = config.league.gameplay.fence;
+  return view.innings.flatMap((row, i) => {
+    if (!row.opponentEnded || row.opponent === null) return [];
+    const inning = i + 1, count = view.fence.find(f => f.inning === inning && f.half === half && f.side === 'opponent')?.credited, credited = count ?? 0;
+    // The league's fence-HR exemptions matter only when the half had (or may have had) a fence HR.
+    const homer = fence.mode !== 'none' && (count === null || credited > 0);
+    const cap = homer && fence.capException ? null : capFor(config, { inning, control: view.control });
+    let max = cap ?? 999;
+    if (half === 'bottom' && inning >= view.control.finalInning && !(homer && fence.walkoffException)) max = Math.min(max, Math.max(0, view.score.us - (view.score.opponent - row.opponent) + 1));
+    return [{ inning, half, runs: row.opponent, min: credited, max: Math.max(max, credited) }];
+  });
+}
 export function opponentWalkoffMargin(config: GameConfig, view: Pick<ViewState, 'half' | 'inning' | 'control' | 'score'>): number | null {
   return config.side === 'away' && view.half === 'bottom' && view.inning >= view.control.finalInning ? Math.max(0, view.score.us - view.score.opponent + 1) : null;
 }
@@ -627,7 +669,7 @@ function apply(config: GameConfig, view: MutableView, event: GameEvent): UnitSum
   if (action.type === 'play') return applyPlay(config, view, event.id, action);
   if (action.type === 'group') { if (action.label !== undefined) text(action.label, 'Group label', 100); return applyGroup(config, view, event, action.children); }
   if (action.type === 'undo') throw new Invalid('Undo is not a scoring unit.');
-  const known = ['runnerOut', 'opponentMode', 'opponentRun', 'opponentOut', 'opponentFence', 'quickScore', 'fenceReconcile', 'endHalf', 'substitute', 'courtesyRunner', 'availability', 'slotSkip', 'absentOut', 'coedChoice', 'declareFinal', 'timer', 'statResolve', 'endGame'];
+  const known = ['runnerOut', 'opponentMode', 'opponentRun', 'opponentOut', 'opponentFence', 'quickScore', 'fenceReconcile', 'opponentRunsCorrection', 'endHalf', 'substitute', 'courtesyRunner', 'availability', 'slotSkip', 'absentOut', 'coedChoice', 'declareFinal', 'timer', 'statResolve', 'endGame'];
   assert(known.includes(action.type), `Unsupported event action: ${String(action.type)}.`);
   return applyControl(config, view, event.id, event.at, action as ControlAction);
 }

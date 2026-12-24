@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { latestActiveEvent, mercyOffer } from '../domain/engine.ts';
+import { correctableOpponentHalves, latestActiveEvent, mercyOffer, transition } from '../domain/engine.ts';
 import { fencePreview, FIELD_LABELS, RULE_FIELDS, statusOf } from '../domain/profiles.ts';
 import { unknownFenceHalves } from '../domain/fence.ts';
 import { policyLine } from '../domain/export.ts';
 import type { Action, GameEndReason, GameState } from '../domain/types.ts';
 import { Dialog } from './Dialog.tsx';
+import { Stepper } from './SetupParts.tsx';
 import { clock, timerRemainingMs } from './Scoring.tsx';
 
 type Props = {
@@ -25,7 +26,7 @@ type Props = {
   error: string;
 };
 
-type Panel = 'menu' | 'last' | 'timer' | 'rules' | 'fence' | 'end';
+type Panel = 'menu' | 'last' | 'timer' | 'rules' | 'fence' | 'opponent-runs' | 'end';
 const icons = {
   last: 'M12 3 22 21H2Z',
   early: 'M10 2h4M12 2v3M19 7l2-2M12 9v5M21 14a9 9 0 1 1-18 0 9 9 0 0 1 18 0',
@@ -36,6 +37,7 @@ const icons = {
   end: 'M4 22V4q4-3 9 0t8 0v10q-4 3-8 0t-9 0M4 9q4-3 9 0t8 0M9 3v10m7-8v10',
   next: 'm9 6 6 6-6 6',
   back: 'M21 12H3m7-7-7 7 7 7',
+  edit: 'M4 20h4L19 9l-4-4L4 16v4M14 6l4 4',
 };
 export function ControlIcon({ name }: { name: keyof typeof icons }) {
   return <svg aria-hidden="true" viewBox="0 0 24 24">
@@ -51,6 +53,8 @@ export function GameControls({ state, disabled, readOnly, run, now, initialEnd, 
   const [adjust, setAdjust] = useState(5), [adjustReason, setAdjustReason] = useState('');
   const [endReason, setEndReason] = useState<GameEndReason>(initialEnd ?? 'umpire'), [treatment, setTreatment] = useState<'actual' | 'revert' | ''>(g.calledScore === 'unconfirmed' ? '' : g.calledScore), [endNote, setEndNote] = useState('');
   const [recon, setRecon] = useState<Record<string, { count: string; note: string }>>({});
+  const [fixes, setFixes] = useState<Record<number, { runs: string; note: string }>>({});
+  const halves = correctableOpponentHalves(c, v);
   const mercy = mercyOffer(c, v), unknown = unknownFenceHalves(v), active = v.status === 'active';
   const target = v.inning + (scope === 'next' ? 1 : 0);
   const latest = latestActiveEvent(state);
@@ -91,6 +95,7 @@ export function GameControls({ state, disabled, readOnly, run, now, initialEnd, 
             {unknown.length > 0 && <button onClick={() => setPanel('fence')}>
               <ControlIcon name="end" />Fence counts<span className="badge amber">{unknown.length} unknown</span>
             </button>}
+            {halves.length > 0 && <button onClick={() => setPanel('opponent-runs')}><ControlIcon name="edit" />Correct opponent runs<ControlIcon name="next" /></button>}
             {active && <button className="control-undo" disabled={disabled || !latest}
               onClick={() => latest && void run({ type: 'undo', targetId: latest.id }).then(ok => { if (ok) onClose(); })}>
               <ControlIcon name="undo" />Undo last action
@@ -129,6 +134,22 @@ export function GameControls({ state, disabled, readOnly, run, now, initialEnd, 
             {!unknown.length ? <p className="muted">All fence counts are known. Corrections of known counts use LIFO undo.</p> : unknown.map(h => { const k = `${h.side}-${h.inning}-${h.half}`, r = recon[k] ?? { count: '', note: '' };
               return <div key={k} className="pending-card"><strong>{h.side === 'us' ? c.teamName : c.opponent} · {h.half} {h.inning}: count unknown</strong><div className="inline-fields"><label>Count<input type="number" min={0} value={r.count} onChange={e => setRecon({ ...recon, [k]: { ...r, count: e.target.value } })} /></label><label>Source (required)<input value={r.note} maxLength={300} onChange={e => setRecon({ ...recon, [k]: { ...r, note: e.target.value } })} placeholder="e.g. opponent scorer" /></label></div>
                 <button className="primary full" disabled={disabled || r.count === '' || !r.note.trim()} onClick={() => void run({ type: 'fenceReconcile', side: h.side, inning: h.inning, half: h.half, count: Number(r.count), note: r.note.trim() })}>Reconcile count</button></div>; })}</section>}
+          {panel === 'opponent-runs' && <section className="rule-field"><header><h3>Correct opponent runs</h3></header>
+            <p className="muted">Set the right total for a finished {c.opponent} half. The score, the line score and the result update; the original entries stay in the scorebook. Undo last action removes a correction.</p>
+            {!halves.length && <p className="muted">No finished {c.opponent} half yet. During their half, use +Run, +Out and Undo last.</p>}
+            {halves.map(h => { const r = fixes[h.inning] ?? { runs: String(h.runs), note: '' }, n = Number(r.runs), where = `${h.half === 'top' ? 'Top' : 'Bottom'} ${h.inning}`;
+              const typed = r.runs.trim() !== '' && Number.isSafeInteger(n), changed = typed && n !== h.runs;
+              // Dry run through the engine: the same checks and score the save would produce, without saving anything.
+              const trial = changed ? transition(state, { type: 'opponentRunsCorrection', inning: h.inning, runs: n, note: r.note.trim() || 'preview', eventId: 'opponent-runs-preview', expectedVersion: state.version, at: new Date(now).toISOString() }) : null;
+              const score = (x: GameState) => x.view.control.ended?.official ?? x.view.score, result = (x: GameState) => { const t = score(x); return t.us > t.opponent ? 'W' : t.us < t.opponent ? 'L' : 'T'; };
+              const fromScore = score(state), toScore = trial?.ok ? score(trial.state) : null, ended = !active;
+              return <div key={h.inning} className="pending-card"><strong>{where} · {c.opponent} · recorded {h.runs}</strong>
+                <Stepper label={`Correct runs, ${where}`} name={`opponent-runs-${h.inning}`} value={r.runs} min={h.min} max={h.max} less="One run fewer" more="One run more" onChange={x => setFixes({ ...fixes, [h.inning]: { ...r, runs: x } })} />
+                  <label>Reason (required)<input value={r.note} maxLength={300} placeholder="e.g. Checked with the umpire's card" onChange={e => setFixes({ ...fixes, [h.inning]: { ...r, note: e.target.value } })} /></label>
+                {trial && !trial.ok && <p className="error" role="alert">{trial.error.message}</p>}
+                {toScore && trial?.ok && <p className="notice" role="status">Score {c.teamName} {fromScore.us}–{fromScore.opponent} {c.opponent} → {toScore.us}–{toScore.opponent}{ended ? (result(state) === result(trial.state) ? ` · result stays ${result(state)}` : ` · result changes ${result(state)} → ${result(trial.state)}`) : ''}</p>}
+                <button className="primary full" disabled={disabled || !trial?.ok || !r.note.trim()} onClick={() => void run({ type: 'opponentRunsCorrection', inning: h.inning, runs: n, note: r.note.trim() }).then(ok => { if (ok) { const { [h.inning]: _, ...rest } = fixes; setFixes(rest); } })}>Save correction</button></div>; })}
+          </section>}
           {panel === 'end' && active && <section className="rule-field"><header><h3>End Game</h3>{mercy && <span className="badge safe">Mercy offered</span>}</header>
             <p className="muted">Regulation and called-last-inning games end when you confirm the final half. Use this for time, mercy, an umpire stop or an administrative result. Reversible: Reopen via Undo.</p>
             <div className="seg">{(['time', 'mercy', 'umpire', 'forfeit'] as const).map(r => <button key={r} className="secondary" aria-pressed={endReason === r} disabled={r === 'mercy' && !mercy} onClick={() => setEndReason(r)}>{r === 'mercy' ? 'Mercy' : r === 'time' ? 'Time ruling' : r === 'umpire' ? 'Umpire / injury / other' : 'Forfeit / admin'}</button>)}</div>
