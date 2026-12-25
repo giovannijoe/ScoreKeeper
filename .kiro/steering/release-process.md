@@ -2,7 +2,7 @@
 inclusion: manual
 ---
 # Release process
-Normative. Changes only by Giovanni. These rules outrank convenience, speed and credit savings.
+Normative. Changes approved only by Giovanni. These rules outrank convenience, speed and credit savings.
 
 ## Flow for a release vX.Y.Z
 1. **Plan.** Give the release's issues the milestone `vX.Y.Z` (`project-management.md`). Create the release spec `.kiro/specs/vX.Y.Z-<name>/` (see `specs.md`). Giovanni approves requirements, design and tasks. Confirm the branch name `feature/vX.Y.Z` before creating anything (D-05).
