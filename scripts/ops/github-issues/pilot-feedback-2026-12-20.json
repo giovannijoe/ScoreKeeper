@@ -1,0 +1,333 @@
+{
+  "comment": "Issue plan for the 2026-12-20 pilot feedback, approved by Giovanni 2026-12-24 (docs/audits/pilot-feedback-2026-12-20-issue-proposal.md, with the corrections listed there). Applied by scripts/ops/gh-apply-issue-plan.mjs. {{N1}} etc. are replaced by the issue numbers GitHub assigns.",
+  "id": "pilot-2026-12-20",
+  "repo": "giovannijoe/ScoreKeeper",
+  "owner": "giovannijoe",
+  "projectNumber": 1,
+  "source": "pilot feedback 2026-12-20",
+  "proposal": "docs/audits/pilot-feedback-2026-12-20-issue-proposal.md",
+  "audit": "docs/audits/information-architecture-audit.md",
+  "issues": [
+    {
+      "key": "N1",
+      "title": "A cloud team's games and statistics come from the team's cloud list, not from same-name copies",
+      "labels": ["type:design", "area:sync", "area:stats", "gate:needs-decision"],
+      "status": "Needs decision", "priority": "P1", "size": "L", "decisions": ["D-67", "D-70"],
+      "schedule": "Blocks {{N2}} and {{N21}}; informs {{N9}}, #46, #47 (sub-issue), #48. Giovanni to decide (audit K1, Q1)",
+      "section": "Local and cloud teams look alike",
+      "description": "The pilot's largest obstacle was using one team across devices. Each device counts the games it holds, matched by team name (`seasonKey` in `src/domain/library.ts:70`, `TeamDashboard.tsx`, `src/domain/teamActions.ts`; `src/domain/rollingLineup.ts` prefers a game's cloud team binding and falls back to the name). Proposed (audit K1): a cloud team's games are the games the cloud lists for its team ID and does not mark discarded, plus this device's not-yet-uploaded games for that team ID. Name matching stays for device-only teams and guests. This changes what Stats counts, so it needs Giovanni's approval and a D- entry. No server or stored-format change is expected.",
+      "acceptance": [
+        "Two devices signed in to the same team show the same record, game count and season lines after sync.",
+        "A device's unsent plays still count offline, with a visible note.",
+        "Guest statistics do not change."
+      ],
+      "auditRefs": "IA-01, K1, Q1, section 5.4",
+      "related": ["{{N2}}", "{{N9}}", "{{N21}}", "#46 (B-222)", "#47 (B-223)", "#48 (B-224)"],
+      "subIssues": [47]
+    },
+    {
+      "key": "N2",
+      "title": "Show where each team and game is saved, and offer to add a device-only game to its cloud team",
+      "labels": ["type:finding", "area:sync", "area:ui", "gate:needs-decision", "gate:baseline-approval"],
+      "status": "Needs decision", "priority": "P1", "size": "M", "decisions": ["D-58", "D-67"],
+      "schedule": "After {{N1}}",
+      "section": "Local and cloud teams look alike",
+      "description": "After a failed sign-in a scorer started locally; after signing in there were two teams named IHT/FT and it was unclear which one held the game or whether another device could see it (audit IA-02; the Raccoons game, #55). Proposed: team lists, \"Playing for\" and game lists label a device-only team or game \"On this device only\"; when a device-only game matches a cloud team the account can score for, offer an explicit, confirmed \"Add this game to <team>\" that names who will see it (audit Q2; extends D-67, including the game that is open). #46 covers how a downloaded copy of a teammate's game is labelled (today it also reads \"Saved on this device\"); the two labels must stay distinct.",
+      "acceptance": [
+        "A device-only team with a cloud team's name is distinguishable in every list.",
+        "Nothing is added to a cloud team without confirmation.",
+        "The label stays correct when switching from signed-out to signed-in use.",
+        "A downloaded copy of a teammate's game is not labelled \"On this device only\" (#46)."
+      ],
+      "auditRefs": "IA-02, Q2",
+      "related": ["{{N1}}", "#46 (B-222)", "#55 (B-230)"],
+      "blockedBy": ["N1"]
+    },
+    {
+      "key": "N3",
+      "title": "One team screen for every entry path, opened by tapping the team name",
+      "labels": ["type:design", "area:ui", "gate:needs-decision", "gate:baseline-approval"],
+      "status": "Needs decision", "priority": "P1", "size": "L", "decisions": ["D-56", "D-61"],
+      "schedule": "Needs a spec (navigation restructuring); audit K3, Q4",
+      "section": "Team dashboard hidden behind Edit; team dashboard differs by route; Home and Teams overlap",
+      "description": "Teams opens a list and the dashboard is reached through Edit, which reads as changing team details. Depending on the route, the same Captain gets the team dashboard (Overview, Roster, Games, Access) or the older \"Edit team\" editor (Roster, Lineups, Games, no Access) (audit IA-07: ACCOUNT → League Admin → Open team and in-game Teams → Edit open the older editor). Proposed: the dashboard is the only team screen for signed-in users, opened by tapping the team name; guests keep the current flow until a later spec. When a section is hidden for a role, say why instead of falling back silently. The spec also answers what Home is for after sign-in (pilot: \"Clarify what Home is for after sign-in\").",
+      "acceptance": [
+        "Every signed-in entry path opens the same screen with the same sections for the same team and role.",
+        "Back returns to where the person came from.",
+        "A hidden section is explained."
+      ],
+      "auditRefs": "IA-07, IA-14, K3, Q4",
+      "related": ["{{N4}}", "{{N5}}", "{{N18}}"]
+    },
+    {
+      "key": "N4",
+      "title": "Remove the duplicate Quick links panel from the team dashboard",
+      "labels": ["type:finding", "area:ui", "gate:baseline-approval"],
+      "status": "Ready", "priority": "P2", "size": "S", "decisions": ["D-58"],
+      "schedule": "v1.2.0 candidate; a visible change needs baseline approval (D-58)",
+      "section": "Home and Teams overlap; duplicate Quick links",
+      "description": "On the dashboard, Schedule Game is already the prominent action; Quick links (`TeamDashboard.tsx:342`) repeats it (\"Schedule a game\") and the Roster tab. Remove the panel and keep Schedule Game prominent for roles that may schedule (Co-Captain and above, through `src/sync/permissions.ts`).",
+      "acceptance": [
+        "No action is lost for any role.",
+        "Schedule Game stays reachable in one tap from the dashboard."
+      ],
+      "related": ["{{N3}}"]
+    },
+    {
+      "key": "N5",
+      "title": "During a game, Teams opens the game's team and one control returns to the same scoring session",
+      "labels": ["type:finding", "area:ui", "gate:needs-decision", "gate:baseline-approval"],
+      "status": "Needs decision", "priority": "P1", "size": "M", "decisions": ["D-47", "D-61"],
+      "schedule": "Changes the in-game Teams tab (D-61); audit IA-08",
+      "section": "Teams loses the live game's context",
+      "description": "The scoring bar's Teams opens the device-wide teams list and the older editor, not the team being scored. Other observed exits (audit IA-08): the brand mark is the only way to Home; the header avatar opens Account with no navigation and its Back lands on More; Account → Team access swaps the game navigation for the app navigation. Proposed: in-game Teams opens the active team's dashboard; a persistent control returns to the same batter and runners; Account's Back returns to the screen it came from (the last part is \"safe now\" in audit section 5.3 and could ship alone).",
+      "acceptance": [
+        "From Score, Teams shows the game's team.",
+        "One tap returns to the same scoring session from Teams, Stats and Account."
+      ],
+      "auditRefs": "IA-08, section 5.3",
+      "related": ["{{N3}}"]
+    },
+    {
+      "key": "N6",
+      "title": "The roster editor returns to the teams list after about 30 seconds",
+      "labels": ["type:bug", "area:lineup", "area:ui", "area:sync"],
+      "status": "Triage", "priority": "P1", "size": "S–M",
+      "schedule": "v1.2.0 candidate; reproduce on v1.1.0 first",
+      "section": "Roster closes after about 30 seconds",
+      "description": "After Teams > Edit > Roster, the app returned to the full teams list roughly every 30 seconds. Other routes were not checked. Unverified leads: the sync engine polls every 30 s (`POLL_MS = 30_000`, `src/sync/engine.ts:88`) and re-checks the role on the same interval. The older editor keeps the open team in local state (`edit` in `TeamsForContext`, `src/components/Teams.tsx:72`) and closes it when `allowed()` turns false (`Teams.tsx:85`, re-run whenever `teams`, `canReadDraft` or `canEdit` change). A sync that briefly reports the team as not editable, or that changes `draftContext` (the component's key, `Teams.tsx:61`), would close or remount the editor. The audit observed that roster drafts survive navigation (C03, C04), so unsaved edits may be kept even though the screen closes; confirm.",
+      "extra": [
+        ["Re-test first", "`14a8a9c` (\"Keep the open screen while a sync re-reads downloaded games\", in v1.1.0) landed after the pilot games. It changes only how `App.tsx` keeps the game library and the open game's access check during a sync; neither unmounts Teams, so it probably does not fix this. Re-test on a v1.1.0 build before fixing, and close this issue if it no longer happens."]
+      ],
+      "acceptance": [
+        "A regression test that holds the roster open across a sync poll fails first and then passes.",
+        "The roster stays open until the user leaves.",
+        "Drafts are kept."
+      ],
+      "auditRefs": "C03, C04"
+    },
+    {
+      "key": "N7",
+      "title": "Ignore all whitespace pasted into an invitation code",
+      "labels": ["type:hardening", "area:auth"],
+      "status": "Ready", "priority": "P2", "size": "S",
+      "schedule": "v1.2.0 candidate; no server change",
+      "section": "Invitation code awkward on a phone",
+      "description": "An extra space can come along when pasting the invitation. The server already strips leading and trailing spaces (`btrim(p_code)` in `accept_invitation`, `20261129000200_v090_functions.sql:439`, and in the preview function, `20261210000100_v092_team_admins_roster_profiles.sql:64`), but `btrim` strips only the space character, so a pasted newline, tab or non-breaking space, or a space inside the code, still fails as \"not valid for this email\". The client sends the code as typed to the preview (`Cloud.tsx:545`, `invitationPreview(join)`). The fake cloud trims with JavaScript `trim()` (`fakeGateway.ts:338`, `:622`), which also removes a trailing newline or non-breaking space, so tests against the fake pass where the real server refuses. Codes are hexadecimal, so removing all whitespace on the client before preview and accept is safe. Keep the fake consistent with the server for the code it receives.",
+      "acceptance": [
+        "Unit tests for a code with a trailing newline, a non-breaking space and an internal space.",
+        "Preview and accept both succeed for those codes."
+      ],
+      "related": ["{{N8}}"]
+    },
+    {
+      "key": "N8",
+      "title": "A shorter invitation code, or an invitation link, that can be checked on a phone",
+      "labels": ["type:design", "area:auth", "area:ui", "gate:needs-decision", "gate:baseline-approval"],
+      "status": "Needs decision", "priority": "P2", "size": "M",
+      "schedule": "Giovanni to choose link or shorter code (audit Q6); pair with #44",
+      "section": "Invitation code awkward on a phone",
+      "description": "The invitation is a 64-character hex code (two UUIDs without hyphens, `v090_functions.sql`) and is longer than the visible field (audit IA-10). Options: (A) an invitation link that carries today's code (no server change; email binding and one-time use stay); (B) a shorter code, which changes server generation and needs `gate:migration` (migration, pgTAP, fake cloud and contract cases in one task); (C) show the pasted code grouped in blocks so it can be inspected. Recommended: A, with C as the fallback for typing.",
+      "acceptance": [
+        "A Scorer joins from what the Captain sent without retyping it.",
+        "The join preview still names the team and role."
+      ],
+      "auditRefs": "IA-10, Q6",
+      "related": ["{{N7}}", "#44 (B-220)"]
+    },
+    {
+      "key": "N9",
+      "title": "Roll Previous Lineup names its source game and what carries forward",
+      "labels": ["type:finding", "area:lineup", "area:ui", "gate:needs-decision", "gate:baseline-approval"],
+      "status": "Needs decision", "priority": "P1", "size": "M", "decisions": ["D-70"],
+      "schedule": "v1.2.0 candidate; Giovanni to decide which order carries forward",
+      "section": "Roll Previous Lineup produced an unexpected order",
+      "description": "In the second game the scorer expected game 1's call-ups, new names and order changes to carry forward; the rolled order looked like a default or preset. What the code does (`src/domain/rollingLineup.ts:39`, `RollPreviousLineup.tsx`): it rotates game 1's starting slots to the batter due next, prefers each slot's final occupant, restores the starter when the substitute is not batting today, keeps only the players in the setup's current list, and puts new batters last. The source game is this device's latest Final game for the team, matched by its cloud team binding when it has one and otherwise by team name (`previousFinal`, audit C-1). So a call-up from game 1 who is not in today's default list likely drops out, which matches the report (unverified). The message already names the opponent and date, but not which order (starting or final) or which players were dropped or added.",
+      "extra": [
+        ["Decide", "Whether game 1's final occupants and call-ups carry into today's list. Show the source game, \"continues from <batter>\", and the players carried, dropped and added before applying."]
+      ],
+      "acceptance": [
+        "The person can say beforehand which lineup will appear, and it does (audit pilot criterion 8).",
+        "A call-up who played game 1 keeps the same player ID (#56)."
+      ],
+      "auditRefs": "C-1, pilot criterion 8",
+      "related": ["{{N1}}", "{{N10}}", "#56 (B-231)", "#58 (B-233)"]
+    },
+    {
+      "key": "N10",
+      "title": "Saved lineups store the batting order only; today's bench is chosen at setup",
+      "labels": ["type:design", "area:lineup", "gate:needs-decision"],
+      "status": "Needs decision", "priority": "P2", "size": "M",
+      "schedule": "Changes the saved-lineup format; may need `gate:migration` once designed",
+      "section": "Saved lineups include absent players",
+      "description": "Default and preset lineups carry a bench into every game, so call-ups who are not at the field end up in the game roster and the box score (#54). A bench is rare in league games but likelier in playoffs and tournaments. Proposed: a saved lineup holds the batting order; Setup offers \"Add to bench\" from the team roster for today's game. Existing saved lineups with a bench need a defined treatment (keep as is, or drop the bench on next save). This changes a persisted structure, so it needs approval and a D- entry.",
+      "acceptance": [
+        "A game started from a saved lineup has an empty bench unless the scorer adds players.",
+        "Existing saved lineups still load."
+      ],
+      "related": ["{{N9}}", "#54 (B-229)", "#56 (B-231)", "#58 (B-233)"]
+    },
+    {
+      "key": "N11",
+      "title": "ROE is a team statistics preference; do not ask for it again under League rules",
+      "labels": ["type:finding", "area:ui", "area:stats", "gate:baseline-approval"],
+      "status": "Triage", "priority": "P2", "size": "S", "decisions": ["D-58"],
+      "schedule": "Confirm the screen first",
+      "section": "ROE still appears under League rules",
+      "description": "ROE was understood to be the team's stat-keeping choice (Team settings → ROE default), but it appeared again under League rules during setup. In code, the setup summary shows \"ROE: ON (team default)\" or \"Ask before this game\" (`Setup.tsx:228`), and the League rules page always renders an ROE control (`Setup.tsx:351`), preloaded from the team default. Proposed: with a team default set, show it read-only as \"Team setting: ROE ON\", with a link to change it for this game only if Giovanni wants a per-game override; ask only when the team has no default.",
+      "acceptance": [
+        "A team with an ROE default is not asked again during setup.",
+        "The game still records the ROE choice it used."
+      ]
+    },
+    {
+      "key": "N12",
+      "kind": "evidence",
+      "title": "Evidence: iPhone 14 keyboard opening during scoring or player-name edits",
+      "labels": ["type:evidence", "area:ui"],
+      "status": "Needs evidence", "priority": "P3",
+      "schedule": "Requested 2026-12-23",
+      "section": "iPhone keyboard felt intrusive",
+      "description": "On an iPhone 14 the keyboard seemed to open often, possibly during player-name edits; on a Galaxy S24 the app felt close to native. Screens not recalled. Needed: the screen and control each time the keyboard opens unexpectedly, the iOS version, and whether it was Safari or the installed app. Some appearances may be normal (a focused text field).",
+      "purpose": "Decide whether there is a bug (for example autofocus on a text field) before changing anything."
+    },
+    {
+      "key": "N13",
+      "title": "Advanced runner screen: the batter and every runner's outcome visible together",
+      "labels": ["type:finding", "area:scoring", "area:ui", "gate:baseline-approval"],
+      "status": "Triage", "priority": "P1", "size": "M", "decisions": ["D-58"],
+      "schedule": "Needs screenshots at 360 px and 390 px; may need a spec",
+      "section": "Advanced runner screen takes too much scrolling",
+      "description": "On a single with a runner on first, the default places runners on first and second. When the lead runner reaches third, the advanced screen handles it, but spacing and scrolling make it easy to miss another runner. Proposed: one compact row per runner (batter included) with the outcome controls on that row, so all rows fit on a 390 px screen without scrolling, keeping 44 px minimum targets and 8 px between scoring targets. Presentation only: no change to how runner outcomes are recorded.",
+      "acceptance": [
+        "With bases loaded, the batter and three runners fit without scrolling at 390 px and normal text size.",
+        "Existing scoring tests pass unchanged."
+      ],
+      "related": ["{{N14}}"]
+    },
+    {
+      "key": "N14",
+      "title": "Review the whole play at a glance before confirming",
+      "labels": ["type:design", "area:scoring", "area:ui", "gate:baseline-approval"],
+      "status": "Needs decision", "priority": "P2", "size": "M",
+      "schedule": "After {{N13}}; Giovanni to decide whether it adds a step",
+      "section": "Bases loaded: review the whole play at a glance",
+      "description": "Bases loaded, runner from third out at home, a throwing error and another run scores: the scorer must account for everyone without scrolling back. Proposed: a one-line-per-player summary (for example \"R3 out at home · R2 scores (E6) · R1 to 3rd · Batter to 2nd\") above Confirm, built from the same play the engine records. Whether it is always shown or only for plays with two or more runners is the decision.",
+      "acceptance": [
+        "The summary matches the recorded play in engine tests.",
+        "Confirming takes no extra tap for a simple play."
+      ],
+      "related": ["{{N13}}"],
+      "blockedBy": ["N13"]
+    },
+    {
+      "key": "N15",
+      "title": "One read-only Game page per game: box score, play-by-play and game file",
+      "labels": ["type:design", "area:ui", "area:stats", "gate:needs-decision", "gate:baseline-approval"],
+      "status": "Needs decision", "priority": "P1", "size": "L", "decisions": ["D-61"],
+      "schedule": "Needs a spec and a D- entry extending D-61 (audit K2, Q3)",
+      "section": "Finding the play-by-play was difficult",
+      "description": "No clear path led from a finished game to its play-by-play; it seemed reachable only on the scoring device. The audit confirms (IA-05): Home's Recent scores and the team's Saved games cannot be tapped; Stats → Games opens a box score without play-by-play; a Captain or Co-Captain never sees \"View Game Summary\" (`TeamDashboard.tsx:238`), because summary is the last primary action and Schedule comes first (`src/domain/teamActions.ts:205-218`); other routes load the game into the scoring slot. Proposed: a read-only Game page per game ID, opened from Home, the dashboard and Stats, without replacing the open game; it reuses `BoxScore`, the Scorebook in read-only mode and the existing exports (one home for #55's game file). Interim (audit section 5.3): make Recent scores open the existing read-only box score.",
+      "acceptance": [
+        "An authorized teammate on another device opens the box score and play-by-play of a finished game from game history without loading it for scoring."
+      ],
+      "auditRefs": "IA-05, K2, Q3, section 5.3",
+      "related": ["#55 (B-230)"]
+    },
+    {
+      "key": "N16",
+      "kind": "investigation",
+      "title": "Old test games reappeared after clearing Chrome site data",
+      "labels": ["type:investigation", "area:sync"],
+      "status": "Triage", "priority": "P2", "size": "S–M",
+      "schedule": "Investigate before #47 is decided",
+      "section": "Old test games reappeared after clearing Chrome data",
+      "description": "After clearing site data in Chrome on a phone, several old test games appeared again in the games list. Their earlier status and the reason are unknown. Unverified lead: a device-only removal is stored in this device's hidden list (`syncStore.hiddenGames`, IndexedDB), which clearing site data erases; the cloud still lists games that were never discarded for the team, so the device downloads them again. The Started card (#48) is another way a game returns. Evidence needed: the games' names or short IDs, and whether each was removed on this device, discarded for the team, or neither.",
+      "outcome": "State which games a fresh device should show and why; then decide whether a device-only removal should follow the account (a decision, related to #47).",
+      "related": ["#47 (B-223)", "#48 (B-224)"]
+    },
+    {
+      "key": "N17",
+      "title": "Discard shows the same action, and the same reason when unavailable, on every path",
+      "labels": ["type:bug", "area:sync", "area:ui", "gate:baseline-approval"],
+      "status": "Triage", "priority": "P1", "size": "M", "decisions": ["D-25", "D-58"],
+      "schedule": "With #46; consolidate the gate in `permissions.ts`",
+      "section": "Discard changes depending on the route",
+      "description": "Under one login, More > Stats > Games showed Discard game; the box score shown right after finishing lacked it; the Game panel showed it greyed out. The audit (Discard by entry path) found the Game ⋯ button is disabled by scoring authority (`scoringDisabled`, `App.tsx:860`, passed to `GameControls`), not by discard permission, while the Stats path is not, and the discard rule lives in `src/sync/gameIntegrity.ts` (`mayDiscardForTeam`) instead of `src/sync/permissions.ts` (IA-13). Proposed: one discard capability from `src/sync/permissions.ts` for every path, and a stated reason whenever it is unavailable (offline, no permission). The team-wide versus device-only prompt for downloaded copies stays with #46. No server rule change.",
+      "acceptance": [
+        "For each role and copy state, Stats, the post-game box score and the Game panel offer the same action.",
+        "A disabled action names its reason.",
+        "A test covers the mirror for each path."
+      ],
+      "auditRefs": "IA-13, \"Discard by entry path\"",
+      "related": ["#46 (B-222)"]
+    },
+    {
+      "key": "N18",
+      "title": "Put discarded-game recovery near Games and say how long games stay there",
+      "labels": ["type:finding", "area:sync", "area:ui", "gate:baseline-approval"],
+      "status": "Needs decision", "priority": "P2", "size": "S–M", "decisions": ["D-58"],
+      "schedule": "Placement is navigation; fold into {{N3}}'s spec if that is scheduled first",
+      "section": "Discarded games buried under Access",
+      "description": "The Discarded games list is in Team Access (`Cloud.tsx:200`), found by accident in the area used to grant permissions; it was unclear how long games stay there. Proposed: show \"Discarded games\" in the team's Games section, visible to roles that may undiscard (Captain, through `src/sync/permissions.ts`), with a line stating that discarded games are kept and can be restored.",
+      "acceptance": [
+        "A Captain finds and restores a discarded game from Games.",
+        "Other roles do not see the restore control."
+      ],
+      "related": ["{{N3}}", "{{N19}}"]
+    },
+    {
+      "key": "N19",
+      "kind": "question",
+      "title": "Question: should discarded games ever be permanently deleted or cleaned up automatically?",
+      "labels": ["type:question", "area:sync", "gate:needs-decision"],
+      "status": "Needs decision", "priority": "P3",
+      "schedule": "Question for Giovanni",
+      "section": "Discarded games buried under Access",
+      "description": "The pilot suggested an optional permanent delete and automatic cleanup after a recovery window (no duration given). Cloud game logs are append-only and hash-chained (invariant 3), and #47 rejected age-based deletion of local games because a device-only game may be the only record. Recommended: no permanent deletion of cloud events; optionally hide discarded games from the list after a window while keeping them restorable. Any purge needs a D- entry.",
+      "related": ["{{N18}}", "#47 (B-223)"]
+    },
+    {
+      "key": "N20",
+      "title": "Box score: remove the PA, BB2 and HR breakdown; list homers in the batting summary",
+      "labels": ["type:finding", "area:stats", "area:ui", "gate:baseline-approval"],
+      "status": "Ready", "priority": "P2", "size": "S", "decisions": ["D-58"],
+      "schedule": "v1.2.0 candidate with #54; a visible change needs baseline approval (D-58)",
+      "section": "Condensed box score includes unnecessary rows",
+      "description": "The condensed box score has a \"Plate appearances, BB2 and HR breakdown\" disclosure (`BoxScore.tsx:83`). Proposed: remove it from the condensed box score, list home runs in the batting summary line (HR(F) and HR(I) as today's labels), and keep PA and two-base walks (BB2) in the detailed exports. Display only: no credit or stored data changes.",
+      "acceptance": [
+        "The box score still shows every home run.",
+        "The CSV exports keep PA and BB2."
+      ],
+      "related": ["#54 (B-229)"]
+    },
+    {
+      "key": "N21",
+      "title": "Team-defined seasons",
+      "labels": ["type:design", "area:stats", "gate:needs-decision"],
+      "status": "Needs decision", "priority": "P2", "size": "L", "decisions": ["D-57", "D-70"],
+      "schedule": "After {{N1}}; may need `gate:migration` if seasons are stored for cloud teams",
+      "section": "A calendar year may split a winter season",
+      "description": "Seasons follow the calendar year: `seasonKey` is the team name plus the first four characters of the game date (`src/domain/library.ts:70`). A winter league can span December 2026 and January 2027, and a team can play in overlapping leagues. Proposed: a team defines named seasons (start and end dates, or games assigned to a season); a later tournament could group its own games. Season statistics stay derived from plays; only the grouping is stored.",
+      "acceptance": [
+        "A season spanning two calendar years shows one set of season totals.",
+        "Games outside any defined season keep today's calendar-year grouping."
+      ],
+      "related": ["{{N1}}"],
+      "blockedBy": ["N1"]
+    }
+  ],
+  "comments": [
+    { "issue": 45, "body": "Pilot feedback 2026-12-20 confirms the need: \"Allow an eligible player to move down the order during a game without having to declare him unavailable.\" No scope change." },
+    { "issue": 49, "body": "Pilot feedback 2026-12-20: \"one out, two different statistical outcomes\" is this case. This issue prevents it at the moment it happens; correcting it afterwards is #50." },
+    { "issue": 50, "body": "Pilot feedback 2026-12-20 asks to \"correct that specific play and the batter's statistics while preserving the out, score and later plays\". That is option (A). Recommended: (A) when Giovanni decides; it still needs his approval and a D- entry." },
+    { "issue": 55, "body": "Acceptance criteria from the pilot feedback 2026-12-20:\n- The game file action has one label and one file name on every path. Today it is \"Save game file (JSON)\" under Game ⋯ (saved as `diamond-ledger-v0.5-backup.json`) and \"Download JSON backup\" in Stats → Games.\n- The export notes say which file restores a game (already proposed above).\n\nRelated: {{N15}} (read-only Game page), which may become the game file's single home." },
+    { "issue": 54, "body": "Acceptance criteria from the pilot feedback 2026-12-20 (this chooses \"leave unused bench players out\" from the proposal above):\n- An unused bench player is left out.\n- A pinch runner who entered stays listed even with all zeroes, marked as a substitute.\n- A courtesy runner is shown as a courtesy runner, not as a substitute, and is listed only if the box score already shows courtesy runs.\n\nDisplay only. The breakdown disclosure in the same box score is {{N20}}; schedule them together. The saved-lineup bench that causes the extra rows is {{N10}}." },
+    { "issue": 46, "body": "Pilot feedback 2026-12-20: under one login, Discard differed by route (Stats → Games, the post-game box score, the Game panel). The route-specific gating is {{N17}}; the team-wide versus device-only prompt stays here. The \"On this device only\" label for device-only teams and games is {{N2}}; it must stay distinct from this issue's downloaded-copy status." },
+    { "issue": 47, "body": "Now a sub-issue of {{N1}}. The information-architecture audit (section 5.4, `docs/audits/information-architecture-audit.md`) recommends landing this sync rule as part of the team-games read model, not on top of name matching. Related: {{N16}} (old games returning after clearing site data) should be investigated before this is decided." },
+    { "issue": 48, "body": "Possibly related: {{N16}} (old test games reappeared after clearing Chrome site data). The Started card is one way a game returns." },
+    { "issue": 44, "body": "Related: {{N8}} (invitation link or shorter code). Pair them when scheduling; {{N7}} covers pasted whitespace." },
+    { "issue": 56, "body": "Related: {{N9}} (Roll Previous Lineup: which players and call-ups carry forward) and {{N10}} (saved lineups without a bench). A call-up carried from one game to the next should keep the same player ID." },
+    { "issue": 58, "body": "Related: {{N9}} (Roll Previous Lineup: which players and call-ups carry forward) and {{N10}} (saved lineups without a bench)." }
+  ]
+}
