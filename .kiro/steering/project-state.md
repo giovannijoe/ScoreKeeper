@@ -5,6 +5,7 @@ Release facts only: tags, merge commits, deploys and pending typed approvals. Up
 - Development site: https://scorekeeper-dev.pages.dev, deployed from `deploy/development` (v1.1.0 content, `5b2990e`, deploy run 51673100169, 2026-12-24).
 - Production: no instance yet (D-14). `deploy/production` is never pushed without Giovanni's separate approval.
 - In progress: **v1.2.0** on `feature/v1.2.0` (name confirmed 2026-12-24), milestone `v1.2.0`. Spec to be regenerated, including call-up tracking (#58).
+- v1.2.1 (WP-1: #89, #90, #91, part of #48; D-76) merged into `feature/v1.2.0` ("Merge v1.2.1", PR #92, merge commit `a3f7667`, CI run 51731280824). Not deployed; its issues stay Awaiting release until v1.2.0 reaches `main`.
 ## Pending approvals
 - None.
 ## Waiting on Giovanni

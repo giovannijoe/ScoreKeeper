@@ -11,7 +11,7 @@ This is an existing, working slowpitch softball scorekeeping app in incremental 
 - Do not start a full spec workflow for a minor change. Releases use one spec each (`.kiro/specs/`).
 
 ## Product invariants
-1. Local first, cloud second: never block live scoring on connectivity; distinguish saved locally from saved to the cloud.
+1. Cloud first, never blocked offline (D-78): for a team game the server's record is authoritative, and each device keeps a cache of it and an outbox of plays not yet accepted. Save every play on the device before upload, never block live scoring on connectivity, and distinguish saved on this device from accepted by the cloud. Device-only and guest games stay on the device until added to a team.
 2. No unauthorized writes: the server enforces permissions; hiding something in the UI is not security.
 3. History stays true: cloud game logs are append-only and hash-chained; frozen game formats replay exactly; statistics are recalculated from plays, never stored; player identities and imported records are never silently changed. Local game-library writes and deletes go only through `src/storage/persistence.ts`.
 4. Team scorebooks stay independent: an official league score is a separate future authority.

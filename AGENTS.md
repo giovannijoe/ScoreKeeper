@@ -74,8 +74,12 @@ clarification before changing protected behaviour.
 - Keep synchronization and capability mirrors in src/sync/.
 - Keep React screens focused on presentation and interaction.
 - Preserve src/frozen/ and read-only historical replay.
-- Preserve offline scoring and local-first saves.
-- Distinguish local and cloud save status.
+- Team games are cloud first (D-78): the server's record is
+  authoritative; each device keeps a cache and an outbox of plays not
+  yet accepted. Device-only and guest games stay on the device.
+- Preserve offline scoring: save every play on the device before
+  upload, and never block scoring on a lack of connectivity.
+- Distinguish saved on this device from accepted by the cloud.
 - Preserve append-only, hash-chained cloud history.
 - Derive statistics from plays. Never store derived statistics.
 - Preserve player identities, imported records and team independence.
