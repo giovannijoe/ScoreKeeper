@@ -85,6 +85,8 @@ export interface EngineOptions {
   onLocalChange?: (what: 'teams' | 'profiles' | 'games') => void;
 }
 
+/** v1.2.1 (#48): the team's latest copy of a game for a list's Open action, or why it is not offered. */
+export type LatestGame = { ok: true; state: GameState; source: GameTeamBinding } | { ok: false; reason: 'unavailable' | 'discarded' | 'hidden' };
 export const RETRY_MIN_MS = 2_000, RETRY_MAX_MS = 300_000, POLL_MS = 30_000;
 export const retryDelay = (failures: number, random: () => number): number => {
   const base = Math.min(RETRY_MAX_MS, RETRY_MIN_MS * 2 ** Math.max(0, failures - 1));
@@ -888,10 +890,17 @@ export class SyncEngine {
     return sync?.status === 'cloud-saved' ? null : sync?.problem ?? 'Your team is kept on this device and will upload when the cloud can be reached.';
   }
   /** The cloud's copy of a game someone else is scoring, verified and replayed (for "Load it" on the open game). */
-  async latest(gameId: string): Promise<{ state: GameState; source: GameTeamBinding } | null> {
+  /** v1.2.1 (#48): a game discarded for the team is never downloaded from a list, and a game removed from this device only when
+   *  the person chose to download it again (`includeHidden`); the reason lets the screen say which. */
+  async latest(gameId: string, { includeHidden = false }: { includeHidden?: boolean } = {}): Promise<LatestGame> {
     const row = this.rows.get(gameId);
-    return row && this.roles.has(row.team_id) ? { state: (await downloadGame(this.ctx, row.team_id, gameId, row)).state, source: { userId: this.ctx.userId, teamId: row.team_id, upload: false } } : null;
+    if (!row || !this.roles.has(row.team_id)) return { ok: false, reason: 'unavailable' };
+    if (row.discarded_at) return { ok: false, reason: 'discarded' };
+    if (!includeHidden && (await this.ctx.store.hiddenGames(this.ctx.userId)).has(gameId)) return { ok: false, reason: 'hidden' };
+    return { ok: true, state: (await downloadGame(this.ctx, row.team_id, gameId, row)).state, source: { userId: this.ctx.userId, teamId: row.team_id, upload: false } };
   }
+  /** v1.2.1 (#48): the person downloaded a game again that they had removed from this device; sync keeps it here from now on. */
+  async keepHere(gameId: string): Promise<void> { await this.ctx.store.unhideGame(this.ctx.userId, gameId); await this.refresh({}); }
   /** v0.9.4 (D-26): active cloud games of the team with the same date and opponent, from the last list this device read. */
   duplicates(teamId: string, date: string, opponent: string, newGameId?: string): CloudGameRow[] {
     return this.roles.has(teamId) ? duplicateGames([...this.rows.values()], teamId, date, opponent, newGameId) : [];

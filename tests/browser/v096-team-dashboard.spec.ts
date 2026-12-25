@@ -3,7 +3,7 @@
 // Owner is teams.owned_by, so a Standard User Captain keeps every Captain action (D-42).
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { allow, device, email, makeTeam, nextSeq, openAccount, pill, signIn, strikeout } from './cloud-support.ts';
+import { allow, back, device, email, makeTeam, nextSeq, openAccount, pill, signIn, startFor, strikeout } from './cloud-support.ts';
 import { backup, seasonGame } from './fixtures.ts';
 import { importTeams, openSetup, SLUGGERS, toConfirm, toLineup } from './setup-helpers.ts';
 import { tap } from './support.ts';
@@ -327,6 +327,85 @@ test.describe('v0.9.6 Team dashboard', () => {
       await expect(scorer.page.locator('.saved-play-bar')).toBeVisible();
     } finally {
       await owner.context.close(); await scorer.context.close();
+    }
+  });
+});
+// v1.2.1 (WP-1): opening a game from a list never replaces this device's own plays (#89), and summaries never show a game the
+// current account cannot read (#90). Both reproduce the independent audit's E3 and E4 and failed before the fix.
+test.describe('v1.2.1 protect plays and private results', () => {
+  test.describe.configure({ timeout: 300_000 });
+  const downloadMine = async (page: Page): Promise<{ events: { id: string }[] }> => {
+    await openAccount(page);
+    const conflicts = page.getByRole('region', { name: 'Conflicts' });
+    const download = page.waitForEvent('download');
+    await conflicts.getByRole('button', { name: 'Download my version' }).click();
+    const stream = await (await download).createReadStream();
+    return JSON.parse(Buffer.concat(await stream.toArray()).toString('utf8'));
+  };
+  test('after an offline take-over, the Started card does not replace this device\'s plays, and Download my version stays this device\'s (#89)', async ({ browser }) => {
+    const ownerEmail = email('guard-owner'), team = `Guard ${nextSeq()}`;
+    const a = await device(browser), a2 = await device(browser);
+    try {
+      await allow(a.page, ownerEmail);
+      await signIn(a.page, ownerEmail);
+      await makeCloudTeam(a.page, team);
+      await schedulePlan(a.page, team, 'Guard Owls', '2026-12-27');
+      await openTeamFromHome(a.page, team);
+      await startPreparedGame(a.page, 'Guard Owls', '2026-12-27');
+      await strikeout(a.page); await expect(pill(a.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
+      await a.context.setOffline(true); await strikeout(a.page); await expect(pill(a.page)).toHaveText('● Local Saved');
+      // The same account takes over on a second device and records a different second play.
+      await signIn(a2.page, ownerEmail);
+      const games = a2.page.getByRole('region', { name: 'Games and sync' });
+      await expect(games).toContainText('Scoring on another device', { timeout: 15_000 });
+      a2.page.once('dialog', d => void d.accept()); await games.getByRole('button', { name: 'Take over scoring' }).click();
+      await expect(a2.page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
+      await strikeout(a2.page); await expect(pill(a2.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
+      await a.context.setOffline(false);
+      await expect(pill(a.page)).toHaveText('▲ Conflict', { timeout: 30_000 });
+      const before = await downloadMine(a.page);
+      expect(before.events).toHaveLength(2);
+      // The detour: the team's Started card for the same game.
+      await openTeamFromHome(a.page, team);
+      await section(a.page, 'Games').click();
+      await a.page.getByRole('list', { name: 'Started scheduled games' }).getByRole('button', { name: 'Open game' }).click();
+      await expect(a.page.getByText('This device has plays for this game that the copy being opened does not have, so nothing was replaced.', { exact: false })).toBeVisible();
+      const after = await downloadMine(a.page);
+      expect(after.events.map(e => e.id)).toEqual(before.events.map(e => e.id));
+    } finally {
+      await a.context.close(); await a2.context.close();
+    }
+  });
+  test('after sign-out, a same-named device team shows nothing of the account\'s open game (#90)', async ({ browser }) => {
+    const ownerEmail = email('namesake-owner'), team = `Comets ${nextSeq()}`;
+    const a = await device(browser);
+    try {
+      await allow(a.page, ownerEmail);
+      await signIn(a.page, ownerEmail);
+      await makeCloudTeam(a.page, team);
+      await startFor(a.page, team, { opponent: 'Private Hawks', date: '2026-12-26' });
+      await strikeout(a.page); await expect(pill(a.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
+      a.page.once('dialog', d => void d.accept());
+      await openAccount(a.page); await tap(a.page, 'Sign out');
+      await expect(a.page.getByRole('region', { name: 'Sign in' })).toBeVisible();
+      await back(a.page);
+      await expect(a.page.getByRole('heading', { name: 'Scorebook belongs to another account' })).toBeVisible();
+      await tap(a.page, 'Set up a new game');
+      await expect(a.page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
+      await makeTeam(a.page, team);   // a device team with the cloud team's name
+      await tap(a.page, 'Manage teams & rosters');
+      await tap(a.page, `Edit ${team}`);
+      await expect(a.page.getByRole('heading', { name: team, exact: true })).toBeVisible();
+      await expectPrimary(a.page, 'Schedule Game');   // not Resume Scoring for the other account's game
+      await expect(a.page.locator('section[aria-labelledby="team-overview-heading"]')).not.toContainText('Private Hawks');
+      await section(a.page, 'Games').click();
+      await expect(a.page.locator('.team-dashboard')).toBeVisible();
+      await expect(a.page.locator('.team-dashboard')).not.toContainText('Private Hawks');
+      await a.page.reload();
+      await expect(a.page.locator('.team-dashboard')).toBeVisible();
+      await expect(a.page.locator('.team-dashboard')).not.toContainText('Private Hawks');
+    } finally {
+      await a.context.close();
     }
   });
 });

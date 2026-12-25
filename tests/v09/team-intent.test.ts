@@ -229,7 +229,7 @@ test('team download and claim persist account/team provenance; game exports leav
     assert.deepEqual(await exportedGames(tabletStore, userId), ['local-only']);
     assert.equal(await mayReadGame(userId, tabletStore, game.config.id, allow), false);
   }
-  const latest = await tablet.engine.latest(game.config.id); assert.ok(latest);
+  const latest = await tablet.engine.latest(game.config.id); if (!latest.ok) throw new Error(`not opened: ${latest.reason}`);
   assert.equal(await saveCloudGame(latest.state, 1, latest.source, w.other.id, tabletStore, allow), 2);
   assert.equal((await disk.loadGame()).state?.config.id, game.config.id);
   const claim = await tablet.engine.becomeScorer(game.config.id, 'claim'); assert.ok('state' in claim);
@@ -441,7 +441,9 @@ test('a stale tab cannot download the saved game or roster conflict after confir
   const gameConflict = await store.addConflict({ userId: account, teamId, gameId: 'no-local-game', case: 'C4', createdAt: at, detail: 'game copy', json: '{"kept":"game"}' });
   const rosterConflict = await store.addConflict({ userId: account, teamId, gameId: null, case: 'record', createdAt: at, detail: 'roster copy', json: '{"kept":"roster"}' });
   assert.equal(await conflictExportJson(account, staleTab, gameConflict, undefined, allow), gameConflict.json);
-  assert.equal(await conflictExportJson(account, staleTab, gameConflict, '{"newer":true}', allow), '{"newer":true}');
+  // v1.2.1 (#89): a working copy that is not a continuation of the saved conflict copy never replaces it in the download
+  // (before, any working copy won, which let a replaced copy stand in for this device's version). Continuations: replacement-guard.test.ts.
+  assert.equal(await conflictExportJson(account, staleTab, gameConflict, '{"newer":true}', allow), gameConflict.json);
   assert.equal(await conflictExportJson(w.other.id, staleTab, gameConflict, undefined, allow), null);
   assert.equal(await conflictExportJson(account, staleTab, rosterConflict, undefined, () => false), null);
   check = await store.beginRosterRoleCheck(account);

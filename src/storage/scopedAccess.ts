@@ -2,6 +2,7 @@ import { backupJson } from '../domain/export.ts';
 import type { GameState } from '../domain/types.ts';
 import { canScore } from '../sync/gateway.ts';
 import { readableGameTeam, readableTeam } from '../sync/syncStore.ts';
+import { historyOfBackup, keepsHistory } from '../sync/history.ts';
 import type { ConflictCopy, RosterRoleSnapshot, SyncStore } from '../sync/syncStore.ts';
 import { accountTeamCopies, canReadGame, gameTeamBinding, importLibrary, replaceLibraryGame, saveGame, visibleTeams } from './persistence.ts';
 import type { GameReadScope, GameTeamBinding } from './persistence.ts';
@@ -56,10 +57,14 @@ export async function mayExportSharedTeam(userId: string, store: SyncStore, team
   return (await store.rosterRoles(userId)).roles.has(teamId) && isCurrent();
 }
 
-/** The separately saved conflict is scoped even when no active or library game remains. */
+/** The separately saved conflict is scoped even when no active or library game remains. It is this device's version: the
+ *  working copy is preferred only when it still holds every play of the saved copy (this device kept scoring, as after C10).
+ *  v1.2.1 (#89): a working copy replaced by another history since (the team's copy, opened from a list) never stands in for it. */
 export async function conflictExportJson(userId: string, store: SyncStore, conflict: ConflictCopy, currentJson: string | undefined, isCurrent: () => boolean) {
   if (conflict.userId !== userId || !conflict.teamId || !await mayExportSharedTeam(userId, store, conflict.teamId, isCurrent)) return null;
-  return currentJson ?? conflict.json;
+  if (currentJson === undefined) return conflict.json;
+  const saved = historyOfBackup(conflict.json), current = historyOfBackup(currentJson);
+  return saved && current && keepsHistory(saved, current) ? currentJson : conflict.json;
 }
 
 /** Only verified downloads from this account's sync engine enter these paths. */
