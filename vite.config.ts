@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
@@ -18,4 +19,11 @@ function offlineShell(): Plugin {
     },
   };
 }
-export default defineConfig({ plugins: [react(), offlineShell()], base: './' });
+/** v1.2.1 (#91): the short commit shown next to the version in About and Sync details. CI and deploys set GITHUB_SHA; a local build
+ *  asks git; a build outside a checkout shows the version alone. */
+function buildCommit(): string {
+  const ci = process.env.GITHUB_SHA?.trim();
+  if (ci) return ci.slice(0, 7);
+  try { return execSync('git rev-parse --short=7 HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch { return ''; }
+}
+export default defineConfig({ plugins: [react(), offlineShell()], base: './', define: { __BUILD_COMMIT__: JSON.stringify(buildCommit()) } });
