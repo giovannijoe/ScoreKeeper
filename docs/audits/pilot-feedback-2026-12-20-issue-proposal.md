@@ -1,6 +1,6 @@
 # Pilot feedback 2026-12-20: proposed GitHub issue update
 
-Status: proposal only. Nothing has been created or changed on GitHub.
+Status: approved by Giovanni and applied on 2026-12-24 as issues #68 to #88, with the corrections in section 5. The issues are now the source of truth; sections 1 to 4 record the proposal as approved.
 
 Source: "Diamond Ledger | Pilot feedback" (two league games on 2026-12-20 and the follow-up review), compared with
 `giovannijoe/ScoreKeeper` issues #29 to #65 and the "Diamond Ledger" Project (#1) as read on 2026-12-23, and with
@@ -228,3 +228,51 @@ After Giovanni approves (and edits) this list, apply it with one versioned scrip
 create the issues, add them to Project #1 with the fields above, post the comments in section 2, and set the sub-issue
 and related links. `scripts/ops/gh-migrate-backlog.mjs` reads `backlog.md` at a pinned commit and is not suited to
 this; a small companion script with its own plan file and dry run is the safer route. `gh` needs the `project` scope.
+
+## 5. Applied (2026-12-24)
+
+Applied with `node scripts/ops/gh-apply-issue-plan.mjs --plan scripts/ops/github-issues/pilot-feedback-2026-12-20.json --apply`
+and checked with `--verify`. The plan file holds the final titles, bodies, labels and Project fields. No milestone was set
+and no existing issue's labels or fields changed.
+
+| Placeholder | Issue | Placeholder | Issue | Placeholder | Issue |
+|---|---|---|---|---|---|
+| N1 | #68 | N8 | #75 | N15 | #82 |
+| N2 | #69 | N9 | #76 | N16 | #83 |
+| N3 | #70 | N10 | #77 | N17 | #84 |
+| N4 | #71 | N11 | #78 | N18 | #85 |
+| N5 | #72 | N12 | #79 | N19 | #86 |
+| N6 | #73 | N13 | #80 | N20 | #87 |
+| N7 | #74 | N14 | #81 | N21 | #88 |
+
+Links: #47 is a sub-issue of #68. Blocked-by links: #69 and #88 by #68, #81 by #80. GitHub has no "related" link
+type, so a related issue is a "Related" line in the new issue's body and, for existing issues, the comment from section 2.
+Comments were posted on #44, #45, #46, #47, #48, #49, #50, #54, #55, #56 and #58.
+
+Duplicates: none merged beyond section 1. Checked and kept apart, one behaviour per issue: N20 and #54 (same box score;
+scheduled together), N4 and N3 (N4 is small and ready on its own), N18 and N3 (N18's note says to fold it into N3's spec
+if that comes first), N2 and #46 (device-only games versus downloaded copies; now cross-linked).
+
+Corrections made while applying:
+
+- Schedule notes say "v1.2.0 candidate" instead of "v1.1 candidate" (N4, N6, N7, N9, N20).
+- N1's note read "Unblocks N2, N9, #46, #47, #48", but N21 also waits for N1, N9 is a v1.2.0 candidate, and #46 and #48
+  stand alone. It now reads "Blocks N2 and N21; informs N9, #46, #47 (sub-issue), #48", and only N2 and N21 have a
+  blocked-by link.
+- N2 is related to #46, because both concern the "Saved on this device" wording. An acceptance criterion was added: a
+  downloaded copy of a teammate's game is not labelled "On this device only".
+- N6: the effect at `Teams.tsx:105` opens the editor. The one that closes it is `Teams.tsx:85`, when `allowed()` turns
+  false after `teams`, `canReadDraft` or `canEdit` change. `14a8a9c` changes only `App.tsx`'s library and game-access
+  stamps, and neither unmounts Teams, so it probably does not fix this. The issue was filed (Triage) with "re-test on
+  v1.1.0 first; close if it no longer happens" instead of being held back.
+- N7: the fake cloud already trims with JavaScript `trim()` (`fakeGateway.ts:338`, `:622`), which is more lenient than
+  the server's `btrim`, so tests against the fake pass where the server refuses. The body says so in place of "mirror it
+  in `fakeGateway.ts` if the fake compares raw codes".
+- N9: the source game is matched by its cloud team binding when it has one, and by team name otherwise
+  (`previousFinal`).
+- N15: "View Game Summary" is in `TeamDashboard.tsx:238`; the ordering that hides it from a Captain or Co-Captain is
+  `src/domain/teamActions.ts:205-218`.
+- N17 cites `App.tsx:860` (`scoringDisabled`) and `mayDiscardForTeam` in `src/sync/gameIntegrity.ts`.
+- Comment on #55: its second criterion (export notes name the restorable file) was already in #55's proposal and is
+  marked as such. The comment on #54 states that it chooses "leave unused bench players out" over the muted Bench line.
+- Extra cross-links: N3 with N4, N5 and N18; N7 with N8; N13 with N14; N18 with N19; the comment on #44 also names N7.
