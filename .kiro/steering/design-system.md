@@ -16,16 +16,19 @@ Read before changing:
 ## 1. Field-first and action-first
 - Design for a scorer on a softball field: mobile first, readable in varying light, touch friendly and usable one-handed where practical.
 - Make the next permitted scoring or team action immediately recognizable. Secondary settings, exports and administration belong in menus, disclosures or dedicated views.
-- Keep live scoring local-first. Never make an interaction wait for connectivity, and distinguish saved locally from saved to the cloud.
+- Follow D-84. Save each play on the device before upload. Never make scoring wait for connectivity. For shared records, distinguish pending saves from cloud acceptance. For example, show “Saved on this device” while pending and “Saved to team” only after server acceptance. Device-only and guest games need no upload prompt.
 
 ## 2. Progressive disclosure without loss of context
 - Prefer compact, task-focused screens; reduce scrolling and navigation depth for frequent workflows.
-- Disclose secondary detail progressively, but keep required state, confirmations, errors and the effect of an action visible.
+- Handle storage, synchronization, safe reconciliation and routine recovery automatically. Keep save status visible without interrupting scoring. Put technical details and diagnostics behind a disclosure.
+- Prompt only for a meaningful choice, such as resolving conflicting plays. Keep unaccepted plays recoverable. Explain what happened, what each option preserves or loses and what the user can do next. Keep actionable errors and consequences visible before the user decides.
+- Use the same plain-language names for teams, games and actions everywhere. Say “Waiting to share with the team” instead of “Outbox pending”.
 - Preserve entered state when moving between steps. A single-screen workflow is a preference, not a reason to hide a necessary decision or to build an overlong page.
 - Hiding a destination or control is never an authorization control.
 
 ## 3. One component system, responsibility-aware experiences
-- Every account and team context uses the same foundations; dashboards, navigation and primary actions may differ by responsibility.
+- Open each team or game by its stable identity. Home, lists, search results and direct links must converge on the same destination and authoritative state. A cached copy is never a separate destination.
+- For the same user and state, show identical information, permissions and actions regardless of entry point. Roles may change what users see and do. Verify each supported route for each affected role.
 - Account level: App Admin, League Admin, Standard User, Guest. Team level: Owner (`teams.owned_by`), Captain (database role `owner`), Co-Captain, Scorer, Viewer. A Device_Team is local and has no Access section.
 - Never confuse Owner with Captain: Owner powers come from `teams.owned_by`, never from the Captain role alone.
 - Derive the actions offered from Server-provided facts through the capability mirror (`src/sync/permissions.ts`). The Server remains the authority. Components never carry their own permission logic.
