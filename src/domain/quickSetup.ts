@@ -13,6 +13,10 @@ export const QUICK_PREFS_KEY = 'quickSetup';
 export interface QuickPrefs { teamId: string; lineupChoice: string; profileKey: string; side: 'home' | 'away'; innings: number; runCap: number; openLastInning: boolean; coed: boolean }
 /** Game-specific setup values (the Setup screen's form). */
 export interface GameBasics { teamName: string; opponent: string; date: string; side: 'home' | 'away'; innings: number; runCap: number; openLastInning: boolean; coed: boolean; lineup: Player[]; bench: Player[] }
+/** Setup values handed to Confirm Game. savedTeamId / lineupChoice / profileKey (v0.6) are selections, remembered after Start; they
+ *  never enter the game record. scheduledPlanId (v0.9.5, SK-10) is set when Setup was opened from a prepared game: the start links
+ *  the plan to the new game. v1.2.2 (#60): also the shape of a Setup draft (src/storage/setupDrafts.ts). */
+export interface SetupBasics extends GameBasics { coedOverride?: boolean; savedTeamId?: string; lineupChoice?: string; profileKey?: string; scheduledPlanId?: string }
 
 export const profileKey = (p: Pick<LeagueProfile, 'profileId' | 'version'>): string => `${p.profileId}@${p.version}`;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);

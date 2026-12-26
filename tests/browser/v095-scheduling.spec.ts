@@ -58,6 +58,7 @@ test.describe('scheduled games', () => {
     test.setTimeout(240_000);
     const ownerEmail = email('schedule-owner'), scorerEmail = email('schedule-scorer'), team = 'Scorer Schedule Team';
     const owner = await device(browser), scorer = await device(browser);
+    await scorer.page.clock.install(); // D-81 (#96): the outage below lasts over two minutes
     await allow(owner.page, ownerEmail);
     await signIn(owner.page, ownerEmail);
     await makeTeam(owner.page, team);
@@ -102,6 +103,8 @@ test.describe('scheduled games', () => {
     await tap(scorer.page, `Upcoming games for ${team}`);
     await expect(scorer.page.getByRole('list', { name: 'Upcoming games' })).toContainText('Offline Owls', { timeout: 30_000 });
     await scorer.context.setOffline(true);
+    // D-81 (#96): well past the old 30-second fresh-role window, the role verified in this sign-in session still starts the game.
+    await scorer.page.clock.fastForward('02:05');
     await tap(scorer.page, 'Start scoring');
     await tap(scorer.page, 'Next · lineup →');
     await tap(scorer.page, 'Next · confirm league rules →');

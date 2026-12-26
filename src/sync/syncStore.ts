@@ -112,6 +112,11 @@ export class SyncStore {
   assignGame(userId: string, gameId: string, teamId: string): Promise<void> {
     return this.tx<void>('meta', 'readwrite', s => { const k = key('assign', userId), r = s.get(k); r.onsuccess = () => s.put({ ...(r.result ?? {}), [gameId]: teamId }, k); });
   }
+  /** D-81 (#96): set when this account's roles were read live from the server in the current sign-in session; removed at sign-out.
+   *  It only lets the last verified Scorer-or-above role start a new team game offline. It never grants a role for uploads. */
+  async hasStartAllowance(userId: string): Promise<boolean> { return (await this.get<string>('meta', key('start-allowance', userId))) !== undefined; }
+  grantStartAllowance(userId: string, at: string): Promise<void> { return this.tx<void>('meta', 'readwrite', s => { s.put(at, key('start-allowance', userId)); }); }
+  endStartAllowance(userId: string): Promise<void> { return this.tx<void>('meta', 'readwrite', s => { s.delete(key('start-allowance', userId)); }); }
   async hiddenGames(userId: string): Promise<Set<string>> { return new Set((await this.get<string[]>('meta', key('hidden', userId))) ?? []); }
   /** A game removed from this device is never downloaded into it again (it stays in the cloud for the team). */
   hideGame(userId: string, gameId: string): Promise<void> {

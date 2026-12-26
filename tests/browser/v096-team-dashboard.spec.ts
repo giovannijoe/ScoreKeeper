@@ -299,6 +299,7 @@ test.describe('v0.9.6 Team dashboard', () => {
     const team = `Offline dashboard ${nextSeq()}`;
     const owner = await device(browser), scorer = await device(browser);
     try {
+      await scorer.page.clock.install(); // D-81 (#96): the outage below lasts over two minutes
       await allow(owner.page, ownerEmail);
       await signIn(owner.page, ownerEmail);
       await makeCloudTeam(owner.page, team);
@@ -315,6 +316,8 @@ test.describe('v0.9.6 Team dashboard', () => {
       await expectPrimary(scorer.page, 'Start Scoring');
 
       await scorer.context.setOffline(true);
+      // D-81 (#96): well past the old 30-second fresh-role window, the role verified in this sign-in session still starts the game.
+      await scorer.page.clock.fastForward('02:05');
       await startPreparedGame(scorer.page, 'Offline Owls', '2026-12-22');
       await strikeout(scorer.page);
 

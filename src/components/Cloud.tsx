@@ -44,6 +44,13 @@ export function useCloud(config: CloudConfig | null, local: (userId: string, isC
     return () => { off(); window.removeEventListener('storage', other); };
   }, [auth]);
   const userId = session?.userId ?? null;
+  // D-81 (#96): signing out (here or in another tab) or a change of account ends the offline start allowance of the account
+  // that was signed in. The next sign-in verifies the role with the server again before it is allowed.
+  const lastUser = useRef<string | null>(null);
+  useEffect(() => {
+    const previous = lastUser.current; lastUser.current = userId;
+    if (store && previous && previous !== userId) void store.endStartAllowance(previous).catch(() => {});
+  }, [store, userId]);
   const membershipEpoch = useMemo(() => ({}), [userId]);
   const [membership, setMembership] = useState<{ epoch: object; snapshot: RosterRoleSnapshot | null } | null>(null);
   useEffect(() => {

@@ -1,0 +1,167 @@
+// v1.2.2 (WP-2): a prepared game starts once, as prepared. #94 its team, opponent, date and side are fixed at Setup and changing
+// them means Start as an unscheduled game; #60 (D-82) a refresh restores the prepared lineup and plan link, never sample players;
+// #95 Start Quick Game opens an empty setup and the prepared setup stays reachable from its plan; #96 (D-81) a start after two
+// minutes offline works from Home under the role verified in this sign-in session; #97 (D-68) Save scheduled game names the
+// other draft changes it saves.
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { allow, device, email, makeTeam, nextSeq, openAccount, pill, signIn } from './cloud-support.ts';
+import { batters, names, toConfirm, toLineup } from './setup-helpers.ts';
+import { rowAction, tap } from './support.ts';
+
+async function cloudTeam(page: Page, team: string) {
+  await makeTeam(page, team);
+  await openAccount(page);
+  await tap(page, 'Sync now');
+  await expect(pill(page)).toHaveText('Cloud Saved', { timeout: 30_000 });
+}
+async function openTeam(page: Page, team: string, section: 'Games' | 'Roster') {
+  // App_Nav is not shown on Setup or in a game; the brand link goes Home from anywhere.
+  await page.locator('a.brand').click();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+  await page.getByRole('list', { name: 'My Teams' }).getByRole('listitem').filter({ hasText: team }).getByRole('button', { name: `Open ${team}` }).click();
+  await expect(page.getByRole('heading', { name: team, exact: true })).toBeVisible();
+  await page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: section, exact: true }).click();
+}
+async function schedule(page: Page, opponent: string, date: string) {
+  await tap(page, '+ Schedule a game');
+  const editor = page.getByRole('region', { name: 'Scheduled game' });
+  await editor.getByLabel('Opponent').fill(opponent);
+  await editor.getByLabel('Game date').fill(date);
+  await tap(page, 'Save scheduled game');
+  await expect(page.getByRole('list', { name: 'Upcoming games' })).toContainText(opponent);
+}
+const upcoming = (page: Page) => page.getByRole('list', { name: 'Upcoming games' });
+const SAMPLE = ['Mike', 'Giovanni', 'Chris'];
+
+test.describe('v1.2.2 prepared games start once, as prepared', () => {
+  test.describe.configure({ timeout: 240_000 });
+
+  test('#94 #60 #95: fixed identity, refresh keeps the prepared lineup, Quick Game starts clean, unscheduled start leaves the plan', async ({ browser }) => {
+    const captain = email('prepared'), team = `Prepared ${nextSeq()}`;
+    const a = await device(browser);
+    try {
+      await allow(a.page, captain);
+      await signIn(a.page, captain);
+      await cloudTeam(a.page, team);
+      await openTeam(a.page, team, 'Games');
+      await schedule(a.page, 'Pinned Owls', '2026-12-30');
+      await upcoming(a.page).getByRole('button', { name: 'Start scoring', exact: true }).click();
+
+      // #94: the plan's team, opponent, date and side are fixed; a Captain may edit the plan or start unscheduled.
+      await expect(a.page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
+      await expect(a.page.getByLabel('Opponent')).toHaveValue('Pinned Owls');
+      await expect(a.page.getByLabel('Opponent')).toHaveAttribute('readonly', '');
+      await expect(a.page.getByLabel('Game date')).toHaveAttribute('readonly', '');
+      await expect(a.page.getByLabel('Playing for')).toBeDisabled();
+      await expect(a.page.getByRole('group', { name: 'We are' }).getByRole('button', { name: 'Home · bat bottom' })).toBeDisabled();
+      await expect(a.page.getByRole('button', { name: 'Edit the plan' })).toBeVisible();
+      await expect(a.page.getByRole('button', { name: 'Start as an unscheduled game' })).toBeVisible();
+
+      // Today's lineup still changes (D-24): Cy goes to the bench.
+      await toLineup(a.page);
+      await rowAction(a.page, 'Move Cy to bench');
+      expect(await names(batters(a.page))).toEqual(['Ann', 'Bo']);
+
+      // #60: a refresh at Lineup restores the prepared lineup and plan link; never the sample players.
+      await a.page.reload();
+      await expect(a.page.getByRole('heading', { name: '2 · Lineup' })).toBeVisible();
+      await expect.poll(() => names(batters(a.page))).toEqual(['Ann', 'Bo']);
+      for (const sample of SAMPLE) expect(await names(batters(a.page))).not.toContain(sample);
+      await tap(a.page, '← Game');
+      await expect(a.page.getByLabel('Opponent')).toHaveValue('Pinned Owls');
+      await expect(a.page.getByLabel('Opponent')).toHaveAttribute('readonly', '');
+
+      // #95: Home → Start Quick Game opens an empty setup: no opponent, no plan link.
+      await a.page.locator('a.brand').click();
+      await expect(a.page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+      await tap(a.page, 'Start Quick Game');
+      await expect(a.page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
+      await expect(a.page.getByLabel('Opponent')).toHaveValue('');
+      await expect(a.page.getByLabel('Opponent')).not.toHaveAttribute('readonly', '');
+      await expect(a.page.getByRole('button', { name: 'Start as an unscheduled game' })).toHaveCount(0);
+
+      // The abandoned prepared setup is still reachable from its plan, restored from the Setup draft.
+      await openTeam(a.page, team, 'Games');
+      await upcoming(a.page).getByRole('button', { name: 'Start scoring', exact: true }).click();
+      await expect(a.page.getByLabel('Opponent')).toHaveValue('Pinned Owls');
+      await toLineup(a.page);
+      expect(await names(batters(a.page))).toEqual(['Ann', 'Bo']);
+
+      // Changing the date means Start as an unscheduled game: the game cannot start as that plan.
+      await tap(a.page, '← Game');
+      a.page.once('dialog', d => void d.accept());
+      await tap(a.page, 'Start as an unscheduled game');
+      await expect(a.page.getByLabel('Opponent')).not.toHaveAttribute('readonly', '');
+      await a.page.getByLabel('Game date').fill('2026-12-31');
+      await toConfirm(a.page);
+      await a.page.getByRole('group', { name: 'ROE for this game' }).getByRole('button', { name: 'ROE OFF' }).click();
+      await tap(a.page, 'Start game →');
+      await expect(a.page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
+      await expect(pill(a.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
+      await openTeam(a.page, team, 'Games');
+      await expect(upcoming(a.page)).toContainText('Pinned Owls');
+      await expect(upcoming(a.page).getByRole('button', { name: 'Start scoring', exact: true })).toBeVisible();
+      await expect(a.page.getByRole('list', { name: 'Started scheduled games' })).toHaveCount(0);
+    } finally { await a.context.close(); }
+  });
+
+  test('#96 (D-81): two minutes offline, a Captain starts a team game from Home; it waits for the team to confirm, then uploads', async ({ browser }) => {
+    const captain = email('offline-home'), team = `Field ${nextSeq()}`;
+    const a = await device(browser);
+    try {
+      await a.page.clock.install();
+      await allow(a.page, captain);
+      await signIn(a.page, captain);
+      await cloudTeam(a.page, team);
+      await a.context.setOffline(true);
+      await a.page.clock.fastForward('02:05');
+      await a.page.locator('a.brand').click();
+      await tap(a.page, 'Start Quick Game');
+      const value = await a.page.getByLabel('Playing for').locator('option', { hasText: team }).getAttribute('value');
+      await a.page.getByLabel('Playing for').selectOption(value!);
+      await a.page.getByLabel('Opponent').fill('Field Owls'); await a.page.getByLabel('Game date').fill('2026-12-30');
+      await toConfirm(a.page);
+      await a.page.getByRole('group', { name: 'ROE for this game' }).getByRole('button', { name: 'ROE OFF' }).click();
+      await tap(a.page, 'Start game →');
+      await expect(a.page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
+      await expect(a.page.getByText('read-only here')).toHaveCount(0);
+      await a.page.getByRole('button', { name: /^K\b/ }).click();
+      await expect(a.page.getByText(/Upload pending · Waiting for the team to confirm this game/u).first()).toBeVisible();
+      await a.context.setOffline(false);
+      await a.page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await expect(pill(a.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
+    } finally { await a.context.close(); }
+  });
+
+  test('#97 (D-68): Save scheduled game lists the other draft changes it saves; with none, nothing extra is shown', async ({ browser }) => {
+    const captain = email('disclose'), team = `Disclose ${nextSeq()}`;
+    const a = await device(browser);
+    try {
+      await allow(a.page, captain);
+      await signIn(a.page, captain);
+      await cloudTeam(a.page, team);
+      await openTeam(a.page, team, 'Games');
+      await tap(a.page, '+ Schedule a game');
+      await expect(a.page.getByRole('note', { name: 'Other changes saved with the game' })).toHaveCount(0);
+      await tap(a.page, 'Cancel');
+      // A roster change waits in the draft; Save scheduled game will save it too, so it is named first.
+      await a.page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Roster', exact: true }).click();
+      await tap(a.page, '+ Add player');
+      await a.page.getByLabel('Player 4 name').fill('Zed');
+      await a.page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Games', exact: true }).click();
+      await tap(a.page, '+ Schedule a game');
+      const note = a.page.getByRole('note', { name: 'Other changes saved with the game' });
+      await expect(note).toContainText('Save scheduled game also saves these team changes:');
+      await expect(note).toContainText('Added Zed');
+      const editor = a.page.getByRole('region', { name: 'Scheduled game' });
+      await editor.getByLabel('Opponent').fill('Told Owls');
+      await editor.getByLabel('Game date').fill('2026-12-30');
+      await tap(a.page, 'Save scheduled game');
+      await expect(upcoming(a.page)).toContainText('Told Owls');
+      await expect(a.page.getByRole('note', { name: 'Other changes saved with the game' })).toHaveCount(0);
+      // D-68 unchanged: the whole draft, Zed included, was saved with the game.
+      await expect(a.page.getByText('Draft saved on this device only. Select Save team to commit these changes.')).toHaveCount(0);
+    } finally { await a.context.close(); }
+  });
+});
