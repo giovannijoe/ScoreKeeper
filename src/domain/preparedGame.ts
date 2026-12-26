@@ -1,0 +1,56 @@
+// v1.2.2 (WP-2, #94): a prepared game starts once, as prepared. Pure rules, no React, storage or network.
+// The server already requires a scheduled start to keep the plan's opponent, date and side (start_scheduled_game); the client
+// keeps the plan's team, opponent, date and side fixed so the link is never refused for them. Today's lineup stays the game's
+// own choice (D-24). Changing the identity means editing the plan (Co-Captain or above) or starting an unscheduled game on purpose.
+import type { SetupBasics } from './quickSetup.ts';
+import type { ScheduledPlan, Team } from './teams.ts';
+import type { Player } from './types.ts';
+
+export type IdentityField = 'team' | 'opponent' | 'date' | 'side';
+export const IDENTITY_LABEL: Record<IdentityField, string> = { team: 'team', opponent: 'opponent', date: 'date', side: 'home or away' };
+
+/** The fields of a setup that differ from its prepared game, in a fixed order. Empty means it may start as that plan. */
+export function identityMismatches(b: Pick<SetupBasics, 'savedTeamId' | 'opponent' | 'date' | 'side'>, team: Pick<Team, 'teamId'>, plan: Pick<ScheduledPlan, 'opponent' | 'date' | 'side'>): IdentityField[] {
+  const out: IdentityField[] = [];
+  if (b.savedTeamId !== team.teamId) out.push('team');
+  if (b.opponent.trim() !== plan.opponent.trim()) out.push('opponent');
+  if (b.date !== plan.date) out.push('date');
+  if (b.side !== plan.side) out.push('side');
+  return out;
+}
+
+/** The setup with the plan's identity and rule version restored. The lineup, bench and format chosen for today are kept. */
+export function pinToPlan<B extends SetupBasics>(b: B, team: Pick<Team, 'teamId' | 'name'>, plan: ScheduledPlan): B {
+  return { ...b, teamName: team.name, savedTeamId: team.teamId, opponent: plan.opponent, date: plan.date, side: plan.side,
+    profileKey: `${plan.profileId}@${plan.profileVersion}`, scheduledPlanId: plan.id };
+}
+
+/** "Start as an unscheduled game": the same setup without the plan link. */
+export function withoutPlan<B extends SetupBasics>(b: B): B {
+  const { scheduledPlanId: _plan, ...rest } = b;
+  return rest as B;
+}
+
+/** What became of a start from a plan on this device. `pending`: the link waits for the cloud; `refused`: the cloud refused it. */
+export interface PlanStart { gameId: string; link: 'pending' | 'refused'; reason?: string }
+
+/** A plan that already produced a game on this device: it is not offered for a second start while that game exists, and a refused
+ *  link stays visible until it is repaired. A started or cancelled plan is handled by its own state, so this returns null. */
+export function planStartState(plan: ScheduledPlan, recorded: PlanStart | null | undefined, hasGame: (gameId: string) => boolean): PlanStart | null {
+  if (plan.status !== 'scheduled' || plan.deletedAt) return null;
+  if (plan.pendingStartGameId) return { gameId: plan.pendingStartGameId, link: 'pending' };
+  if (recorded && hasGame(recorded.gameId)) return recorded.link === 'refused' ? { gameId: recorded.gameId, link: 'refused', ...(recorded.reason ? { reason: recorded.reason } : {}) } : { gameId: recorded.gameId, link: 'pending' };
+  return null;
+}
+
+/** Why the team did not link the game, in plain words. */
+export function linkRefusalText(code: string | undefined): string {
+  if (code === 'FORBIDDEN' || code === 'forbidden' || code === 'NOT_A_MEMBER') return 'The team did not link this game: your role in the team no longer allows starting games.';
+  if (code === 'INVALID') return 'The team did not link this game: its opponent, date or side differ from the scheduled game.';
+  return `The team did not link this game (${code ?? 'refused'}).`;
+}
+
+/** The lineup Setup opens with. Sample players are only for a team typed by hand, never for a saved team (#60). */
+export function setupStartLineup<T extends Player>(initial: T[] | undefined, quick: T[] | undefined, savedTeamId: string, sample: T[]): T[] {
+  return initial ?? quick ?? (savedTeamId ? [] : sample);
+}

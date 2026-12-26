@@ -3,7 +3,8 @@ import { seasonKey, seasonView, sortGames } from '../domain/library.ts';
 import type { LibraryGame, LibrarySummary } from '../domain/library.ts';
 import { isFinalGame, primaryTeamAction, summaryOf, teamBadge } from '../domain/teamActions.ts';
 import type { DeviceGame } from '../domain/teamActions.ts';
-import { cleanTeam, teamProblems, upcomingPlans } from '../domain/teams.ts';
+import { cleanTeam, draftChanges, teamProblems, upcomingPlans } from '../domain/teams.ts';
+import type { PlanStart } from '../domain/preparedGame.ts';
 import type { ScheduledPlan, Team } from '../domain/teams.ts';
 import type { LeagueProfile } from '../domain/profiles.ts';
 import type { CloudGateway, Role } from '../sync/gateway.ts';
@@ -53,6 +54,9 @@ export interface TeamDashboardProps {
   gateway?: CloudGateway | null;
   myId?: string;
   onRestoreGame?: (gameId: string) => Promise<string | null>;
+  /** v1.2.2 (#94): a game already started from a plan on this device (pending or refused link), and the repair action. */
+  planStart?: (team: Team, plan: ScheduledPlan) => PlanStart | null;
+  onRetryLink?: (team: Team, plan: ScheduledPlan) => void;
 }
 
 const resultLabel = (result: 'W' | 'L' | 'T' | 'live'): string =>
@@ -91,6 +95,8 @@ export function TeamDashboard({
   gateway = null,
   myId = '',
   onRestoreGame,
+  planStart,
+  onRetryLink,
 }: TeamDashboardProps) {
   const caps = teamCapabilities({ role, isOwner, deviceOnly });
   const badge = teamBadge({ role, isOwner, deviceOnly });
@@ -268,7 +274,10 @@ export function TeamDashboard({
       onCommit={canEdit && caps.schedule ? commit : undefined}
       canEdit={canEdit && caps.schedule}
       canStart={caps.score}
-      onStartPlan={onStartPlan ? plan => onStartPlan(current, plan) : undefined} />
+      onStartPlan={onStartPlan ? plan => onStartPlan(current, plan) : undefined}
+      planStart={planStart ? plan => planStart(current, plan) : undefined}
+      onRetryLink={onRetryLink ? plan => onRetryLink(current, plan) : undefined}
+      otherChanges={canEdit && edit ? draftChanges(edit.baseline, edit.draft) : []} />
     {caps.score && onImportGames && <div className="library-file"><h3>Import games</h3>
       <p className="muted">{deviceOnly ? `Games in the file are added to ${current.name} on this device.` : `Games in the file are added to ${current.name} and upload to the cloud for every member.`}</p>
       <div className="button-row"><label className="secondary file-picker">Import games (JSON)<input type="file" accept="application/json,.json" disabled={busy}
@@ -316,7 +325,7 @@ export function TeamDashboard({
     <section className="panel" aria-labelledby="team-next-heading">
       <div className="section-heading"><h2 id="team-next-heading">Next game</h2></div>
       {nextPlan
-        ? <ScheduledGame plan={nextPlan} profiles={profiles} />
+        ? <ScheduledGame plan={nextPlan} profiles={profiles} start={planStart?.(team, nextPlan) ?? null} />
         : <p className="muted">No upcoming games.</p>}
     </section>
 

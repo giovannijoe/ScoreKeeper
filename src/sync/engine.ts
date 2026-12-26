@@ -49,6 +49,9 @@ export interface LocalData {
   /** v0.9.5 (JF-1): remove the old library identity after a confirmed game re-key. Never the active slot. */
   removeLibraryGame?(gameId: string): Promise<void>;
   adoptLegacyGames?(bindings: ReadonlyMap<string, { userId: string; teamId: string }>): Promise<boolean>;
+  /** v1.2.2 (#94, #96): the server permanently refused to link a game started offline from a plan (role removed, identity
+   *  differs). The device keeps the refusal visible with the plan until it is repaired; every play stays on the device. */
+  scheduledStartRefused?(teamId: string, planId: string, gameId: string, code: string): Promise<void>;
 }
 
 export type Scorer = 'this-device' | 'other-device' | 'nobody' | 'unknown';
@@ -236,6 +239,8 @@ export class SyncEngine {
       this.roles = new Map(teams.filter(t => this.localRosterRoles.roles.get(t.id) === t.role)
         .map(t => [t.id, { name: t.name, role: t.role, isOwner: t.owned_by != null && t.owned_by === this.ctx.userId }]));
       this.roleCheckedAt = this.now();
+      // D-81: roles read live in this sign-in session; sign-out removes the mark (useCloud).
+      await this.ctx.store.grantStartAllowance(this.ctx.userId, new Date(this.now()).toISOString());
     })().finally(() => { this.roleRequest = null; });
     return this.roleRequest;
   }
@@ -271,6 +276,19 @@ export class SyncEngine {
     // v0.9.4: scoring needs Scorer or above; roster editing (Co-Captain or Captain) is no longer required for it.
     return await this.checkRoles() && this.ctx.gateway.userId === this.ctx.userId && canScore(this.localRosterRoles.roles.get(teamId))
       && this.now() - this.roleCheckedAt <= POLL_MS && canScore(this.role(teamId));
+  }
+  /** D-81 (#96): may this account start a NEW game for the team? Online, the role is read live. Offline, after any wait, the last
+   *  role the server confirmed in this sign-in session counts (Scorer or above), so a scorer at a field with no signal can start.
+   *  The start is provisional: the game is saved on the device, and the server re-checks the role when it links and uploads.
+   *  A role the server removed at the last check, a Viewer, or signing out ends it. Scoring an existing game is unchanged. */
+  async verifyTeamStart(teamId: string): Promise<boolean> {
+    if (!await this.checkRoles() || this.ctx.gateway.userId !== this.ctx.userId) return false;
+    if (!canScore(this.localRosterRoles.roles.get(teamId))) return false;
+    return this.ctx.store.hasStartAllowance(this.ctx.userId);
+  }
+  /** D-81: the role a start would use, for showing or hiding Start before Setup (the server decides at link and upload). */
+  startRole(teamId: string): Role | null {
+    return this.ctx.gateway.userId === this.ctx.userId ? this.role(teamId) ?? this.localRosterRoles.roles.get(teamId) ?? null : null;
   }
 
   private async pushTeams(): Promise<string[]> {
@@ -350,7 +368,9 @@ export class SyncEngine {
         catch (e) {
           if (isGatewayError(e, 'signed-out') || isGatewayError(e, 'unreachable')) throw e;
           // A permanent refusal (role, invalid config) must not retry forever. Keep the local game; the plan stays scheduled.
-          delete plan.pendingStartGameId; changed = true; continue;
+          delete plan.pendingStartGameId; changed = true;
+          await this.o.local.scheduledStartRefused?.(team.teamId, plan.id, gameId, isGatewayError(e, 'forbidden') ? 'FORBIDDEN' : isGatewayError(e, 'invalid') ? 'INVALID' : 'REFUSED');
+          continue;
         }
         this.assertAccount();
         if (result.ok) {
@@ -366,6 +386,7 @@ export class SyncEngine {
         } else {
           // A permanent refusal (role, invalid config) must not retry forever. Keep the local game; the plan stays scheduled.
           delete plan.pendingStartGameId; changed = true;
+          await this.o.local.scheduledStartRefused?.(team.teamId, plan.id, gameId, result.code);
         }
       }
       if (changed) {

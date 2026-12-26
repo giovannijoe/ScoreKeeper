@@ -523,6 +523,32 @@ async function schedulingRace() {
   return { w, a, b, local, other };
 }
 
+test('v1.2.2 (#94, #96): a refused offline start link is reported to the device so it stays visible; every play is kept', async () => {
+  const w = world();
+  const a = w.device(w.owner, 'refuse-a');
+  const plan = { id: 'plan-refuse', opponent: 'Owls', date: '2026-06-01', time: '', side: 'away' as const, profileId: 'seed-generic', profileVersion: 1, lineup: ['p1'], bench: [], notAttending: [], status: 'scheduled' as const };
+  const t = { ...team('t-refuse'), scheduledGames: [plan] };
+  await a.local.saveTeam(t);
+  assert.equal(await a.engine.shareTeam(t), null);
+  const refusals: [string, string, string, string][] = [];
+  a.local.scheduledStartRefused = async (teamId, planId, gameId, code) => { refusals.push([teamId, planId, gameId, code]); };
+  // A game started from an older build with a different date: the server requires the plan's opponent, date and side.
+  const base = scoreMore(newGame('g-refused'), 2);
+  const local = { ...base, config: { ...base.config, opponent: 'Owls', date: '2026-06-02', side: 'away' as const } };
+  a.local.score(local);
+  await a.engine.assign('g-refused', 't-refuse');
+  w.cloud.offline = true;
+  assert.deepEqual(await a.engine.startScheduledGame('t-refuse', plan.id, local.config), { kind: 'offline' });
+  w.cloud.offline = false;
+  await a.engine.syncNow();
+  assert.deepEqual(refusals, [['t-refuse', 'plan-refuse', 'g-refused', 'INVALID']]);
+  const after = (await a.local.teams()).find(x => x.teamId === 't-refuse')?.scheduledGames?.[0];
+  assert.equal(after?.pendingStartGameId, undefined, 'a permanent refusal is not retried every round');
+  assert.equal(after?.status, 'scheduled');
+  assert.equal(a.local.game('g-refused')?.events.length, local.events.length, 'every play stays on the device');
+  await a.engine.syncNow();
+  assert.equal(refusals.length, 1, 'reported once');
+});
 test('v0.9.5 scheduling race: Keep my game re-keys the local log and leaves the winning cloud log immutable', async () => {
   const { w, a, local } = await schedulingRace();
   const before = w.cloud.games.get('g-other-race')!;

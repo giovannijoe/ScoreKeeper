@@ -128,6 +128,10 @@ test('same-device role downgrade, unknown membership and wrong team reject write
   assert.equal(reopened.engine.canEditShared(t.teamId), true, 'the editor is available on a cold offline reopen');
   assert.equal(await reopened.engine.verifyRosterEdit(t.teamId), true);
   assert.equal(await reopened.engine.verifyTeamScoring(t.teamId), false, 'offline roster rights do not grant scoring authority');
+  // D-81 (#96), starting only: a role verified earlier in this sign-in session lets the member start a new team game offline,
+  // after any wait. The start is provisional; uploads still need the server's live role (scoring authority above is unchanged).
+  assert.equal(await reopened.engine.verifyTeamStart(t.teamId), true, 'D-81: the last verified Co-Captain role starts a game offline after four hours');
+  assert.equal(reopened.engine.role(t.teamId), null, 'D-81 grants no remote role for uploads');
   const queued = { ...edit, name: 'Saved offline' };
   assert.ok(await disk.writeScopedTeam(queued, { kind: 'edit', userId: w.other.id, expected: edit, allow: () => reopened.engine.canEditShared(t.teamId) }));
   await reopened.engine.syncNow();
@@ -152,6 +156,7 @@ test('same-device role downgrade, unknown membership and wrong team reject write
   assert.equal((await disk.accountTeamCopies(w.other.id))[0].team.name, refused.name);
   w.cloud.offline = true;
   assert.equal(await reopened.engine.verifyRosterEdit(t.teamId), false, 'another tab’s confirmed downgrade wins even during an outage');
+  assert.equal(await reopened.engine.verifyTeamStart(t.teamId), false, 'D-81: a role the server removed ends the start allowance, and a Viewer never has it');
   const afterDowngrade = w.device(w.other.id, 'device-one', new SyncStore());
   await afterDowngrade.engine.syncNow();
   assert.equal(afterDowngrade.engine.snapshot().teams[0].status, 'blocked');
@@ -168,6 +173,36 @@ test('same-device role downgrade, unknown membership and wrong team reject write
   assert.equal((await disk.listTeams())[0].name, 'Unattributed old copy', 'legacy copy preserved unchanged in storage');
 });
 
+
+test('D-81 (#96): a Scorer starts offline after two minutes under the role verified in this sign-in session; signing out ends it', async () => {
+  const w = setup(), a = w.device(w.owner.id), t = team('start-team');
+  assert.ok(await disk.writeScopedTeam(t, { kind: 'create', userId: w.owner.id, allow })); await a.engine.syncNow();
+  const invitation = await a.gateway.createInvitation(t.teamId, w.other.email, 'scorer'); assert.ok(invitation.ok);
+  const never = w.device(w.other.id, 'device-two', new SyncStore('scorekeeper-never'));
+  assert.ok((await never.gateway.acceptInvitation(invitation.code)).ok);
+  w.cloud.offline = true;
+  assert.equal(await never.engine.verifyTeamStart(t.teamId), false, 'a role never verified on this device does not start a game offline');
+  w.cloud.offline = false;
+  const b = w.device(w.other.id);
+  await b.engine.syncNow();
+  assert.equal(await b.engine.verifyTeamStart(t.teamId), true, 'online, the live Scorer role starts a game');
+  w.cloud.offline = true;
+  w.clock.now += 2 * 60 * 1000;
+  assert.equal(await b.engine.verifyTeamScoring(t.teamId), false, 'the fresh-role scoring check still expires after 30 seconds');
+  assert.equal(await b.engine.verifyTeamStart(t.teamId), true, 'D-81: two minutes offline, the start is still allowed');
+  const cold = w.device(w.other.id);
+  assert.equal(await cold.engine.verifyTeamStart(t.teamId), true, 'D-81: a cold offline launch in the same sign-in session starts too');
+  assert.equal(await cold.engine.verifyTeamStart('another-team'), false, 'never for a team without a verified role');
+  await w.store.endStartAllowance(w.other.id);
+  assert.equal(await cold.engine.verifyTeamStart(t.teamId), false, 'D-81: signing out ends the allowance');
+  w.cloud.offline = false;
+  await cold.engine.syncNow();
+  assert.equal(await cold.engine.verifyTeamStart(t.teamId), true, 'signing in again and verifying the role restores it');
+  assert.ok((await a.gateway.changeRole(t.teamId, w.other.id, 'viewer')).ok);
+  await cold.engine.syncNow();
+  w.cloud.offline = true;
+  assert.equal(await cold.engine.verifyTeamStart(t.teamId), false, 'D-81: a Viewer never gets the allowance');
+});
 
 test('another account cannot reuse an editor role; a successful omission revokes local staging and retains former-owner work', async () => {
   const w = setup(), a = w.device(w.owner.id), b = w.device(w.other.id), t = team('bound-team');
