@@ -672,7 +672,9 @@ test('v0.9.5 JF-1 retries after a lost response reuse the same new game id and l
   assert.ok(mine && theirs);
 
   const writer = async (state: GameState) => { a.local.score(state); return true; };
-  w.cloud.loseNextResponse = true;
+  // v1.2.3: Keep my game first reads the live head, so the lost response is aimed at the create call itself.
+  const create = a.ctx.gateway.createGame.bind(a.ctx.gateway);
+  a.ctx.gateway.createGame = async (...args) => { w.cloud.loseNextResponse = true; a.ctx.gateway.createGame = create; return create(...args); };
   const first = await a.engine.keepMyGame(conflict.id, mine, theirs, true, writer);
   assert.equal(typeof first, 'string', 'a lost response leaves the Conflict for a retry');
   const newIds = () => [...w.cloud.games.keys()].filter(id => id.startsWith('kept-'));
@@ -700,6 +702,39 @@ test('v0.9.5 JF-1 retries after a lost response reuse the same new game id and l
   assert.equal(a.local.game('g-old-retry'), undefined);
   assert.equal(w.cloud.games.get('g-old-retry')!.version, before.version);
   assert.equal(w.cloud.games.get('g-old-retry')!.head_hash, before.head_hash);
+});
+
+test('v1.2.3 #89 Keep my game checks the downloaded cloud version against the live cloud head, not the last sync', async () => {
+  const w = world(); const a = w.device(w.owner, 'keep-live-a'), a2 = w.device(w.owner, 'keep-live-a2');
+  await a.engine.shareTeam(team('t-live'));
+  const s = scoreMore(newGame('g-live'), 5); a.local.score(s); await a.engine.assign('g-live', 't-live'); await a.engine.syncNow();
+  w.cloud.offline = true; a.local.score(scoreMore(s, 4)); await a.engine.syncNow(); w.cloud.offline = false;
+  await a2.engine.syncNow();
+  const took = await a2.engine.becomeScorer('g-live', 'take-over');
+  assert.ok('state' in took);
+  let t = scoreMore(took.state, 2); a2.local.score(t); await a2.engine.syncNow();
+  await a.engine.syncNow();
+  const conflict = status(a, 'g-live')!.conflict!;
+  assert.ok(conflict, 'the offline plays became a Conflict');
+  // The other device keeps scoring after this device's last sync, so the sync's cached row is behind the cloud.
+  t = scoreMore(t, 2); a2.local.score(t); await a2.engine.syncNow();
+  const mine = (await a.engine.conflictGameFile(conflict.id))!;
+  const writer = async (state: GameState) => { a.local.score(state); return true; };
+  const stale = (await a.engine.cloudGameFile('g-live'))!;
+  t = scoreMore(t, 1); a2.local.score(t); await a2.engine.syncNow();
+  w.cloud.offline = true;
+  assert.match(String(await a.engine.keepMyGame(conflict.id, mine, stale, true, writer)), /cannot be reached, so nothing was changed/);
+  w.cloud.offline = false;
+  const moved = await a.engine.keepMyGame(conflict.id, mine, stale, true, writer);
+  assert.match(String(moved), /cloud game changed/, 'a cloud download older than the live head is still refused');
+  assert.ok(await a.ctx.store.getConflict(a.ctx.userId, conflict.id));
+  const theirs = (await a.engine.cloudGameFile('g-live'))!;
+  const kept = await a.engine.keepMyGame(conflict.id, mine, theirs, true, writer);
+  assert.ok(typeof kept !== 'string', `a current cloud download is accepted: ${String(kept)}`);
+  assert.deepEqual(cloudState(w, kept.state.config.id).events, importBackup(mine).ok ? (importBackup(mine) as { state: GameState }).state.events : []);
+  assert.equal(await a.ctx.store.getConflict(a.ctx.userId, conflict.id), null);
+  assert.ok(w.cloud.games.get('g-live')!.discarded_at, 'a Captain discards the earlier game at its live version');
+  assert.equal(cloudIds(w, 'g-live').length, 10, 'the earlier cloud log is unchanged');
 });
 
 test('v0.9.5 JF-1 keeps a non-active library game with an uploadable binding', async () => {

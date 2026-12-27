@@ -209,8 +209,13 @@ test.describe('v1.2.2 prepared games start once, as prepared', () => {
       await expect(page.getByLabel('Opponent')).toHaveValue(opponent);
 
       await owner.page.bringToFront();
+      // The Access section fetches members when it opens; the one opened for the invitation predates the join.
+      await openAccount(owner.page);
+      await tap(owner.page, 'Team access');
+      const member = owner.page.locator('.team-access').getByRole('listitem').filter({ hasText: scorer });
+      await expect(member).toBeVisible();
       owner.page.once('dialog', d => void d.accept());
-      await owner.page.getByRole('listitem').filter({ hasText: scorer }).getByRole('button', { name: 'Remove', exact: true }).click();
+      await member.getByRole('button', { name: 'Remove', exact: true }).click();
       await expect(owner.page.getByText('Member removed.')).toBeVisible();
       await page.bringToFront();
       await page.evaluate(() => window.dispatchEvent(new Event('online')));

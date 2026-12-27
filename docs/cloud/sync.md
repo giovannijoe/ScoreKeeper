@@ -101,8 +101,10 @@ by its ID. They use the saved scorebook or a replayable continuation from
 this device. A continuation has the same immutable configuration and the
 same full sequence of saved events, including their timestamps and actions.
 
-**Keep my game** publishes the downloaded plays under a new game ID. A
-retry reuses the ID for that conflict. The client verifies the new game's
+**Keep my game** first compares the downloaded cloud version with the
+game's live cloud head, not the last sync, because another device may
+still be scoring it. It then publishes the downloaded plays under a new
+game ID. A retry reuses the ID for that conflict. The client verifies the new game's
 cloud head against the download before replacing local copies, clearing
 the selected conflict or attempting to discard the earlier cloud game.
 The Captain and Co-Captain discard rule still applies. **Use the cloud

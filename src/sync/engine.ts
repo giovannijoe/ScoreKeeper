@@ -945,8 +945,13 @@ export class SyncEngine {
     if (!row || row.team_id !== teamId) return 'Sync first: the cloud game is not available to this account.';
     const mine = importBackup(downloadedJson), cloud = importBackup(cloudJson);
     if (!mine.ok || !cloud.ok || cloud.state.config.id !== gameId) return 'The downloaded versions could not be verified. The conflict was kept.';
+    // #89: compare the downloaded cloud version with the live head. The last sync's row can be behind a device still scoring.
+    let live: Awaited<ReturnType<CloudGateway['gameDisposition']>>;
+    try { live = await this.ctx.gateway.gameDisposition(teamId, gameId); }
+    catch (e) { if (isGatewayError(e, 'unreachable')) return 'The cloud cannot be reached, so nothing was changed. Try again when it is back.'; throw e; }
+    if (!live) return 'Sync first: the cloud game is not available to this account.';
     const cloudHashes = chainHashes(cloud.state.config, cloud.state.events);
-    if (cloud.state.events.length !== row.version || cloudHashes.at(-1) !== row.head_hash) return 'The cloud game changed. Sync and download both versions again.';
+    if (cloud.state.events.length !== live.version || cloudHashes.at(-1) !== live.head_hash) return 'The cloud game changed. Sync and download both versions again.';
     if (!await this.recoveryCopies(localId, gameId, teamId, mine.state, cloud.state)) return 'A copy on this device could not be verified against the downloaded versions. Its game and conflict were kept.';
     // Retries reuse the ID for this conflict. Separate conflicts for the same game keep separate histories.
     const newGameId = `kept-${sha256Hex(`keep-my-game:${conflictId}`).slice(0, 32)}`;
@@ -990,11 +995,11 @@ export class SyncEngine {
     await this.ctx.store.removeConflict(conflictId);
     let message = 'Your game is now a new cloud game. The earlier cloud game is unchanged.';
     const role = this.role(row.team_id);
-    if (row.discarded_at !== null) message += ' The earlier cloud game was already discarded.';
+    if (live.discarded_at !== null) message += ' The earlier cloud game was already discarded.';
     else if (role === 'owner' || role === 'co_captain') {
       try {
         this.assertAccount();
-        const d = await this.ctx.gateway.discardGame(gameId, row.version);
+        const d = await this.ctx.gateway.discardGame(gameId, live.version);
         message += d.ok ? ' The earlier cloud game was discarded for the team; a Captain can restore it.' : ' The earlier cloud game could not be discarded; it is still listed.';
       } catch { message += ' The earlier cloud game could not be discarded; it is still listed.'; }
     } else message += ' The earlier cloud game stays until a Captain or Co-Captain discards it, so season totals can count both until then.';
