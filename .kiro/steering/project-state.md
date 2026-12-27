@@ -7,7 +7,7 @@ Release facts only: tags, merge commits, deploys and pending typed approvals. Up
 - In progress: **v1.2.0** on `feature/v1.2.0` (name confirmed 2026-12-24), milestone `v1.2.0`. Spec to be regenerated, including call-up tracking (#58).
 - v1.2.1 (WP-1: #89, #90, #91, part of #48; D-76) merged into `feature/v1.2.0` ("Merge v1.2.1", PR #92, merge commit `a3f7667`, CI run 51731280824). Deployed to development (see above); reconciliation pilot checks 8 (conflict) and 9 (privacy) passed on Giovanni's devices 2026-12-25. Its issues stay Awaiting release until v1.2.0 reaches `main`.
 - v1.2.2 (WP-2: #94, #95, #96, #97, #60; D-81, D-82) merged into `feature/v1.2.0` ("Merge v1.2.2", PR #101, merge commit `3bdf640`, CI run 51900908480 on head `8c701cc`; visible changes approved by Giovanni, independent review waived by him). Deployed to development as `f74fac1` (same app code). Its issues stay Awaiting release until v1.2.0 reaches `main`.
-- v1.2.3 (WP-1 and WP-2 audit fixes: #94, #95, #96, #89; parts of #60 and #48), PR #102 into `feature/v1.2.0`, milestone `v1.2.3`. Independent review waived by Giovanni 2026-12-26; no visual differences. Deployed to development (see above). Awaiting device acceptance and "Merge v1.2.3".
+- v1.2.3 (WP-1 and WP-2 audit fixes for #94, #95, #96, #89 and parts of #60 and #48) merged into `feature/v1.2.0` on 2026-12-27 (PR #102, merge commit `fc2eea4`, CI run 52059405451 on `ff3afa4`). Giovanni waived independent review on 2026-12-26. All nine live pilot checks passed on `df2ea3e` in run 52176618773. Giovanni approved the merge. The patch awaits the minor release.
 ## Pending approvals
 - None.
 ## Waiting on Giovanni
