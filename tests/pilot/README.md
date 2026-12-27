@@ -48,7 +48,12 @@ read-only requests under the Captain's normal team access. Check 1 counts
 matches for the run's opponent so repeated runs can share a QA team.
 Check 2 verifies the cancelled plan's refusal in Account & sync. Check 3
 blocks cloud data requests during fresh sign-in to reliably reproduce the
-offline window. Check 6 attempts to re-invite the same Scorer afterward.
+offline window. Check 6 runs last. On a fresh device the third account
+opens Setup from Home. If a previous check left a game open, the app must
+protect that scorebook after the account switch. The test verifies the
+account warning and uses **Set up a new game**. Both paths require an empty
+Setup without the previous opponent or date. Check 6 attempts to re-invite
+the same Scorer afterward.
 Check 8 blocks background game list refreshes but requires a live check
 of the game's discard status. The sync that shows the Started card can
 already put a copy in the library. The test checks that opening the card
