@@ -106,6 +106,7 @@ export function TeamDashboard({
   );
   const sorted = useMemo(() => sortGames(teamGames), [teamGames]);
   const nextPlan = upcomingPlans(team)[0] ?? null;
+  const nextStart = nextPlan ? planStart?.(team, nextPlan) ?? null : null;
   // The season is the year of the team's game dates (library seasonKey). With no games
   // yet, the next scheduled game's year is the useful season; then the current year.
   const seasonYear = sorted[0]?.summary.date.slice(0, 4)
@@ -226,7 +227,7 @@ export function TeamDashboard({
           : null;
       case 'start':
         return nextPlan && onStartPlan
-          ? <button type="button" className="primary big full" disabled={busy} onClick={() => onStartPlan(team, nextPlan)}>Start Scoring</button>
+          ? <button type="button" className="primary big full" disabled={busy} onClick={() => onStartPlan(team, nextPlan)}>{nextStart ? 'Open game' : 'Start Scoring'}</button>
           : null;
       case 'prepare':
         return nextPlan && (onPrepareLineup || onSectionChange)
@@ -325,7 +326,7 @@ export function TeamDashboard({
     <section className="panel" aria-labelledby="team-next-heading">
       <div className="section-heading"><h2 id="team-next-heading">Next game</h2></div>
       {nextPlan
-        ? <ScheduledGame plan={nextPlan} profiles={profiles} start={planStart?.(team, nextPlan) ?? null} />
+        ? <ScheduledGame plan={nextPlan} profiles={profiles} start={nextStart} />
         : <p className="muted">No upcoming games.</p>}
     </section>
 

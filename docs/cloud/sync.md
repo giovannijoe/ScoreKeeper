@@ -59,6 +59,30 @@ The browser specs use a second build of the same app (`dist-cloud/`, built by `p
 with the simulator's address). The real Supabase stack is covered by the contract tests in CI
 (Milestone 3); the definition of done on two real phones against the `dev` project is a Milestone 5 gate.
 
+## Starting a scheduled game (v1.2.3, #94 and #96)
+
+The first IndexedDB transaction saves the active game, library copy and
+account/team binding together. The binding includes the plan ID and a pending
+start. **Retry save** repeats that transaction for the same game. A team card
+or Setup receipt can show the start, but losing either cannot release an upload.
+The game format, exported files and server records are unchanged.
+
+| Local start state | What sync does |
+| --- | --- |
+| Pending | Call `start_scheduled_game` with the same team, plan, game ID and configuration. Repeat on reconnect or after a lost response. Scoring continues locally. |
+| Linked | Verify the returned plan ID and configuration hash before allowing ordinary game sync. Cloud Saved still requires acknowledgement of the plays. |
+| Refused | Keep the plays on this device. Account & sync retains the reason and recovery actions even if the team cancelled the plan. A scorer can retry or confirm sharing separately. |
+| Conflict | Another start won the plan. Preserve the local game and the winning ID in the existing C6 recovery flow. |
+| Detached | The scorer explicitly chose to share this game separately. Upload the original game ID and plays without changing the schedule. |
+
+Before upload, sync upgrades v1.2.2 pending team markers and saved Setup
+receipts for the current account. A recorded refusal takes priority over a
+pending marker. Conflicting plan IDs require review. An existing binding
+decision takes priority over both sources. A team assignment or a game
+acknowledgement alone cannot establish a plan link. Older games with no
+surviving start evidence cannot be matched reliably by date or opponent.
+This change does not remove games already shared by an older client.
+
 ## Team creation and upgrade (v0.9.1)
 
 - Creating a team signed in saves the roster and a create intent to IndexedDB in the same transaction. Sync retries with the same account, stable team/player IDs and original create name, then uses normal row-version checks for edits. `Teams & rosters` and `Account & sync` distinguish device-only, pending, offline, cloud-saved, blocked and conflict states. A conflicting copy is kept for explicit recovery. Requests already sent before sign-out may finish under the old account; the next account cannot resume them.

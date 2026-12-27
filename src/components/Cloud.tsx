@@ -23,6 +23,7 @@ import type { GameState } from '../domain/types.ts';
 import { backupJson } from '../domain/export.ts';
 import type { GameTeamBinding } from '../storage/persistence.ts';
 import { conflictExportJson, mayExportSharedTeam } from '../storage/scopedAccess.ts';
+import { teamCapabilities } from '../sync/permissions.ts';
 import { Dialog } from './Dialog.tsx';
 import { SyncDetails } from './SyncDetails.tsx';
 
@@ -100,9 +101,10 @@ export function accountPill(cloud: CloudApi | null): SavePill | null {
   if (!cloud?.session) return null;
   const s = cloud.snap;
   if (!s || s.phase === 'syncing') return { text: PILL.syncing, className: '' };
-  if (s.conflicts.length > 0 || s.teams.some(t => t.status === 'conflict')) return { text: PILL.conflict, className: 'status-bad' };
+  if (s.conflicts.length > 0 || s.teams.some(t => t.status === 'conflict') || s.games.some(g => g.prepared?.link === 'refused')) return { text: PILL.conflict, className: 'status-bad' };
   if (s.phase === 'offline') return { text: '● Offline · changes saved on this device', className: 'is-warn' };
   if (s.phase === 'signed-out') return { text: '● Signed out · changes saved on this device', className: 'is-warn' };
+  if (s.games.some(g => g.prepared?.link === 'pending')) return { text: PILL['local-saved'], className: 'is-warn' };
   if (s.teams.length === 0) return { text: '● Signed in', className: '' };
   if (s.teams.some(t => t.status !== 'cloud-saved')) return { text: PILL['local-saved'], className: 'is-warn' };
   return { text: PILL['cloud-saved'], cloudSaved: true, className: 'is-ok' };
@@ -625,6 +627,15 @@ export function AccountSync({ cloud, teams, activeId, focusGame, busy, onBack, o
         : <ul className="summary-list">{visibleGames.map(g => <li key={g.gameId} ref={focusGame && g.gameId === activeId ? scorerTarget : undefined} tabIndex={focusGame && g.gameId === activeId ? -1 : undefined}>
           <strong>{g.label}</strong> · {STATUS_LABEL[g.status]}{g.unsynced > 0 ? ` · ${g.unsynced} plays waiting to upload` : ''}{SCORER_TEXT[g.scorer] ? ` · ${SCORER_TEXT[g.scorer]}` : ''}
           {g.problem && <p className="muted">{g.problem}</p>}
+          {g.prepared?.link === 'pending' && <p className="muted">Start saved on this device · cloud link pending</p>}
+          {g.prepared?.link === 'refused' && engine && teamCapabilities({ role: engine.role(g.teamId) }).score && <div className="button-row">
+            {g.prepared.reason !== 'AMBIGUOUS' && <button className="secondary small" disabled={working || busy} onClick={() => void run(() => engine.resolvePreparedStart(g.gameId, 'retry'), g.gameId)}>Try the link again</button>}
+            <button className="secondary small" disabled={working || busy} onClick={() => {
+              if (window.confirm('Share this as an unscheduled team game? All plays will be shared. The scheduled game stays separate and the team could have two games.')) {
+                void run(() => engine.resolvePreparedStart(g.gameId, 'unscheduled'), g.gameId);
+              }
+            }}>Share as an unscheduled game</button>
+          </div>}
           <div className="button-row">
             {g.unsynced > 0 && <button className="secondary small" onClick={() => void run(async () => { const s = await engineGame(cloud, g.gameId); if (s && visibleTeam(g.teamId) && auth.session()?.userId === session.userId) onDownload(fileName(g, 'unsynced'), s.json); return s ? 'Saved as a file. Nothing else changed: the plays are still waiting to upload.' : 'Not found on this device.'; }, g.gameId)}>Download unsynced changes</button>}
             {g.scorer === 'this-device' && g.row && g.row.status !== 'complete' && g.unsynced === 0 && g.status === 'cloud-saved' && <button className="secondary small" disabled={working} onClick={() => void run(() => engine!.release(g.gameId).then(r => r ?? 'Scoring handed off. Another scorer can now score this game.'), g.gameId)}>Hand off scoring</button>}

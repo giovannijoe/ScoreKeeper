@@ -34,6 +34,16 @@ export function withoutPlan<B extends SetupBasics>(b: B): B {
 /** What became of a start from a plan on this device. `pending`: the link waits for the cloud; `refused`: the cloud refused it. */
 export interface PlanStart { gameId: string; link: 'pending' | 'refused'; reason?: string }
 
+/** Local binding metadata, never part of GameConfig. Terminal states prevent a stale draft or
+ * team marker from re-queuing a start after a successful link or an explicit conversion. */
+export interface PreparedStart {
+  planId: string;
+  link: 'pending' | 'refused' | 'conflict' | 'linked' | 'detached';
+  reason?: string;
+  winnerId?: string;
+}
+export const awaitingLink = (start?: PreparedStart) => !!start && start.link !== 'linked' && start.link !== 'detached';
+
 /** A plan that already produced a game on this device: it is not offered for a second start while that game exists, and a refused
  *  link stays visible until it is repaired. A started or cancelled plan is handled by its own state, so this returns null. */
 export function planStartState(plan: ScheduledPlan, recorded: PlanStart | null | undefined, hasGame: (gameId: string) => boolean): PlanStart | null {
@@ -45,6 +55,10 @@ export function planStartState(plan: ScheduledPlan, recorded: PlanStart | null |
 
 /** Why the team did not link the game, in plain words. */
 export function linkRefusalText(code: string | undefined): string {
+  if (code === 'PLAN_CANCELLED') return 'The scheduled game was cancelled. This game was not shared with the team.';
+  if (code === 'NOT_FOUND') return 'The scheduled game is no longer available. This game was not shared with the team.';
+  if (code === 'PLAN_ALREADY_STARTED') return 'Another device started this scheduled game. Both versions are kept in Conflicts.';
+  if (code === 'AMBIGUOUS') return 'This game has conflicting schedule links. Check the schedule before sharing it.';
   if (code === 'FORBIDDEN' || code === 'forbidden' || code === 'NOT_A_MEMBER') return 'The team did not link this game: your role in the team no longer allows starting games.';
   if (code === 'INVALID') return 'The team did not link this game: its opponent, date or side differ from the scheduled game.';
   return `The team did not link this game (${code ?? 'refused'}).`;

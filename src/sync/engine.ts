@@ -1,4 +1,6 @@
-import type { GameTeamBinding } from '../storage/persistence.ts';
+import type { BoundStart, GameTeamBinding, preparedStartStore } from '../storage/persistence.ts';
+import { awaitingLink, linkRefusalText } from '../domain/preparedGame.ts';
+import type { PreparedStart } from '../domain/preparedGame.ts';
 // v0.9.0 SyncEngine (Milestone 4): keeps this device's games, teams and league profiles in step with the cloud, in the background.
 // - Scoring never waits for it: a play is "Local Saved" once IndexedDB has it (src/storage), exactly as in v0.8.1.
 // - Unsynced plays are derived from the acknowledgement (src/sync/model.ts), so there is no separate queue that could drift.
@@ -14,7 +16,7 @@ import { duplicateGames, inProgressElsewhere } from './gameIntegrity.ts';
 import type { CloudGameRow, CloudGateway, CloudTeam, Role } from './gateway.ts';
 import { backupJson, importBackup } from '../domain/export.ts';
 import { replay } from '../domain/engine.ts';
-import { chainHashes, sha256Hex } from './canonical.ts';
+import { chainHashes, configHash, sha256Hex } from './canonical.ts';
 import { compareLogs, deriveUnsynced, syncStatus } from './model.ts';
 import type { RecordKey, RecordSync, SyncStatus } from './model.ts';
 import { adoptCloudGame, adoptCloudTeam, becomeScorer, downloadGame, hasUnsentTeamEdits, pullTeams, pushProfile, pushTeam, resendAfterRollback, uploadGame } from './operations.ts';
@@ -49,9 +51,10 @@ export interface LocalData {
   /** v0.9.5 (JF-1): remove the old library identity after a confirmed game re-key. Never the active slot. */
   removeLibraryGame?(gameId: string): Promise<void>;
   adoptLegacyGames?(bindings: ReadonlyMap<string, { userId: string; teamId: string }>): Promise<boolean>;
-  /** v1.2.2 (#94, #96): the server permanently refused to link a game started offline from a plan (role removed, identity
-   *  differs). The device keeps the refusal visible with the plan until it is repaired; every play stays on the device. */
-  scheduledStartRefused?(teamId: string, planId: string, gameId: string, code: string): Promise<void>;
+  preparedStarts?: ReturnType<typeof preparedStartStore>;
+  /** Older clients kept start receipts in Setup and pending IDs on the team. Neither can release an upload. */
+  legacyStarts?(): BoundStart[];
+  onPreparedStart?(start: BoundStart): void;
 }
 
 export type Scorer = 'this-device' | 'other-device' | 'nobody' | 'unknown';
@@ -61,6 +64,7 @@ export interface GameSync {
    *  different number shows Local Saved until the next refresh, so a new play is never briefly shown as Cloud Saved. */
   localEvents: number | null;
   scorer: Scorer; row: CloudGameRow | null; conflict: ConflictCopy | null;
+  prepared?: PreparedStart;
   /** Why the game is not uploading (refused, not allowed, cannot be stored), in plain words. */
   problem: string | null;
 }
@@ -351,50 +355,71 @@ export class SyncEngine {
       } catch (e) { if (isGatewayError(e, 'signed-out')) throw e; /* anything else: the Conflict stays and the user can still choose */ }
     }
   }
-  /** v0.9.5 (SK-10): a game started from a prepared plan while offline still starts locally. When the cloud returns, link the plan
- *  to that same game id. If another device already started it, keep this device's game and record a Conflict; never discard it. */
+  /** Upgrade v1.2.2 markers before considering any uploads. A cancelled plan may already have
+   * disappeared from the team by the time its Setup receipt is read. Never infer a link by name. */
   private async pushScheduledStarts(): Promise<void> {
-    const library = await this.o.local.libraryGames();
-    for (const team of await this.o.local.teams()) {
-      let changed = false;
-      const plans = (team.scheduledGames ?? []).map(p => ({ ...p }));
-      for (const plan of plans) {
-        if (!plan.pendingStartGameId) continue;
-        const gameId = plan.pendingStartGameId;
-        const game = library.find(g => g.config.id === gameId);
-        if (!game) continue; // the active save has not reached the library yet: next round
-        let result: Awaited<ReturnType<CloudGateway['startScheduledGame']>>;
-        try { result = await this.ctx.gateway.startScheduledGame(team.teamId, plan.id, this.ctx.gateway.deviceId, game.config); }
-        catch (e) {
-          if (isGatewayError(e, 'signed-out') || isGatewayError(e, 'unreachable')) throw e;
-          // A permanent refusal (role, invalid config) must not retry forever. Keep the local game; the plan stays scheduled.
-          delete plan.pendingStartGameId; changed = true;
-          await this.o.local.scheduledStartRefused?.(team.teamId, plan.id, gameId, isGatewayError(e, 'forbidden') ? 'FORBIDDEN' : isGatewayError(e, 'invalid') ? 'INVALID' : 'REFUSED');
-          continue;
-        }
-        this.assertAccount();
-        if (result.ok) {
-          plan.status = 'started'; plan.startedGameId = gameId; delete plan.pendingStartGameId; changed = true;
-        } else if (result.code === 'PLAN_ALREADY_STARTED' || result.code === 'ALREADY_STARTED') {
-          const other = 'started_game_id' in result ? result.started_game_id : undefined;
-          plan.status = 'started';
-          if (other) plan.startedGameId = other;
-          delete plan.pendingStartGameId; changed = true;
-          await this.recordScheduledConflict(team.teamId, game, other);
-        } else if (result.code === 'PLAN_CANCELLED') {
-          delete plan.pendingStartGameId; changed = true;
-        } else {
-          // A permanent refusal (role, invalid config) must not retry forever. Keep the local game; the plan stays scheduled.
-          delete plan.pendingStartGameId; changed = true;
-          await this.o.local.scheduledStartRefused?.(team.teamId, plan.id, gameId, result.code);
-        }
-      }
-      if (changed) {
-        const next = { ...team, scheduledGames: plans };
-        const saved = this.o.local.saveCloudTeam ? await this.o.local.saveCloudTeam(next, team) : (await this.o.local.saveTeam(next), true);
-        if (saved) this.o.onLocalChange?.('teams');
-      }
+    const { local } = this.o, store = local.preparedStarts;
+    const legacy = [...(local.legacyStarts?.() ?? [])];
+    const copies = await (local.teamCopies?.() ?? local.teams().then(teams => teams.map(team => ({ team, createName: undefined }))));
+    const creating = new Set(copies.filter(c => c.createName).map(c => c.team.teamId));
+    const markers = new Set<string>();
+    for (const { team } of copies) for (const plan of team.scheduledGames ?? []) {
+      if (!plan.pendingStartGameId) continue;
+      markers.add(plan.pendingStartGameId);
+      legacy.push({ teamId: team.teamId, gameId: plan.pendingStartGameId, prepared: { planId: plan.id, link: 'pending' } });
     }
+    if (!store) {
+      if (legacy.length) throw new Error('Cannot verify scheduled starts. Games remain on this device.');
+      return;
+    }
+    const starts = new Map((await store.list()).map(s => [s.gameId, s]));
+    const old = new Map<string, BoundStart>();
+    for (const entry of legacy) {
+      if (starts.has(entry.gameId)) continue;
+      const previous = old.get(entry.gameId);
+      if (previous && (previous.teamId !== entry.teamId || previous.prepared.planId !== entry.prepared.planId)) {
+        previous.prepared = { planId: previous.prepared.planId, link: 'refused', reason: 'AMBIGUOUS' };
+      } else if (previous?.prepared.link !== 'refused') old.set(entry.gameId, { ...entry });
+    }
+    // A signed-in user can also start a device-only plan. A Setup receipt alone must never
+    // assign that game to a team or prevent unrelated team uploads.
+    const assigned = new Map((old.size ? await this.candidates() : []).map(g => [g.state.config.id, g.teamId]));
+    for (const [id, entry] of old) {
+      const teamId = assigned.get(id);
+      if (!teamId) continue;
+      if (teamId !== entry.teamId) {
+        entry.teamId = teamId;
+        entry.prepared = { planId: entry.prepared.planId, link: 'refused', reason: 'AMBIGUOUS' };
+      }
+      if (!await store.change(id, entry.teamId, undefined, entry.prepared)) {
+        throw new Error('The saved schedule link could not be verified. The game remains on this device.');
+      }
+      starts.set(id, entry);
+    }
+    for (const entry of starts.values()) {
+      this.assertAccount();
+      const { prepared, teamId, gameId } = entry;
+      if (prepared.link !== 'pending') {
+        if (markers.has(gameId)) await this.projectStart(entry);
+        continue;
+      }
+      if (creating.has(teamId)) continue;
+      const game = await this.localGame(gameId);
+      if (!game) continue; // inaccessible after removal, or the user removed this copy
+      const result = await this.startScheduledGame(teamId, prepared.planId, game.config);
+      if (result.kind === 'offline') throw new OfflineSignal();
+    }
+  }
+  /** Team and Setup are projections. A stale roster write cannot clear the binding's upload guard. */
+  private async projectStart(entry: BoundStart) {
+    const { gameId, teamId, prepared } = entry;
+    this.o.local.onPreparedStart?.(entry);
+    const started = prepared.link === 'linked' ? gameId : prepared.winnerId;
+    await this.updateLocalPlan(teamId, prepared.planId, plan => {
+      if (plan.pendingStartGameId && plan.pendingStartGameId !== gameId) return plan;
+      if (started) return { ...plan, status: 'started', startedGameId: started, pendingStartGameId: undefined };
+      return { ...plan, pendingStartGameId: prepared.link === 'pending' ? gameId : undefined };
+    });
   }
   /** Save a plan update in the account-scoped copy used by a signed-in cloud team (falling back to the device store in tests). */
   private async updateLocalPlan(teamId: string, planId: string, update: (plan: ScheduledPlan) => ScheduledPlan): Promise<boolean> {
@@ -432,6 +457,7 @@ export class SyncEngine {
 
   private async pushGames() {
     await this.endStaleScoringConflicts();
+    const blocked = new Set((await this.o.local.preparedStarts?.list() ?? []).filter(s => awaitingLink(s.prepared)).map(s => s.gameId));
     const conflicted = new Set<string>();
     for (const c of await this.ctx.store.listConflicts(this.ctx.userId)) {
       if (c.gameId) conflicted.add(c.gameId);
@@ -441,7 +467,7 @@ export class SyncEngine {
     const due: { state: GameState; teamId: string }[] = [];
     for (const g of await this.candidates()) {
       const id = g.state.config.id;
-      if (creating.has(g.teamId)) continue;
+      if (creating.has(g.teamId) || blocked.has(id)) continue;
       if (!canScore(this.role(g.teamId))) {   // v0.9.4: game uploads need Scorer or above (was the roster rule)
         this.problems.set(id, PROBLEM.forbidden!);
         continue;
@@ -457,6 +483,10 @@ export class SyncEngine {
     if (due.length) await this.refresh({});
     for (const g of due) {
       const id = g.state.config.id;
+      // A concurrent first save can land after the round enumerates pending starts. Neither
+      // a stored assignment nor a previous acknowledgement is evidence of a plan link.
+      if (awaitingLink(await this.o.local.preparedStarts?.get(id, g.teamId))) { this.inFlight.delete(id); continue; }
+      this.assertAccount();
       const r = await this.upload(g.teamId, g.state);
       this.inFlight.delete(id);
       if (r.kind === 'offline') throw r.reason === 'signed-out' ? signedOut() : new OfflineSignal();
@@ -531,15 +561,19 @@ export class SyncEngine {
     const conflicts = (await this.ctx.store.listConflicts(this.ctx.userId)).filter(c => !c.teamId || canRead(c.teamId));
     const conflictFor = (id: string) => conflicts.find(c => c.gameId === id || conflictLocalGameId(c) === id) ?? null;
     const games: GameSync[] = [];
+    const starts = new Map((await this.o.local.preparedStarts?.list() ?? []).map(s => [s.gameId, s.prepared]));
     for (const g of await this.candidates()) {
       if (!canRead(g.teamId)) continue;
       const id = g.state.config.id, ack = await this.ctx.store.getAck(this.ctx.userId, id), u = deriveUnsynced(g.state.config, g.state.events, ack);
-      const unsynced = u.kind === 'events' ? u.events.length : u.kind === 'not-uploaded' ? g.state.events.length : 0;
+      const prepared = starts.get(id), blocked = awaitingLink(prepared);
+      const unsynced = blocked ? g.state.events.length : u.kind === 'events' ? u.events.length : u.kind === 'not-uploaded' ? g.state.events.length : 0;
       const conflict = conflictFor(id), row = this.rows.get(id) ?? null;
+      const refused = prepared?.link === 'refused' || prepared?.link === 'conflict';
       games.push({
-        gameId: id, teamId: g.teamId, label: label(g.state), unsynced, localEvents: g.state.events.length, row, conflict, problem: this.problems.get(id) ?? null,
+        gameId: id, teamId: g.teamId, label: label(g.state), unsynced, localEvents: g.state.events.length, row, conflict, prepared,
+        problem: refused ? linkRefusalText(prepared.reason) : this.problems.get(id) ?? null,
         scorer: this.scorerOf(id, !ack),
-        status: syncStatus({ localSaveFailed: false, conflict: !!conflict || ack?.review === 'C10', inFlight: this.inFlight.has(id), unsynced, uploaded: !!ack }),
+        status: syncStatus({ localSaveFailed: false, conflict: refused || !!conflict || ack?.review === 'C10', inFlight: !blocked && this.inFlight.has(id), unsynced, uploaded: !blocked && !!ack }),
       });
     }
     // Games in progress elsewhere in the user's teams (for Score this game / Take over scoring), shown from the cloud's game list.
@@ -728,38 +762,75 @@ export class SyncEngine {
     await this.refresh({});
     return { state, source: { userId: this.ctx.userId, teamId: row.team_id, upload: true }, c10: r.conflict === 'C10' };
   }
-  /** v0.9.5 (SK-10): create the cloud game for a prepared plan. The local game is already saved before this is called, so an
- *  offline or refused answer never blocks scoring; the caller marks the plan's pendingStartGameId for the next round. */
+  /** #94: the same operation handles first sync, reconnect and explicit retry. Only a confirmed
+   * link can unblock ordinary upload. A lost response repeats the idempotent plan/game pair. */
   async startScheduledGame(teamId: string, planId: string, config: GameConfig): Promise<{ kind: 'cloud-saved' } | { kind: 'offline' } | { kind: 'conflict'; startedGameId?: string } | { kind: 'refused'; code: string }> {
-    let r: Awaited<ReturnType<CloudGateway['startScheduledGame']>>;
-    try { r = await this.ctx.gateway.startScheduledGame(teamId, planId, this.ctx.gateway.deviceId, config); }
-    catch (e) {
-      if (isGatewayError(e, 'unreachable') || isGatewayError(e, 'signed-out')) {
-        await this.updateLocalPlan(teamId, planId, p => ({ ...p, pendingStartGameId: config.id }));
+    const store = this.o.local.preparedStarts, gameId = config.id;
+    if (!store) throw new Error('Cannot save the scheduled start.');
+    let pending = await store.get(gameId, teamId);
+    if (!pending) {
+      pending = { planId, link: 'pending' };
+      if (!await store.change(gameId, teamId, undefined, pending)) throw new Error('The game changed. Sync again.');
+    }
+    if (pending.planId !== planId || pending.link !== 'pending') throw new Error('This start is no longer pending.');
+    this.assertAccount();
+    let next: PreparedStart;
+    try {
+      const result = await this.ctx.gateway.startScheduledGame(teamId, planId, this.ctx.gateway.deviceId, config);
+      if (result.ok) {
+        if (result.plan_id !== planId || result.config_hash !== configHash(config)) throw new Error('The team’s scheduled start could not be verified.');
+        next = { planId, link: 'linked' };
+      } else if ((result.code === 'PLAN_ALREADY_STARTED' || result.code === 'ALREADY_STARTED') && 'started_game_id' in result && result.started_game_id) {
+        next = { planId, link: 'conflict', winnerId: result.started_game_id, reason: 'PLAN_ALREADY_STARTED' };
+      } else next = { planId, link: 'refused', reason: result.code };
+    } catch (e) {
+      if (isGatewayError(e, 'unreachable')) {
+        if ((await store.get(gameId, teamId))?.link === 'pending') await this.projectStart({ gameId, teamId, prepared: pending });
         return { kind: 'offline' };
       }
-      if (isGatewayError(e, 'forbidden')) return { kind: 'refused', code: 'FORBIDDEN' };
-      if (isGatewayError(e, 'invalid')) return { kind: 'refused', code: 'INVALID' };
-      throw e;
+      if (!isGatewayError(e, 'forbidden') && !isGatewayError(e, 'invalid')) throw e;
+      next = { planId, link: 'refused', reason: isGatewayError(e, 'forbidden') ? 'FORBIDDEN' : 'INVALID' };
     }
     this.assertAccount();
-    if (!r.ok) {
-      if (r.code === 'PLAN_ALREADY_STARTED' || r.code === 'ALREADY_STARTED') {
-        const other = 'started_game_id' in r ? r.started_game_id : undefined;
-        const local = await this.localGame(config.id);
-        if (other) await this.updateLocalPlan(teamId, planId, p => ({ ...p, status: 'started', startedGameId: other, pendingStartGameId: undefined }));
-        if (local) await this.recordScheduledConflict(teamId, local, other);
-        return { kind: 'conflict', ...(other ? { startedGameId: other } : {}) };
-      }
-      return { kind: 'refused', code: r.code };
+    if (next.link === 'conflict') {
+      // The scorer can keep recording while the network request is outstanding.
+      const mine = await this.localGame(gameId);
+      if (!mine) throw new Error('The scheduled game is no longer available.');
+      await this.recordScheduledConflict(teamId, mine, next.winnerId);
     }
-    await this.updateLocalPlan(teamId, planId, p => ({ ...p, status: 'started', startedGameId: config.id, pendingStartGameId: undefined }));
-    return { kind: 'cloud-saved' };
+    if (await store.change(gameId, teamId, pending, next)) {
+      await this.projectStart({ gameId, teamId, prepared: next });
+    } else {
+      const current = await store.get(gameId, teamId);
+      if (current?.planId !== planId || current.link !== next.link || current.winnerId !== next.winnerId || current.reason !== next.reason) {
+        throw new Error('This scheduled start changed on the device. Sync again to check its link.');
+      }
+    }
+    if (next.link === 'linked') return { kind: 'cloud-saved' };
+    if (next.link === 'conflict') return { kind: 'conflict', startedGameId: next.winnerId };
+    return { kind: 'refused', code: next.reason! };
+  }
+  /** A refusal is stable until the scorer chooses repair. Never detach a request that may
+   * already have succeeded, or resolve a race behind the existing Conflict choices. */
+  async resolvePreparedStart(gameId: string, action: 'retry' | 'unscheduled'): Promise<string | null> {
+    const store = this.o.local.preparedStarts;
+    const found = (await store?.list())?.find(s => s.gameId === gameId);
+    if (!store || !found || found.prepared.link !== 'refused' || !await this.localGame(gameId)) return 'This start is no longer available for repair.';
+    const { teamId, prepared } = found;
+    if (action === 'retry' && prepared.reason === 'AMBIGUOUS') return linkRefusalText(prepared.reason);
+    if (!await this.verifyTeamScoring(teamId)) return 'Connect to confirm your scoring access before sharing this game.';
+    const next: PreparedStart = { planId: prepared.planId, link: action === 'retry' ? 'pending' : 'detached' };
+    if (!await store.change(gameId, teamId, prepared, next)) return 'This start changed. Check the game and try again.';
+    await this.projectStart({ gameId, teamId, prepared: next });
+    await this.refresh({});
+    this.nudge(0);
+    return null;
   }
   /** C10: re-send this device's plays after the cloud was restored to an earlier point (owner or holder; explicit). */
   async resend(gameId: string, state: GameState): Promise<string | null> {
     let row = this.rows.get(gameId);
     if (!row) return 'Sync first.';
+    if (awaitingLink(await this.o.local.preparedStarts?.get(gameId, row.team_id))) return 'Resolve the scheduled start before sending plays.';
     if (this.scorerOf(gameId) !== 'this-device') {
       const t = await this.ctx.gateway.takeOverScoring(gameId, row.authority_epoch);
       if (!t.ok) return `Scoring could not be taken over (${t.code}).`;

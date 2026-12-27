@@ -358,9 +358,10 @@ export function TeamGames({ team, games, onOpenStats, profiles = [], templates =
         const start = canStart && onStartPlan && !p.pendingStartGameId && !begun
           ? <button type="button" className="primary" onClick={() => onStartPlan(p)}>Start scoring</button> : null;
         // v1.2.2 (#94): a refused link stays shown with its game; it can be opened or linked again, never started a second time.
-        const repair = begun?.link === 'refused' && canStart && onStartPlan ? <>
+        const repair = begun && canStart && onStartPlan ? <>
           <button type="button" className="secondary" onClick={() => onStartPlan(p)}>Open game</button>
-          {onRetryLink && <button type="button" className="secondary" onClick={() => onRetryLink(p)}>Try the link again</button>}</> : null;
+          {begun.link === 'refused' && begun.reason !== 'AMBIGUOUS' && begun.reason !== 'PLAN_ALREADY_STARTED' && onRetryLink &&
+            <button type="button" className="secondary" onClick={() => onRetryLink(p)}>Try the link again</button>}</> : null;
         const prepare = !start || !p.lineup.length;
         const edit = <button type="button" className="primary" onClick={() => setEditing(p)}>{p.lineup.length ? 'Edit lineup' : 'Prepare lineup'}</button>;
         return <li key={p.id}>

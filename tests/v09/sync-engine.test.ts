@@ -18,7 +18,7 @@ import { statsCsv, importBackup, backupJson } from '../../src/domain/export.ts';
 import { importDecision } from '../../src/domain/library.ts';
 import { rollPreviousLineup } from '../../src/domain/rollingLineup.ts';
 import type { GameState } from '../../src/domain/types.ts';
-import type { GameTeamBinding } from '../../src/storage/persistence.ts';
+import type { BoundStart, GameTeamBinding } from '../../src/storage/persistence.ts';
 import type { Team } from '../../src/domain/teams.ts';import type { LeagueProfile } from '../../src/domain/profiles.ts';
 import { endHalf, exec, makeConfig, play } from '../v05/helpers.ts';
 
@@ -36,6 +36,7 @@ function newGame(id: string): GameState { const r = createGame({ ...makeConfig()
 
 /** One device's own database, with the same library rules as src/storage/persistence.ts (sync never writes the active slot). */
 function memoryLocal() {
+  const starts = new Map<string, BoundStart>();
   let active: GameState | null = null; const lib = new Map<string, GameState>(); const teams = new Map<string, Team>(); const profiles: LeagueProfile[] = [];
   const local: LocalData & { score(s: GameState): void; game(id: string): GameState | undefined; open(id: string | null): void; drop(id: string): void } = {
     score(s) { if (active && active.config.id !== s.config.id) lib.set(active.config.id, active); active = s; lib.set(s.config.id, s); },
@@ -43,6 +44,14 @@ function memoryLocal() {
     open(id) { active = id ? lib.get(id) ?? null : null; },
     drop(id) { lib.delete(id); if (active?.config.id === id) active = null; },
     activeGame: async () => active,
+    preparedStarts: {
+      list: async () => [...starts.values()],
+      get: async id => starts.get(id)?.prepared,
+      change: async (gameId, teamId, before, prepared) => {
+        if (!lib.has(gameId) || starts.get(gameId)?.prepared !== before) return false;
+        starts.set(gameId, { teamId, gameId, prepared }); return true;
+      },
+    },
     libraryGames: async () => [...lib.values()],
     async importGames(states) { for (const s of states) { if (s.config.id === active?.config.id) continue; const d = importDecision(lib.get(s.config.id)?.events ?? null, s.events); if (d === 'add' || d === 'update') lib.set(s.config.id, s); } },
     async replaceGame(s) { if (s.config.id !== active?.config.id) lib.set(s.config.id, s); },
@@ -531,7 +540,9 @@ test('v1.2.2 (#94, #96): a refused offline start link is reported to the device 
   await a.local.saveTeam(t);
   assert.equal(await a.engine.shareTeam(t), null);
   const refusals: [string, string, string, string][] = [];
-  a.local.scheduledStartRefused = async (teamId, planId, gameId, code) => { refusals.push([teamId, planId, gameId, code]); };
+  a.local.onPreparedStart = ({ teamId, gameId, prepared }) => {
+    if (prepared.link === 'refused') refusals.push([teamId, prepared.planId, gameId, prepared.reason!]);
+  };
   // A game started from an older build with a different date: the server requires the plan's opponent, date and side.
   const base = scoreMore(newGame('g-refused'), 2);
   const local = { ...base, config: { ...base.config, opponent: 'Owls', date: '2026-06-02', side: 'away' as const } };
@@ -546,8 +557,12 @@ test('v1.2.2 (#94, #96): a refused offline start link is reported to the device 
   assert.equal(after?.pendingStartGameId, undefined, 'a permanent refusal is not retried every round');
   assert.equal(after?.status, 'scheduled');
   assert.equal(a.local.game('g-refused')?.events.length, local.events.length, 'every play stays on the device');
+  assert.deepEqual([...w.cloud.games.keys()], [], 'a rejected start never becomes an independent game');
+  assert.equal(w.cloud.scheduled.get(t.teamId)?.get(plan.id)?.started_game_id, null);
+  assert.equal(status(a, 'g-refused')?.status, 'conflict');
   await a.engine.syncNow();
   assert.equal(refusals.length, 1, 'reported once');
+  assert.deepEqual([...w.cloud.games.keys()], []);
 });
 test('v0.9.5 scheduling race: Keep my game re-keys the local log and leaves the winning cloud log immutable', async () => {
   const { w, a, local } = await schedulingRace();

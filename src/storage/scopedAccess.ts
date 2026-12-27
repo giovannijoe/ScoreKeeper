@@ -4,7 +4,7 @@ import { canScore } from '../sync/gateway.ts';
 import { readableGameTeam, readableTeam } from '../sync/syncStore.ts';
 import { historyOfBackup, keepsHistory } from '../sync/history.ts';
 import type { ConflictCopy, RosterRoleSnapshot, SyncStore } from '../sync/syncStore.ts';
-import { accountTeamCopies, canReadGame, gameTeamBinding, importLibrary, replaceLibraryGame, saveGame, visibleTeams } from './persistence.ts';
+import { accountTeamCopies, canReadGame, gameTeamBinding, importLibrary, preparedStartStore, replaceLibraryGame, saveGame, visibleTeams } from './persistence.ts';
 import type { GameReadScope, GameTeamBinding } from './persistence.ts';
 
 async function rosterAccess(userId: string | null, store: SyncStore) {
@@ -70,6 +70,7 @@ export async function conflictExportJson(userId: string, store: SyncStore, confl
 /** Only verified downloads from this account's sync engine enter these paths. */
 export function cloudLibrary(userId: string, store: SyncStore, isCurrent: () => boolean) {
   return {
+    preparedStarts: preparedStartStore(userId, isCurrent),
     async importGames(states: readonly GameState[], teams: ReadonlyMap<string, string>) {
       const { roles } = await store.rosterRoles(userId);
       if (!isCurrent()) return;

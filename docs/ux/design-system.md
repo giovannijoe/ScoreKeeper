@@ -113,6 +113,21 @@ The diamond shows the player who reached and a CR tag when applicable. Lineup & 
 
 **Setup rosters.** A row is drag grip, order, jersey, name and a ⋮ `RowMenu` (move to the top / up / down / to the bottom, bench, remove, with names such as "Move Mike up"); M / F and call-up marks sit on a second line. One menu is open at a time; Escape or a tap outside closes it and focus returns to its ⋮.
 
+### Scheduled start recovery (v1.2.3, #94 and #96)
+
+Home, the Team Dashboard and Games show the same pending or refused start.
+**Open game** returns to the saved game. A refused link adds a notice on
+Score with **Review in Account & sync**. The matching game row keeps the
+reason visible even if the plan is gone. A scorer can **Try the link again**
+when the plan is identifiable. **Share as an unscheduled game** asks for
+confirmation because all plays will be shared and the team could end up
+with two games. When another device wins the plan, use the existing
+Conflicts choices. A pending link requires no decision.
+
+Use the existing status pill, notice and wrapping button rows. Check these
+states at 360×800 and 390×844 with normal text and retain the existing
+large-text coverage. Unaffected games keep their existing layout.
+
 ## Large text
 - `.scoreboard`, `.scoring`, `.bottom-nav`, `.rule-summary`, `.leader-list` and the game list are size containers; their queries use em of the container's own text.
 - Rows of buttons size their flex bases in rem, so they wrap to fewer, wider columns as text grows. Buttons never hyphenate (`hyphens: manual`).

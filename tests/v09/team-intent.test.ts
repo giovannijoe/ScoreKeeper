@@ -44,10 +44,207 @@ function setup() {
       replaceGameCopy: async (id, json) => { try { if (json) await disk.captureArchive(json, 4, 'test'); await disk.releaseGameCopy(id, json, allow); return null; } catch (e) { return e instanceof Error ? e.message : 'failed'; } },
     };
     const ctx = { gateway, store: deviceStore, userId, now: () => at };
-    return { engine: new SyncEngine({ ctx, local, now: () => clock.now }), gateway, ctx };
+    return { engine: new SyncEngine({ ctx, local, now: () => clock.now }), gateway, ctx, local };
   };
   return { cloud, store, owner, other, device, clock };
 }
+
+/** The actual game binding, IndexedDB transaction and scoped library, including a cold start. */
+async function preparedFixture() {
+  const w = setup(), userId = w.owner.id, teamId = 'team-prepared', a = w.device(userId);
+  const plan = { id: 'plan', opponent: 'Owls', date: '2026-12-30', time: '', side: 'away' as const,
+    profileId: 'seed-generic', profileVersion: 1, lineup: ['player-1'], bench: [], notAttending: [], status: 'scheduled' as const };
+  assert.ok(await disk.writeScopedTeam({ ...team(teamId), scheduledGames: [plan] }, { kind: 'create', userId, allow }));
+  await a.engine.syncNow();
+  const row = () => w.cloud.scheduled.get(teamId)!.get(plan.id)!;
+  assert.equal(row().status, 'scheduled');
+  const game = createGame({ ...makeConfig(), id: 'local', opponent: plan.opponent, date: plan.date, side: plan.side });
+  assert.ok(game.ok);
+  const initial = game.state, scored = play(play(initial, 'BB'), 'K');
+  const binding = { userId, teamId, prepared: { planId: plan.id, link: 'pending' as const } };
+  const restart = () => w.device(userId);
+  return { ...w, a, userId, teamId, plan, row, initial, scored, binding, restart };
+}
+
+test('#94: failed initial transaction, Retry and a lost start response retain one scheduled identity across restart', async () => {
+  const w = await preparedFixture();
+  await assert.rejects(disk.saveGame(w.initial, 0, w.binding, () => false));
+  assert.equal(await disk.gameTeamBinding('local'), undefined);
+  assert.equal((await disk.loadGame()).state, null);
+  assert.deepEqual(await disk.listLibrary(), []);
+  await w.a.engine.syncNow();
+  assert.equal(w.cloud.games.size, 0);
+  await disk.saveGame(w.initial, 0, w.binding);
+  await assert.rejects(disk.saveGame({ ...w.initial, config: { ...w.initial.config, id: 'second' } }, 1, w.binding), /already exists/);
+  assert.equal(await disk.gameTeamBinding('second'), undefined);
+  await disk.saveGame(w.scored, 1, w.binding);
+  const link = w.a.gateway.startScheduledGame.bind(w.a.gateway);
+  w.a.gateway.startScheduledGame = (...args) => { w.cloud.loseNextResponse = true; return link(...args); };
+  await w.a.engine.syncNow();
+  assert.equal(w.row().started_game_id, 'local');
+  assert.equal((await disk.gameTeamBinding('local'))?.prepared?.link, 'pending');
+  assert.equal(w.cloud.games.get('local')?.version, 0);
+  const b = w.restart();
+  await b.engine.syncNow();
+  await b.engine.syncNow();
+  assert.equal(w.row().started_game_id, 'local');
+  assert.deepEqual([...w.cloud.games.keys()], ['local']);
+  assert.equal((await disk.gameTeamBinding('local'))?.prepared?.link, 'linked');
+  assert.deepEqual(w.cloud.games.get('local')!.events.map(e => e.event_id), w.scored.events.map(e => e.id));
+  assert.equal((await w.store.getAck(w.userId, 'local'))?.ackVersion, 2);
+  assert.equal(b.engine.snapshot().games.find(g => g.gameId === 'local')?.status, 'cloud-saved');
+  assert.deepEqual(b.engine.snapshot().conflicts, []);
+});
+
+test('#94: a declined team marker write and missing Setup receipt cannot lose the offline start', async () => {
+  const w = await preparedFixture();
+  await disk.saveGame(w.scored, 0, w.binding);
+  let attempted = false;
+  w.a.local.saveCloudTeam = async () => { attempted = true; return false; };
+  w.cloud.offline = true;
+  assert.deepEqual(await w.a.engine.startScheduledGame(w.teamId, w.plan.id, w.scored.config), { kind: 'offline' });
+  assert.ok(attempted);
+  assert.equal((await w.a.local.teams())[0].scheduledGames![0].pendingStartGameId, undefined);
+  assert.deepEqual(await w.device(w.other.id).local.preparedStarts!.list(), []);
+  assert.equal(await w.device(w.other.id).local.preparedStarts!.change('local', w.teamId, w.binding.prepared,
+    { planId: w.plan.id, link: 'detached' }), false);
+  w.cloud.offline = false;
+  const b = w.restart();
+  await b.engine.syncNow();
+  assert.deepEqual([...w.cloud.games.keys()], ['local']);
+  assert.equal(w.row().started_game_id, 'local');
+  assert.deepEqual(w.cloud.games.get('local')!.events.map(e => e.event_id), w.scored.events.map(e => e.id));
+  assert.deepEqual(b.engine.snapshot().conflicts, []);
+  assert.deepEqual((await disk.loadGame()).state?.events, w.scored.events);
+});
+
+test('#94: upgrade a pending team marker without adopting a device-only Setup receipt or interrupting sync', async () => {
+  const w = await preparedFixture();
+  const guest = createGame({ ...makeConfig(), id: 'guest' });
+  assert.ok(guest.ok);
+  await disk.saveGame(guest.state, 0, undefined, allow, 'device-team');
+  await disk.saveGame(w.scored, 1, { userId: w.userId, teamId: w.teamId });
+  const [team] = await w.a.local.teams();
+  assert.ok(await w.a.local.saveCloudTeam!({ ...team, scheduledGames: [{ ...w.plan, pendingStartGameId: 'local' }] }, team));
+  w.a.local.legacyStarts = () => [{ gameId: 'guest', teamId: 'device-team', prepared: w.binding.prepared }];
+  await w.a.engine.syncNow();
+  assert.equal(await disk.gameTeamBinding('guest'), undefined);
+  assert.equal(w.row().started_game_id, 'local');
+  assert.deepEqual([...w.cloud.games.keys()], ['local']);
+  assert.equal((await disk.gameTeamBinding('local'))?.prepared?.link, 'linked');
+  assert.equal(w.cloud.games.get('local')?.version, 2);
+});
+
+test('#94: contradictory legacy receipts cannot choose a plan or share a game automatically', async () => {
+  const w = await preparedFixture();
+  await disk.saveGame(w.scored, 0, { userId: w.userId, teamId: w.teamId });
+  w.a.local.legacyStarts = () => [w.plan.id, 'different-plan'].map(planId =>
+    ({ teamId: w.teamId, gameId: 'local', prepared: { planId, link: 'pending' } }));
+  await w.a.engine.syncNow();
+  const b = w.restart();
+  await b.engine.syncNow();
+  assert.equal((await disk.gameTeamBinding('local'))?.prepared?.reason, 'AMBIGUOUS');
+  assert.match((await b.engine.resolvePreparedStart('local', 'retry'))!, /conflicting schedule links/);
+  assert.deepEqual([...w.cloud.games.keys()], []);
+  assert.equal(w.row().started_game_id, null);
+  assert.deepEqual((await disk.loadGame()).state?.events, w.scored.events);
+});
+
+test('#94: a game saved after a sync round listed starts is checked again before upload', async () => {
+  const w = await preparedFixture();
+  // Hold this round's listings at the previous snapshot. Per-game reads still see the committed save.
+  const starts = w.a.local.preparedStarts!;
+  const before = await starts.list();
+  starts.list = async () => before;
+  await disk.saveGame(w.scored, 0, w.binding);
+  await w.a.engine.syncNow();
+  assert.deepEqual([...w.cloud.games.keys()], []);
+  assert.equal(await w.store.getAck(w.userId, 'local'), null);
+  assert.equal(w.row().started_game_id, null);
+  await w.restart().engine.syncNow();
+  assert.equal(w.row().started_game_id, 'local');
+  assert.deepEqual([...w.cloud.games.keys()], ['local']);
+  assert.equal(w.cloud.games.get('local')?.version, 2);
+});
+
+test('#94: a v1.2.2 refusal takes precedence over an older pending marker and survives losing both', async () => {
+  const w = await preparedFixture();
+  await disk.saveGame(w.scored, 0, { userId: w.userId, teamId: w.teamId });
+  const [team] = await w.a.local.teams();
+  assert.ok(await w.a.local.saveCloudTeam!({ ...team, scheduledGames: [{ ...w.plan, pendingStartGameId: 'local' }] }, team));
+  const refused = { planId: w.plan.id, link: 'refused' as const, reason: 'INVALID' };
+  w.a.local.legacyStarts = () => [{ gameId: 'local', teamId: w.teamId, prepared: refused }];
+  await w.a.engine.syncNow();
+  assert.equal((await w.a.local.teams())[0].scheduledGames![0].pendingStartGameId, undefined);
+  const b = w.restart();
+  await b.engine.syncNow();
+  assert.deepEqual((await disk.gameTeamBinding('local'))?.prepared, refused);
+  assert.equal(b.engine.snapshot().games.find(g => g.gameId === 'local')?.status, 'conflict');
+  assert.equal(w.row().started_game_id, null);
+  assert.deepEqual([...w.cloud.games.keys()], []);
+  assert.deepEqual((await disk.loadGame()).state?.events, w.scored.events);
+});
+
+for (const cancel of [false, true]) test('#94: ' + (cancel ? 'cancelled' : 'edited') + ' plan never uploads unlinked, even with an assignment and acknowledgement', async () => {
+  const w = await preparedFixture();
+  await disk.saveGame(w.scored, 0, w.binding);
+  await w.store.assignGame(w.userId, 'local', w.teamId);
+  await w.store.advanceAck(w.userId, { gameId: 'local', teamId: w.teamId, ackVersion: 0, ackHash: 'stale', epoch: 1 });
+  assert.ok((await w.a.gateway.saveScheduledGame(w.teamId, w.plan.id, w.row().row_version, { ...w.plan, date: '2026-12-31' }, cancel)).ok);
+  w.a.local.saveCloudTeam = async () => false;
+  await w.a.engine.syncNow();
+  const b = w.restart();
+  await b.engine.syncNow();
+  assert.deepEqual([...w.cloud.games.keys()], []);
+  assert.equal(w.row().started_game_id, null);
+  const saved = (await disk.gameTeamBinding('local'))?.prepared;
+  assert.equal(saved?.link, 'refused');
+  assert.equal(saved?.reason, cancel ? 'PLAN_CANCELLED' : 'INVALID');
+  assert.equal(b.engine.snapshot().games.find(g => g.gameId === 'local')?.status, 'conflict');
+  assert.deepEqual((await disk.loadGame()).state?.events, w.scored.events);
+  if (cancel) {
+    assert.equal(await b.engine.resolvePreparedStart('local', 'unscheduled'), null);
+  } else {
+    assert.ok((await b.gateway.saveScheduledGame(w.teamId, w.plan.id, w.row().row_version, w.plan)).ok);
+    assert.equal(await b.engine.resolvePreparedStart('local', 'retry'), null);
+  }
+  await w.restart().engine.syncNow();
+  assert.equal(w.row().started_game_id, cancel ? null : 'local');
+  assert.deepEqual([...w.cloud.games.keys()], ['local']);
+  assert.deepEqual(w.cloud.games.get('local')!.events.map(e => e.event_id), w.scored.events.map(e => e.id));
+});
+
+test('#94: a delayed start cannot leak an empty or scored game through concurrent sync when another device wins', async () => {
+  const w = await preparedFixture();
+  await disk.saveGame(w.initial, 0, w.binding);
+  const start = w.a.gateway.startScheduledGame.bind(w.a.gateway);
+  let release!: () => void;
+  const delayed = new Promise<void>(done => { release = done; });
+  let called!: () => void;
+  const sent = new Promise<void>(done => { called = done; });
+  w.a.gateway.startScheduledGame = async (...args) => { called(); await delayed; return start(...args); };
+  const slow = w.a.engine.syncNow();
+  await sent;
+  const other = w.cloud.gateway(w.userId, 'other-device');
+  assert.ok((await other.startScheduledGame(w.teamId, w.plan.id, 'other-device', { ...w.initial.config, id: 'winner' })).ok);
+  await disk.saveGame(w.scored, 1, w.binding);
+  const tab = w.restart();
+  await tab.engine.syncNow();
+  assert.deepEqual([...w.cloud.games.keys()], ['winner']);
+  release();
+  await slow;
+  const b = w.restart();
+  await b.engine.syncNow();
+  assert.equal(w.row().started_game_id, 'winner');
+  assert.deepEqual([...w.cloud.games.keys()], ['winner']);
+  assert.equal(b.engine.snapshot().conflicts.length, 1);
+  const c = b.engine.snapshot().conflicts[0];
+  assert.equal(c.case, 'C6');
+  assert.equal(c.gameId, 'winner');
+  assert.deepEqual(JSON.parse(c.json).events, w.scored.events);
+  assert.deepEqual((await disk.loadGame()).state?.events, w.scored.events);
+  assert.equal(await w.store.getAck(w.userId, 'local'), null);
+});
 
 test('offline create is account-bound and durable; lost create answer reuses the ID after rename and attaches the offline game unchanged', async () => {
   const w = setup(), id = 'pioneers';

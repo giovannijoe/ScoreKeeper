@@ -2,7 +2,8 @@
 // so a refresh, remount or account change restores the prepared lineup and plan link (or the app says setup was lost).
 // After Start the same record holds what became of the start (#94): the game started from the plan and whether the team's link
 // is pending or was refused, so the plan is not offered for a second start while that game exists.
-// Separate localStorage keys, modelled on rosterDrafts.ts: never read by team or game export/import, IndexedDB or the sync engine.
+// Separate localStorage keys, modelled on rosterDrafts.ts. The app passes legacy receipts to sync for upgrade.
+// Since v1.2.3 the authoritative start intent lives in IndexedDB. Team and game exports omit both.
 // Never game data: no game format changes, and losing a record only loses an unstarted setup.
 import { MAX_NAME, MAX_PLAYERS, readTeam } from '../domain/teams.ts';
 import type { Team } from '../domain/teams.ts';
