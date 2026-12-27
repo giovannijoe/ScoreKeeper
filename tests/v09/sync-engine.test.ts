@@ -173,7 +173,7 @@ test('scoring taken over while a device was offline: its later plays become a Co
   assert.equal(cloudIds(w, 'g-c4').length, 7, 'the cloud was not changed by the old scorer');
   // Resolve: use the cloud game (the screen downloads the copy first). The library copy becomes the cloud's; the Conflict ends.
   a.local.open(null);
-  const used = await a.engine.useCloudCopy('g-c4', false);
+  const used = await a.engine.useCloudCopy(g.conflict!.id, backupJson(copy.state), false);
   assert.ok(typeof used !== 'string' && used.events.length === 7);
   assert.equal(a.local.game('g-c4')?.events.length, 7); assert.equal(status(a, 'g-c4')?.conflict, null);
   await a.engine.syncNow(); assert.equal(status(a, 'g-c4')?.status, 'cloud-saved');
@@ -369,11 +369,16 @@ test('"Use the cloud game" on the open game changes nothing until the cloud copy
   await a.engine.syncNow(); assert.equal(status(a, 'g-u')?.status, 'conflict');
   s = scoreMore(s, 3); a.local.score(s); // still scored here after the Conflict appeared: only on this device
   assert.equal((await a.engine.localGame('g-u'))?.events.length, 9, 'the screen downloads this current copy, not the older conflict copy');
-  const refused = await a.engine.useCloudCopy('g-u', true, async () => false);
+  const selected = status(a, 'g-u')!.conflict!;
+  const downloaded = await a.engine.conflictGameFile(selected.id);
+  assert.equal(downloaded, backupJson(s));
+  const stale = await a.engine.useCloudCopy(selected.id, selected.json, true, async () => assert.fail('A stale download cannot replace the game.'));
+  assert.match(String(stale), /conflict changed/);
+  const refused = await a.engine.useCloudCopy(selected.id, downloaded!, true, async () => false);
   assert.equal(typeof refused, 'string'); assert.equal(a.engine.snapshot().conflicts.length, 1, 'the Conflict stays');
   assert.equal(a.local.game('g-u')?.events.length, 9);
   let written: GameState | null = null;
-  const used = await a.engine.useCloudCopy('g-u', true, async st => { written = st; a.local.score(st); return true; });
+  const used = await a.engine.useCloudCopy(selected.id, downloaded!, true, async st => { written = st; a.local.score(st); return true; });
   assert.ok(typeof used !== 'string' && written !== null); assert.equal(a.engine.snapshot().conflicts.length, 0);
   await a.engine.syncNow(); assert.equal(status(a, 'g-u')?.status, 'cloud-saved');
 });
@@ -568,7 +573,8 @@ test('v0.9.5 scheduling race: Keep my game re-keys the local log and leaves the 
   const { w, a, local } = await schedulingRace();
   const before = w.cloud.games.get('g-other-race')!;
   const writer = async (state: GameState) => { a.local.score(state); return true; };
-  const kept = await a.engine.keepMyGame('g-other-race', false, writer, 'g-local-race');
+  const selected = a.engine.snapshot().conflicts[0];
+  const kept = await a.engine.keepMyGame(selected.id, (await a.engine.conflictGameFile(selected.id))!, (await a.engine.cloudGameFile('g-other-race'))!, false, writer);
   assert.equal(typeof kept, 'object');
   const active = await a.local.activeGame();
   assert.ok(active && active.config.id.startsWith('kept-'), 'the device moves to a new game id');
@@ -586,13 +592,69 @@ test('v0.9.5 scheduling race: Use the cloud game replaces the local identity and
   const { w, a } = await schedulingRace();
   const before = w.cloud.games.get('g-other-race')!;
   const writer = async (state: GameState) => { a.local.score(state); return true; };
-  const used = await a.engine.useCloudCopy('g-other-race', false, writer, 'g-local-race');
+  const selected = a.engine.snapshot().conflicts[0];
+  const used = await a.engine.useCloudCopy(selected.id, (await a.engine.conflictGameFile(selected.id))!, false, writer);
   assert.equal(typeof used, 'object');
   assert.equal((await a.local.activeGame())?.config.id, 'g-other-race');
   assert.equal(a.local.game('g-local-race'), undefined, 'the losing local copy is removed');
   assert.equal(a.engine.snapshot().conflicts.length, 0);
   assert.equal(w.cloud.games.get('g-other-race')!.version, before.version);
   assert.equal(w.cloud.games.get('g-other-race')!.discarded_at, null, 'using the cloud game does not discard it');
+});
+
+test('#89: resolving the selected C4 after taking back scoring publishes the same history as its download', async () => {
+  const w = world(), a = w.device(w.owner, 'keep-a'), b = w.device(w.owner, 'keep-b');
+  const gameId = 'g-keep-conflict', teamId = 't-keep-conflict';
+  await a.local.saveTeam(team(teamId));
+  assert.equal(await a.engine.shareTeam(team(teamId)), null);
+  const common = play(newGame(gameId), 'BB');
+  a.local.score(common);
+  await a.engine.assign(gameId, teamId);
+  await a.engine.syncNow();
+  const mine = play(common, 'K');
+  a.local.score(mine);
+
+  await b.engine.syncNow();
+  const taken = await b.engine.becomeScorer(gameId, 'take-over');
+  assert.ok('state' in taken);
+  b.local.score(play(taken.state, 'BB'));
+  await b.engine.syncNow();
+  await a.engine.syncNow();
+  const selected = a.engine.snapshot().conflicts.find(c => c.case === 'C4');
+  assert.ok(selected);
+  const returned = await a.engine.becomeScorer(gameId, 'take-over');
+  assert.ok('state' in returned);
+  a.local.score(returned.state);
+  const other = await a.ctx.store.addConflict({
+    userId: a.ctx.userId, gameId, teamId, case: 'C6',
+    createdAt: '2026-01-01T00:00:00Z', detail: 'another saved version', json: backupJson(play(common, '1B')),
+  });
+  const unresolved = (await a.ctx.store.listConflicts(a.ctx.userId)).filter(c => c.id !== selected.id);
+  assert.ok(unresolved.some(c => c.id === other.id));
+
+  const file = await a.engine.conflictGameFile(selected.id);
+  assert.equal(file, backupJson(mine));
+  const cloudFile = await a.engine.cloudGameFile(gameId);
+  assert.ok(cloudFile);
+  const missing = await a.engine.keepMyGame('missing-conflict', file!, cloudFile, true);
+  assert.equal(typeof missing, 'string');
+  assert.deepEqual([...w.cloud.games.keys()], [gameId]);
+  assert.equal(w.cloud.games.get(gameId)!.discarded_at, null);
+
+  const discard = a.ctx.gateway.discardGame.bind(a.ctx.gateway);
+  a.ctx.gateway.discardGame = async (...args) => {
+    const newId = [...w.cloud.games.keys()].find(id => id !== gameId);
+    assert.ok(newId);
+    assert.deepEqual(cloudState(w, newId).events, mine.events, 'the correct plays are published before discarding');
+    return discard(...args);
+  };
+  const kept = await a.engine.keepMyGame(selected.id, file!, cloudFile, true, async state => { a.local.score(state); return true; });
+  assert.ok(typeof kept !== 'string');
+  const downloaded = importBackup(file!);
+  assert.ok(downloaded.ok);
+  assert.deepEqual(cloudState(w, kept.state.config.id).events, downloaded.state.events);
+  assert.deepEqual(await a.ctx.store.listConflicts(a.ctx.userId), unresolved);
+  assert.ok(w.cloud.games.get(gameId)!.discarded_at);
 });
 
 test('v0.9.5 JF-1 retries after a lost response reuse the same new game id and leave the old log untouched', async () => {
@@ -605,15 +667,32 @@ test('v0.9.5 JF-1 retries after a lost response reuse the same new game id and l
   await a.engine.assign('g-old-retry', 't-retry');
   await a.engine.syncNow();
   const before = w.cloud.games.get('g-old-retry')!;
-  await a.ctx.store.addConflict({ userId: a.ctx.userId, gameId: 'g-old-retry', teamId: 't-retry', case: 'C6', createdAt: NOW, detail: 'retry test', json: backupJson(old) });
+  const conflict = await a.ctx.store.addConflict({ userId: a.ctx.userId, gameId: 'g-old-retry', teamId: 't-retry', case: 'C6', createdAt: NOW, detail: 'retry test', json: backupJson(old) });
+  const mine = await a.engine.conflictGameFile(conflict.id), theirs = await a.engine.cloudGameFile('g-old-retry');
+  assert.ok(mine && theirs);
 
   const writer = async (state: GameState) => { a.local.score(state); return true; };
   w.cloud.loseNextResponse = true;
-  const first = await a.engine.keepMyGame('g-old-retry', true, writer);
+  const first = await a.engine.keepMyGame(conflict.id, mine, theirs, true, writer);
   assert.equal(typeof first, 'string', 'a lost response leaves the Conflict for a retry');
   const newIds = () => [...w.cloud.games.keys()].filter(id => id.startsWith('kept-'));
   assert.equal(newIds().length, 1, 'the cloud create may have committed, but only one new id exists');
-  const retry = await a.engine.keepMyGame('g-old-retry', true, writer, 'g-old-retry');
+  const list = a.ctx.gateway.listGames.bind(a.ctx.gateway);
+  a.ctx.gateway.listGames = async id => (await list(id)).map(row => row.id === newIds()[0] ? { ...row, version: row.version - 1 } : row);
+  const unverified = await a.engine.keepMyGame(conflict.id, mine, theirs, true, async () => assert.fail('An unverified upload cannot replace the game.'));
+  assert.match(String(unverified), /could not be verified/);
+  assert.equal(w.cloud.games.get('g-old-retry')!.discarded_at, null);
+  assert.deepEqual(await a.ctx.store.getConflict(a.ctx.userId, conflict.id), conflict);
+  a.ctx.gateway.listGames = list;
+  const remove = a.local.removeLibraryGame!;
+  a.local.removeLibraryGame = async () => { throw Error('Interrupted after opening the new game'); };
+  const interrupted = await a.engine.keepMyGame(conflict.id, mine, theirs, true, writer);
+  assert.ok(typeof interrupted !== 'string');
+  assert.equal((await a.local.activeGame())?.config.id, newIds()[0]);
+  assert.ok(await a.ctx.store.getConflict(a.ctx.userId, conflict.id));
+  assert.equal(w.cloud.games.get('g-old-retry')!.discarded_at, null);
+  a.local.removeLibraryGame = remove;
+  const retry = await a.engine.keepMyGame(conflict.id, mine, theirs, false);
   assert.equal(typeof retry, 'object');
   assert.deepEqual(newIds(), [newIds()[0]], 'the retry reuses the deterministic id instead of creating an orphan');
   const newId = newIds()[0];
@@ -646,8 +725,8 @@ test('v0.9.5 JF-1 keeps a non-active library game with an uploadable binding', a
   const engine = new SyncEngine({ ctx, local, random: () => 0.5, now: () => 0 });
   await engine.assign('g-lib', 't-lib');
   await engine.syncNow();
-  await ctx.store.addConflict({ userId: ctx.userId, gameId: 'g-lib', teamId: 't-lib', case: 'C6', createdAt: NOW, detail: 'library test', json: backupJson(old) });
-  const kept = await engine.keepMyGame('g-lib', false, undefined, 'g-lib');
+  const conflict = await ctx.store.addConflict({ userId: ctx.userId, gameId: 'g-lib', teamId: 't-lib', case: 'C6', createdAt: NOW, detail: 'library test', json: backupJson(old) });
+  const kept = await engine.keepMyGame(conflict.id, (await engine.conflictGameFile(conflict.id))!, (await engine.cloudGameFile('g-lib'))!, false);
   assert.equal(typeof kept, 'object');
   assert.deepEqual(seenSource, { userId: w.owner.id, teamId: 't-lib', upload: true }, 'the kept library copy is uploadable, not a read-only cloud copy');
   assert.ok([...w.cloud.games.keys()].some(id => id.startsWith('kept-')));

@@ -10,6 +10,8 @@
   - Done. Added a browser scenario that aborts the first transaction and records a play while the retried request waits.
 - [x] 4. Save the selected plan separately and scope Setup restoration and notices to the current account.
   - Done. Added storage tests for explicit selection and browser cases for two drafts, a Quick Game reload, removal of access and account changes.
+- [x] 5. Share the conflict version check between export and recovery and resolve by conflict ID.
+  - Done. Covered reused IDs with different content, take-over and export parity, retaining other conflicts, a lost upload response and a cloud head that fails verification.
 
 ## Release verification
 

@@ -49,6 +49,25 @@ function setup() {
   return { cloud, store, owner, other, device, clock };
 }
 
+test('#89: recovery cannot replace or remove a library copy that changed since it was checked', async () => {
+  const w = setup();
+  const binding = { userId: w.owner.id, teamId: 'recovery-team' };
+  const original = makeGame('recovery-copy'), continued = play(original, 'K');
+  await disk.saveGame(original, 0, binding);
+  const expected = (await disk.readGameCopy(original.config.id))!.json;
+  await disk.saveGame(continued, 1, binding);
+  await disk.saveGame(makeGame('other-active'), 2);
+  const current = (await disk.readGameCopy(original.config.id))!.json;
+  await assert.rejects(disk.replaceLibraryGame(original, binding, allow, expected), /changed/);
+  await assert.rejects(disk.releaseGameCopy(original.config.id, expected, allow, binding), /changed/);
+  await assert.rejects(disk.releaseGameCopy(original.config.id, current, allow, { ...binding, userId: w.other.id }), /account or team/);
+  assert.equal((await disk.readGameCopy(original.config.id))?.json, current);
+  await disk.replaceLibraryGame(original, binding, allow, current);
+  assert.equal((await disk.readGameCopy(original.config.id))?.json, expected);
+  await disk.releaseGameCopy(original.config.id, expected, allow, binding);
+  assert.equal(await disk.readGameCopy(original.config.id), null);
+});
+
 /** The actual game binding, IndexedDB transaction and scoped library, including a cold start. */
 async function preparedFixture() {
   const w = setup(), userId = w.owner.id, teamId = 'team-prepared', a = w.device(userId);

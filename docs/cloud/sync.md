@@ -59,6 +59,21 @@ The browser specs use a second build of the same app (`dist-cloud/`, built by `p
 with the simulator's address). The real Supabase stack is covered by the contract tests in CI
 (Milestone 3); the definition of done on two real phones against the `dev` project is a Milestone 5 gate.
 
+## Choosing a saved game conflict (v1.2.3, #89)
+
+**Download my version** and **Keep my game** resolve the selected conflict
+by its ID. They use the saved scorebook or a replayable continuation from
+this device. A continuation has the same immutable configuration and the
+same full sequence of saved events, including their timestamps and actions.
+
+**Keep my game** publishes the downloaded plays under a new game ID. A
+retry reuses the ID for that conflict. The client verifies the new game's
+cloud head against the download before replacing local copies, clearing
+the selected conflict or attempting to discard the earlier cloud game.
+The Captain and Co-Captain discard rule still applies. **Use the cloud
+game** saves the verified cloud copy before clearing the selected conflict.
+Other conflict copies stay available for review.
+
 ## Starting a scheduled game (v1.2.3, #94 and #96)
 
 The first IndexedDB transaction saves the active game, library copy and

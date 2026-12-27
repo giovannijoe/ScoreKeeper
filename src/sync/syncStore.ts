@@ -224,6 +224,10 @@ export class SyncStore {
 
   // ---- Conflict copies: kept until the user removes them ----
   async addConflict(c: Omit<ConflictCopy, 'id'>): Promise<ConflictCopy> { const copy = { ...c, id: newId() }; await this.put('conflicts', copy.id, copy); return copy; }
+  async getConflict(userId: string, id: string): Promise<ConflictCopy | null> {
+    const copy = await this.get<ConflictCopy>('conflicts', id);
+    return copy?.userId === userId ? copy : null;
+  }
   async listConflicts(userId: string): Promise<ConflictCopy[]> { return (await this.all<ConflictCopy>('conflicts')).filter(c => c.userId === userId).sort((a, b) => a.createdAt.localeCompare(b.createdAt)); }
   removeConflict(id: string): Promise<void> { return this.del('conflicts', id); }
 

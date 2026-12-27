@@ -112,7 +112,7 @@ export async function readGameCopy(gameId: string): Promise<GameCopy | null> {
 }
 /** v0.9.1 explicit replace (never automatic): removes this browser's library copy of one game and its account link, so the cloud's version can be
  *  installed. The caller has archived the copy first. The game open in the active slot is never removed, and a copy that changed since it was read is kept. */
-export async function releaseGameCopy(gameId: string, expectedJson: string, allow = () => true): Promise<void> {
+export async function releaseGameCopy(gameId: string, expectedJson: string, allow = () => true, expectedBinding?: GameTeamBinding): Promise<void> {
   const db = await database();
   return new Promise((resolve, reject) => {
     const tx = db.transaction('snapshots', 'readwrite'), store = tx.objectStore('snapshots'), active = store.get('active');
@@ -123,8 +123,20 @@ export async function releaseGameCopy(gameId: string, expectedJson: string, allo
       const record = store.get(libraryKey(gameId));
       record.onsuccess = () => {
         if ((readLibraryRecord(record.result)?.json ?? '') !== expectedJson) { stop('The copy on this device changed. Nothing was replaced.'); return; }
-        if (!allow()) { stop('The account or team access changed. Nothing was replaced.'); return; }
-        store.delete(libraryKey(gameId)); store.delete(gameTeamKey(gameId));
+        const remove = () => {
+          if (!allow()) { stop('The account or team access changed. Nothing was replaced.'); return; }
+          store.delete(libraryKey(gameId)); store.delete(gameTeamKey(gameId));
+        };
+        if (!expectedBinding) { remove(); return; }
+        const request = store.get(gameTeamKey(gameId));
+        request.onsuccess = () => {
+          const binding = request.result as GameTeamBinding | undefined;
+          if (binding ? !sameGameBinding(binding, expectedBinding) : !!record.result) {
+            stop('The account or team for this game changed. Nothing was replaced.');
+            return;
+          }
+          remove();
+        };
       };
     };
     tx.oncomplete = () => resolve(); tx.onabort = tx.onerror = () => reject(failure ?? tx.error ?? new Error('The copy was not replaced.'));
@@ -359,7 +371,7 @@ export async function importLibrary(games: readonly (ParsedLibraryGame & { bindi
 }
 /** v0.9.0 "Use the cloud game": replaces one library copy with the cloud's version the user chose (their own version was downloaded
  *  first). The game in the active slot is never written here: the app replaces it through its normal save, after asking. */
-export async function replaceLibraryGame(state: GameState, binding?: GameTeamBinding, allow = () => true): Promise<void> {
+export async function replaceLibraryGame(state: GameState, binding?: GameTeamBinding, allow = () => true, expectedJson?: string): Promise<void> {
   const db = await database(), json = backupJson(state);
   return new Promise((resolve, reject) => {
     const tx = db.transaction('snapshots', 'readwrite'), store = tx.objectStore('snapshots'), request = store.get('active');
@@ -369,9 +381,19 @@ export async function replaceLibraryGame(state: GameState, binding?: GameTeamBin
       let activeId: unknown;
       try { activeId = active?.json ? JSON.parse(active.json)?.config?.id : undefined; } catch { activeId = undefined; }
       if (activeId === state.config.id) { failure = new LibraryRemoveError('This is the game open on this device.'); tx.abort(); return; }
-      const id = state.config.id, write = () => {
+      const id = state.config.id, put = () => {
         if (!allow()) { failure = new Error('The account or team access changed. Game not replaced.'); tx.abort(); return; }
         store.put(libraryRecord(state, json, new Date().toISOString()), libraryKey(id));
+      };
+      const write = () => {
+        if (expectedJson === undefined) { put(); return; }
+        const record = store.get(libraryKey(id));
+        record.onsuccess = () => {
+          if ((readLibraryRecord(record.result)?.json ?? '') !== expectedJson) {
+            failure = new LibraryRemoveError('The copy on this device changed. Nothing was replaced.'); tx.abort(); return;
+          }
+          put();
+        };
       };
       if (!binding) { write(); return; }
       const bound = store.get(gameTeamKey(id));

@@ -17,3 +17,9 @@ Follow [Scheduled start recovery](../../../docs/ux/design-system.md#scheduled-st
 `storage/setupDrafts.ts` keeps one account-scoped selection with the exact team and plan IDs. `App.tsx` sets it when opening a prepared setup and clears it for Quick Game, a successful start, an unavailable setup or an explicit switch to an unscheduled game. Older draft records stay available from their plans.
 
 Wait for the current account's membership and roster shelf, then check the selected plan against its readable schedule before reading its draft. Render Setup and Confirm Game only with data from the current account. A change of account hides the old form and notice immediately. An unavailable plan shows generic copy with a Dismiss action. Follow [Restoring Game Setup](../../../docs/ux/design-system.md#restoring-game-setup-v123-60-and-95) for the two phone sizes.
+
+## Conflict recovery
+
+`sync/history.ts` compares the canonical configuration and full event prefix after replaying a backup. `Cloud.tsx` passes the selected conflict ID and the downloaded JSON to `sync/engine.ts`. The engine checks membership, reloads the conflict and verifies that the chosen history still matches. Keep my game replays it under a new ID stable for that conflict and confirms the published cloud head before cleanup. Device storage checks the saved copy and its binding before removal. Use the cloud game records only the acknowledgement for the version installed.
+
+Use the existing backup downloads and confirmation in Account & sync. These choices still follow D-36 for discarding the earlier game. If the upload cannot be verified or a local copy has changed, keep the conflict available. No layout change is expected. Check the existing controls at 360×800 and 390×844.

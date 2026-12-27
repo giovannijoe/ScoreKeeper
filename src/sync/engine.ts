@@ -19,7 +19,8 @@ import { replay } from '../domain/engine.ts';
 import { chainHashes, configHash, sha256Hex } from './canonical.ts';
 import { compareLogs, deriveUnsynced, syncStatus } from './model.ts';
 import type { RecordKey, RecordSync, SyncStatus } from './model.ts';
-import { adoptCloudGame, adoptCloudTeam, becomeScorer, downloadGame, hasUnsentTeamEdits, pullTeams, pushProfile, pushTeam, resendAfterRollback, uploadGame } from './operations.ts';
+import { adoptCloudTeam, becomeScorer, downloadGame, hasUnsentTeamEdits, pullTeams, pushProfile, pushTeam, resendAfterRollback, uploadGame } from './operations.ts';
+import { conflictVersionJson, keepsHistory } from './history.ts';
 import type { SyncContext, UploadResult } from './operations.ts';
 import { conflictLocalGameId, readableTeam } from './syncStore.ts';
 import type { ConflictCopy, RosterRoleSnapshot } from './syncStore.ts';
@@ -33,7 +34,7 @@ export interface LocalData {
   /** Adds or extends library copies (never the active slot, never dropping plays the device has). */
   importGames(states: readonly GameState[], teams: ReadonlyMap<string, string>): Promise<void>;
   /** Replaces a library copy after the user chose the cloud's version (never the active slot). */
-  replaceGame(state: GameState, source: GameTeamBinding): Promise<void>;
+  replaceGame(state: GameState, source: GameTeamBinding, expectedJson?: string): Promise<void>;
   teams(): Promise<Team[]>;
   saveTeam(team: Team): Promise<void>;
   profiles(): Promise<LeagueProfile[]>;
@@ -49,7 +50,7 @@ export interface LocalData {
   gameCopy?(gameId: string): Promise<{ json: string; events: number; open: boolean; teamId?: string } | null>;
   replaceGameCopy?(gameId: string, expectedJson: string): Promise<string | null>;
   /** v0.9.5 (JF-1): remove the old library identity after a confirmed game re-key. Never the active slot. */
-  removeLibraryGame?(gameId: string): Promise<void>;
+  removeLibraryGame?(gameId: string, expectedJson: string, teamId: string): Promise<void>;
   adoptLegacyGames?(bindings: ReadonlyMap<string, { userId: string; teamId: string }>): Promise<boolean>;
   preparedStarts?: ReturnType<typeof preparedStartStore>;
   /** Older clients kept start receipts in Setup and pending IDs on the team. Neither can release an upload. */
@@ -447,14 +448,6 @@ export class SyncEngine {
       createdAt: new Date(this.now()).toISOString(), detail, json: backupJson(local),
     });
   }
-  private async conflictFor(gameId: string, localIdHint?: string) {
-    const conflicts = await this.ctx.store.listConflicts(this.ctx.userId);
-    return conflicts.find(c => c.gameId === gameId && (!localIdHint || conflictLocalGameId(c) === localIdHint))
-      ?? conflicts.find(c => c.gameId === gameId)
-      ?? conflicts.find(c => conflictLocalGameId(c) === (localIdHint ?? gameId))
-      ?? null;
-  }
-
   private async pushGames() {
     await this.endStaleScoringConflicts();
     const blocked = new Set((await this.o.local.preparedStarts?.list() ?? []).filter(s => awaitingLink(s.prepared)).map(s => s.gameId));
@@ -841,54 +834,92 @@ export class SyncEngine {
     await this.syncNow();
     return r.kind === 'cloud-saved' ? null : r.kind === 'offline' ? 'The cloud cannot be reached.' : r.kind === 'conflict' ? 'The cloud copy is not a part of this device\'s game. Nothing was sent.' : r.kind === 'behind' ? 'The cloud already has more plays than this device.' : 'Nothing was sent.';
   }
-  /** "Use the cloud game": returns the verified cloud copy for the caller to write (the active slot is written by the app, after
-   *  asking). A library copy is replaced here. The user's own version was downloaded first by the screen. */
-  async useCloudCopy(gameId: string, isActive: boolean, writeActive?: (state: GameState, source: GameTeamBinding) => Promise<boolean>, localIdHint?: string): Promise<GameState | string> {
-    const row = this.rows.get(gameId);
-    if (!row || !this.roles.has(row.team_id)) return 'Sync first: the cloud copy is not available to this account.';
-    const conflict = await this.conflictFor(gameId, localIdHint);
-    const localId = localIdHint ?? (conflict ? conflictLocalGameId(conflict) : null) ?? gameId;
-    // The cloud copy is written first; only once it is really on the device do the acknowledgement move and the conflict end.
-    // If the write is refused (another save pending, storage locked, the user cancelled), nothing changes and the Conflict stays.
-    const { state } = await downloadGame(this.ctx, row.team_id, gameId, row);
+  private async conflictGameVersion(conflictId: string) {
+    const { store, userId } = this.ctx;
+    const conflict = await store.getConflict(userId, conflictId);
+    if (!conflict?.gameId || !conflict.teamId || !(await store.rosterRoles(userId)).roles.has(conflict.teamId)) return null;
+    this.assertAccount();
+    const localId = conflictLocalGameId(conflict) ?? conflict.gameId;
+    const current = await this.localGame(localId);
+    if (!(await store.rosterRoles(userId)).roles.has(conflict.teamId)) return null;
+    this.assertAccount();
+    return { gameId: conflict.gameId, teamId: conflict.teamId, localId, json: conflictVersionJson(conflict.json, current ? backupJson(current) : undefined) };
+  }
+  async conflictGameFile(conflictId: string): Promise<string | null> {
+    return (await this.conflictGameVersion(conflictId))?.json ?? null;
+  }
+  /** Check every local copy about to be replaced or removed against the histories that will still be recoverable. */
+  private async recoveryCopies(localId: string, gameId: string, teamId: string, mine: GameState, cloud: GameState): Promise<Map<string, string> | null> {
+    const copies = new Map<string, string>();
+    for (const id of new Set([localId, gameId])) {
+      if (this.o.local.canOpenGame && !await this.o.local.canOpenGame(id, teamId)) return null;
+      const copy = await this.o.local.gameCopy?.(id);
+      const working = copy?.json ? importBackup(copy.json) : null;
+      if (working && !working.ok) return null;
+      const state = working?.state ?? await this.localGame(id);
+      if (state && !keepsHistory(state, mine) && !keepsHistory(state, cloud)) return null;
+      copies.set(id, copy?.json ?? (state ? backupJson(state) : ''));
+    }
+    this.assertAccount();
+    return copies;
+  }
+  /** Install the team copy after checking that the downloaded local version still belongs to this exact conflict. */
+  async useCloudCopy(conflictId: string, downloadedJson: string, isActive: boolean, writeActive?: (state: GameState, source: GameTeamBinding) => Promise<boolean>): Promise<GameState | string> {
+    const version = await this.conflictGameVersion(conflictId);
+    if (!version || version.json !== downloadedJson) return 'This conflict changed. Check the current version and try again.';
+    const { gameId, teamId, localId } = version, row = this.rows.get(gameId);
+    if (!row || row.team_id !== teamId) return 'Sync first: the cloud copy is not available to this account.';
+    const mine = importBackup(downloadedJson);
+    if (!mine.ok) return 'The saved version could not be verified. The conflict was kept.';
+    const { state, cached } = await downloadGame(this.ctx, teamId, gameId, row);
+    const copies = await this.recoveryCopies(localId, gameId, teamId, mine.state, state);
+    if (!copies) return 'This device has a different version with plays that were not downloaded. Its game and conflict were kept.';
     const source = { userId: this.ctx.userId, teamId: row.team_id, upload: false };
     this.assertAccount();
     const active = await this.o.local.activeGame();
     const makeActive = isActive || active?.config.id === gameId || active?.config.id === localId;
     if (makeActive) { if (!writeActive || !(await writeActive(state, source))) return 'The open game was not replaced. Nothing changed.'; }
-    else { await this.o.local.replaceGame(state, source); this.o.onLocalChange?.('games'); }
+    else { await this.o.local.replaceGame(state, source, copies.get(gameId)); this.o.onLocalChange?.('games'); }
+    this.assertAccount();
     if (localId !== gameId) {
-      try { await this.o.local.removeLibraryGame?.(localId); } catch { /* the active game is never removed here */ }
+      try { await this.o.local.removeLibraryGame?.(localId, copies.get(localId)!, teamId); }
+      catch { return 'The cloud game is on this device. The earlier copy could not be removed, so the conflict stays.'; }
       await this.ctx.store.removeAck(this.ctx.userId, localId);
     }
-    await adoptCloudGame(this.ctx, row.team_id, gameId, row);
-    for (const c of await this.ctx.store.listConflicts(this.ctx.userId)) if (conflictLocalGameId(c) === localId) await this.ctx.store.removeConflict(c.id);
+    await this.ctx.store.advanceAck(this.ctx.userId, { gameId, teamId, ackVersion: cached.events.length,
+      ackHash: cached.hashes[cached.hashes.length - 1], epoch: row.authority_epoch }, true);
+    await this.ctx.store.removeConflict(conflictId);
     await this.refresh({});
     return state;
   }
   /** v0.9.5 (JF-1): the cloud's version as a backup file, before "Keep my game" changes anything. */
   async cloudGameFile(gameId: string): Promise<string | null> {
     const row = this.rows.get(gameId);
-    if (!row) return null;
-    try { const { state } = await downloadGame(this.ctx, row.team_id, gameId, row); return backupJson(state); }
+    if (!row || !(await this.ctx.store.rosterRoles(this.ctx.userId)).roles.has(row.team_id)) return null;
+    try {
+      this.assertAccount();
+      const { state } = await downloadGame(this.ctx, row.team_id, gameId, row);
+      if (!(await this.ctx.store.rosterRoles(this.ctx.userId)).roles.has(row.team_id)) return null;
+      this.assertAccount();
+      return backupJson(state);
+    }
     catch { return null; }
   }
   /** v0.9.5 (JF-1 option A): keep this device's log as a NEW cloud game, then remove the old local identity. The old cloud log is
    *  never edited; a Captain/Co-Captain soft-discards it, while a Scorer leaves it for them. Both versions were downloaded by the screen. */
-  async keepMyGame(gameId: string, isActive: boolean, writeActive?: (state: GameState, source: GameTeamBinding) => Promise<boolean>, localIdHint?: string): Promise<{ state: GameState; message: string } | string> {
-    const row = this.rows.get(gameId);
-    if (!row || !this.roles.has(row.team_id)) return 'Sync first: the cloud game is not available to this account.';
-    const conflict = await this.conflictFor(gameId, localIdHint);
-    const localId = localIdHint ?? (conflict ? conflictLocalGameId(conflict) : null) ?? gameId;
-    let mine = await this.localGame(localId);
-    if (!mine && conflict) {
-      const saved = importBackup(conflict.json);
-      if (saved.ok && saved.state.config.id === localId) mine = saved.state;
-    }
-    if (!mine) return 'This game is no longer on this device.';
-    // Deterministic: a lost response after the cloud create must retry with the same new id, never create an orphan on every attempt.
-    const newGameId = `kept-${sha256Hex(`keep-my-game:${localId}`).slice(0, 32)}`;
-    const replayed = replay({ ...mine.config, id: newGameId }, mine.events);
+  async keepMyGame(conflictId: string, downloadedJson: string, cloudJson: string, isActive: boolean, writeActive?: (state: GameState, source: GameTeamBinding) => Promise<boolean>): Promise<{ state: GameState; message: string } | string> {
+    const version = await this.conflictGameVersion(conflictId);
+    if (!version || version.json !== downloadedJson) return 'This conflict changed. Download the current version and try again.';
+    const { gameId, teamId, localId } = version, row = this.rows.get(gameId);
+    if (!row || row.team_id !== teamId) return 'Sync first: the cloud game is not available to this account.';
+    const mine = importBackup(downloadedJson), cloud = importBackup(cloudJson);
+    if (!mine.ok || !cloud.ok || cloud.state.config.id !== gameId) return 'The downloaded versions could not be verified. The conflict was kept.';
+    const cloudHashes = chainHashes(cloud.state.config, cloud.state.events);
+    if (cloud.state.events.length !== row.version || cloudHashes.at(-1) !== row.head_hash) return 'The cloud game changed. Sync and download both versions again.';
+    if (!await this.recoveryCopies(localId, gameId, teamId, mine.state, cloud.state)) return 'A copy on this device could not be verified against the downloaded versions. Its game and conflict were kept.';
+    // Retries reuse the ID for this conflict. Separate conflicts for the same game keep separate histories.
+    const newGameId = `kept-${sha256Hex(`keep-my-game:${conflictId}`).slice(0, 32)}`;
+    const replayed = replay({ ...mine.state.config, id: newGameId }, mine.state.events);
     if (!replayed.ok) return `This game cannot be kept as a new game: ${replayed.error.message}`;
     const state = replayed.state;
     const source = { userId: this.ctx.userId, teamId: row.team_id, upload: true };
@@ -898,10 +929,21 @@ export class SyncEngine {
         : uploaded.kind === 'conflict' ? 'The new game could not be uploaded without a conflict. Nothing was changed.'
         : `The new game was not uploaded (${'reason' in uploaded ? uploaded.reason : 'code' in uploaded ? uploaded.code : 'the cloud is ahead'}). Nothing was changed.`;
     }
+    const head = (await this.ctx.gateway.listGames(teamId)).find(game => game.id === newGameId);
+    if (!head || head.discarded_at || head.version !== state.events.length
+      || head.head_hash !== chainHashes(state.config, state.events).at(-1)) {
+      return 'The new cloud game could not be verified against the download. The conflict and earlier game were kept.';
+    }
+    const copies = await this.recoveryCopies(localId, gameId, teamId, mine.state, cloud.state);
+    if (!copies || !await this.ctx.store.getConflict(this.ctx.userId, conflictId)) {
+      return 'The new game was published, but the copies on this device changed. Review them before continuing.';
+    }
     this.assertAccount();
     const active = await this.o.local.activeGame();
     const makeActive = isActive || active?.config.id === localId || active?.config.id === gameId;
-    if (makeActive) {
+    if (active?.config.id === newGameId) {
+      if (!keepsHistory(state, active)) return 'The kept game on this device changed. Its game and conflict were kept.';
+    } else if (makeActive) {
       if (!writeActive || !await writeActive(state, source)) return { state, message: 'The new cloud game was uploaded, but the open game was not replaced. Retry Keep my game to finish; it reuses the same new game id.' };
     } else {
       try { await this.o.local.replaceGame(state, source); }
@@ -909,17 +951,18 @@ export class SyncEngine {
     }
     for (const oldId of new Set([localId, gameId])) {
       if (oldId === newGameId) continue;
-      try { await this.o.local.removeLibraryGame?.(oldId); } catch { /* the active game is never removed here */ }
+      try { await this.o.local.removeLibraryGame?.(oldId, copies.get(oldId)!, teamId); }
+      catch { return { state, message: 'The new game was published. This device kept a copy that could not be removed. Review the conflict before trying again.' }; }
       await this.ctx.store.removeAck(this.ctx.userId, oldId);
     }
-    for (const c of await this.ctx.store.listConflicts(this.ctx.userId)) {
-      if (c.gameId === gameId || conflictLocalGameId(c) === localId) await this.ctx.store.removeConflict(c.id);
-    }
+    this.assertAccount();
+    await this.ctx.store.removeConflict(conflictId);
     let message = 'Your game is now a new cloud game. The earlier cloud game is unchanged.';
     const role = this.role(row.team_id);
     if (row.discarded_at !== null) message += ' The earlier cloud game was already discarded.';
     else if (role === 'owner' || role === 'co_captain') {
       try {
+        this.assertAccount();
         const d = await this.ctx.gateway.discardGame(gameId, row.version);
         message += d.ok ? ' The earlier cloud game was discarded for the team; a Captain can restore it.' : ' The earlier cloud game could not be discarded; it is still listed.';
       } catch { message += ' The earlier cloud game could not be discarded; it is still listed.'; }

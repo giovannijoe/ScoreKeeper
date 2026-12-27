@@ -11,12 +11,12 @@ const { conflictExportJson } = await import('../../src/storage/scopedAccess.ts')
 import type { LocalData } from '../../src/sync/engine.ts';
 import type { Role } from '../../src/sync/gateway.ts';
 import { historyOfBackup, keepsHistory } from '../../src/sync/history.ts';
-import { createGame } from '../../src/domain/engine.ts';
+import { createGame, proposePlay } from '../../src/domain/engine.ts';
 import { backupJson, importBackup } from '../../src/domain/export.ts';
 import { importDecision } from '../../src/domain/library.ts';
 import type { GameState } from '../../src/domain/types.ts';
 import type { Team } from '../../src/domain/teams.ts';
-import { makeConfig, play } from '../v05/helpers.ts';
+import { confirmationAction, exec, makeConfig, play } from '../v05/helpers.ts';
 
 const NOW = '2026-12-25T12:00:00.000Z';
 const allow = () => true;
@@ -49,6 +49,27 @@ test('historyOfBackup reads a game backup and refuses anything else', () => {
   assert.deepEqual(historyOfBackup(backupJson(s))?.events.map(e => e.id), s.events.map(e => e.id));
   assert.equal(historyOfBackup('{"kept":"game"}'), null);
   assert.equal(historyOfBackup('not json'), null);
+});
+
+test('#89: reused event IDs cannot disguise a different play, timestamp or game configuration', async () => {
+  const original = newGame('g-reused');
+  const mine = strikeout(original);
+  const eventId = mine.events[0].id;
+  const differentPlay = exec(original, confirmationAction(proposePlay(original, 'BB', eventId)), eventId);
+  const differentTime = { ...mine, events: [{ ...mine.events[0], at: '2026-12-26T12:00:00Z' }] };
+  const differentConfig = { ...mine, config: { ...mine.config, opponent: 'Different opponent' } };
+  const store = new SyncStore(`guard-export-${++n}`);
+  const userId = 'u-reused', teamId = 't-reused';
+  await store.confirmRosterRoles(userId, await store.beginRosterRoleCheck(userId), [[teamId, 'scorer']]);
+  const saved = await store.addConflict({ userId, teamId, gameId: mine.config.id, case: 'C4', createdAt: NOW, detail: 'take-over', json: backupJson(mine) });
+  for (const version of [differentPlay, differentTime, differentConfig]) {
+    assert.ok(importBackup(backupJson(version)).ok);
+    assert.equal(keepsHistory(mine, version), false);
+    assert.equal(await conflictExportJson(userId, store, saved, backupJson(version), allow), saved.json);
+  }
+  const continued = walk(mine);
+  assert.equal(keepsHistory(mine, continued), true);
+  assert.equal(await conflictExportJson(userId, store, saved, backupJson(continued), allow), backupJson(continued));
 });
 
 test('Download my version returns the saved conflict copy unless this device has only added plays to it since (#89)', async () => {
