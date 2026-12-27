@@ -1,5 +1,5 @@
 import type { BoundStart, GameTeamBinding, preparedStartStore } from '../storage/persistence.ts';
-import { awaitingLink, linkRefusalText } from '../domain/preparedGame.ts';
+import { awaitingLink, linkRefusalText, roleLinkRefusal } from '../domain/preparedGame.ts';
 import type { PreparedStart } from '../domain/preparedGame.ts';
 // v0.9.0 SyncEngine (Milestone 4): keeps this device's games, teams and league profiles in step with the cloud, in the background.
 // - Scoring never waits for it: a play is "Local Saved" once IndexedDB has it (src/storage), exactly as in v0.8.1.
@@ -67,6 +67,7 @@ export interface GameSync {
   localEvents: number | null;
   scorer: Scorer; row: CloudGameRow | null; conflict: ConflictCopy | null;
   prepared?: PreparedStart;
+  scoringAccessLost?: boolean;
   /** Why the game is not uploading (refused, not allowed, cannot be stored), in plain words. */
   problem: string | null;
 }
@@ -86,6 +87,7 @@ export interface SyncSnapshot {
 
 export interface EngineOptions {
   ctx: SyncContext; local: LocalData;
+  signInId?: string;
   /** Runs `round` only if no other tab is syncing (navigator.locks); returns false when skipped. */
   exclusive?: (round: () => Promise<void>) => Promise<boolean>;
   random?: () => number;
@@ -238,7 +240,8 @@ export class SyncEngine {
       const check = await this.ctx.store.beginRosterRoleCheck(this.ctx.userId);
       const teams = await this.ctx.gateway.listTeams();
       this.assertAccount();
-      const local = await this.ctx.store.confirmRosterRoles(this.ctx.userId, check, teams.map(t => [t.id, t.role]));
+      const local = await this.ctx.store.confirmRosterRoles(this.ctx.userId, check, teams.map(t => [t.id, t.role]),
+        teams.some(t => canScore(t.role)) ? this.o.signInId : undefined);
       this.assertAccount();
       this.adoptLocalRoles(local);
       // Only a fresh server response grants a role for sync. A newer durable result can restrict an older overlapping response.
@@ -246,8 +249,6 @@ export class SyncEngine {
       this.roles = new Map(teams.filter(t => this.localRosterRoles.roles.get(t.id) === t.role)
         .map(t => [t.id, { name: t.name, role: t.role, isOwner: t.owned_by != null && t.owned_by === this.ctx.userId }]));
       this.roleCheckedAt = this.now();
-      // D-81: roles read live in this sign-in session; sign-out removes the mark (useCloud).
-      await this.ctx.store.grantStartAllowance(this.ctx.userId, new Date(this.now()).toISOString());
     })().finally(() => { this.roleRequest = null; });
     return this.roleRequest;
   }
@@ -289,13 +290,13 @@ export class SyncEngine {
    *  The start is provisional: the game is saved on the device, and the server re-checks the role when it links and uploads.
    *  A role the server removed at the last check, a Viewer, or signing out ends it. Scoring an existing game is unchanged. */
   async verifyTeamStart(teamId: string): Promise<boolean> {
-    if (!await this.checkRoles() || this.ctx.gateway.userId !== this.ctx.userId) return false;
-    if (!canScore(this.localRosterRoles.roles.get(teamId))) return false;
-    return this.ctx.store.hasStartAllowance(this.ctx.userId);
+    return await this.checkRoles() && canScore(this.startRole(teamId));
   }
   /** D-81: the role a start would use, for showing or hiding Start before Setup (the server decides at link and upload). */
-  startRole(teamId: string): Role | null {
-    return this.ctx.gateway.userId === this.ctx.userId ? this.role(teamId) ?? this.localRosterRoles.roles.get(teamId) ?? null : null;
+  startRole(teamId: string, observed?: RosterRoleSnapshot | null): Role | null {
+    const membership = observed && observed.version >= this.localRosterRoles.version ? observed : this.localRosterRoles;
+    if (this.ctx.gateway.userId !== this.ctx.userId || !this.o.signInId || membership.startSignInId !== this.o.signInId) return null;
+    return membership.roles.get(teamId) ?? null;
   }
 
   private async pushTeams(): Promise<string[]> {
@@ -401,7 +402,20 @@ export class SyncEngine {
     }
     for (const entry of starts.values()) {
       this.assertAccount();
-      const { prepared, teamId, gameId } = entry;
+      const { teamId, gameId } = entry;
+      let { prepared } = entry;
+      const role = this.role(teamId);
+      if (role === 'viewer' && (prepared.link === 'pending' || (prepared.link === 'refused' && roleLinkRefusal(prepared.reason) && prepared.reason !== 'SCORING_ACCESS_CHANGED'))) {
+        const paused: PreparedStart = { planId: prepared.planId, link: 'refused', reason: 'SCORING_ACCESS_CHANGED' };
+        if (await store.change(gameId, teamId, prepared, paused)) await this.projectStart({ gameId, teamId, prepared: paused });
+        continue;
+      }
+      if (prepared.link === 'refused' && prepared.reason === 'SCORING_ACCESS_CHANGED' && canScore(role)) {
+        const pending: PreparedStart = { planId: prepared.planId, link: 'pending' };
+        if (!await store.change(gameId, teamId, prepared, pending)) continue;
+        prepared = pending;
+        await this.projectStart({ gameId, teamId, prepared });
+      }
       if (prepared.link !== 'pending') {
         if (markers.has(gameId)) await this.projectStart(entry);
         continue;
@@ -568,8 +582,10 @@ export class SyncEngine {
       const unsynced = blocked ? g.state.events.length : u.kind === 'events' ? u.events.length : u.kind === 'not-uploaded' ? g.state.events.length : 0;
       const conflict = conflictFor(id), row = this.rows.get(id) ?? null;
       const refused = prepared?.link === 'refused' || prepared?.link === 'conflict';
+      const scoringAccessLost = this.localRosterRoles.roles.get(g.teamId) === 'viewer'
+        && (unsynced > 0 || blocked || u.kind === 'not-uploaded');
       games.push({
-        gameId: id, teamId: g.teamId, label: label(g.state), unsynced, localEvents: g.state.events.length, row, conflict, prepared,
+        gameId: id, teamId: g.teamId, label: label(g.state), unsynced, localEvents: g.state.events.length, row, conflict, prepared, scoringAccessLost,
         problem: refused ? linkRefusalText(prepared.reason) : this.problems.get(id) ?? null,
         scorer: this.scorerOf(id, !ack),
         status: syncStatus({ localSaveFailed: false, conflict: refused || !!conflict || ack?.review === 'C10', inFlight: !blocked && this.inFlight.has(id), unsynced, uploaded: !blocked && !!ack }),
@@ -670,6 +686,14 @@ export class SyncEngine {
   async localGame(gameId: string): Promise<GameState | null> {
     const active = await this.o.local.activeGame();
     return active?.config.id === gameId ? active : (await this.o.local.libraryGames()).find(g => g.config.id === gameId) ?? null;
+  }
+  /** A Viewer can download their saved game while their team membership still permits reading it. */
+  async unsyncedGameFile(gameId: string, teamId: string): Promise<string | null> {
+    const { store, userId, gateway } = this.ctx;
+    const readable = async () => (await store.rosterRoles(userId)).roles.has(teamId) && gateway.userId === userId;
+    if (!await readable()) return null;
+    const copy = (await this.candidates()).find(g => g.teamId === teamId && g.state.config.id === gameId);
+    return copy && await readable() ? backupJson(copy.state) : null;
   }
   role(teamId: string): Role | null { return this.roles.get(teamId)?.role ?? null; }
   /** v0.9.6: true only for the team's accountable Owner (also its Captain). */
@@ -817,6 +841,7 @@ export class SyncEngine {
     if (!store || !found || found.prepared.link !== 'refused' || !await this.localGame(gameId)) return 'This start is no longer available for repair.';
     const { teamId, prepared } = found;
     if (action === 'retry' && prepared.reason === 'AMBIGUOUS') return linkRefusalText(prepared.reason);
+    if (action === 'unscheduled' && roleLinkRefusal(prepared.reason)) return 'Retry the scheduled link when scoring access returns.';
     if (!await this.verifyTeamScoring(teamId)) return 'Connect to confirm your scoring access before sharing this game.';
     const next: PreparedStart = { planId: prepared.planId, link: action === 'retry' ? 'pending' : 'detached' };
     if (!await store.change(gameId, teamId, prepared, next)) return 'This start changed. Check the game and try again.';

@@ -43,6 +43,8 @@ export interface PreparedStart {
   winnerId?: string;
 }
 export const awaitingLink = (start?: PreparedStart) => !!start && start.link !== 'linked' && start.link !== 'detached';
+export const roleLinkRefusal = (reason?: string) => reason === 'SCORING_ACCESS_CHANGED'
+  || reason === 'FORBIDDEN' || reason === 'forbidden' || reason === 'NOT_A_MEMBER';
 
 /** A plan that already produced a game on this device: it is not offered for a second start while that game exists, and a refused
  *  link stays visible until it is repaired. A started or cancelled plan is handled by its own state, so this returns null. */
@@ -59,7 +61,7 @@ export function linkRefusalText(code: string | undefined): string {
   if (code === 'NOT_FOUND') return 'The scheduled game is no longer available. This game was not shared with the team.';
   if (code === 'PLAN_ALREADY_STARTED') return 'Another device started this scheduled game. Both versions are kept in Conflicts.';
   if (code === 'AMBIGUOUS') return 'This game has conflicting schedule links. Check the schedule before sharing it.';
-  if (code === 'FORBIDDEN' || code === 'forbidden' || code === 'NOT_A_MEMBER') return 'The team did not link this game: your role in the team no longer allows starting games.';
+  if (roleLinkRefusal(code)) return 'Your current team role does not allow this game to link. The game and its plays are saved on this device.';
   if (code === 'INVALID') return 'The team did not link this game: its opponent, date or side differ from the scheduled game.';
   return `The team did not link this game (${code ?? 'refused'}).`;
 }

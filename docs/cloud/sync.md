@@ -59,6 +59,24 @@ The browser specs use a second build of the same app (`dist-cloud/`, built by `p
 with the simulator's address). The real Supabase stack is covered by the contract tests in CI
 (Milestone 3); the definition of done on two real phones against the `dev` project is a Milestone 5 gate.
 
+## Scoring access in the current sign-in (v1.2.3, #96)
+
+Dashboard, schedule and Setup use the start permission confirmed for this
+sign-in. The last confirmed roster role still controls what can be read.
+A fresh server role check saves its sign-in ID with the membership
+snapshot. Reloading or refreshing a token keeps that ID. Signing in again
+gets a new one. Sessions created before this change need one online role
+check before they can start another cloud team game offline.
+
+When a scorer becomes a Viewer, the game and its plays stay saved on this
+device and can be downloaded from Account & sync. The Viewer cannot
+upload, retry a link or share it as a separate team game. When an online
+check confirms scoring access again, a start paused because of the Viewer
+role retries the original link. A cancelled plan or a competing start is
+handled by the existing repair or Conflict choices. When membership is
+removed altogether, the shared copy and its recovery actions are hidden
+until access returns. Its local bytes are retained.
+
 ## Opening or removing a team game (v1.2.3, #48 and NEW-4)
 
 Opening the cloud copy from a Started card, the duplicate warning or

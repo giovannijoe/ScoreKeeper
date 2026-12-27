@@ -14,6 +14,8 @@
   - Done. Covered reused IDs with different content, take-over and export parity, retaining other conflicts, a lost upload response and a cloud head that fails verification.
 - [x] 6. Verify live discard status on open and persist device hides before deletion.
   - Done. Covered state changes between polls and during a download, mark write failure, deletion failure, restart after deletion and concurrent sync.
+- [x] 7. Check the sign-in before offering Start and retain refused plays across role changes.
+  - Done. Added tests for refresh and re-sign-in, Viewer download, membership removal and re-linking after authorized access returns. Added the dashboard and schedule regression to the browser suite.
 
 ## Release verification
 

@@ -29,3 +29,9 @@ Use the existing backup downloads and confirmation in Account & sync. These choi
 `sync/engine.ts` reads one game's live disposition through the existing authorized games table. `SupabaseGateway` bypasses cached HTTP responses for those reads. The engine checks the head again after fetching the scorebook and only installs a verified matching copy. `App.tsx` uses this path for list opens and updates to an open game. Devices keep their existing offline resume path.
 
 Store the existing hide mark before deleting local game bytes. A failed deletion only undoes a mark created by that attempt. Use the same local write lock for removal, installing a list download and importing sync downloads. The Upcoming dialog closes before reporting an unavailable Started game. Review the [Started game notice](../../../docs/ux/design-system.md#opening-a-started-game-v123-48) at both phone sizes. The database and server permissions stay as deployed. WP-3b covers applying a team discard to copies already on other devices.
+
+## Sign-in and role recovery
+
+`auth.ts` gives each sign-in a device-generated ID, kept through reload and token refresh. `syncStore.ts` records that ID with the roles from a complete server check. `SyncEngine.startRole` supplies the same capability to the start command and `App.tsx`. Team Dashboard, Teams, Game Setup and Confirm Game explain the missing permission using existing styles. Existing games retain their own scoring authority checks.
+
+Sync pauses a pending prepared link when the server confirms a Viewer role. Account & sync authorizes the file download against current membership. After a confirmed upgrade to a scoring role, sync retries the original prepared link. The server still decides whether it can link. After removal, account scoping withholds the game and file until the team verifies access again. Review [Start and recovery access](../../../docs/ux/design-system.md#start-and-recovery-access-v123-96) at both phone sizes.

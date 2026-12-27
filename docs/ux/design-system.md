@@ -125,6 +125,19 @@ If a selected setup is unavailable, show a dismissible notice with no team,
 opponent or date. Remove it when the account changes. Review the notice and
 restored Lineup at 360×800 and 390×844 using the existing layout and controls.
 
+### Start and recovery access (v1.2.3, #96)
+
+Show a reason beside the schedule when the account cannot start a new
+team game. For a roster role that needs verifying, explain that the
+account must connect. For a Viewer, explain that a Scorer can start the
+game. Quick Setup and Confirm Game show the same restriction when the
+selected team becomes read-only.
+
+A downgraded scorer can review the saved game in Account & sync and
+download its plays. Account & sync hides that game and its actions after
+membership removal. Check these notices and controls at 360×800 and
+390×844 using the existing status and button styles.
+
 ### Opening a Started game (v1.2.3, #48)
 
 A Started card uses the existing app notice to explain that a team game

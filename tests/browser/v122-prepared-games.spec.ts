@@ -15,7 +15,7 @@ async function cloudTeam(page: Page, team: string) {
   await tap(page, 'Sync now');
   await expect(pill(page)).toHaveText('Cloud Saved', { timeout: 30_000 });
 }
-async function openTeam(page: Page, team: string, section: 'Games' | 'Roster' | 'Access') {
+async function openTeam(page: Page, team: string, section: 'Games' | 'Roster' | 'Access' | 'Overview') {
   // App_Nav is not shown on Setup or in a game; the brand link goes Home from anywhere.
   await page.locator('a.brand').click();
   await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
@@ -246,6 +246,40 @@ test.describe('v1.2.2 prepared games start once, as prepared', () => {
       await expectPrivateSetupCleared();
       await expect(lost).toHaveCount(0);
     } finally { await owner.context.close(); await shared.context.close(); }
+  });
+
+  test('#96: a cached team role in a new sign-in shows the read-only state before Setup', async ({ browser }) => {
+    const captain = email('recheck'), team = `Recheck ${nextSeq()}`;
+    const { page, context } = await device(browser);
+    try {
+      await allow(page, captain);
+      await signIn(page, captain);
+      await cloudTeam(page, team);
+      await openTeam(page, team, 'Games');
+      await schedule(page, 'Recheck Owls', '2026-12-30');
+      await page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Overview' }).click();
+      await expect(page.getByRole('button', { name: 'Start Scoring', exact: true })).toBeVisible();
+
+      // Keep the app shell online and prevent the new synthetic sign-in from reaching the role endpoint.
+      const api = `${SIM_URL}/rest/v1/**`;
+      await page.route(api, route => route.abort());
+      await page.evaluate(() => {
+        const key = 'scorekeeper-cloud-session-1', session = JSON.parse(localStorage.getItem(key)!);
+        localStorage.setItem(key, JSON.stringify({ ...session, signInId: `${session.signInId}-new` }));
+      });
+      await page.reload();
+      const connect = page.getByText('Connect to confirm scoring access for this team before starting a game.', { exact: true });
+      await expect(connect).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Start Scoring', exact: true })).toHaveCount(0);
+      await page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Games' }).click();
+      await expect(connect).toBeVisible();
+      await expect(upcoming(page).getByRole('button', { name: 'Start scoring', exact: true })).toHaveCount(0);
+
+      await page.unroute(api);
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await upcoming(page).getByRole('button', { name: 'Start scoring', exact: true }).click({ timeout: 30_000 });
+      await expect(page.getByLabel('Opponent')).toHaveValue('Recheck Owls');
+    } finally { await context.close(); }
   });
 
   test('#96 (D-81): two minutes offline, a Captain starts a team game from Home; it waits for the team to confirm, then uploads', async ({ browser }) => {

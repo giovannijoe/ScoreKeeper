@@ -27,7 +27,7 @@ function setup() {
   disk.resetDatabaseHandle(); installFakeIndexedDb();
   const cloud = new FakeCloud(), store = new SyncStore();
   const owner = cloud.addUser('owner@example.test'), other = cloud.addUser('other@example.test');
-  const device = (userId: string, deviceId = 'device-one', deviceStore = store) => {
+  const device = (userId: string, deviceId = 'device-one', deviceStore = store, signInId = `test-sign-in:${userId}`) => {
     const gateway = cloud.gateway(userId, deviceId);
     const local: LocalData = {
       activeGame: async () => { const state = (await disk.loadGame()).state; return state && await mayReadGame(userId, deviceStore, state.config.id, allow) ? state : null; },
@@ -44,7 +44,7 @@ function setup() {
       replaceGameCopy: async (id, json) => { try { if (json) await disk.captureArchive(json, 4, 'test'); await disk.releaseGameCopy(id, json, allow); return null; } catch (e) { return e instanceof Error ? e.message : 'failed'; } },
     };
     const ctx = { gateway, store: deviceStore, userId, now: () => at };
-    return { engine: new SyncEngine({ ctx, local, now: () => clock.now }), gateway, ctx, local };
+    return { engine: new SyncEngine({ ctx, local, signInId, now: () => clock.now }), gateway, ctx, local };
   };
   return { cloud, store, owner, other, device, clock };
 }
@@ -439,15 +439,61 @@ test('D-81 (#96): a Scorer starts offline after two minutes under the role verif
   const cold = w.device(w.other.id);
   assert.equal(await cold.engine.verifyTeamStart(t.teamId), true, 'D-81: a cold offline launch in the same sign-in session starts too');
   assert.equal(await cold.engine.verifyTeamStart('another-team'), false, 'never for a team without a verified role');
-  await w.store.endStartAllowance(w.other.id);
-  assert.equal(await cold.engine.verifyTeamStart(t.teamId), false, 'D-81: signing out ends the allowance');
+  const nextSignIn = w.device(w.other.id, 'device-one', w.store, 'different-sign-in');
+  const cached = await w.store.rosterRoles(w.other.id);
+  assert.equal(cached.roles.get(t.teamId), 'scorer');
+  assert.equal(nextSignIn.engine.startRole(t.teamId, cached), null, 'the new sign-in cannot use an earlier sign-in’s allowance');
+  assert.equal(await nextSignIn.engine.verifyTeamStart(t.teamId), false, 'D-81: signing out ends the allowance');
   w.cloud.offline = false;
-  await cold.engine.syncNow();
-  assert.equal(await cold.engine.verifyTeamStart(t.teamId), true, 'signing in again and verifying the role restores it');
+  await nextSignIn.engine.syncNow();
+  assert.equal(await nextSignIn.engine.verifyTeamStart(t.teamId), true, 'signing in again and verifying the role restores it');
   assert.ok((await a.gateway.changeRole(t.teamId, w.other.id, 'viewer')).ok);
-  await cold.engine.syncNow();
+  await nextSignIn.engine.syncNow();
   w.cloud.offline = true;
-  assert.equal(await cold.engine.verifyTeamStart(t.teamId), false, 'D-81: a Viewer never gets the allowance');
+  assert.equal(await nextSignIn.engine.verifyTeamStart(t.teamId), false, 'D-81: a Viewer never gets the allowance');
+});
+
+test('#96: a Viewer can recover a refused scheduled start as a file, and scoring access restores the original link', async () => {
+  const w = await preparedFixture();
+  const invitation = await w.a.gateway.createInvitation(w.teamId, w.other.email, 'scorer');
+  assert.ok(invitation.ok);
+  const scorer = w.device(w.other.id, 'role-switch');
+  assert.ok((await scorer.gateway.acceptInvitation(invitation.code)).ok);
+  await scorer.engine.syncNow();
+  await disk.saveGame(w.scored, 0, { ...w.binding, userId: w.other.id });
+  assert.ok((await w.a.gateway.changeRole(w.teamId, w.other.id, 'viewer')).ok);
+  await scorer.engine.syncNow();
+  const visible = scorer.engine.snapshot().games.find(g => g.gameId === 'local');
+  assert.equal(visible?.scoringAccessLost, true);
+  assert.equal(visible?.unsynced, 2);
+  assert.deepEqual((await disk.loadGame()).state?.events, w.scored.events);
+  assert.deepEqual([...w.cloud.games.keys()], []);
+  assert.equal(w.row().started_game_id, null);
+  const file = await scorer.engine.unsyncedGameFile('local', w.teamId);
+  assert.ok(file);
+  const downloaded = importBackup(file);
+  assert.ok(downloaded.ok);
+  assert.deepEqual(downloaded.state.events, w.scored.events);
+  assert.equal(await scorer.engine.unsyncedGameFile('local', 'different-team'), null);
+  assert.ok(await scorer.engine.resolvePreparedStart('local', 'unscheduled'), 'a viewer cannot share the game');
+  assert.ok(await scorer.engine.resolvePreparedStart('local', 'retry'), 'a viewer cannot retry a team write');
+
+  assert.ok((await w.a.gateway.removeMember(w.teamId, w.other.id)).ok);
+  await scorer.engine.syncNow();
+  assert.equal(scorer.engine.snapshot().games.some(g => g.gameId === 'local'), false);
+  assert.equal(await scorer.engine.unsyncedGameFile('local', w.teamId), null);
+  assert.deepEqual((await disk.loadGame()).state?.events, w.scored.events);
+  assert.deepEqual([...w.cloud.games.keys()], []);
+
+  const restored = await w.a.gateway.createInvitation(w.teamId, w.other.email, 'scorer');
+  assert.ok(restored.ok);
+  assert.ok((await scorer.gateway.acceptInvitation(restored.code)).ok);
+  const cold = w.device(w.other.id, 'role-switch');
+  await cold.engine.syncNow();
+  assert.equal(w.row().started_game_id, 'local');
+  assert.deepEqual([...w.cloud.games.keys()], ['local']);
+  assert.deepEqual(w.cloud.games.get('local')!.events.map(e => e.event_id), w.scored.events.map(e => e.id));
+  assert.equal(cold.engine.snapshot().games.find(g => g.gameId === 'local')?.status, 'cloud-saved');
 });
 
 test('another account cannot reuse an editor role; a successful omission revokes local staging and retains former-owner work', async () => {

@@ -16,8 +16,17 @@ export class SupabaseGateway implements CloudGateway {
   readonly deviceId: string; private auth: AuthClient; private fetchFn: Fetch;
   private teamRoeSupported = false;
   private readonly accountId: string | null;
-  constructor(auth: AuthClient, deviceId: string, fetchFn: Fetch = (i, init) => globalThis.fetch(i, init)) { this.auth = auth; this.deviceId = deviceId; this.fetchFn = fetchFn; this.accountId = auth.session()?.userId ?? null; }
-  get userId(): string | null { return this.auth.session()?.userId === this.accountId ? this.accountId : null; }
+  readonly signInId: string | undefined;
+  constructor(auth: AuthClient, deviceId: string, fetchFn: Fetch = (i, init) => globalThis.fetch(i, init)) {
+    this.auth = auth; this.deviceId = deviceId; this.fetchFn = fetchFn;
+    const session = auth.session();
+    this.accountId = session?.userId ?? null;
+    this.signInId = session?.signInId;
+  }
+  get userId(): string | null {
+    const current = this.auth.session();
+    return current?.userId === this.accountId && current?.signInId === this.signInId ? this.accountId : null;
+  }
   private assertAccount() { if (!this.userId) throw new GatewayError('signed-out', 'This cloud session is no longer active.'); }
 
   /** One HTTP call with the user's token; refreshes and retries once when the token has just expired. */

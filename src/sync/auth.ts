@@ -5,9 +5,11 @@
 //   * Signing out always works, even offline: the session is forgotten locally first; revoking it on the server is best effort.
 //   * Local games, teams and settings are never touched by sign-in or sign-out.
 import { GatewayError } from './gateway.ts';
+import { newId } from '../newId.ts';
 
 export interface CloudConfig { url: string; key: string }
-export interface Session { accessToken: string; refreshToken: string; expiresAt: number; userId: string; email: string }
+export interface Session { accessToken: string; refreshToken: string; expiresAt: number; userId: string; email: string; signInId?: string }
+export const sameSignIn = (a: Session | null, b: Session | null) => a?.userId === b?.userId && a?.signInId === b?.signInId;
 /** Where the session is kept (localStorage in the app, memory in tests). */
 export interface SessionStorage { load(): Session | null; save(s: Session | null): void }
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -15,7 +17,19 @@ export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 export const SESSION_KEY = 'scorekeeper-cloud-session-1';
 export function localSessionStorage(storage: Storage = globalThis.localStorage): SessionStorage {
   return {
-    load() { try { const v = JSON.parse(storage.getItem(SESSION_KEY) ?? 'null'); return v && typeof v.accessToken === 'string' && typeof v.refreshToken === 'string' && typeof v.userId === 'string' ? v as Session : null; } catch { return null; } },
+    load() {
+      try {
+        const v = JSON.parse(storage.getItem(SESSION_KEY) ?? 'null');
+        if (!v || typeof v.accessToken !== 'string' || typeof v.refreshToken !== 'string' || typeof v.userId !== 'string') return null;
+        // Give legacy sessions an identity without inheriting the old account-wide allowance.
+        if (typeof v.signInId !== 'string' || !v.signInId) {
+          const upgraded = { ...v, signInId: newId() };
+          try { storage.setItem(SESSION_KEY, JSON.stringify(upgraded)); return upgraded as Session; }
+          catch { /* Keep the signed-in account readable if the browser cannot save the new marker. */ }
+        }
+        return v as Session;
+      } catch { return null; }
+    },
     save(s) { if (s) storage.setItem(SESSION_KEY, JSON.stringify(s)); else storage.removeItem(SESSION_KEY); },
   };
 }
@@ -33,7 +47,7 @@ const isAuthRejection = (d: Record<string, unknown>): boolean => d.error === 'in
 
 export class AuthClient {
   private cfg: CloudConfig; private store: SessionStorage; private fetchFn: Fetch; private now: () => number;
-  private refreshing: { userId: string; work: Promise<Session> } | null = null;
+  private refreshing: { session: Session; work: Promise<Session> } | null = null;
   private listeners = new Set<(s: Session | null) => void>();
   constructor(cfg: CloudConfig, store: SessionStorage, fetchFn: Fetch = (i, init) => globalThis.fetch(i, init), now: () => number = () => Date.now()) {
     this.cfg = { url: cfg.url.replace(/\/+$/, ''), key: cfg.key }; this.store = store; this.fetchFn = fetchFn; this.now = now;
@@ -79,7 +93,7 @@ export class AuthClient {
     try { r = await this.post('/verify', { type: 'email', email: e, token }); }
     catch { return { ok: false, code: 'UNREACHABLE', message: 'No connection to the cloud. Try again when you are online.' }; }
     if (r.status >= 200 && r.status < 300) {
-      const s = this.sessionFrom(r.data);
+      const s = this.sessionFrom(r.data, newId());
       if (!s) return { ok: false, code: 'ERROR', message: 'The cloud returned an unexpected answer.' };
       this.set(s); return { ok: true, session: s };
     }
@@ -88,11 +102,11 @@ export class AuthClient {
     return { ok: false, code: 'INVALID_CODE', message: 'That code is wrong or has expired. Request a new one.' };
   }
 
-  private sessionFrom(d: Record<string, unknown>): Session | null {
+  private sessionFrom(d: Record<string, unknown>, signInId?: string): Session | null {
     const user = d.user as { id?: unknown; email?: unknown } | undefined;
     if (typeof d.access_token !== 'string' || typeof d.refresh_token !== 'string' || !user || typeof user.id !== 'string') return null;
     const expiresAt = typeof d.expires_at === 'number' ? d.expires_at * 1000 : this.now() + (typeof d.expires_in === 'number' ? d.expires_in : 3600) * 1000;
-    return { accessToken: d.access_token, refreshToken: d.refresh_token, expiresAt, userId: user.id, email: typeof user.email === 'string' ? user.email : '' };
+    return { accessToken: d.access_token, refreshToken: d.refresh_token, expiresAt, userId: user.id, email: typeof user.email === 'string' ? user.email : '', ...(signInId ? { signInId } : {}) };
   }
 
   /** A valid access token, refreshed when it expires within a minute. Throws GatewayError('signed-out') only when the server
@@ -107,22 +121,22 @@ export class AuthClient {
   refresh(stale?: Session): Promise<Session> {
     const session = stale ?? this.store.load();
     if (!session) return Promise.reject(new GatewayError('signed-out', 'Not signed in.'));
-    if (this.refreshing?.userId === session.userId) return this.refreshing.work;
+    if (this.refreshing && sameSignIn(this.refreshing.session, session)) return this.refreshing.work;
     const work = this.doRefresh(session).finally(() => { if (this.refreshing?.work === work) this.refreshing = null; });
-    this.refreshing = { userId: session.userId, work };
+    this.refreshing = { session, work };
     return work;
   }
   private async doRefresh(stale: Session | null): Promise<Session> {
     if (!stale) throw new GatewayError('signed-out', 'Not signed in.');
     // Another tab may already have rotated the refresh token: use its newer session instead of spending the old token.
     const current = this.store.load();
-    if (!current || current.userId !== stale.userId) throw new GatewayError('signed-out', 'This cloud session is no longer active.');
+    if (!current || !sameSignIn(current, stale)) throw new GatewayError('signed-out', 'This cloud session is no longer active.');
     if (current.refreshToken !== stale.refreshToken && current.expiresAt - 60_000 > this.now()) return current;
     const r = await this.post('/token?grant_type=refresh_token', { refresh_token: current.refreshToken });
     const latest = this.store.load();
-    if (!latest || latest.userId !== current.userId) throw new GatewayError('signed-out', 'This cloud session is no longer active.');
+    if (!latest || !sameSignIn(latest, current)) throw new GatewayError('signed-out', 'This cloud session is no longer active.');
     if (latest.refreshToken !== current.refreshToken) return latest;
-    if (r.status >= 200 && r.status < 300) { const s = this.sessionFrom(r.data); if (s?.userId === current.userId) { this.set(s); return s; } }
+    if (r.status >= 200 && r.status < 300) { const s = this.sessionFrom(r.data, current.signInId); if (s?.userId === current.userId) { this.set(s); return s; } }
     if (r.status >= 500 || r.status === 429 || r.status === 0) throw new GatewayError('unreachable', 'The cloud is not available right now.', r.status);
     if ((r.status === 400 || r.status === 401 || r.status === 403) && isAuthRejection(r.data)) {
       // Supabase Auth itself says this session is over (expired, revoked, already used, or the account was removed).
