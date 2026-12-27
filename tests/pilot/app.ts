@@ -57,9 +57,14 @@ export async function verifyBuild(page: Page, build: string) {
   await page.getByText('About Diamond Ledger', { exact: true }).click();
 }
 export async function account(page: Page) {
-  if (await page.getByRole('heading', { name: 'Account & sync', exact: true }).isVisible()) return;
-  await button(page, /Open Account & sync$|^Sign in$/u).first().click();
-  await expect(page.getByRole('heading', { name: 'Account & sync', exact: true })).toBeVisible();
+  const heading = page.getByRole('heading', { name: 'Account & sync', exact: true });
+  const entry = button(page, /Open Account & sync$|^Sign in$/u).first();
+  // On reload the account route has no header button, even while the
+  // scorebook is still opening and the heading hasn't rendered yet.
+  await expect(heading.or(entry).first()).toBeVisible();
+  if (await heading.isVisible()) return;
+  await entry.click();
+  await expect(heading).toBeVisible();
 }
 const lastCodeRequest = new Map<string, number>();
 

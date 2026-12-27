@@ -10,11 +10,11 @@ on:
   workflow_dispatch:
     inputs:
       plan:
-        description: Pilot plan in the test registry
+        description: 'Use v1.2.3 for release acceptance or regression to reuse checks on other builds'
         required: true
         default: 'v1.2.3'
       checks:
-        description: 'Comma-separated check numbers, or all'
+        description: 'Use all, numbers (8,9), or groups (smoke, prepared, access, setup, conflict, discard)'
         required: true
         default: all
       build:
@@ -43,7 +43,7 @@ jobs:
           node-version: '22'
       - run: npm ci
       - run: npm run typecheck
-      - name: Check mailbox parsing, diagnostics and scenario discovery
+      - name: Check plan selection, mailbox parsing, diagnostics and scenario discovery
         run: |
           node --experimental-strip-types --test tests/pilot/*.test.ts
           npx playwright test --config playwright.pilot.config.ts --list

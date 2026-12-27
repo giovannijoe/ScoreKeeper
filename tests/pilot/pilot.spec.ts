@@ -17,6 +17,9 @@ const build = () => {
 };
 
 test('deployed pilot About is reachable and matches the requested build', { tag: '@preflight' }, async ({ browser }) => {
+  const scenarios = selectScenarios(process.env.PILOT_PLAN ?? 'v1.2.3', process.env.PILOT_CHECKS ?? 'all');
+  report(`Selected for ${build()} (preflight only verifies the build)\n`);
+  for (const scenario of scenarios) report(`- Check ${scenario.check} — ${scenario.title}`);
   const phone = await makePhone(browser);
   try { await verifyBuild(phone.page, build()); }
   finally { await phone.context.close(); }
@@ -116,7 +119,11 @@ test('live pilot scenarios', { tag: '@live' }, async ({ browser }) => {
         }
       });
     }
-    if (failures.length) throw new Error(`Failed checks ${failures.sort((a, b) => a - b).join(', ')}. See screenshots and the run summary.`);
+    if (failures.length) {
+      const ids = failures.sort((a, b) => a - b).join(',');
+      report(`For a focused follow-up, start a new live run with Checks set to \`${ids}\`. A partial pass cannot approve a release.`);
+      throw new Error(`Failed checks ${ids}. See screenshots and the run summary.`);
+    }
     if (plan === 'v1.2.3' && build() === 'v1.2.3 (df2ea3e)' && scenarios.length === 9) report('Merge v1.2.3');
   } catch (error) {
     if (checking === 'scenario execution') throw error;

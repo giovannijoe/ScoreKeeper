@@ -18,15 +18,15 @@ async function discard(page: Page, opponent: string, teamWide: boolean) {
   else await expect(notice).not.toContainText('for the team.');
 }
 
-async function hasLocalCopy(page: Page, id: string): Promise<boolean> {
-  return page.evaluate(gameId => new Promise<boolean>((resolve, reject) => {
+export async function localCopy(page: Page, id: string): Promise<string | null> {
+  return page.evaluate(gameId => new Promise<string | null>((resolve, reject) => {
     const open = indexedDB.open('diamond-ledger-v4');
     open.onerror = () => reject(open.error);
     open.onsuccess = () => {
       const db = open.result;
       const request = db.transaction('snapshots').objectStore('snapshots').get(`game:${gameId}`);
       request.onerror = () => { db.close(); reject(request.error); };
-      request.onsuccess = () => { db.close(); resolve(!!request.result); };
+      request.onsuccess = () => { db.close(); resolve(request.result === undefined ? null : JSON.stringify(request.result)); };
     };
   }), id);
 }
@@ -54,6 +54,11 @@ export const discardCases: Scenario[] = [
       // must still reach the live server after the Captain's discard.
       const isList = (url: URL) => url.origin === CLOUD && url.pathname === '/rest/v1/games' && url.searchParams.has('order');
       const abort = (route: import('@playwright/test').Route) => route.abort();
+      // The sync that populated Started also imports teammates' games.
+      // Compare the whole record, including its save time, across the open.
+      const before = await localCopy(b.page, id);
+      const activeBefore = (await snapshot(b.page))?.config.id;
+      expect(activeBefore).not.toBe(id);
       let downloads = 0;
       let gamePayloads = 0;
       const onDownload = () => { downloads++; };
@@ -71,12 +76,20 @@ export const discardCases: Scenario[] = [
       try {
         await discard(a.page, opponent, true);
         await expect.poll(async () => (await readGames(pilot, opponent))[0]?.discarded_at).toBeTruthy();
-        await open.click();
+        const [disposition] = await Promise.all([
+          b.page.waitForResponse(response => {
+            const url = new URL(response.url());
+            return response.request().method() === 'GET' && url.origin === CLOUD && url.pathname === '/rest/v1/games'
+              && url.searchParams.get('id') === `eq.${id}` && !!url.searchParams.get('select')?.split(',').includes('discarded_at');
+          }),
+          open.click(),
+        ]);
+        expect(disposition.ok()).toBe(true);
         await expect(b.page.getByRole('alert')).toContainText('This game was discarded for the team, so it was not opened.');
         expect(downloads).toBe(0);
         expect(gamePayloads).toBe(0);
-        expect(await hasLocalCopy(b.page, id)).toBe(false);
-        expect((await snapshot(b.page))?.config.id).not.toBe(id);
+        expect(await localCopy(b.page, id)).toBe(before);
+        expect((await snapshot(b.page))?.config.id).toBe(activeBefore);
       } finally {
         b.page.off('download', onDownload);
         b.page.off('request', onRequest);
@@ -95,12 +108,12 @@ export const discardCases: Scenario[] = [
       const id = await gameId(pilot);
       await play(b.page);
       await saved(b.page);
-      expect(await hasLocalCopy(b.page, id)).toBe(true);
+      expect(await localCopy(b.page, id)).not.toBeNull();
       await discard(b.page, opponent, false);
       await sync(b.page);
       await b.page.reload();
       await sync(b.page);
-      expect(await hasLocalCopy(b.page, id)).toBe(false);
+      expect(await localCopy(b.page, id)).toBeNull();
       expect((await snapshot(b.page))?.config.id).not.toBe(id);
       expect(await readGames(pilot, opponent)).toEqual([{ id, discarded_at: null }]);
 
@@ -110,7 +123,7 @@ export const discardCases: Scenario[] = [
       ]);
       await expect(playing(b.page)).toBeVisible();
       await expect.poll(async () => (await snapshot(b.page))?.config.id).toBe(id);
-      expect(await hasLocalCopy(b.page, id)).toBe(true);
+      expect(await localCopy(b.page, id)).not.toBeNull();
     },
   },
 ];
