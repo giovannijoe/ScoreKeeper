@@ -49,6 +49,11 @@ async function read(table: string, q: URLSearchParams, userId: string): Promise<
     case 'league_profiles': return page(await rows(async () => (await g.teamRecords(eq(q, 'team_id')!)).profiles.map(p => pick(p as never, select))), q);
     case 'games': {
       const id = eq(q, 'id');
+      const teamId = eq(q, 'team_id');
+      if (id && teamId) {
+        const disposition = await g.gameDisposition(teamId, id);
+        return disposition ? [pick(disposition, select)] : [];
+      }
       if (id) { const c = await rows(async () => { const x = await g.gameConfig(id); return x ? [x] : []; }); return c.map(config => ({ config })); }
       return page(await rows(async () => (await g.listGames(eq(q, 'team_id')!)).map(r => pick(r as never, select))), q);
     }

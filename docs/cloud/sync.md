@@ -59,6 +59,23 @@ The browser specs use a second build of the same app (`dist-cloud/`, built by `p
 with the simulator's address). The real Supabase stack is covered by the contract tests in CI
 (Milestone 3); the definition of done on two real phones against the `dev` project is a Milestone 5 gate.
 
+## Opening or removing a team game (v1.2.3, #48 and NEW-4)
+
+Opening the cloud copy from a Started card, the duplicate warning or
+**Load it** checks the game's current team disposition before and after
+fetching its plays. A team-discarded game is refused even when the last
+sync still shows it. A cloud download needs a connection. Existing device
+copies can still be read offline.
+
+Removing a team copy from this device first saves the account's hide
+mark, then deletes the local bytes. A failed deletion rolls back the mark
+if that attempt created it. If interrupted, the copy is either still on
+the device or already protected from automatic download. Sync rechecks
+the mark at installation. Browser tabs with Web Locks serialize that
+check and local write with removal. Explicit re-download asks first and
+clears the mark only after the copy is installed. Propagating a team
+discard to devices that already hold a copy is part of WP-3b.
+
 ## Choosing a saved game conflict (v1.2.3, #89)
 
 **Download my version** and **Keep my game** resolve the selected conflict

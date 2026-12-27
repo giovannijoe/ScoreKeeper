@@ -225,7 +225,11 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
       <p>Delete <strong>{confirmDelete.name}</strong> and its {confirmDelete.players.length} saved {confirmDelete.players.length === 1 ? 'player' : 'players'}? Games already played keep their own copy of the roster. Export first if you may want it back.</p>
       <div className="button-row"><button type="button" className="secondary" onClick={() => setConfirmDelete(null)}>Keep team</button><button type="button" className="danger" disabled={busy} onClick={() => void onDelete(confirmDelete).then(() => setConfirmDelete(null))}>Delete team</button></div></Dialog>}
     {scheduleTeam && <Dialog title={`Upcoming · ${scheduleTeam.name}`} onClose={() => setScheduleTeamId(null)}>
-      <TeamGames team={scheduleTeam} games={games} profiles={profiles} canEdit={false} canStart={canStart?.(scheduleTeam) ?? false} onStartPlan={onStartPlan ? p => onStartPlan(scheduleTeam, p) : undefined}
+      <TeamGames team={scheduleTeam} games={games} profiles={profiles} canEdit={false} canStart={canStart?.(scheduleTeam) ?? false} onStartPlan={onStartPlan ? p => {
+        // The app reports an unavailable Started game outside this modal.
+        if (p.status === 'started') setScheduleTeamId(null);
+        onStartPlan(scheduleTeam, p);
+      } : undefined}
         planStart={planStart ? p => planStart(scheduleTeam, p) : undefined} onRetryLink={onRetryLink ? p => onRetryLink(scheduleTeam, p) : undefined} />
     </Dialog>}
   </section>;

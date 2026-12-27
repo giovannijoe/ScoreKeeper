@@ -877,12 +877,20 @@ export default function App() {
         cloudDone = true;
         if (!stillCurrent()) { setError(`Discarded ${label} for the team. It is still on this device: remove it here again.`); return false; }
       }
-      const cleared = await discardGame(gameId, revision.current);
+      const remove = () => {
+        if (!stillCurrent() || hasUnsynced()) throw new Error('The game or your access changed. Check it and try again.');
+        return discardGame(gameId, revision.current, stillCurrent);
+      };
+      const engine = cloud?.engine;
+      // A downloaded Final may have a binding even when it has no row in the sync snapshot.
+      const shared = !!binding || !!synced;
+      if (shared && !engine) { setError('Account & sync is still opening. Try removing this game again.'); return false; }
+      const cleared = shared && engine ? await engine.removeHere(gameId, remove) : await remove();
       if (cleared !== null) {
         revision.current = cleared; gameRef.current = null; setGame(null); setPending(null); setDialog(null); setSavedPlay(null); setBasics(null); go('setup');
         channel.current?.postMessage({ revision: cleared });
       }
-      await refreshLibrary(); setError(''); setInfo(teamWide ? `Discarded ${label} for the team.` : `Discarded ${label}.`); await cloud?.engine?.forget(gameId).catch(() => {});
+      await refreshLibrary(); setError(''); setInfo(teamWide ? `Discarded ${label} for the team.` : `Discarded ${label}.`); engine?.nudge();
       return true;
     } catch (e) {
       if (e instanceof StaleStorageError) blockStale();
@@ -1048,18 +1056,23 @@ export default function App() {
     const engine = cloud?.engine;
     if (!engine) { setError(notOpened); return; }
     setError('');
-    let got = await engine.latest(gameId);
+    const install = (state: GameState, source: GameTeamBinding) => openGame(state, source);
+    let got = await engine.latest(gameId, { install });
     const removedHere = !got.ok && got.reason === 'hidden';
     if (removedHere) {
       if (!window.confirm('You removed this game from this device. Download it again and open it?')) return;
-      got = await engine.latest(gameId, { includeHidden: true });
+      got = await engine.latest(gameId, { includeHidden: true, install });
     }
     if (!got.ok) {
-      setError(got.reason === 'discarded' ? 'This game was discarded for the team, so it was not opened. A Captain can restore it under Access → Discarded games.' : unavailable);
-      return;
+      switch (got.reason) {
+        case 'discarded': setError('This game was discarded for the team, so it was not opened. A Captain can restore it under Access → Discarded games.'); break;
+        case 'offline': setError('Connect to check whether this game is still available to download. You can open any copy already on this device from Stats → Games.'); break;
+        case 'changed': setError('This game changed while downloading. Try opening it again.'); break;
+        case 'hidden': setError('This game was removed from this device while it was opening. Open it again to download it.'); break;
+        case 'not-installed': setError(current => current || notOpened); break;
+        default: setError(unavailable);
+      }
     }
-    if (!await openGame(got.state, got.source)) { setError(current => current || notOpened); return; }
-    if (removedHere) await engine.keepHere(gameId);
   };
   /** Home Resume: find the local copy and hand it to openGame, which keeps the existing access and scoring path. */
   const resumeHomeGame = async (deviceGame: DeviceGame) => {
@@ -1301,7 +1314,7 @@ export default function App() {
           onBox={() => setTab('box-score')} onBook={() => setTab('book')} onMore={() => setTab('more')}
           onGames={() => { setShowGames(true); go('game/stats'); }} />}
         {tab === 'score' && !opponentLive && savedPlay && latest?.id === savedPlay && game.units[savedPlay] && <div className="saved-play-bar" role="status"><span>{game.units[savedPlay].text}</span><span className="saved-actions">{latest.action.type === 'play' && !['K', 'BB', 'HR'].includes(latest.action.outcome) && <button className="secondary small" disabled={scoringDisabled} onClick={() => editSaved(savedPlay)}>Edit</button>}{!stopped && <button className="secondary small" disabled={scoringDisabled} onClick={() => void run({ type: 'undo', targetId: savedPlay })}>↶ Undo</button>}</span></div>}
-        {tab === 'score' && notScorer && !wrongGameAccount && cloudGame && <ScoringElsewhere game={cloudGame} role={cloud?.engine?.role(cloudGame.teamId) ?? null} isMe={cloudGame.row?.scorer_user_id === cloud?.session?.userId} scorerRole={scorerRole} busy={disabled} onBecome={mode => void become(mode)} onLoadNewer={cloudGame.row && cloudGame.row.version > game.events.length && cloudGame.unsynced === 0 && !cloudGame.conflict ? () => void cloud!.engine!.latest(game.config.id).then(s => { if (s.ok) void openGame(s.state, s.source); else if (s.reason === 'discarded') setError('This game was discarded for the team, so the newer copy was not loaded.'); }).catch(e => setError(e instanceof Error ? e.message : 'Not loaded.')) : null} />}
+        {tab === 'score' && notScorer && !wrongGameAccount && cloudGame && <ScoringElsewhere game={cloudGame} role={cloud?.engine?.role(cloudGame.teamId) ?? null} isMe={cloudGame.row?.scorer_user_id === cloud?.session?.userId} scorerRole={scorerRole} busy={disabled} onBecome={mode => void become(mode)} onLoadNewer={cloudGame.row && cloudGame.row.version > game.events.length && cloudGame.unsynced === 0 && !cloudGame.conflict ? () => void openLatest(game.config.id, 'The newer cloud copy was not loaded.').catch(e => setError(e instanceof Error ? e.message : 'The newer cloud copy was not loaded.')) : null} />}
         {tab === 'score' && activeGame && stopped && <CompletionPanel state={game} disabled={scoringDisabled}
           onConfirm={() => void run({ type: 'endHalf', reason: suggestedEndReason(game) })}
           onUndo={() => latest && void run({ type: 'undo', targetId: latest.id })}

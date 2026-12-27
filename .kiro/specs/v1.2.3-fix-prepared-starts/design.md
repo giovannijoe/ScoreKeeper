@@ -23,3 +23,9 @@ Wait for the current account's membership and roster shelf, then check the selec
 `sync/history.ts` compares the canonical configuration and full event prefix after replaying a backup. `Cloud.tsx` passes the selected conflict ID and the downloaded JSON to `sync/engine.ts`. The engine checks membership, reloads the conflict and verifies that the chosen history still matches. Keep my game replays it under a new ID stable for that conflict and confirms the published cloud head before cleanup. Device storage checks the saved copy and its binding before removal. Use the cloud game records only the acknowledgement for the version installed.
 
 Use the existing backup downloads and confirmation in Account & sync. These choices still follow D-36 for discarding the earlier game. If the upload cannot be verified or a local copy has changed, keep the conflict available. No layout change is expected. Check the existing controls at 360×800 and 390×844.
+
+## Discard and device removal
+
+`sync/engine.ts` reads one game's live disposition through the existing authorized games table. `SupabaseGateway` bypasses cached HTTP responses for those reads. The engine checks the head again after fetching the scorebook and only installs a verified matching copy. `App.tsx` uses this path for list opens and updates to an open game. Devices keep their existing offline resume path.
+
+Store the existing hide mark before deleting local game bytes. A failed deletion only undoes a mark created by that attempt. Use the same local write lock for removal, installing a list download and importing sync downloads. The Upcoming dialog closes before reporting an unavailable Started game. Review the [Started game notice](../../../docs/ux/design-system.md#opening-a-started-game-v123-48) at both phone sizes. The database and server permissions stay as deployed. WP-3b covers applying a team discard to copies already on other devices.

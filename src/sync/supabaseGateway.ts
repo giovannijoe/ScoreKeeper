@@ -21,12 +21,12 @@ export class SupabaseGateway implements CloudGateway {
   private assertAccount() { if (!this.userId) throw new GatewayError('signed-out', 'This cloud session is no longer active.'); }
 
   /** One HTTP call with the user's token; refreshes and retries once when the token has just expired. */
-  private async request(method: 'GET' | 'POST', path: string, body?: string, retried = false): Promise<unknown> {
+  private async request(method: 'GET' | 'POST', path: string, body?: string, { retried = false, cache }: { retried?: boolean; cache?: RequestCache } = {}): Promise<unknown> {
     this.assertAccount();
     const token = await this.auth.accessToken();
     this.assertAccount();
     let res: Response;
-    try { res = await this.fetchFn(`${this.auth.config.url}/rest/v1${path}`, { method, headers: { ...this.auth.headers(token), Accept: 'application/json' }, body }); }
+    try { res = await this.fetchFn(`${this.auth.config.url}/rest/v1${path}`, { method, headers: { ...this.auth.headers(token), Accept: 'application/json' }, body, cache }); }
     catch { throw new GatewayError('unreachable', 'The cloud cannot be reached.'); }
     const text = await res.text().catch(() => '');
     this.assertAccount();
@@ -34,7 +34,7 @@ export class SupabaseGateway implements CloudGateway {
     try { data = text ? JSON.parse(text) : null; } catch { data = null; }
     if (res.ok) return data;
     const err = (data ?? {}) as { code?: string; message?: string };
-    if (res.status === 401 && !retried && /JWT|PGRST30/i.test(`${err.code} ${err.message}`)) { await this.auth.refresh(); return this.request(method, path, body, true); }
+    if (res.status === 401 && !retried && /JWT|PGRST30/i.test(`${err.code} ${err.message}`)) { await this.auth.refresh(); return this.request(method, path, body, { retried: true, cache }); }
     if (err.code === '42501' || res.status === 401 || res.status === 403) throw new GatewayError(res.status === 401 && !/^42501$/.test(err.code ?? '') ? 'signed-out' : 'forbidden', err.message ?? 'FORBIDDEN', res.status);
     if (err.code === '22023' || err.code === '55000' || err.code === '23514' || err.code === '22P02') throw new GatewayError('invalid', err.message ?? 'INVALID', res.status);
     if (res.status >= 500 || res.status === 429 || res.status === 408) throw new GatewayError('unreachable', 'The cloud is not available right now.', res.status);
@@ -109,6 +109,11 @@ export class SupabaseGateway implements CloudGateway {
     return { players, presets, profiles: profiles as CloudProfile[], plans };
   }
   listGames(teamId: string): Promise<CloudGameRow[]> { return this.select<CloudGameRow>('games', `select=${GAME_COLUMNS}&team_id=${this.eq(teamId)}&order=id.asc`); }
+  async gameDisposition(teamId: string, gameId: string): Promise<Pick<CloudGameRow, 'discarded_at' | 'version' | 'head_hash'> | null> {
+    const query = `select=discarded_at,version,head_hash&team_id=${this.eq(teamId)}&id=${this.eq(gameId)}`;
+    const rows = await this.request('GET', `/games?${query}`, undefined, { cache: 'no-store' }) as Pick<CloudGameRow, 'discarded_at' | 'version' | 'head_hash'>[] | null;
+    return rows?.[0] ?? null;
+  }
   async gameConfig(gameId: string): Promise<GameConfig | null> {
     const rows = (await this.request('GET', `/games?select=config&id=${this.eq(gameId)}`)) as { config: GameConfig }[] | null;
     return rows?.[0]?.config ?? null;

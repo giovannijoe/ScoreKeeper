@@ -21,6 +21,7 @@ import { compareLogs, deriveUnsynced, syncStatus } from './model.ts';
 import type { RecordKey, RecordSync, SyncStatus } from './model.ts';
 import { adoptCloudTeam, becomeScorer, downloadGame, hasUnsentTeamEdits, pullTeams, pushProfile, pushTeam, resendAfterRollback, uploadGame } from './operations.ts';
 import { conflictVersionJson, keepsHistory } from './history.ts';
+import { withDeviceGameDisposition } from './cloud.ts';
 import type { SyncContext, UploadResult } from './operations.ts';
 import { conflictLocalGameId, readableTeam } from './syncStore.ts';
 import type { ConflictCopy, RosterRoleSnapshot } from './syncStore.ts';
@@ -94,7 +95,8 @@ export interface EngineOptions {
 }
 
 /** v1.2.1 (#48): the team's latest copy of a game for a list's Open action, or why it is not offered. */
-export type LatestGame = { ok: true; state: GameState; source: GameTeamBinding } | { ok: false; reason: 'unavailable' | 'discarded' | 'hidden' };
+export type LatestGame = { ok: true; state: GameState; source: GameTeamBinding }
+  | { ok: false; reason: 'unavailable' | 'discarded' | 'hidden' | 'offline' | 'changed' | 'not-installed' };
 export const RETRY_MIN_MS = 2_000, RETRY_MAX_MS = 300_000, POLL_MS = 30_000;
 export const retryDelay = (failures: number, random: () => number): number => {
   const base = Math.min(RETRY_MAX_MS, RETRY_MIN_MS * 2 ** Math.max(0, failures - 1));
@@ -536,8 +538,12 @@ export class SyncEngine {
         catch (e) { if (isGatewayError(e, 'unreachable') || isGatewayError(e, 'signed-out')) throw e; this.problems.set(row.id, `This game could not be downloaded: ${e instanceof Error ? e.message : String(e)}`); }
       }
     }
-    this.assertAccount();
-    if (fresh.length) await this.o.local.importGames(fresh, provenance);
+    if (fresh.length) await withDeviceGameDisposition(async () => {
+      this.assertAccount();
+      const hiddenNow = await this.ctx.store.hiddenGames(this.ctx.userId);
+      const visible = fresh.filter(g => !hiddenNow.has(g.config.id));
+      if (visible.length) await this.o.local.importGames(visible, provenance);
+    });
     if (teamsChanged) this.o.onLocalChange?.('teams');
     if (fresh.length) this.o.onLocalChange?.('games');
   }
@@ -1024,18 +1030,51 @@ export class SyncEngine {
     const sync = this.snap.teams.find(t => t.teamId === teamId);
     return sync?.status === 'cloud-saved' ? null : sync?.problem ?? 'Your team is kept on this device and will upload when the cloud can be reached.';
   }
-  /** The cloud's copy of a game someone else is scoring, verified and replayed (for "Load it" on the open game). */
-  /** v1.2.1 (#48): a game discarded for the team is never downloaded from a list, and a game removed from this device only when
-   *  the person chose to download it again (`includeHidden`); the reason lets the screen say which. */
-  async latest(gameId: string, { includeHidden = false }: { includeHidden?: boolean } = {}): Promise<LatestGame> {
+  /** A list open verifies the current cloud disposition, including after fetching plays.
+   *  An explicit re-download clears the device mark only after the caller installs the game. */
+  async latest(gameId: string, { includeHidden = false, install }: {
+    includeHidden?: boolean;
+    install?: (state: GameState, source: GameTeamBinding) => Promise<boolean>;
+  } = {}): Promise<LatestGame> {
     const row = this.rows.get(gameId);
     if (!row || !this.roles.has(row.team_id)) return { ok: false, reason: 'unavailable' };
-    if (row.discarded_at) return { ok: false, reason: 'discarded' };
-    if (!includeHidden && (await this.ctx.store.hiddenGames(this.ctx.userId)).has(gameId)) return { ok: false, reason: 'hidden' };
-    return { ok: true, state: (await downloadGame(this.ctx, row.team_id, gameId, row)).state, source: { userId: this.ctx.userId, teamId: row.team_id, upload: false } };
+    const { team_id: teamId } = row, { gateway, store, userId } = this.ctx;
+    try {
+      const head = await gateway.gameDisposition(teamId, gameId);
+      if (!head) return { ok: false, reason: 'unavailable' };
+      if (head.discarded_at) return { ok: false, reason: 'discarded' };
+      const wasHidden = (await store.hiddenGames(userId)).has(gameId);
+      if (wasHidden && !includeHidden) return { ok: false, reason: 'hidden' };
+      const { state, cached } = await downloadGame(this.ctx, teamId, gameId, head);
+      const current = await gateway.gameDisposition(teamId, gameId);
+      if (!current) return { ok: false, reason: 'unavailable' };
+      if (current.discarded_at) return { ok: false, reason: 'discarded' };
+      if (current.version !== cached.events.length || current.head_hash !== cached.hashes.at(-1)) return { ok: false, reason: 'changed' };
+      const source = { userId, teamId, upload: false };
+      return await withDeviceGameDisposition<LatestGame>(async () => {
+        this.assertAccount();
+        const hiddenNow = (await store.hiddenGames(userId)).has(gameId);
+        if (hiddenNow && !(wasHidden && includeHidden)) return { ok: false, reason: 'hidden' };
+        if (install) {
+          if (!await install(state, source)) return { ok: false, reason: 'not-installed' };
+          if (hiddenNow) await store.unhideGame(userId, gameId);
+        }
+        return { ok: true, state, source };
+      });
+    } catch (error) {
+      if (isGatewayError(error, 'unreachable')) return { ok: false, reason: 'offline' };
+      if (isGatewayError(error, 'forbidden') || isGatewayError(error, 'signed-out')) return { ok: false, reason: 'unavailable' };
+      throw error;
+    }
   }
   /** v1.2.1 (#48): the person downloaded a game again that they had removed from this device; sync keeps it here from now on. */
-  async keepHere(gameId: string): Promise<void> { await this.ctx.store.unhideGame(this.ctx.userId, gameId); await this.refresh({}); }
+  async keepHere(gameId: string): Promise<void> {
+    await withDeviceGameDisposition(async () => {
+      this.assertAccount();
+      await this.ctx.store.unhideGame(this.ctx.userId, gameId);
+    });
+    await this.refresh({});
+  }
   /** v0.9.4 (D-26): active cloud games of the team with the same date and opponent, from the last list this device read. */
   duplicates(teamId: string, date: string, opponent: string, newGameId?: string): CloudGameRow[] {
     return this.roles.has(teamId) ? duplicateGames([...this.rows.values()], teamId, date, opponent, newGameId) : [];
@@ -1055,8 +1094,8 @@ export class SyncEngine {
   async restoreGame(gameId: string): Promise<string | null> {
     this.assertAccount();
     try { const r = await this.ctx.gateway.undiscardGame(gameId); if (!r.ok) return `Not restored (${r.code}).`; } catch (e) { return commandFailure(e); }
-    await this.ctx.store.unhideGame(this.ctx.userId, gameId);   // it comes back on this device too, even if it was discarded here
-    await this.refresh({}); this.nudge(0); return null;
+    await this.keepHere(gameId);   // it comes back on this device too, even if it was discarded here
+    this.nudge(0); return null;
   }
   /** v0.9.4 (B-106, D-27): a Captain or Co-Captain reopens a Final game in the cloud. */
   async reopen(gameId: string): Promise<string | null> {
@@ -1070,7 +1109,31 @@ export class SyncEngine {
     await this.refresh({}); this.nudge(0); return null;
   }
   /** A game removed from this device stays in the cloud for the team; it is not downloaded here again. */
-  async forget(gameId: string): Promise<void> { await this.ctx.store.hideGame(this.ctx.userId, gameId); await this.refresh({}); }
+  async forget(gameId: string): Promise<void> {
+    await this.removeHere(gameId, async () => {});
+    await this.refresh({});
+  }
+
+  /** Commit the account's hide mark before deleting local bytes. A failed delete only rolls back
+   *  a mark added by this attempt. A process interrupted after deletion leaves the mark durable. */
+  async removeHere<T>(gameId: string, remove: () => Promise<T>): Promise<T> {
+    return withDeviceGameDisposition(async () => {
+      this.assertAccount();
+      const { store, userId } = this.ctx;
+      const alreadyHidden = (await store.hiddenGames(userId)).has(gameId);
+      if (!alreadyHidden) await store.hideGame(userId, gameId);
+      try {
+        this.assertAccount();
+        return await remove();
+      } catch (error) {
+        if (!alreadyHidden) {
+          try { await store.unhideGame(userId, gameId); }
+          catch { throw new Error('The copy is still on this device, but its download is paused. Try removing it again.', { cause: error }); }
+        }
+        throw error;
+      }
+    });
+  }
 }
 
 class OfflineSignal extends Error {}

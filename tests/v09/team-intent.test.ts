@@ -68,6 +68,36 @@ test('#89: recovery cannot replace or remove a library copy that changed since i
   assert.equal(await disk.readGameCopy(original.config.id), null);
 });
 
+test('NEW-4: removal saves the hide before deletion and rolls it back on a failed write', async () => {
+  const w = setup(), a = w.device(w.owner.id);
+  const game = play(makeGame('remove-here'), 'K'), id = game.config.id;
+  const binding = { userId: w.owner.id, teamId: 'remove-team' };
+  await disk.saveGame(game, 0, binding);
+  const hide = w.store.hideGame.bind(w.store);
+  w.store.hideGame = async () => { throw Error('The hide write failed'); };
+  await assert.rejects(a.engine.removeHere(id, async () => assert.fail('Deletion before a durable hide')), /hide write failed/);
+  assert.deepEqual((await disk.loadGame()).state?.events, game.events);
+  w.store.hideGame = hide;
+
+  // A second database handle already sees the hide before the game transaction starts.
+  const restarted = new SyncStore();
+  await assert.rejects(a.engine.removeHere(id, async () => {
+    assert.ok((await restarted.hiddenGames(w.owner.id)).has(id));
+    assert.ok((await disk.readGameCopy(id))?.open);
+    return disk.discardGame(id, 0); // another tab has a newer revision
+  }), disk.StaleStorageError);
+  assert.ok(!(await restarted.hiddenGames(w.owner.id)).has(id), 'normal sync resumes after the failed deletion');
+  assert.deepEqual((await disk.loadGame()).state?.events, game.events);
+
+  assert.equal(await a.engine.removeHere(id, () => disk.discardGame(id, 1)), 2);
+  disk.resetDatabaseHandle(); // the process can restart before any library refresh or sync notification
+  const after = new SyncStore();
+  assert.ok((await after.hiddenGames(w.owner.id)).has(id));
+  assert.ok(!(await after.hiddenGames(w.other.id)).has(id));
+  assert.equal((await disk.loadGame()).state, null);
+  assert.equal((await disk.readGameCopy(id))?.json, '', 'the binding remains but the game bytes are gone');
+});
+
 /** The actual game binding, IndexedDB transaction and scoped library, including a cold start. */
 async function preparedFixture() {
   const w = setup(), userId = w.owner.id, teamId = 'team-prepared', a = w.device(userId);

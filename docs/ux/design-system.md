@@ -125,6 +125,14 @@ If a selected setup is unavailable, show a dismissible notice with no team,
 opponent or date. Remove it when the account changes. Review the notice and
 restored Lineup at 360×800 and 390×844 using the existing layout and controls.
 
+### Opening a Started game (v1.2.3, #48)
+
+A Started card uses the existing app notice to explain that a team game
+was discarded, needs a connection to check, or changed while downloading.
+Opening from the Upcoming dialog closes it so the notice can be read.
+A game removed from this device needs confirmation before re-download.
+Review the notice and prompt at 360×800 and 390×844.
+
 ### Scheduled start recovery (v1.2.3, #94 and #96)
 
 Home, the Team Dashboard and Games show the same pending or refused start.

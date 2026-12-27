@@ -141,13 +141,103 @@ test('latest() says why a game cannot be opened: removed from this device asks f
   const again = await v.engine.latest('g-l', { includeHidden: true });
   assert.ok(again.ok, 'the person chose to download it again');
   assert.deepEqual(await v.engine.latest('g-l'), { ok: false, reason: 'hidden' }, 'it stays removed until the open succeeds');
-  await v.engine.keepHere('g-l');
+  assert.deepEqual(await v.engine.latest('g-l', { includeHidden: true, install: async () => false }), { ok: false, reason: 'not-installed' });
+  assert.ok((await v.ctx.store.hiddenGames(w.viewer.id)).has('g-l'), 'a refused install does not unhide the game');
+  assert.ok((await v.engine.latest('g-l', { includeHidden: true, install: async state => { v.local.score(state); return true; } })).ok);
+  assert.ok(!(await v.ctx.store.hiddenGames(w.viewer.id)).has('g-l'), 'a successful re-download lifts the mark');
   assert.ok((await v.engine.latest('g-l')).ok, 'kept on this device after the person opened it');
-  // Discarded for the team: no device brings it back from the Started card, including a fresh one.
+  w.cloud.offline = true;
+  assert.deepEqual(await v.engine.latest('g-l', { install: async () => assert.fail('Cannot verify the cloud copy offline') }), { ok: false, reason: 'offline' });
+  assert.equal((await v.engine.localGame('g-l'))?.events.length, 2, 'the saved copy is readable offline');
+  w.cloud.offline = false;
+  // The teammate has not polled since the Captain discarded it.
   assert.equal(await a.engine.discardForTeam('g-l'), null);
+  assert.equal(v.engine.gameRow('g-l')?.discarded_at, null);
+  assert.deepEqual(await v.engine.latest('g-l'), { ok: false, reason: 'discarded' });
+  assert.deepEqual(await v.engine.latest('g-l', { includeHidden: true }), { ok: false, reason: 'discarded' });
   await v.engine.syncNow();
   assert.deepEqual(await v.engine.latest('g-l'), { ok: false, reason: 'discarded' });
   assert.deepEqual(await v.engine.latest('g-l', { includeHidden: true }), { ok: false, reason: 'discarded' });
   const fresh2 = w.device(w.owner, 'fresh'); await fresh2.engine.syncNow();
   assert.deepEqual(await fresh2.engine.latest('g-l'), { ok: false, reason: 'discarded' });
+  assert.equal(await a.engine.restoreGame('g-l'), null);
+  assert.ok(v.engine.gameRow('g-l')?.discarded_at, 'the teammate has not polled since restore');
+  assert.ok((await v.engine.latest('g-l')).ok, 'a live restore also takes effect before the next poll');
+});
+
+test('#48: a discard during a list download blocks both ordinary open and explicit re-download', async () => {
+  for (const includeHidden of [false, true]) {
+    const w = world(), a = w.device(w.owner, 'a'), v = w.device(w.viewer, 'v');
+    await a.engine.shareTeam(team('t-race'));
+    await invite(w, a, 't-race', w.viewer, 'viewer');
+    a.local.score(strikeout(walk(newGame('g-race'))));
+    await a.engine.assign('g-race', 't-race');
+    await a.engine.syncNow();
+    await v.engine.syncNow();
+    if (includeHidden) { await v.engine.forget('g-race'); v.local.drop('g-race'); }
+    const events = v.ctx.gateway.gameEvents.bind(v.ctx.gateway);
+    v.ctx.gateway.gameEvents = async (...args) => {
+      const downloaded = await events(...args);
+      assert.equal(await a.engine.discardForTeam('g-race'), null);
+      return downloaded;
+    };
+    assert.deepEqual(await v.engine.latest('g-race', { includeHidden }), { ok: false, reason: 'discarded' });
+    if (includeHidden) assert.ok((await v.ctx.store.hiddenGames(w.viewer.id)).has('g-race'));
+  }
+});
+
+test('NEW-4: a sync download already in flight does not restore a copy removed on this device', async () => {
+  const w = world(), a = w.device(w.owner, 'a'), v = w.device(w.viewer, 'v');
+  await a.engine.shareTeam(team('t-race'));
+  await invite(w, a, 't-race', w.viewer, 'viewer');
+  const first = walk(newGame('g-race'));
+  a.local.score(first);
+  await a.engine.assign('g-race', 't-race');
+  await a.engine.syncNow();
+  await v.engine.syncNow();
+  assert.equal(v.local.game('g-race')?.events.length, 1);
+  a.local.score(strikeout(first));
+  await a.engine.syncNow();
+  const events = v.ctx.gateway.gameEvents.bind(v.ctx.gateway);
+  v.ctx.gateway.gameEvents = async (...args) => {
+    const downloaded = await events(...args);
+    await v.engine.forget('g-race');
+    v.local.drop('g-race');
+    return downloaded;
+  };
+  await v.engine.syncNow();
+  assert.equal(v.local.game('g-race'), undefined);
+  assert.ok((await v.ctx.store.hiddenGames(w.viewer.id)).has('g-race'));
+  assert.equal(w.cloud.games.get('g-race')?.version, 2);
+});
+
+test('NEW-4: a removal queued during a library write runs after that write', async () => {
+  const w = world(), a = w.device(w.owner, 'a'), v = w.device(w.viewer, 'v');
+  await a.engine.shareTeam(team('t-write-race'));
+  await invite(w, a, 't-write-race', w.viewer, 'viewer');
+  a.local.score(walk(newGame('g-write-race')));
+  await a.engine.assign('g-write-race', 't-write-race');
+  await a.engine.syncNow();
+
+  const write = v.local.importGames.bind(v.local);
+  let signal!: () => void, release!: () => void;
+  const writing = new Promise<void>(ready => { signal = ready; });
+  const hold = new Promise<void>(ready => { release = ready; });
+  let wrote = false;
+  v.local.importGames = async (states, provenance) => {
+    signal();
+    await hold;
+    await write(states, provenance);
+    wrote = true;
+  };
+  const synced = v.engine.syncNow();
+  await writing;
+  const removed = v.engine.removeHere('g-write-race', async () => {
+    assert.equal(wrote, true);
+    v.local.drop('g-write-race');
+  });
+  release();
+  await Promise.all([synced, removed]);
+  assert.equal(v.local.game('g-write-race'), undefined);
+  assert.ok((await v.ctx.store.hiddenGames(w.viewer.id)).has('g-write-race'));
 });

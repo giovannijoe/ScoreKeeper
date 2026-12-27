@@ -7,6 +7,7 @@
 | [#60](https://github.com/giovannijoe/ScoreKeeper/issues/60) | Restore a selected draft only for an account that can open its scheduled game. Keep the notice free of private details. |
 | [#95](https://github.com/giovannijoe/ScoreKeeper/issues/95) | Keep Quick Game unpinned after reload and each abandoned draft reachable from the schedule. |
 | [#89](https://github.com/giovannijoe/ScoreKeeper/issues/89) | Keep the selected conflict history when a game is downloaded or published again. |
+| [#48](https://github.com/giovannijoe/ScoreKeeper/issues/48), NEW-4 | Check discard status on cloud open and record device removal before deleting the copy. |
 
 The WP2 audit reproduced an independent upload when a scheduled start was delayed, refused or missing its team marker. A server constraint on the plan alone cannot prevent an unrelated game creation.
 
@@ -18,11 +19,12 @@ The WP2 audit reproduced an independent upload when a scheduled start was delaye
 4. **Restore the selected setup** (#60, #95, D-82). Reload with two saved drafts and recover the one selected with its lineup. Reload after Quick Game and show an empty opponent and no pinned game. Both drafts remain reachable through their schedule entries.
 5. **Keep setup private** (#60, D-76, D-82). On team removal, hide prepared fields and show a generic notice for the originating account. Clear the notice and fields on sign-out or a switch to another account, including on the same mounted page.
 6. **Preserve the selected conflict** (#89, D-36, D-78). Download and Keep my game use the same full history after a take-over. Identical IDs with changed configuration, timestamps or play actions fail the continuation check. Verify the published history before changing old copies or resolving that conflict. A failure leaves the selection available for retry and other saved histories remain available.
+7. **Honor discard and device removal** (#48, NEW-4, D-25, D-78). A team discard blocks ordinary open and re-download before the next poll, including during a download. An interruption after deleting a local copy leaves its hide mark. Failed deletion keeps the local bytes. An in-flight download checks the mark before installing anything.
 
 ## D-84 compliance
 
 | Principle | Acceptance | Design | Verification |
 | --- | --- | --- | --- |
-| Cloud-first, offline resilient | 1, 2, 6 | [Atomic local save and server confirmation](design.md#storage-and-sync) and [conflict recovery](design.md#conflict-recovery) | [1, 2 and 5](tasks.md#implementation) |
-| One entity, one consistent experience | 1–6 | [The same game across screens](design.md#interaction), [selection](design.md#setup-restoration) and [conflict recovery](design.md#conflict-recovery) | [2–5](tasks.md#implementation) |
-| Minimum user intervention | 2–6 | [Automatic retry and explicit sharing](design.md#interaction), [restoration](design.md#setup-restoration) and [conflict recovery](design.md#conflict-recovery) | [2–5](tasks.md#implementation) |
+| Cloud-first, offline resilient | 1, 2, 6, 7 | [Storage and sync](design.md#storage-and-sync), [conflict recovery](design.md#conflict-recovery) and [disposition](design.md#discard-and-device-removal) | [1, 2, 5 and 6](tasks.md#implementation) |
+| One entity, one consistent experience | 1–7 | [The same game across screens](design.md#interaction), [selection](design.md#setup-restoration), [conflict recovery](design.md#conflict-recovery) and [disposition](design.md#discard-and-device-removal) | [2–6](tasks.md#implementation) |
+| Minimum user intervention | 2–7 | [Automatic retry and explicit sharing](design.md#interaction), [restoration](design.md#setup-restoration), [conflict recovery](design.md#conflict-recovery) and [device removal](design.md#discard-and-device-removal) | [2–6](tasks.md#implementation) |

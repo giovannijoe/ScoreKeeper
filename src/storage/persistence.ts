@@ -306,12 +306,13 @@ export async function removeFromLibrary(gameId: string): Promise<void> {
 /** v0.8.1 Discard: deletes a game from this device. Its library copy goes, and when it is the game in the active slot the slot is emptied
  *  too (compare-and-set on the slot's revision, so a game another tab saved since is never deleted). The emptied slot keeps a higher
  *  revision, never a lower one. Returns the slot's new revision when it was emptied, else null. */
-export async function discardGame(gameId: string, expectedRevision: number): Promise<number | null> {
+export async function discardGame(gameId: string, expectedRevision: number, allow = () => true): Promise<number | null> {
   const db = await database();
   return new Promise((resolve, reject) => {
     const tx = db.transaction('snapshots', 'readwrite'), store = tx.objectStore('snapshots'), request = store.get('active');
     let failure: Error | undefined, cleared: number | null = null;
     request.onsuccess = () => {
+      if (!allow()) { failure = new Error('The account or game changed. The copy was kept.'); tx.abort(); return; }
       const active = request.result as Stored | undefined;
       let activeId: unknown;
       try { activeId = active?.json ? JSON.parse(active.json)?.config?.id : undefined; } catch { activeId = undefined; }

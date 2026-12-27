@@ -12,6 +12,8 @@
   - Done. Added storage tests for explicit selection and browser cases for two drafts, a Quick Game reload, removal of access and account changes.
 - [x] 5. Share the conflict version check between export and recovery and resolve by conflict ID.
   - Done. Covered reused IDs with different content, take-over and export parity, retaining other conflicts, a lost upload response and a cloud head that fails verification.
+- [x] 6. Verify live discard status on open and persist device hides before deletion.
+  - Done. Covered state changes between polls and during a download, mark write failure, deletion failure, restart after deletion and concurrent sync.
 
 ## Release verification
 
