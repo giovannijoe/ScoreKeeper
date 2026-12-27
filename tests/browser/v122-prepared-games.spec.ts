@@ -15,7 +15,7 @@ async function cloudTeam(page: Page, team: string) {
   await tap(page, 'Sync now');
   await expect(pill(page)).toHaveText('Cloud Saved', { timeout: 30_000 });
 }
-async function openTeam(page: Page, team: string, section: 'Games' | 'Roster') {
+async function openTeam(page: Page, team: string, section: 'Games' | 'Roster' | 'Access') {
   // App_Nav is not shown on Setup or in a game; the brand link goes Home from anywhere.
   await page.locator('a.brand').click();
   await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
@@ -104,7 +104,9 @@ test.describe('v1.2.2 prepared games start once, as prepared', () => {
       await cloudTeam(a.page, team);
       await openTeam(a.page, team, 'Games');
       await schedule(a.page, 'Pinned Owls', '2026-12-30');
-      await upcoming(a.page).getByRole('button', { name: 'Start scoring', exact: true }).click();
+      await schedule(a.page, 'Other Owls', '2026-12-29');
+      const startPlan = (opponent: string) => upcoming(a.page).getByRole('listitem').filter({ hasText: opponent }).getByRole('button', { name: 'Start scoring', exact: true }).click();
+      await startPlan('Pinned Owls');
 
       // #94: the plan's team, opponent, date and side are fixed; a Captain may edit the plan or start unscheduled.
       await expect(a.page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
@@ -130,6 +132,13 @@ test.describe('v1.2.2 prepared games start once, as prepared', () => {
       await expect(a.page.getByLabel('Opponent')).toHaveValue('Pinned Owls');
       await expect(a.page.getByLabel('Opponent')).toHaveAttribute('readonly', '');
 
+      await openTeam(a.page, team, 'Games');
+      await startPlan('Other Owls');
+      await a.page.reload();
+      await expect(a.page.getByLabel('Opponent')).toHaveValue('Other Owls');
+      await toLineup(a.page);
+      expect(await names(batters(a.page))).toEqual(['Ann', 'Bo', 'Cy']);
+
       // #95: Home → Start Quick Game opens an empty setup: no opponent, no plan link.
       await a.page.locator('a.brand').click();
       await expect(a.page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
@@ -138,10 +147,14 @@ test.describe('v1.2.2 prepared games start once, as prepared', () => {
       await expect(a.page.getByLabel('Opponent')).toHaveValue('');
       await expect(a.page.getByLabel('Opponent')).not.toHaveAttribute('readonly', '');
       await expect(a.page.getByRole('button', { name: 'Start as an unscheduled game' })).toHaveCount(0);
+      await a.page.reload();
+      await expect(a.page.getByLabel('Opponent')).toHaveValue('');
+      await expect(a.page.getByLabel('Opponent')).not.toHaveAttribute('readonly', '');
+      await expect(a.page.getByRole('button', { name: 'Start as an unscheduled game' })).toHaveCount(0);
 
       // The abandoned prepared setup is still reachable from its plan, restored from the Setup draft.
       await openTeam(a.page, team, 'Games');
-      await upcoming(a.page).getByRole('button', { name: 'Start scoring', exact: true }).click();
+      await startPlan('Pinned Owls');
       await expect(a.page.getByLabel('Opponent')).toHaveValue('Pinned Owls');
       await toLineup(a.page);
       expect(await names(batters(a.page))).toEqual(['Ann', 'Bo']);
@@ -159,9 +172,80 @@ test.describe('v1.2.2 prepared games start once, as prepared', () => {
       await expect(pill(a.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
       await openTeam(a.page, team, 'Games');
       await expect(upcoming(a.page)).toContainText('Pinned Owls');
-      await expect(upcoming(a.page).getByRole('button', { name: 'Start scoring', exact: true })).toBeVisible();
+      await expect(upcoming(a.page).getByRole('listitem').filter({ hasText: 'Pinned Owls' }).getByRole('button', { name: 'Start scoring', exact: true })).toBeVisible();
       await expect(a.page.getByRole('list', { name: 'Started scheduled games' })).toHaveCount(0);
     } finally { await a.context.close(); }
+  });
+
+  test('#60: a revoked draft and its notice never disclose schedule details across accounts', async ({ browser }) => {
+    const captain = email('private-captain'), scorer = email('private-scorer'), other = email('private-other');
+    const team = `Private ${nextSeq()}`, opponent = 'Private Owls', date = '2026-12-30';
+    const owner = await device(browser), shared = await device(browser);
+    const { page } = shared;
+    try {
+      await allow(owner.page, captain);
+      await signIn(owner.page, captain);
+      await cloudTeam(owner.page, team);
+      await openTeam(owner.page, team, 'Games');
+      await schedule(owner.page, opponent, date);
+      await openAccount(owner.page);
+      await tap(owner.page, 'Sync now');
+      await expect(pill(owner.page)).toHaveText('Cloud Saved');
+      await tap(owner.page, 'Team access');
+      await owner.page.getByLabel('Their email').fill(scorer);
+      await tap(owner.page, 'Create invitation');
+      const invite = await owner.page.getByLabel('Code to send').inputValue();
+
+      await allow(page, scorer, false);
+      await signIn(page, scorer);
+      await page.getByLabel('Invitation code').fill(invite);
+      await tap(page, 'Join', { exact: true });
+      await tap(page, 'Join this team');
+      await expect(page.getByText(`You joined ${team} as Scorer.`)).toBeVisible();
+      await openTeam(page, team, 'Games');
+      await upcoming(page).getByRole('button', { name: 'Start scoring', exact: true }).click();
+      await expect(page.getByLabel('Opponent')).toHaveValue(opponent);
+      await page.reload();
+      await expect(page.getByLabel('Opponent')).toHaveValue(opponent);
+
+      await owner.page.bringToFront();
+      owner.page.once('dialog', d => void d.accept());
+      await owner.page.getByRole('listitem').filter({ hasText: scorer }).getByRole('button', { name: 'Remove', exact: true }).click();
+      await expect(owner.page.getByText('Member removed.')).toBeVisible();
+      await page.bringToFront();
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      const lost = page.getByText('The saved setup is no longer available.', { exact: false });
+      await expect(lost).toBeVisible({ timeout: 35_000 });
+      const expectPrivateSetupCleared = async () => {
+        await expect(page.getByLabel('Opponent')).toHaveValue('');
+        await expect(page.getByLabel('Game date')).not.toHaveValue(date);
+        await expect(page.locator('main')).not.toContainText(opponent);
+        await expect(page.getByRole('button', { name: 'Start as an unscheduled game' })).toHaveCount(0);
+      };
+      await expectPrivateSetupCleared();
+
+      // Use the same mounted page for sign-out and the other account.
+      await openAccount(page);
+      page.once('dialog', d => void d.accept());
+      await tap(page, 'Sign out');
+      await expect(page.getByRole('region', { name: 'Sign in' })).toBeVisible();
+      await page.evaluate(() => { window.location.hash = '#/setup'; });
+      await expectPrivateSetupCleared();
+      await expect(lost).toHaveCount(0);
+
+      await allow(page, other, false);
+      await openAccount(page);
+      await page.getByLabel('Email').fill(other);
+      await tap(page, 'Email me a code');
+      await expect(page.getByLabel('6-digit code')).toBeVisible();
+      const { code } = await (await page.request.get(`${SIM_URL}/__sim/otp?email=${encodeURIComponent(other)}`)).json();
+      await page.getByLabel('6-digit code').fill(code);
+      await tap(page, 'Sign in', { exact: true });
+      await expect(page.getByText(`Signed in as ${other}`)).toBeVisible();
+      await page.evaluate(() => { window.location.hash = '#/setup'; });
+      await expectPrivateSetupCleared();
+      await expect(lost).toHaveCount(0);
+    } finally { await owner.context.close(); await shared.context.close(); }
   });
 
   test('#96 (D-81): two minutes offline, a Captain starts a team game from Home; it waits for the team to confirm, then uploads', async ({ browser }) => {

@@ -8,6 +8,8 @@
   - Done. Added simulated server assertions for refused, edited, cancelled, delayed and successful starts, lost answers and legacy receipts.
 - [x] 3. Connect the screens and add the Retry save interaction to `tests/browser/v122-prepared-games.spec.ts`.
   - Done. Added a browser scenario that aborts the first transaction and records a play while the retried request waits.
+- [x] 4. Save the selected plan separately and scope Setup restoration and notices to the current account.
+  - Done. Added storage tests for explicit selection and browser cases for two drafts, a Quick Game reload, removal of access and account changes.
 
 ## Release verification
 

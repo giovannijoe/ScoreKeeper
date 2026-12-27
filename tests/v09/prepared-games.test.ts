@@ -70,25 +70,25 @@ test('#60 (D-82): the Setup draft is kept per account, team and prepared game, w
   a.saveDraft('team-s', 'plan-1', team, basics(), at);
   a.saveDraft('team-s', 'plan-2', team, basics({ scheduledPlanId: 'plan-2', opponent: 'Larks' }), '2026-12-25T01:00:00.000Z');
   assert.equal(b.read('team-s', 'plan-1'), null, 'another account never sees it');
-  assert.equal(setupDraftStore(disk, null).latestDraft(), null, 'nor does a guest');
+  assert.equal(setupDraftStore(disk, null).read('team-s', 'plan-1'), null, 'nor does a guest');
   // A refresh reads it back from a new store: same lineup, same plan link, same baseline.
   const again = setupDraftStore(disk, 'account-a');
   const one = again.read('team-s', 'plan-1');
   assert.deepEqual(one?.draft?.basics.lineup.map(p => p.id), ['b', 'a']);
   assert.equal(one?.draft?.basics.scheduledPlanId, 'plan-1');
   assert.deepEqual(one?.draft?.baseline, team);
-  assert.equal(again.latestDraft()?.planId, 'plan-2', 'the most recent setup is restored after a refresh');
+  assert.equal(again.read('team-s', 'plan-2')?.draft?.basics.opponent, 'Larks');
   // Starting turns the draft into a start record; a started setup is never restored as a draft.
   again.recordStart('team-s', 'plan-2', { gameId: 'g2', link: 'pending' }, at);
   assert.equal(again.read('team-s', 'plan-2')?.draft, undefined);
   assert.deepEqual(again.read('team-s', 'plan-2')?.start, { gameId: 'g2', link: 'pending' });
-  assert.equal(again.latestDraft()?.planId, 'plan-1');
+  assert.equal(again.read('team-s', 'plan-1')?.draft?.basics.opponent, 'Owls');
   again.recordStart('team-s', 'plan-2', { gameId: 'g2', link: 'refused', reason: 'FORBIDDEN' }, at);
   assert.equal(again.read('team-s', 'plan-2')?.start?.reason, 'FORBIDDEN');
   again.recordStart('team-s', 'plan-2', null, at);
   assert.equal(again.read('team-s', 'plan-2'), null);
   again.discard('team-s', 'plan-1');
-  assert.equal(again.latestDraft(), null);
+  assert.deepEqual(again.list(), []);
 });
 
 test('#60: a damaged or foreign Setup draft is ignored, never trusted', () => {
@@ -98,9 +98,32 @@ test('#60: a damaged or foreign Setup draft is ignored, never trusted', () => {
   disk.setItem(key, '{"teamId":"team-s","planId":"plan-1","draft":{"basics":{"lineup":"nope"}}}');
   assert.equal(a.read('team-s', 'plan-1'), null);
   disk.setItem(key, 'not json');
-  assert.equal(a.latestDraft(), null);
+  assert.equal(a.read('team-s', 'plan-1'), null);
   disk.setItem(key, JSON.stringify({ teamId: 'team-other', planId: 'plan-1', savedAt: at, start: { gameId: 'g', link: 'pending' } }));
   assert.equal(a.read('team-s', 'plan-1'), null, 'a record stored under another team’s key is refused');
+});
+
+test('#60 and #95: only the explicitly selected setup is restored across reloads and account switches', () => {
+  const disk = storage(), a = setupDraftStore(disk, 'account-a');
+  const reload = () => setupDraftStore(disk, 'account-a');
+  const one = { teamId: 'team-s', planId: 'plan-1' };
+  const two = { teamId: 'team-s', planId: 'plan-2' };
+  a.saveDraft(one.teamId, one.planId, team, basics(), at);
+  a.saveDraft(two.teamId, two.planId, team, basics({ scheduledPlanId: 'plan-2', opponent: 'Larks' }), '2026-12-25T01:00:00.000Z');
+  assert.equal(reload().selection(), null, 'old draft records alone cannot identify which Setup was open');
+  a.select(one);
+  assert.deepEqual(reload().selection(), one, 'a newer draft does not override the active setup');
+  assert.equal(setupDraftStore(disk, null).selection(), null);
+  assert.equal(setupDraftStore(disk, 'account-b').selection(), null);
+  a.select(null);
+  assert.equal(reload().selection(), null, 'Quick Game stays unpinned after reload');
+  assert.equal(reload().read(one.teamId, one.planId)?.draft?.basics.opponent, 'Owls');
+  assert.equal(reload().read(two.teamId, two.planId)?.draft?.basics.opponent, 'Larks');
+  a.select(two);
+  assert.deepEqual(reload().selection(), two);
+  const key = Array.from({ length: disk.length }, (_, i) => disk.key(i)!).find(k => disk.getItem(k) === JSON.stringify(two))!;
+  disk.setItem(key, JSON.stringify({ teamId: one.teamId }));
+  assert.equal(reload().selection(), null, 'a damaged selection does not fall back to another plan');
 });
 
 test('#97 (D-68): the other draft changes are listed by what changed; none means nothing extra is shown', () => {

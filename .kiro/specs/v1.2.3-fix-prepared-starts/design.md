@@ -11,3 +11,9 @@
 Home, Team Dashboard, Games, Score and Account & sync use the game ID and the same start state. Scoring continues while the device retries automatically. When a plan disappears, Score still leads to the affected game in Account & sync. A Captain, Co-Captain or Scorer can retry a known link or confirm sharing separately after a fresh role check. The confirmation explains the risk of creating two games. Viewers get no sharing controls. Existing Conflicts actions handle competing starts.
 
 Follow [Scheduled start recovery](../../../docs/ux/design-system.md#scheduled-start-recovery-v123-94-and-96). Check pending, refused and competing starts at normal text size on 360×800 and 390×844, plus existing 200% coverage. Expect changes only to affected notices, status and actions. Keep screenshot baselines unchanged pending review.
+
+## Setup restoration
+
+`storage/setupDrafts.ts` keeps one account-scoped selection with the exact team and plan IDs. `App.tsx` sets it when opening a prepared setup and clears it for Quick Game, a successful start, an unavailable setup or an explicit switch to an unscheduled game. Older draft records stay available from their plans.
+
+Wait for the current account's membership and roster shelf, then check the selected plan against its readable schedule before reading its draft. Render Setup and Confirm Game only with data from the current account. A change of account hides the old form and notice immediately. An unavailable plan shows generic copy with a Dismiss action. Follow [Restoring Game Setup](../../../docs/ux/design-system.md#restoring-game-setup-v123-60-and-95) for the two phone sizes.

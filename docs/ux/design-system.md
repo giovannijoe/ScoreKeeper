@@ -113,6 +113,18 @@ The diamond shows the player who reached and a CR tag when applicable. Lineup & 
 
 **Setup rosters.** A row is drag grip, order, jersey, name and a ⋮ `RowMenu` (move to the top / up / down / to the bottom, bench, remove, with names such as "Move Mike up"); M / F and call-up marks sit on a second line. One menu is open at a time; Escape or a tap outside closes it and focus returns to its ⋮.
 
+### Restoring Game Setup (v1.2.3, #60 and #95)
+
+After reload, Setup restores the selected prepared game only after checking
+the current account and its access to the team. **Start Quick Game** clears
+the selection, so it opens with the remembered team and settings and an empty
+opponent after reload. The team's schedule still opens each saved draft.
+Drafts saved before v1.2.3 can be reopened from the schedule to select them.
+
+If a selected setup is unavailable, show a dismissible notice with no team,
+opponent or date. Remove it when the account changes. Review the notice and
+restored Lineup at 360×800 and 390×844 using the existing layout and controls.
+
 ### Scheduled start recovery (v1.2.3, #94 and #96)
 
 Home, the Team Dashboard and Games show the same pending or refused start.

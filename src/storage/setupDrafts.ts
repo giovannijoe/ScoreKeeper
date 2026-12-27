@@ -12,6 +12,7 @@ import type { PlanStart } from '../domain/preparedGame.ts';
 import type { Player } from '../domain/types.ts';
 
 export type SetupDraftContext = string | null;
+interface SetupSelection { teamId: string; planId: string }
 export interface SetupRecord {
   teamId: string; planId: string; savedAt: string;
   /** The unstarted setup and the saved team it began from. */
@@ -21,6 +22,7 @@ export interface SetupRecord {
 }
 const prefix = (account: SetupDraftContext) => `diamond-ledger-setup-draft-1:${encodeURIComponent(JSON.stringify(account))}:`;
 const recordKey = (account: SetupDraftContext, teamId: string, planId: string) => `${prefix(account)}${encodeURIComponent(teamId)}:${encodeURIComponent(planId)}`;
+const selectionKey = (account: SetupDraftContext) => `diamond-ledger-setup-selection-1:${encodeURIComponent(JSON.stringify(account))}`;
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const text = (v: unknown, max = MAX_NAME): v is string => typeof v === 'string' && v.length <= max;
@@ -91,8 +93,17 @@ export function setupDraftStore(storage: Storage, account: SetupDraftContext) {
   const write = (record: SetupRecord) => storage.setItem(recordKey(account, record.teamId, record.planId), JSON.stringify(record));
   return {
     read, list,
-    /** The most recent unstarted setup, restored after a refresh. */
-    latestDraft: (): SetupRecord | null => list().filter(r => r.draft && !r.start).sort((a, b) => b.savedAt.localeCompare(a.savedAt))[0] ?? null,
+    /** Only identity, kept separately from edited drafts. No selection means open a fresh setup. */
+    selection: (): SetupSelection | null => {
+      try {
+        const raw: unknown = JSON.parse(storage.getItem(selectionKey(account)) ?? 'null');
+        return isObject(raw) && id(raw.teamId) && id(raw.planId) ? { teamId: raw.teamId, planId: raw.planId } : null;
+      } catch { return null; }
+    },
+    select: (selection: SetupSelection | null) => {
+      if (selection) storage.setItem(selectionKey(account), JSON.stringify(selection));
+      else storage.removeItem(selectionKey(account));
+    },
     saveDraft: (teamId: string, planId: string, baseline: Team, basics: SetupBasics, now: string) => write({ teamId, planId, savedAt: now, draft: { baseline, basics } }),
     /** After Start the draft is replaced by what became of the start; null forgets the plan's record (linked, or its game removed). */
     recordStart: (teamId: string, planId: string, start: PlanStart | null, now: string) => {
