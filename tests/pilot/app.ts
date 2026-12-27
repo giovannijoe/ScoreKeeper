@@ -1,5 +1,6 @@
-import { expect, type Browser, type Locator, type Page } from '@playwright/test';
+import { expect, type Browser, type Locator, type Page, type Response } from '@playwright/test';
 import type { Mailbox } from './mailbox.ts';
+import { authFailure, PilotDiagnostic } from './diagnostics.ts';
 
 export const PILOT_URL = 'https://scorekeeper-dev.pages.dev/';
 export const CLOUD = 'https://wsjszsmqovapgdlqelxb.supabase.co';
@@ -63,23 +64,49 @@ export async function account(page: Page) {
 const lastCodeRequest = new Map<string, number>();
 
 export async function signIn(page: Page, address: string, mailbox: Mailbox, afterSubmit?: () => Promise<void>) {
-  await account(page);
-  const form = page.getByRole('region', { name: 'Sign in', exact: true });
-  await form.getByLabel('Email', { exact: true }).fill(address);
-  // Supabase throttles repeat OTP sends for one address. The selected
-  // scenarios can re-authenticate immediately after the initial sign-in.
-  const cooldown = (lastCodeRequest.get(address) ?? 0) + 61_000 - Date.now();
-  if (cooldown > 0) await new Promise(resolve => setTimeout(resolve, cooldown));
-  const seen = await mailbox.before(address);
-  const since = Date.now() - 1000;
-  await button(form, 'Email me a code').click();
-  lastCodeRequest.set(address, Date.now());
-  await expect(form.getByLabel('6-digit code')).toBeVisible();
-  const code = await mailbox.code(address, seen, since);
-  await form.getByLabel('6-digit code').fill(code);
-  await button(form, 'Sign in').click();
-  if (afterSubmit) await afterSubmit();
-  await expect(page.locator('.signed-in').getByText(address, { exact: true })).toBeVisible();
+  let stage = 'open the sign-in screen';
+  let requestStatus: number | undefined;
+  let verifyStatus: number | undefined;
+  const observe = (response: Response) => {
+    if (response.request().method() !== 'POST') return;
+    if (response.url() === `${CLOUD}/auth/v1/otp`) requestStatus = response.status();
+    if (response.url() === `${CLOUD}/auth/v1/verify`) verifyStatus = response.status();
+  };
+  page.on('response', observe);
+  try {
+    await account(page);
+    const form = page.getByRole('region', { name: 'Sign in', exact: true });
+    await form.getByLabel('Email', { exact: true }).fill(address);
+    // Supabase throttles repeat OTP sends for one address.
+    const cooldown = (lastCodeRequest.get(address) ?? 0) + 61_000 - Date.now();
+    if (cooldown > 0) await new Promise(resolve => setTimeout(resolve, cooldown));
+    stage = 'read the QA mailbox before requesting a code';
+    const seen = await mailbox.before(address);
+    const since = Date.now() - 1000;
+    stage = 'request the sign-in code';
+    const codeField = form.getByLabel('6-digit code');
+    const alert = form.getByRole('alert');
+    await button(form, 'Email me a code').click();
+    lastCodeRequest.set(address, Date.now());
+    await expect(codeField.or(alert).first()).toBeVisible().catch(() => { throw authFailure('request', requestStatus); });
+    if (await alert.isVisible()) throw authFailure('request', requestStatus);
+
+    stage = 'find the new sign-in code in Gmail';
+    const code = await mailbox.code(address, seen, since);
+    stage = 'submit the sign-in code';
+    await codeField.fill(code);
+    await button(form, 'Sign in').click();
+    const signedIn = page.locator('.signed-in').getByText(address, { exact: true });
+    await expect(signedIn.or(alert).first()).toBeVisible().catch(() => { throw authFailure('verify', verifyStatus); });
+    if (await alert.isVisible()) throw authFailure('verify', verifyStatus);
+    stage = 'apply the post-sign-in test conditions';
+    if (afterSubmit) await afterSubmit();
+  } catch (error) {
+    if (error instanceof PilotDiagnostic) throw error;
+    throw new PilotDiagnostic(`Could not ${stage}.`);
+  } finally {
+    page.off('response', observe);
+  }
 }
 export async function signOut(page: Page) {
   await account(page);
