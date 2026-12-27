@@ -140,7 +140,7 @@ export async function schedule(pilot: ScenarioContext, opponent: string, cache =
   const editor = a.page.getByRole('region', { name: 'Scheduled game', exact: true });
   await editor.getByLabel('Opponent').fill(opponent);
   // Away puts the QA lineup at bat first.
-  await editor.getByLabel('Home or away', { exact: true }).selectOption('away');
+  await editor.getByRole('combobox', { name: 'Home or away', exact: true }).selectOption('away');
   const date = scheduleDate();
   await editor.getByLabel('Game date').fill(date);
   await button(editor, 'Save scheduled game').click();
