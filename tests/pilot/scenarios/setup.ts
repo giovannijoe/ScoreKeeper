@@ -32,7 +32,9 @@ async function restoreScorer(pilot: ScenarioContext) {
   await b.page.getByLabel('Invitation code').fill(await invite.inputValue());
   await button(b.page, 'Join').click();
   await button(b.page, 'Join this team').click();
-  await expect(b.page.getByText(`You joined ${team} as Scorer.`, { exact: true })).toBeVisible();
+  const membership = b.page.getByRole('list', { name: 'Your teams', exact: true })
+    .getByRole('listitem').filter({ has: b.page.getByText(team, { exact: true }) });
+  await expect(membership).toHaveText(`${team} · Scorer`);
 }
 
 export const setup: Scenario[] = [
@@ -70,6 +72,7 @@ export const setup: Scenario[] = [
       await teamSection(a.page, team, 'Access');
       const member = a.page.locator('.team-access').getByRole('listitem').filter({ hasText: scorer });
       let removalConfirmed = false;
+      let privacyFailed = false;
       try {
         await confirm(a.page, () => button(member, 'Remove').click(), [/remove .* from the team/iu]);
         removalConfirmed = true;
@@ -89,8 +92,19 @@ export const setup: Scenario[] = [
         await blankSetup(b.page);
         await expect(b.page.getByLabel('Game date')).not.toHaveValue(date);
         await expect(b.page.locator('main')).not.toContainText(opponent);
+      } catch (error) {
+        privacyFailed = true;
+        throw error;
       } finally {
-        if (removalConfirmed) await restoreScorer(pilot);
+        if (removalConfirmed) {
+          try {
+            await restoreScorer(pilot);
+          } catch (error) {
+            if (!privacyFailed) throw error;
+            // Keep the primary failure location when cleanup also fails.
+            console.log('Check 6 also could not restore the Scorer to the QA team. Verify the membership before the next run.');
+          }
+        }
       }
     },
   },

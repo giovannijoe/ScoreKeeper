@@ -11,6 +11,9 @@ async function downloadedPlays(download: Download): Promise<Play[]> {
   return body.events;
 }
 
+// The app asks again before replacing a different game in the active slot.
+const openGamePrompt = /^Open .+ on this device\? The game open now stays in Stats → Games\.$/iu;
+
 async function createConflict(pilot: ScenarioContext, opponent: string) {
   const { a, b } = pilot;
   await schedule(pilot, opponent);
@@ -24,7 +27,10 @@ async function createConflict(pilot: ScenarioContext, opponent: string) {
   await play(b.page);
   const local = (await snapshot(b.page))!.events;
   await sync(a.page);
-  await confirm(a.page, () => button(gameRow(a.page, opponent), 'Take over scoring').click(), [/take over scoring/iu]);
+  const takeoverPrompts = [/^Take over scoring on this device\?/iu];
+  const captainGame = await snapshot(a.page);
+  if (captainGame && captainGame.config.id !== id) takeoverPrompts.push(openGamePrompt);
+  await confirm(a.page, () => button(gameRow(a.page, opponent), 'Take over scoring').click(), takeoverPrompts);
   await expect(playing(a.page)).toBeVisible();
   await play(a.page, 'BB');
   await play(a.page, 'BB');
@@ -52,7 +58,10 @@ export const conflict: Scenario = {
     const collect = (file: Download) => downloads.push(file);
     b.page.on('download', collect);
     try {
-      await confirm(b.page, () => button(entry, 'Keep my game').click(), [/keep this device.+game as a new cloud game/iu]);
+      await confirm(b.page, () => button(entry, 'Keep my game').click(), [
+        /^Keep this device’s game as a new cloud game\?/iu,
+        openGamePrompt,
+      ]);
       await expect.poll(() => downloads.length).toBe(2);
       await expect.poll(async () => (await snapshot(b.page))?.config.id).not.toBe(id);
       const replacement = await gameId(pilot);

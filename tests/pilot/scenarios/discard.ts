@@ -4,7 +4,7 @@ import {
   startPlan, startScoring, sync, teamSection, type Scenario,
 } from '../app.ts';
 
-async function discard(page: Page, teamWide: boolean) {
+async function discard(page: Page, opponent: string, teamWide: boolean) {
   await button(page, 'Game ⋯').click();
   const action = () => button(page, 'Discard this game').click();
   const teamPrompt = /^Discard .* for the whole team\?/iu;
@@ -12,7 +12,10 @@ async function discard(page: Page, teamWide: boolean) {
     { text: teamPrompt, accept: false },
     /^Remove .* from this device only\?/iu,
   ]);
-  await expect(page.getByText(/^Discarded QA/iu)).toBeVisible();
+  const notice = page.getByRole('status').filter({ hasText: /^Discarded this game \(/u }).filter({ hasText: opponent });
+  await expect(notice).toBeVisible();
+  if (teamWide) await expect(notice).toContainText('for the team.');
+  else await expect(notice).not.toContainText('for the team.');
 }
 
 async function hasLocalCopy(page: Page, id: string): Promise<boolean> {
@@ -66,7 +69,7 @@ export const discardCases: Scenario[] = [
       b.page.on('download', onDownload);
       b.page.on('request', onRequest);
       try {
-        await discard(a.page, true);
+        await discard(a.page, opponent, true);
         await expect.poll(async () => (await readGames(pilot, opponent))[0]?.discarded_at).toBeTruthy();
         await open.click();
         await expect(b.page.getByRole('alert')).toContainText('This game was discarded for the team, so it was not opened.');
@@ -93,7 +96,7 @@ export const discardCases: Scenario[] = [
       await play(b.page);
       await saved(b.page);
       expect(await hasLocalCopy(b.page, id)).toBe(true);
-      await discard(b.page, false);
+      await discard(b.page, opponent, false);
       await sync(b.page);
       await b.page.reload();
       await sync(b.page);
