@@ -1,4 +1,5 @@
 # Prepared game start tasks
+Status: patch merged into `feature/v1.2.0` (PR #102, merge `fc2eea4`); release to `main` and issue closure await the v1.2.0 close-out.
 
 ## Implementation
 
@@ -19,8 +20,13 @@
 
 ## Release verification
 
-- [ ] Open the patch PR, run `ci-status.sh` and verify browser coverage. Simulated server tests establish client behaviour only.
-- [ ] Review both phone layouts and obtain visual approval before any `release-baselines.sh` update.
-- [ ] After approval, run `deploy-dev.sh` and check device acceptance, including cancellation while offline.
-- [ ] Obtain “Merge v1.2.3” approval and follow `merge-release.sh`.
-- [ ] Close out the spec, project state, applicable decisions, issues and milestone.
+- [x] Open the patch PR, run `ci-status.sh` and verify browser coverage. Simulated server tests establish client behaviour only.
+  - Done. PR #102; CI runs 52055469806 on `df2ea3e` and 52059405451 on `ff3afa4` passed validate (including browser and both phone layouts), database, visual and backup.
+- [x] Review both phone layouts and obtain visual approval before any `release-baselines.sh` update.
+  - Done. Both phone layouts passed with no visual differences or baseline changes, so no visual approval phrase or baseline update was needed.
+- [x] After approval, run `deploy-dev.sh` and check device acceptance, including cancellation while offline.
+  - Done. Deploy run 52059124962 served `df2ea3e`; all nine live checks passed in run 52176618773, including check 2 (Captain cancels while Scorer is offline). Preflight run 52178901837 re-verified About `v1.2.3 (df2ea3e)` without another deployment.
+- [x] Obtain “Merge v1.2.3” approval and follow the sub-branch merge rule in `release-process.md`.
+  - Done. Giovanni approved the merge; PR #102 merged at `fc2eea4`, and both parents and the tested tree were verified. No separate v1.2.3 tag is created while the patch awaits the minor release.
+- [x] Close out the spec, project state, applicable decisions, issues and patch milestone; keep release issues open until the minor close.
+  - Done. Project state, this checklist, Project statuses and issue handoffs are reconciled. Completed patch work is Awaiting release; #48 and #47 remain open and Ready. The v1.2.3 milestone stays open until the v1.2.0 close-out. No new decision was needed.
