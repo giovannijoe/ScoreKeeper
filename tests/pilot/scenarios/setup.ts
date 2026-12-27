@@ -1,0 +1,97 @@
+import { expect, type Page } from '@playwright/test';
+import {
+  account, button, confirm, home, schedule, signIn, signOut, teamButton, teamSection, type Scenario, type ScenarioContext,
+} from '../app.ts';
+import { toPlannedLineup } from './prepared.ts';
+
+const lineupInputs = (page: Page) =>
+  page.locator('section', { has: page.getByRole('heading', { name: 'Batting order', exact: true }) })
+    .locator('ol.roster-list > li input:not(.jersey)');
+const lineupNames = (page: Page) => lineupInputs(page).evaluateAll(inputs => inputs.map(input => (input as HTMLInputElement).value));
+
+const blankSetup = async (page: Page) => {
+  const opponent = page.getByLabel('Opponent', { exact: true });
+  await expect(opponent).toHaveValue('');
+  await expect(opponent).not.toHaveAttribute('readonly', '');
+  await expect(button(page, 'Start as an unscheduled game')).toHaveCount(0);
+};
+
+async function restoreScorer(pilot: ScenarioContext) {
+  const { a, b, scorer, mailbox, team } = pilot;
+  await teamSection(a.page, team, 'Access');
+  await a.page.getByLabel('Their email').fill(scorer);
+  await a.page.getByLabel('Invite as').selectOption('scorer');
+  await button(a.page, 'Create invitation').click();
+  const invite = a.page.getByLabel('Code to send');
+  await expect(invite).toBeVisible();
+  await account(b.page);
+  if (!(await b.page.locator('.signed-in').getByText(scorer, { exact: true }).isVisible())) {
+    if (await button(b.page, 'Sign out').isVisible()) await signOut(b.page);
+    await signIn(b.page, scorer, mailbox);
+  }
+  await b.page.getByLabel('Invitation code').fill(await invite.inputValue());
+  await button(b.page, 'Join').click();
+  await button(b.page, 'Join this team').click();
+  await expect(b.page.getByText(`You joined ${team} as Scorer.`, { exact: true })).toBeVisible();
+}
+
+export const setup: Scenario[] = [
+  {
+    check: 5, title: 'Quick Game stays blank while a prepared lineup is retained',
+    async run(pilot) {
+      const { b, team } = pilot;
+      const opponent = pilot.opponent();
+      await schedule(pilot, opponent);
+      await toPlannedLineup(pilot, opponent);
+      const names = await lineupNames(b.page);
+      expect(names.length).toBeGreaterThan(1);
+      const last = b.page.locator('details.row-menu', { has: b.page.getByRole('button', { name: `Move ${names.at(-1)} to bench`, exact: true, includeHidden: true }) });
+      await last.locator('summary').click();
+      await button(last, `Move ${names.at(-1)} to bench`).click();
+      await expect.poll(() => lineupNames(b.page)).toEqual(names.slice(0, -1));
+
+      await home(b.page);
+      await button(b.page, 'Start Quick Game').click();
+      await blankSetup(b.page);
+      await b.page.reload();
+      await blankSetup(b.page);
+      await teamSection(b.page, team, 'Games');
+      await toPlannedLineup(pilot, opponent);
+      await expect.poll(() => lineupNames(b.page)).toEqual(names.slice(0, -1));
+    },
+  },
+  {
+    check: 6, title: 'Removed membership and account switch hide the prepared setup',
+    async run(pilot) {
+      const { a, b, scorer, third, team, mailbox } = pilot;
+      const opponent = pilot.opponent();
+      const { date } = await schedule(pilot, opponent);
+      await toPlannedLineup(pilot, opponent);
+      await teamSection(a.page, team, 'Access');
+      const member = a.page.locator('.team-access').getByRole('listitem').filter({ hasText: scorer });
+      let removalConfirmed = false;
+      try {
+        await confirm(a.page, () => button(member, 'Remove').click(), [/remove .* from the team/iu]);
+        removalConfirmed = true;
+        await expect(a.page.getByText('Member removed.', { exact: true })).toBeVisible();
+        await b.page.reload();
+        await expect(b.page.getByText(/^The saved setup is no longer available/u)).toBeVisible({ timeout: 35_000 });
+        await expect(button(b.page, 'Dismiss')).toBeVisible();
+        await blankSetup(b.page);
+        await expect(b.page.getByLabel('Game date')).not.toHaveValue(date);
+        await expect(b.page.locator('main')).not.toContainText(opponent);
+
+        await signOut(b.page);
+        await signIn(b.page, third, mailbox);
+        await home(b.page);
+        await expect(teamButton(b.page, team)).toHaveCount(0);
+        await button(b.page, 'Start Quick Game').click();
+        await blankSetup(b.page);
+        await expect(b.page.getByLabel('Game date')).not.toHaveValue(date);
+        await expect(b.page.locator('main')).not.toContainText(opponent);
+      } finally {
+        if (removalConfirmed) await restoreScorer(pilot);
+      }
+    },
+  },
+];

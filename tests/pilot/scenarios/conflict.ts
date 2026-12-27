@@ -1,0 +1,79 @@
+import { expect, type Download } from '@playwright/test';
+import {
+  account, button, confirm, gameId, gameRow, pill, play, playing, readGames, readPlays, row, saved, schedule,
+  snapshot, startPlan, startScoring, sync, type Play, type Scenario, type ScenarioContext,
+} from '../app.ts';
+
+async function downloadedPlays(download: Download): Promise<Play[]> {
+  const stream = await download.createReadStream();
+  const body = JSON.parse(Buffer.concat(await stream.toArray()).toString('utf8'));
+  expect(Array.isArray(body.events)).toBe(true);
+  return body.events;
+}
+
+async function createConflict(pilot: ScenarioContext, opponent: string) {
+  const { a, b } = pilot;
+  await schedule(pilot, opponent);
+  await startPlan(b.page, opponent);
+  await startScoring(b.page);
+  const id = await gameId(pilot);
+  await play(b.page);
+  await saved(b.page);
+  await b.context.setOffline(true);
+  await play(b.page);
+  await play(b.page);
+  const local = (await snapshot(b.page))!.events;
+  await sync(a.page);
+  await confirm(a.page, () => button(gameRow(a.page, opponent), 'Take over scoring').click(), [/take over scoring/iu]);
+  await expect(playing(a.page)).toBeVisible();
+  await play(a.page, 'BB');
+  await play(a.page, 'BB');
+  await saved(a.page);
+  await b.context.setOffline(false);
+  await expect(pill(b.page)).toHaveText('▲ Conflict', { timeout: 35_000 });
+  await account(b.page);
+  const entry = row(b.page.getByRole('region', { name: 'Conflicts', exact: true }), opponent);
+  await expect(entry).toBeVisible();
+  return { id, local, entry };
+}
+
+export const conflict: Scenario = {
+  check: 7, title: 'Keep my game and Download my version preserve the offline plays',
+  async run(pilot) {
+    const { a, b } = pilot;
+    const opponent = pilot.opponent('keep');
+    const { id, local, entry } = await createConflict(pilot, opponent);
+
+    // Advance the Captain's cloud head after the Scorer has already seen the conflict.
+    await play(a.page, 'BB');
+    await saved(a.page);
+    const original = await readPlays(pilot, id);
+    const downloads: Download[] = [];
+    const collect = (file: Download) => downloads.push(file);
+    b.page.on('download', collect);
+    try {
+      await confirm(b.page, () => button(entry, 'Keep my game').click(), [/keep this device.+game as a new cloud game/iu]);
+      await expect.poll(() => downloads.length).toBe(2);
+      await expect.poll(async () => (await snapshot(b.page))?.config.id).not.toBe(id);
+      const replacement = await gameId(pilot);
+      expect(replacement).not.toBe(id);
+      await saved(b.page);
+      expect(await readPlays(pilot, replacement)).toEqual(local);
+      const mine = downloads.find(file => file.suggestedFilename().endsWith('-my-version.json'));
+      if (!mine) throw new Error('Keep my game did not download the Scorer’s version.');
+      expect(await downloadedPlays(mine)).toEqual(local);
+      expect(await readGames(pilot, opponent)).toEqual(expect.arrayContaining([{ id, discarded_at: null }, { id: replacement, discarded_at: null }]));
+      expect(await readPlays(pilot, id)).toEqual(original);
+    } finally {
+      b.page.off('download', collect);
+    }
+
+    const again = await createConflict(pilot, pilot.opponent('download'));
+    const [file] = await Promise.all([
+      b.page.waitForEvent('download', { timeout: 25_000 }),
+      button(again.entry, 'Download my version').click(),
+    ]);
+    expect(await downloadedPlays(file)).toEqual(again.local);
+    await expect(again.entry).toBeVisible();
+  },
+};
