@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import {
-  account, button, confirm, home, schedule, signIn, signOut, teamButton, teamSection, type Scenario, type ScenarioContext,
+  account, button, confirm, home, schedule, signIn, signOut, snapshot, teamButton, teamSection, type Scenario, type ScenarioContext,
 } from '../app.ts';
 import { toPlannedLineup } from './prepared.ts';
 
@@ -15,6 +15,27 @@ const blankSetup = async (page: Page) => {
   await expect(opponent).not.toHaveAttribute('readonly', '');
   await expect(button(page, 'Start as an unscheduled game')).toHaveCount(0);
 };
+
+// Check 9 ends with a Scorer game open. A standalone check 6 starts on
+// a fresh device. Require the correct screen for the state before sign-out.
+export async function switchAccountAndOpenSetup(page: Page, team: string, third: string, mailbox: ScenarioContext['mailbox']) {
+  const hadGame = !!(await snapshot(page));
+  await signOut(page);
+  await signIn(page, third, mailbox);
+  if (hadGame) {
+    await page.locator('a.brand').click();
+    const guard = page.getByRole('region', { name: 'Account scorebook', exact: true });
+    await expect(guard.getByRole('heading', { name: 'Scorebook belongs to another account', exact: true })).toBeVisible();
+    await expect(guard).not.toContainText(team);
+    await expect(teamButton(page, team)).toHaveCount(0);
+    await button(guard, 'Set up a new game').click();
+  } else {
+    await home(page);
+    await expect(teamButton(page, team)).toHaveCount(0);
+    await button(page, 'Start Quick Game').click();
+  }
+  await expect(page.getByRole('heading', { name: '1 · Game', exact: true })).toBeVisible();
+}
 
 async function restoreScorer(pilot: ScenarioContext) {
   const { a, b, scorer, mailbox, team } = pilot;
@@ -84,11 +105,7 @@ export const setup: Scenario[] = [
         await expect(b.page.getByLabel('Game date')).not.toHaveValue(date);
         await expect(b.page.locator('main')).not.toContainText(opponent);
 
-        await signOut(b.page);
-        await signIn(b.page, third, mailbox);
-        await home(b.page);
-        await expect(teamButton(b.page, team)).toHaveCount(0);
-        await button(b.page, 'Start Quick Game').click();
+        await switchAccountAndOpenSetup(b.page, team, third, mailbox);
         await blankSetup(b.page);
         await expect(b.page.getByLabel('Game date')).not.toHaveValue(date);
         await expect(b.page.locator('main')).not.toContainText(opponent);
