@@ -14,6 +14,8 @@ import { Monogram, moveItem, RowMenu, useDragLists } from './RosterParts.tsx';
 import { rosterDraftKey, rosterDraftStore, sameSavedTeam } from '../storage/rosterDrafts.ts';
 import type { DraftContext, RosterDraft } from '../storage/rosterDrafts.ts';
 import type { PlanStart } from '../domain/preparedGame.ts';
+import { showsAsStarted } from '../sync/gameIndex.ts';
+import type { GameIndexEntry } from '../sync/gameIndex.ts';
 
 interface TeamsProps {
   teams: Team[]; busy: boolean; message: string;
@@ -47,6 +49,8 @@ interface TeamsProps {
   onStartPlan?: (team: Team, plan: ScheduledPlan) => void;
   /** v1.2.2 (#94): a game already started from this plan on this device (pending or refused link), and the repair action. */
   planStart?: (team: Team, plan: ScheduledPlan) => PlanStart | null;
+  /** v1.2.4 (#100): a started plan's game from the game index. */
+  linkedGame?: (gameId: string) => GameIndexEntry | null;
   onRetryLink?: (team: Team, plan: ScheduledPlan) => void;
 }
 export type TeamGroup = 'owned' | 'member' | 'device';
@@ -65,7 +69,7 @@ function keepVolatile(key: string, entry: Editing | null) {
 export function Teams({ draftContext = null, ...props }: TeamsProps) {
   return <TeamsForContext key={JSON.stringify(draftContext)} {...props} draftContext={draftContext} />;
 }
-function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onImport, onBack, backLabel = '← Back to setup', inGame = false, draftContext = null, canReadDraft, canEdit, canDelete, cloudStatus, canCreate = true, allocationLeft = null, teamGroup, openTeamId = null, onOpenTeamConsumed, onOpenTeam, games = [], onOpenStats, profiles = [], templates = [], canStart, startProblem, onStartPlan, planStart, onRetryLink }: TeamsProps) {
+function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onImport, onBack, backLabel = '← Back to setup', inGame = false, draftContext = null, canReadDraft, canEdit, canDelete, cloudStatus, canCreate = true, allocationLeft = null, teamGroup, openTeamId = null, onOpenTeamConsumed, onOpenTeam, games = [], onOpenStats, profiles = [], templates = [], canStart, startProblem, onStartPlan, planStart, onRetryLink, linkedGame }: TeamsProps) {
   const store = useMemo(() => { try { return rosterDraftStore(window.localStorage, draftContext); } catch { return null; } }, [draftContext]);
   const key = (teamId: string) => rosterDraftKey(draftContext, teamId);
   const entries = (): Editing[] => {
@@ -160,7 +164,7 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
       <div className="seg side-pill team-sections" role="group" aria-label="Team sections">{(['roster', 'lineups', 'games'] as const).map(k => <button type="button" key={k} aria-pressed={section === k} onClick={() => setSection(k)}>{k === 'roster' ? 'Roster' : k === 'lineups' ? 'Lineups' : 'Games'}</button>)}</div>
       {section === 'lineups' && <TeamLineups team={team} onChange={update} disabled={saving} />}
       {section === 'games' && <TeamGames team={team} games={games} onOpenStats={onOpenStats} profiles={profiles} templates={templates} onChange={update} onCommit={commit} canEdit={!saving} canStart={canStart?.(team) ?? false} onStartPlan={onStartPlan ? p => onStartPlan(team, p) : undefined}
-        startProblem={startProblem?.(team)} planStart={planStart ? p => planStart(team, p) : undefined} onRetryLink={onRetryLink ? p => onRetryLink(team, p) : undefined} otherChanges={edit.dirty ? draftChanges(baseline, team) : []} />}
+        startProblem={startProblem?.(team)} planStart={planStart ? p => planStart(team, p) : undefined} onRetryLink={onRetryLink ? p => onRetryLink(team, p) : undefined} otherChanges={edit.dirty ? draftChanges(baseline, team) : []} linkedGame={linkedGame} />}
       {section === 'roster' && <>
       <div className="section-heading"><h2>Roster</h2><span className="muted">{team.players.filter(p => p.active).length} active of {team.players.length}</span></div>
       <TeamRoster team={team} disabled={saving} onChange={players => update({ players })} /></>}
@@ -231,7 +235,7 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
         if (p.status === 'started') setScheduleTeamId(null);
         onStartPlan(scheduleTeam, p);
       } : undefined}
-        startProblem={startProblem?.(scheduleTeam)} planStart={planStart ? p => planStart(scheduleTeam, p) : undefined} onRetryLink={onRetryLink ? p => onRetryLink(scheduleTeam, p) : undefined} />
+        startProblem={startProblem?.(scheduleTeam)} planStart={planStart ? p => planStart(scheduleTeam, p) : undefined} onRetryLink={onRetryLink ? p => onRetryLink(scheduleTeam, p) : undefined} linkedGame={linkedGame} />
     </Dialog>}
   </section>;
 }
@@ -322,7 +326,7 @@ function LineupEditor({ team, spec, named, initialName, title, disabled, onSave,
 }
 
 /** v0.9.5 (SK-10): the Games section holds prepared games, their own lineups and the games already saved on this device. */
-export function TeamGames({ team, games, onOpenStats, profiles = [], templates = [], onChange, onCommit, canEdit = false, canStart = false, startProblem, onStartPlan, planStart, onRetryLink, otherChanges = [] }: {
+export function TeamGames({ team, games, onOpenStats, profiles = [], templates = [], onChange, onCommit, canEdit = false, canStart = false, startProblem, onStartPlan, planStart, onRetryLink, otherChanges = [], linkedGame }: {
   team: Team; games: readonly LibrarySummary[]; onOpenStats?: () => void; profiles?: LeagueProfile[]; templates?: LeagueProfile[];
   onChange?: (team: Team) => void; canEdit?: boolean; canStart?: boolean; onStartPlan?: (plan: ScheduledPlan) => void;
   startProblem?: string | null;
@@ -330,6 +334,8 @@ export function TeamGames({ team, games, onOpenStats, profiles = [], templates =
   planStart?: (plan: ScheduledPlan) => PlanStart | null; onRetryLink?: (plan: ScheduledPlan) => void;
   /** v1.2.2 (#97, D-68): the other draft changes Save scheduled game and Cancel game also save. */
   otherChanges?: readonly string[];
+  /** v1.2.4 (#100): the started plan's game, from the game index (src/sync/gameIndex.ts); null while this device does not know it. */
+  linkedGame?: (gameId: string) => GameIndexEntry | null;
   /** Saving or cancelling a scheduled game commits the team at once (it uploads for a cloud team), instead of leaving a device-only
    *  draft that waits for Save team. Resolves false when the team was not saved; the change is then kept in the draft. */
   onCommit?: (team: Team) => Promise<boolean>;
@@ -343,7 +349,12 @@ export function TeamGames({ team, games, onOpenStats, profiles = [], templates =
     onCancel={() => setEditing(null)}
     onSave={plan => apply(withScheduledPlan(team, plan, new Date().toISOString()), () => setEditing(null))} />;
   const upcoming = upcomingPlans(team);
-  const started = (team.scheduledGames ?? []).filter(p => !p.deletedAt && p.status === 'started');
+  // #100: a started plan follows its game. Only an entry of this team counts; without one the card shows as before.
+  const startedGame = (p: ScheduledPlan) => {
+    const entry = p.startedGameId ? linkedGame?.(p.startedGameId) ?? null : null;
+    return entry?.teamId === team.teamId ? entry : null;
+  };
+  const started = (team.scheduledGames ?? []).filter(p => !p.deletedAt && p.status === 'started' && showsAsStarted(startedGame(p)));
   const mine = games.filter(g => g.teamName.trim().toLowerCase() === team.name.trim().toLowerCase()).sort((a, b) => b.date.localeCompare(a.date));
   const text = { W: 'Win', L: 'Loss', T: 'Tie', live: 'In progress' } as const;
   const newPlan = (): ScheduledPlan => {

@@ -12,6 +12,7 @@ const { SyncEngine, retryDelay, RETRY_MAX_MS, RETRY_MIN_MS } = await import('../
 import type { LocalData } from '../../src/sync/engine.ts';
 import { GatewayError } from '../../src/sync/gateway.ts';
 import { explainGame, formatDiagnostics } from '../../src/sync/diagnostics.ts';
+import { keepsHistory } from '../../src/sync/history.ts';
 import type { Role } from '../../src/sync/gateway.ts';
 import { createGame, replay } from '../../src/domain/engine.ts';
 import { statsCsv, importBackup, backupJson } from '../../src/domain/export.ts';
@@ -55,6 +56,11 @@ function memoryLocal() {
     libraryGames: async () => [...lib.values()],
     async importGames(states) { for (const s of states) { if (s.config.id === active?.config.id) continue; const d = importDecision(lib.get(s.config.id)?.events ?? null, s.events); if (d === 'add' || d === 'update') lib.set(s.config.id, s); } },
     async replaceGame(s) { if (s.config.id !== active?.config.id) lib.set(s.config.id, s); },
+    // #98: the app's guarded update of the open copy (src/App.tsx): only the same game, and only when nothing of it is lost.
+    async followOpenGame(s) {
+      if (!active || active.config.id !== s.config.id || !keepsHistory(active, s)) return false;
+      active = s; lib.set(s.config.id, s); return true;
+    },
     async removeLibraryGame(id) { if (active?.config.id !== id) lib.delete(id); },
     teams: async () => [...teams.values()],
     async saveTeam(t) { teams.set(t.teamId, structuredClone(t)); },
@@ -846,4 +852,123 @@ test('sync details: plays scored after another device took over are explained as
   assert.match(formatDiagnostics(await a.engine.diagnostics({ app: 't', online: true })), /Conflict: C4 \| /);
   assert.deepEqual({ cloud: cloudIds(w, 'g-dc').length, acks: JSON.stringify(await a.ctx.store.listAcks(w.owner.id)), conflicts: (await a.ctx.store.listConflicts(w.owner.id)).length }, before, 'diagnostics only read');
   const onA2 = await facts(a2, 'g-dc'); assert.equal(onA2?.cloud?.scorer, 'this-device'); assert.match(explainGame(onA2!, 'idle'), /^Cloud Saved/);
+});
+// #98 (WP-3a, NEW-5): a device following a game with it open receives the Final within one sync. The open copy is updated only
+// when it has no plays the cloud lacks and no Conflict; a copy this device scores, or one with unsent plays, is never written.
+const finish = (s: GameState) => exec(s, { type: 'endGame', reason: 'umpire', treatment: 'actual', note: 'Time' });
+async function followerWorld(prefix: string) {
+  const w = world(), a = w.device(w.owner, 'a'), b = w.device(w.mate, 'b');
+  await a.engine.shareTeam(team(`t-${prefix}`)); await invite(w, a, `t-${prefix}`, w.mate, 'viewer');
+  const s = scoreMore(newGame(`g-${prefix}`), 6); a.local.score(s); await a.engine.assign(`g-${prefix}`, `t-${prefix}`); await a.engine.syncNow();
+  await b.engine.syncNow();
+  assert.equal(b.local.game(`g-${prefix}`)?.events.length, 6, 'the follower downloaded the live game');
+  b.local.open(`g-${prefix}`);
+  return { w, a, b, s, id: `g-${prefix}` };
+}
+test('#98: a follower with the game open receives the Final within one sync', async () => {
+  const { a, b, s, id } = await followerWorld('f98');
+  const done = finish(scoreMore(s, 2)); a.local.score(done); await a.engine.syncNow();
+  assert.equal(done.view.status, 'complete');
+  await b.engine.syncNow();
+  const open = await b.local.activeGame();
+  assert.equal(open?.config.id, id, 'the same game stays open');
+  assert.equal(open?.view.status, 'complete', 'the open copy is Final');
+  assert.deepEqual(open?.events.map(e => e.id), done.events.map(e => e.id), 'it is the team\'s accepted history');
+  assert.ok(b.changes.includes('games'), 'the screens are told to re-read the game');
+});
+test('#98: a live update also reaches the open copy of a clean follower, and nothing is written while it is current', async () => {
+  const { a, b, s, id } = await followerWorld('l98');
+  const more = scoreMore(s, 3); a.local.score(more); await a.engine.syncNow();
+  await b.engine.syncNow();
+  assert.equal((await b.local.activeGame())?.events.length, 9);
+  let writes = 0; const follow = b.local.followOpenGame!.bind(b.local);
+  b.local.followOpenGame = async (...args) => { writes++; return follow(...args); };
+  await b.engine.syncNow();
+  assert.equal(writes, 0, 'an open copy that already has every play is not written again');
+  assert.equal((await b.local.activeGame())?.config.id, id);
+});
+test('#98: an open copy with plays the cloud lacks is never written underneath, even without a Conflict', async () => {
+  const { a, b, s, id } = await followerWorld('t98');
+  // The open copy holds a different 7th play (no acknowledgement, never uploads): putting the cloud copy in place would lose it.
+  const mine = scoreMore(s, 1); const theirs = finish(scoreMore(s, 1));
+  assert.notEqual(mine.events[6].id, theirs.events[6].id);
+  b.local.score(mine);
+  a.local.score(theirs); await a.engine.syncNow();
+  await b.engine.syncNow();
+  assert.deepEqual((await b.local.activeGame())?.events.map(e => e.id), mine.events.map(e => e.id), 'the open copy keeps its own plays');
+  assert.equal((await b.local.activeGame())?.config.id, id);
+});
+test('#98: an open copy with an open Conflict is never written underneath', async () => {
+  const { w, a, b, s, id } = await followerWorld('c98');
+  await b.ctx.store.addConflict({ userId: w.mate.id, gameId: id, teamId: 't-c98', case: 'C4', createdAt: NOW, detail: 'test', json: backupJson(s) });
+  a.local.score(finish(scoreMore(s, 2))); await a.engine.syncNow();
+  await b.engine.syncNow();
+  assert.equal((await b.local.activeGame())?.events.length, 6, 'the open copy waits for the person\'s choice');
+});
+test('#98: the scorer\'s open game with unsent plays keeps them after a take-over elsewhere (protection unchanged)', async () => {
+  const w = world(), a = w.device(w.owner, 'a'), a2 = w.device(w.owner, 'a2');
+  await a.engine.shareTeam(team('t-u98'));
+  let s = scoreMore(newGame('g-u98'), 5); a.local.score(s); await a.engine.assign('g-u98', 't-u98'); await a.engine.syncNow();
+  w.cloud.offline = true; s = scoreMore(s, 1); a.local.score(s); await a.engine.syncNow(); w.cloud.offline = false;
+  await a2.engine.syncNow();
+  const took = await a2.engine.becomeScorer('g-u98', 'take-over'); assert.ok('state' in took);
+  a2.local.score(finish(scoreMore(took.state, 3))); await a2.engine.syncNow();
+  assert.equal(cloudIds(w, 'g-u98').length, 9);
+  await a.engine.syncNow();
+  assert.deepEqual((await a.local.activeGame())?.events.map(e => e.id), s.events.map(e => e.id), 'the old scorer keeps its 6 plays');
+  assert.equal(status(a, 'g-u98')?.conflict?.case, 'C4', 'the unsent play is kept in a Conflict');
+});
+test('#98: after handing off with nothing unsent, the previous scorer\'s open copy follows the new scorer to the Final', async () => {
+  const w = world(), a = w.device(w.owner, 'a'), b = w.device(w.mate, 'b');
+  await a.engine.shareTeam(team('t-h98')); await invite(w, a, 't-h98', w.mate, 'scorer');
+  const s = scoreMore(newGame('g-h98'), 6); a.local.score(s); await a.engine.assign('g-h98', 't-h98'); await a.engine.syncNow();
+  assert.equal(await a.engine.release('g-h98'), null);
+  await b.engine.syncNow();
+  const got = await b.engine.becomeScorer('g-h98', 'claim'); assert.ok('state' in got);
+  const done = finish(scoreMore(got.state, 2)); b.local.score(done); await b.engine.syncNow();
+  await a.engine.syncNow();
+  const open = await a.local.activeGame();
+  assert.equal(open?.config.id, 'g-h98'); assert.equal(open?.view.status, 'complete');
+  assert.equal(status(a, 'g-h98')?.status, 'cloud-saved', 'nothing is waiting to upload');
+  await a.engine.syncNow();
+  assert.equal(status(a, 'g-h98')?.conflict, null, 'the next round raises no Conflict over the new scorer\'s plays');
+  assert.equal((await a.ctx.store.listConflicts(a.ctx.userId)).length, 0);
+  assert.equal(cloudIds(w, 'g-h98').length, done.events.length, 'the previous scorer sent nothing');
+});
+// #99 (WP-3a): every device of the team's members agrees on each team game's lifecycle after one sync.
+test('#99: two accounts, one account on two browsers and a fresh profile get the same lifecycle for each team game after sync', async () => {
+  const w = world(), a = w.device(w.owner, 'a'), a2 = w.device(w.owner, 'a2'), b = w.device(w.mate, 'b');
+  await a.engine.shareTeam(team('t-i99')); await invite(w, a, 't-i99', w.mate, 'scorer');
+  const final = finish(scoreMore(newGame('g-fin'), 6)); a.local.score(final); await a.engine.assign('g-fin', 't-i99');
+  const live = scoreMore(newGame('g-live'), 4); a.local.score(live); await a.engine.assign('g-live', 't-i99');
+  const gone = scoreMore(newGame('g-gone'), 3); a.local.score(gone); await a.engine.assign('g-gone', 't-i99');
+  const empty = newGame('g-empty'); b.local.score(empty); await b.engine.syncNow(); await b.engine.assign('g-empty', 't-i99');
+  await a.engine.syncNow(); await b.engine.syncNow();
+  assert.equal(await a.engine.discardForTeam('g-gone'), null);
+  const fresh = w.device(w.mate, 'b-fresh');
+  for (const d of [a, a2, b, fresh]) await d.engine.syncNow();
+  const lifecycles = (d: typeof a) => Object.fromEntries(['g-fin', 'g-live', 'g-gone', 'g-empty'].map(id => [id, d.engine.snapshot().index?.get(id)?.lifecycle]));
+  const expected = { 'g-fin': 'final', 'g-live': 'live', 'g-gone': 'discarded', 'g-empty': 'live' };
+  for (const d of [a, a2, b, fresh]) assert.deepEqual(lifecycles(d), expected);
+  // Copy states differ by device, as they should.
+  const copy = (d: typeof a, id: string) => d.engine.snapshot().index?.get(id)?.copy;
+  assert.equal(copy(a, 'g-live'), 'scoring-here');
+  assert.equal(copy(a2, 'g-live'), 'following', 'the same account on another browser follows');
+  assert.equal(copy(fresh, 'g-fin'), 'following', 'a fresh profile downloaded the Final');
+  assert.equal(copy(fresh, 'g-empty'), 'not-here', 'a game with no accepted plays is not downloaded (#93)');
+  assert.equal(fresh.engine.snapshot().index?.get('g-empty')?.acceptedVersion, 0);
+  assert.equal(copy(b, 'g-empty'), 'scoring-here');
+  for (const d of [a, a2, b, fresh]) assert.equal(d.engine.snapshot().index?.get('g-fin')?.teamId, 't-i99');
+});
+test('#99: before the first pull, the index reads the cached team list (offline start)', async () => {
+  const w = world(), a = w.device(w.owner, 'a'), b = w.device(w.mate, 'b');
+  await a.engine.shareTeam(team('t-o99')); await invite(w, a, 't-o99', w.mate, 'viewer');
+  const done = finish(scoreMore(newGame('g-o99'), 6)); a.local.score(done); await a.engine.assign('g-o99', 't-o99'); await a.engine.syncNow();
+  await b.engine.syncNow();
+  const restarted = new SyncEngine({ ctx: b.ctx, local: b.local, random: () => 0.5, now: () => 0 });
+  w.cloud.offline = true;
+  await restarted.syncNow();
+  assert.equal(restarted.snapshot().phase, 'offline');
+  assert.equal(restarted.snapshot().index?.get('g-o99')?.lifecycle, 'final');
+  assert.equal(restarted.snapshot().index?.get('g-o99')?.copy, 'following');
 });

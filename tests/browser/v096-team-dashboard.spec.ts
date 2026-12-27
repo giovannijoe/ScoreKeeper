@@ -3,10 +3,10 @@
 // Owner is teams.owned_by, so a Standard User Captain keeps every Captain action (D-42).
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { allow, back, device, email, makeTeam, nextSeq, openAccount, pill, signIn, startFor, strikeout } from './cloud-support.ts';
+import { activeId, allow, back, cloudEvents, device, email, makeTeam, nextSeq, openAccount, pill, signIn, SIM_URL, startFor, strikeout } from './cloud-support.ts';
 import { backup, seasonGame } from './fixtures.ts';
 import { importTeams, openSetup, SLUGGERS, toConfirm, toLineup } from './setup-helpers.ts';
-import { tap } from './support.ts';
+import { gameTab, tap } from './support.ts';
 
 const appNav = (page: Page) => page.getByRole('navigation', { name: 'App views' });
 const appLink = (page: Page, name: 'HOME' | 'TEAMS' | 'STATS' | 'ACCOUNT') => appNav(page).getByRole('link', { name, exact: true });
@@ -409,6 +409,98 @@ test.describe('v1.2.1 protect plays and private results', () => {
       await expect(a.page.locator('.team-dashboard')).not.toContainText('Private Hawks');
     } finally {
       await a.context.close();
+    }
+  });
+});
+
+// v1.2.4 (WP-3a): one record per game. A follower with the game open receives the Final within one sync (#98, reconciliation
+// pilot check 6), and the Started card follows its game: it leaves when the game is discarded for the team and returns with a
+// restore (#100, pilot check 8). Both failed before the change.
+test.describe('v1.2.4 one record per game', () => {
+  test.describe.configure({ timeout: 300_000 });
+  const rpc = (page: Page, name: 'discard_game' | 'undiscard_game', body: Record<string, unknown>) => page.evaluate(async ([sim, fn, args]) => {
+    const { accessToken } = JSON.parse(localStorage.getItem('scorekeeper-cloud-session-1')!);
+    const response = await fetch(`${sim}/rest/v1/rpc/${fn}`, {
+      method: 'POST', headers: { apikey: 'x', Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify(args),
+    });
+    return response.ok && (await response.json()).ok === true;
+  }, [SIM_URL, name, body] as const);
+  const syncNow = async (page: Page) => {
+    await openAccount(page);
+    await tap(page, 'Sync now');
+  };
+  test('a follower with the game open shows Final within one sync, with no Resume (#98)', async ({ browser }) => {
+    const ownerEmail = email('follow-owner'), team = `Follow ${nextSeq()}`;
+    const a = await device(browser), a2 = await device(browser);
+    try {
+      await allow(a.page, ownerEmail);
+      await signIn(a.page, ownerEmail);
+      await makeCloudTeam(a.page, team);
+      await startFor(a.page, team, { opponent: 'Follow Owls', date: '2026-12-28' });
+      await strikeout(a.page); await expect(pill(a.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
+      // The same account follows on a second device, with the game open.
+      await signIn(a2.page, ownerEmail);
+      await tap(a2.page, 'Sync now');
+      await goHome(a2.page);
+      const unfinished = a2.page.getByRole('list', { name: 'Unfinished games' }).getByRole('listitem').filter({ hasText: 'Follow Owls' });
+      await expect(unfinished).toBeVisible({ timeout: 30_000 });
+      await unfinished.getByRole('button', { name: 'Resume' }).click();
+      await expect(a2.page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
+      await expect(a2.page.getByRole('status', { name: 'Scoring authority' })).toBeVisible({ timeout: 30_000 });
+      // The scorer ends the game.
+      await tap(a.page, 'Game ⋯');
+      const dlg = a.page.getByRole('dialog');
+      await dlg.getByRole('button', { name: 'End game', exact: true }).click();
+      await dlg.getByRole('button', { name: /^Keep actual score/ }).click(); await dlg.getByLabel(/Reason \/ umpire decision \(required\)/).fill('Time');
+      await dlg.getByRole('button', { name: 'End Game', exact: true }).click();
+      await expect(a.page.getByText('Final', { exact: true })).toBeVisible();
+      await expect(pill(a.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
+      // One sync on the follower.
+      await syncNow(a2.page);
+      await back(a2.page);
+      await gameTab(a2.page, 'Score').click();
+      await expect(a2.page.getByText('Final', { exact: true })).toBeVisible({ timeout: 30_000 });
+      await goHome(a2.page);
+      await expect(a2.page.getByText('No unfinished games.')).toBeVisible();
+      await expect(a2.page.getByRole('list', { name: 'Recent scores' })).toContainText('Follow Owls');
+    } finally {
+      await a.context.close(); await a2.context.close();
+    }
+  });
+  test('the Started card leaves when its game is discarded for the team and returns when it is restored (#100)', async ({ browser }) => {
+    const ownerEmail = email('started-owner'), team = `Started ${nextSeq()}`;
+    const a = await device(browser), a2 = await device(browser);
+    try {
+      await allow(a.page, ownerEmail);
+      await signIn(a.page, ownerEmail);
+      await makeCloudTeam(a.page, team);
+      await schedulePlan(a.page, team, 'Card Owls', '2026-12-28');
+      await openTeamFromHome(a.page, team);
+      await startPreparedGame(a.page, 'Card Owls', '2026-12-28');
+      await strikeout(a.page); await expect(pill(a.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
+      const gameId = await activeId(a.page);
+      // The other device sees the live game under Started.
+      await signIn(a2.page, ownerEmail);
+      await tap(a2.page, 'Sync now');
+      await expect(a2.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(team, { timeout: 30_000 });
+      await openTeamFromHome(a2.page, team);
+      await section(a2.page, 'Games').click();
+      await expect(a2.page.getByRole('list', { name: 'Started scheduled games' })).toContainText('Card Owls', { timeout: 30_000 });
+      // Discarded for the team: after one sync the card leaves Started (and is not under Upcoming).
+      expect(await rpc(a.page, 'discard_game', { p_game_id: gameId, p_expected_version: await cloudEvents(a.page, gameId) })).toBe(true);
+      await syncNow(a2.page);
+      await openTeamFromHome(a2.page, team);
+      await section(a2.page, 'Games').click();
+      await expect(a2.page.getByRole('list', { name: 'Started scheduled games' })).toHaveCount(0, { timeout: 30_000 });
+      await expect(a2.page.getByText('No upcoming games.', { exact: false })).toBeVisible();
+      // Restored: the card comes back with its game.
+      expect(await rpc(a.page, 'undiscard_game', { p_game_id: gameId })).toBe(true);
+      await syncNow(a2.page);
+      await openTeamFromHome(a2.page, team);
+      await section(a2.page, 'Games').click();
+      await expect(a2.page.getByRole('list', { name: 'Started scheduled games' })).toContainText('Card Owls', { timeout: 30_000 });
+    } finally {
+      await a.context.close(); await a2.context.close();
     }
   });
 });

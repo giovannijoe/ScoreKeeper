@@ -1,0 +1,95 @@
+// v1.2.4 (#99, WP-3a, D-78): one entry per game ID on this device, for this account. A pure read: no store, no stored totals, no
+// persisted format. It combines the team record (the cloud game rows this account may read) with the device's own facts (library
+// copies and their team bindings, acknowledgements, Conflicts, plan links). Screens adopt it one by one (#100 first; WP-3b next).
+// Statistics stay derived from plays; the index only says which game is which and what state it is in.
+import type { CloudGameRow } from './gateway.ts';
+
+/** The game's state for the team. The server's row decides for a team game; the device's copy for a device-only game. */
+export type GameLifecycle = 'live' | 'final' | 'discarded';
+/** The copy's relationship to the team on this device (audit 3.1, principle 4). */
+export type CopyState = 'scoring-here' | 'following' | 'device-only' | 'needs-review' | 'not-here';
+/** Who holds scoring, as far as this device knows (the same values as the sync snapshot's `scorer`). */
+export type Holder = 'this-device' | 'other-device' | 'nobody' | 'unknown';
+
+/** One copy of a game this device holds (a library copy or the open game). */
+export interface LocalCopy {
+  gameId: string;
+  plays: number;
+  final: boolean;
+  open: boolean;
+  /** The cloud team this account's copy is bound to on this device; `uploads` when this device sends its plays. */
+  team?: { teamId: string; uploads: boolean };
+  /** The device team chosen at Start (device-only games). */
+  deviceTeamId?: string;
+  /** Plays on this copy the team has not accepted (0 when all are accepted, or the copy never uploads). */
+  unsent: number;
+}
+export interface GameIndexInput {
+  /** The team record: game rows of teams this account may read (including discarded rows). */
+  rows: readonly CloudGameRow[];
+  local: readonly LocalCopy[];
+  /** Game IDs with an open Conflict on this device (the cloud game ID and the local game ID of each Conflict). */
+  conflicts: ReadonlySet<string>;
+  /** Plan links: a started plan's game, or a game started here from a plan whose link is pending or refused. */
+  plans: readonly { teamId: string; planId: string; gameId: string }[];
+  device: { userId: string | null; deviceId: string | null };
+}
+export interface GameIndexEntry {
+  gameId: string;
+  /** The team the game belongs to: the cloud team for a team game, the device team for a device-only game; null when unbound. */
+  teamId: string | null;
+  lifecycle: GameLifecycle;
+  copy: CopyState;
+  /** Plays the team has accepted (the cloud row's version); null for a game the cloud has no row for. */
+  acceptedVersion: number | null;
+  /** Plays on this device's copy; null when it is not here. */
+  localPlays: number | null;
+  unsent: number;
+  holder: Holder;
+  planId: string | null;
+  open: boolean;
+}
+export type GameIndex = ReadonlyMap<string, GameIndexEntry>;
+
+export const lifecycleOfRow = (row: Pick<CloudGameRow, 'discarded_at' | 'status'>): GameLifecycle =>
+  row.discarded_at ? 'discarded' : row.status === 'complete' ? 'final' : 'live';
+const holderOfRow = (row: CloudGameRow, device: GameIndexInput['device']): Holder =>
+  !row.scorer_device_id ? 'nobody'
+    : row.scorer_device_id === device.deviceId && row.scorer_user_id === device.userId ? 'this-device' : 'other-device';
+
+/** The index: one entry per game ID found in the team record or on this device. */
+export function gameIndex(input: GameIndexInput): Map<string, GameIndexEntry> {
+  const rows = new Map(input.rows.map(r => [r.id, r]));
+  const local = new Map(input.local.map(c => [c.gameId, c]));
+  const plans = new Map<string, string>();
+  for (const p of input.plans) if (!plans.has(p.gameId)) plans.set(p.gameId, p.planId);
+  const out = new Map<string, GameIndexEntry>();
+  for (const id of new Set([...rows.keys(), ...local.keys()])) {
+    const row = rows.get(id), copy = local.get(id);
+    const holder: Holder = row ? holderOfRow(row, input.device)
+      : copy?.team ? (copy.team.uploads ? 'this-device' : 'unknown') : 'this-device';
+    let state: CopyState;
+    if (input.conflicts.has(id)) state = 'needs-review';
+    else if (row) state = !copy ? 'not-here' : holder === 'this-device' ? 'scoring-here' : copy.unsent > 0 ? 'needs-review' : 'following';
+    else if (copy?.team) state = copy.team.uploads ? 'scoring-here' : 'following';
+    else state = 'device-only';
+    out.set(id, {
+      gameId: id,
+      teamId: row?.team_id ?? copy?.team?.teamId ?? copy?.deviceTeamId ?? null,
+      lifecycle: row ? lifecycleOfRow(row) : copy?.final ? 'final' : 'live',
+      copy: state,
+      acceptedVersion: row ? row.version : null,
+      localPlays: copy ? copy.plays : null,
+      unsent: copy?.unsent ?? 0,
+      holder,
+      planId: plans.get(id) ?? null,
+      open: copy?.open ?? false,
+    });
+  }
+  return out;
+}
+
+/** #100: a started plan stays under Started while its game is live, or while this device does not know the game's state yet. A
+ *  Final game moves to the team's completed games; a game discarded for the team leaves the schedule (a restore brings it back). */
+export const showsAsStarted = (entry: Pick<GameIndexEntry, 'lifecycle'> | null | undefined): boolean =>
+  !entry || entry.lifecycle === 'live';

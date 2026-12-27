@@ -135,6 +135,37 @@ acknowledgement alone cannot establish a plan link. Older games with no
 surviving start evidence cannot be matched reliably by date or opponent.
 This change does not remove games already shared by an older client.
 
+## One record per game and the follower update (v1.2.4, #99, #98, #100)
+The game index (`src/sync/gameIndex.ts`) is a pure selector with one entry per
+game ID this account may read on this device. Each entry gives the team ID,
+the lifecycle (live, Final or discarded, from the team's game row; a
+device-only game from its own copy), the copy state (scoring here, following,
+device only, needs review, not here), the accepted version, the local and
+unsent plays, the scoring holder and the plan link. It is not a store and holds
+no totals. The engine builds it on every refresh and publishes it on the sync
+snapshot as `index`. Before the first pull in a session it reads the cached team
+lists, so it also works after an offline start.
+
+A device that follows a game with it open now receives newer accepted plays,
+including the Final, within one sync (#98). The open copy is written only when
+this device does not score it, it has no unsent plays, no pending start link and
+no open Conflict, and the downloaded history contains every play of it. The app
+then writes through `persist` with the scoring slot's revision check, keeps the
+copy's team binding and does not change the view. A former scorer's copy that
+follows this way moves its acknowledgement forward to the accepted version.
+A scorer's copy, or any copy with a local tail or a Conflict, is still never
+written underneath.
+
+A started plan's card follows its game (#100): it stays under **Started** while
+the game is live or while this device does not know the game's state, and leaves
+when the game is Final or discarded for the team. A restore brings it back.
+Removing or repointing a started plan stays in #48 (WP-9).
+
+The parity report (`src/sync/gameParity.ts`) compares, per team and year, the
+game IDs today's name-and-year views include with the IDs the team would include
+by team ID, with a reason for each difference. It is read-only evidence for #68;
+no screen counts from it. `node --experimental-strip-types
+tests/v09/game-parity-report.ts` prints it for the test fixtures.
 ## Team creation and upgrade (v0.9.1)
 
 - Creating a team signed in saves the roster and a create intent to IndexedDB in the same transaction. Sync retries with the same account, stable team/player IDs and original create name, then uses normal row-version checks for edits. `Teams & rosters` and `Account & sync` distinguish device-only, pending, offline, cloud-saved, blocked and conflict states. A conflicting copy is kept for explicit recovery. Requests already sent before sign-out may finish under the old account; the next account cannot resume them.
