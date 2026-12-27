@@ -4,7 +4,7 @@ The **Pilot acceptance** workflow tests the deployed ScoreKeeper pilot at
 `scorekeeper-dev.pages.dev`. It runs separately from Validate scorekeeper
 and its simulated cloud. The pilot workflow must be on GitHub's default
 branch before GitHub exposes **Run workflow**. Pull requests run only
-typechecking, mailbox parser tests and Playwright test discovery.
+typechecking, mailbox and diagnostic tests, and Playwright test discovery.
 
 ## Set up the live run once
 
@@ -60,6 +60,17 @@ game for the Captain. If a job is interrupted during a role or membership
 change, check the Scorer's access before running again. A clean full run
 of the v1.2.3 plan on the specified build emits the pass phrase. The
 workflow has read-only GitHub permissions.
+
+## If a live run stops during setup
+
+Open the **pilot** job and expand **Run selected live pilot checks**.
+The job summary names the failed stage, such as Gmail authorization,
+Captain sign-in, or opening the QA team. For a sign-in failure it can
+also show the Supabase Auth HTTP status. Look at the failed stage before
+changing settings. An expired or revoked Gmail grant needs a new
+refresh token. If the workflow reached team access, verify the exact
+team name and that the two QA accounts hold the expected roles on the
+same cloud team.
 
 ## Add a scenario
 

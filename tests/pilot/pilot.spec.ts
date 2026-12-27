@@ -3,6 +3,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { games, makePhone, signIn, sync, teamSection, verifyBuild, type Phone } from './app.ts';
 import { gmailMailbox } from './mailbox.ts';
 import { selectScenarios } from './plan.ts';
+import { diagnosticDetail } from './diagnostics.ts';
 
 const evidenceDir = 'test-results/pilot-evidence';
 const report = (text: string) => {
@@ -53,27 +54,36 @@ test('live pilot scenarios', { tag: '@live' }, async ({ browser }) => {
   const selection = process.env.PILOT_CHECKS ?? 'all';
   const scenarios = selectScenarios(plan, selection);
   const { team, captain, scorer, third } = settings(scenarios.some(scenario => scenario.check === 6));
-  const mailbox = await gmailMailbox();
   const phones: Phone[] = [];
-  let checking = 'sign-in and QA team access';
+  let checking = 'Gmail authorization';
   try {
+    const mailbox = await gmailMailbox();
+    checking = 'pilot build on both phones';
     const a = await makePhone(browser);
     phones.push(a);
     const b = await makePhone(browser);
     phones.push(b);
     await verifyBuild(a.page, build());
     await verifyBuild(b.page, build());
+    checking = 'Captain sign-in';
     await signIn(a.page, captain, mailbox);
+    checking = 'Scorer sign-in';
     await signIn(b.page, scorer, mailbox);
+    checking = 'Captain cloud sync';
     await sync(a.page);
+    checking = 'Scorer cloud sync';
     await sync(b.page);
+    checking = 'opening the QA team Access screen as Captain';
     await teamSection(a.page, team, 'Access');
+    checking = 'confirming the Scorer role on the QA team';
     await expect(a.page.getByLabel(`Role of ${scorer}`, { exact: true })).toHaveValue('scorer');
+    checking = 'checking QA team membership';
     if (third) await expect(a.page.locator('.team-access').getByRole('listitem').filter({ hasText: third })).toHaveCount(0);
     const teamPath = new URL(a.page.url()).hash.match(/^#\/teams\/([^/]+)\/access$/u);
     if (!teamPath) throw new Error('Could not resolve the exact QA team.');
     const teamId = decodeURIComponent(teamPath[1]);
     if (!/^[a-z0-9_-]+$/iu.test(teamId)) throw new Error('Invalid QA team ID.');
+    checking = 'opening the same QA team as Scorer';
     await teamSection(b.page, team, 'Games');
     expect(new URL(b.page.url()).hash).toBe(`#/teams/${encodeURIComponent(teamId)}/games`);
 
@@ -96,7 +106,7 @@ test('live pilot scenarios', { tag: '@live' }, async ({ browser }) => {
         } catch (error) {
           failures.push(scenario.check);
           const location = error instanceof Error ? error.stack?.match(/tests\/pilot\/[\w/-]+\.ts:\d+:\d+/u)?.[0] : undefined;
-          report(`Check ${scenario.check} — FAIL · Game ID ${game || 'unavailable (no game ID captured)'}${location ? ` · ${location}` : ''}`);
+          report(`Check ${scenario.check} — FAIL · Game ID ${game || 'unavailable (no game ID captured)'}${location ? ` · ${location}` : ''}${diagnosticDetail(error)}`);
           await Promise.allSettled([
             screenshot(a.page, `check-${scenario.check}-captain`, label),
             screenshot(b.page, `check-${scenario.check}-scorer`, label),
@@ -112,7 +122,9 @@ test('live pilot scenarios', { tag: '@live' }, async ({ browser }) => {
     if (checking === 'scenario execution') throw error;
     // Signed-in assertion logs can include addresses, and Playwright action
     // errors can include a filled OTP. Keep those details out of public logs.
-    throw new Error('Pilot setup failed. Check the expected build, QA emails, mailbox access and team roles.');
+    const message = `Pilot setup failed during ${checking}.${diagnosticDetail(error)}`;
+    report(message);
+    throw new Error(message);
   } finally {
     await Promise.allSettled(phones.map(phone => phone.context.close()));
   }
