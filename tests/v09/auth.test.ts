@@ -49,7 +49,9 @@ test('verifying the 6-digit code stores the session; a wrong code changes nothin
   assert.equal(await auth.verifyCode('ann@example.com', '654321').then(r => !r.ok && r.code), 'INVALID_CODE');
   assert.equal(store.load(), null);
   const ok = await auth.verifyCode('ann@example.com', '123 456');
-  assert.ok(ok.ok); assert.deepEqual(store.load(), { accessToken: 'access-1', refreshToken: 'refresh-1', expiresAt: T0 + 3600_000, userId: 'user-1', email: 'ann@example.com' });
+  assert.ok(ok.ok);
+  assert.ok(ok.session.signInId);
+  assert.deepEqual(store.load(), { accessToken: 'access-1', refreshToken: 'refresh-1', expiresAt: T0 + 3600_000, userId: 'user-1', email: 'ann@example.com', signInId: ok.session.signInId });
 });
 
 test('an expiring token is refreshed once for many simultaneous callers', async () => {
@@ -109,6 +111,21 @@ test('another tab already rotated the refresh token: its newer session is used i
   assert.equal((await auth.refresh(stale)).accessToken, 'access-9'); assert.equal(s.calls.length, 0);
 });
 
+test('#96: ordinary refresh preserves the sign-in ID and a different sign-in closes an in-flight refresh', async () => {
+  const initial: Session = { accessToken: 'a', refreshToken: 'old', expiresAt: T0 - 1, userId: 'user-1', email: 'a', signInId: 'first' };
+  const store = memorySessionStorage(initial);
+  const response = { access_token: 'b', refresh_token: 'rotated', expires_in: 3600, user: { id: 'user-1' } };
+  const auth = new AuthClient(cfg, store, server(() => ({ status: 200, body: response })).fetchFn, () => T0);
+  assert.equal((await auth.refresh()).signInId, initial.signInId);
+  const next = { ...initial, refreshToken: 'another', signInId: 'second' };
+  const replaced = new AuthClient(cfg, store, server(() => {
+    store.save(next);
+    return { status: 200, body: response };
+  }).fetchFn, () => T0);
+  await assert.rejects(replaced.refresh(), (e: unknown) => isGatewayError(e, 'signed-out'));
+  assert.deepEqual(store.load(), next);
+});
+
 test('sign-out works offline: the session is forgotten first; the server revoke is best effort', async () => {
   const store = memorySessionStorage({ accessToken: 'a', refreshToken: 'r', expiresAt: T0 + 1e6, userId: 'user-1', email: 'a' });
   const s = server(() => 'network-error');
@@ -125,5 +142,11 @@ test('the browser session record is validated when read; a damaged one reads as 
   mem.set(SESSION_KEY, '{not json'); assert.equal(st.load(), null);
   mem.set(SESSION_KEY, JSON.stringify({ accessToken: 1 })); assert.equal(st.load(), null);
   const ok: Session = { accessToken: 'a', refreshToken: 'r', expiresAt: 1, userId: 'u', email: 'e' };
-  st.save(ok); assert.deepEqual(st.load(), ok); st.save(null); assert.equal(mem.has(SESSION_KEY), false);
+  st.save(ok);
+  const upgraded = st.load();
+  assert.ok(upgraded?.signInId);
+  assert.deepEqual(upgraded, { ...ok, signInId: upgraded.signInId });
+  assert.deepEqual(localSessionStorage(ls).load(), upgraded, 'reload keeps the same sign-in ID');
+  st.save(null);
+  assert.equal(mem.has(SESSION_KEY), false);
 });

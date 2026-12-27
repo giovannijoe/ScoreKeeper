@@ -26,3 +26,13 @@ export function exclusive(round: () => Promise<void>): Promise<boolean> {
   });
   return granted.then(ran => ran === true);
 }
+
+// Fetching plays can take time. Only serialize the local visibility check and commit with a removal.
+let localDisposition = Promise.resolve();
+export async function withDeviceGameDisposition<T>(commit: () => Promise<T>): Promise<T> {
+  const locks = globalThis.navigator?.locks;
+  if (locks?.request) return await locks.request('scorekeeper-device-game-disposition', commit);
+  const result = localDisposition.then(commit);
+  localDisposition = result.then(() => {}, () => {});
+  return result;
+}

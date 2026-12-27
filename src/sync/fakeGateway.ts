@@ -133,6 +133,13 @@ export class FakeGateway implements CloudGateway {
       return [...this.s.games.values()].filter(g => g.team_id === teamId).map(g => ({ id: g.id, team_id: g.team_id, config_hash: g.config_hash, version: g.version, head_hash: g.head_hash, status: g.status, us: g.us, them: g.them, result: g.result, game_date: g.config.date, opponent: g.config.opponent, side: g.config.side, scorer_user_id: g.scorer_user_id, scorer_device_id: g.scorer_device_id, authority_epoch: g.authority_epoch, discarded_at: g.discarded_at, reopened_at: g.reopened_at ?? null, updated_at: g.updated_at }));
     });
   }
+  gameDisposition(teamId: string, gameId: string): Promise<Pick<CloudGameRow, 'discarded_at' | 'version' | 'head_hash'> | null> {
+    return this.s.call(() => {
+      const game = this.s.games.get(gameId), uid = this.s.uid(this.userId);
+      if (game?.team_id !== teamId || !this.s.roleOf(teamId, uid)) return null;
+      return { discarded_at: game.discarded_at, version: game.version, head_hash: game.head_hash };
+    });
+  }
   gameConfig(gameId: string): Promise<GameConfig | null> {
     return this.s.call(() => { const uid = this.s.uid(this.userId); const g = this.s.games.get(gameId); return g && this.s.roleOf(g.team_id, uid) ? g.config : null; });
   }

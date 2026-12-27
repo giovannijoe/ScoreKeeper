@@ -2,7 +2,7 @@
 import { expect, test } from '@playwright/test';
 import { openSetup, importTeams, SLUGGERS, batters } from './setup-helpers.ts';
 import { tap, gameTab } from './support.ts';
-import { allow, back, device, email, makeTeam, openAccount, openTeams, pill, signIn } from './cloud-support.ts';
+import { activeId, allow, back, device, email, makeTeam, openAccount, openTeams, pill, signIn, SIM_URL } from './cloud-support.ts';
 
 test.describe('scheduled games', () => {
   test('a Captain prepares a game with its own lineup and starts it from Upcoming', async ({ page }) => {
@@ -125,7 +125,25 @@ test.describe('scheduled games', () => {
     await back(scorer.page);
     await gameTab(scorer.page, 'Teams').click();
     await tap(scorer.page, `Upcoming games for ${team}`);
-    await expect(scorer.page.getByRole('list', { name: 'Started scheduled games' })).toContainText('Offline Owls', { timeout: 30_000 });
+    const started = scorer.page.getByRole('list', { name: 'Started scheduled games' });
+    await expect(started).toContainText('Offline Owls', { timeout: 30_000 });
+
+    // #48: the Captain discards from a different device while the Scorer still has the Started card.
+    const gameId = await activeId(scorer.page);
+    const discarded = await owner.page.evaluate(async ([sim, id]) => {
+      const { accessToken } = JSON.parse(localStorage.getItem('scorekeeper-cloud-session-1')!);
+      const response = await fetch(`${sim}/rest/v1/rpc/discard_game`, {
+        method: 'POST',
+        headers: { apikey: 'x', Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ p_game_id: id, p_expected_version: 0 }),
+      });
+      return response.ok && (await response.json()).ok;
+    }, [SIM_URL, gameId] as const);
+    expect(discarded).toBe(true);
+    await started.getByRole('button', { name: 'Open game', exact: true }).click();
+    await expect(scorer.page.getByRole('alert')).toContainText('This game was discarded for the team');
+    expect(await activeId(scorer.page)).toBe(gameId);
+    await expect(scorer.page).toHaveURL(/#\/game\/teams$/u);
 
     await owner.context.close(); await scorer.context.close();
   });

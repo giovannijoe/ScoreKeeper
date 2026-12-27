@@ -76,6 +76,15 @@ test('reads: teams carry the caller\'s own role; ids are URL-encoded; long logs 
   assert.equal(events.length, 1500); assert.deepEqual(events.slice(998, 1002).map(e => e.seq), [999, 1000, 1001, 1002]);
 });
 
+test('#48: disposition reads only one game in the team and bypasses the HTTP cache', async () => {
+  const disposition = { discarded_at: '2026-12-26T12:00:00Z', version: 2, head_hash: 'h2' };
+  const { calls, gw } = setup(url => ({ status: 200, body: url.includes('eq.missing') ? [] : [disposition] }));
+  assert.deepEqual(await gw.gameDisposition('team & one', 'game #1'), disposition);
+  assert.equal(calls[0].url, 'https://ref.supabase.co/rest/v1/games?select=discarded_at,version,head_hash&team_id=eq.team%20%26%20one&id=eq.game%20%231');
+  assert.equal(calls[0].init.cache, 'no-store');
+  assert.equal(await gw.gameDisposition('team & one', 'missing'), null);
+});
+
 test('not signed in: no request is made at all', async () => {
   const calls: string[] = [];
   const auth = new AuthClient({ url: 'https://ref.supabase.co', key: 'k' }, memorySessionStorage(), async u => { calls.push(u); return new Response('{}'); });

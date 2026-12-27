@@ -43,6 +43,7 @@ interface TeamsProps {
   profiles?: LeagueProfile[];
   templates?: LeagueProfile[];
   canStart?: (team: Team) => boolean;
+  startProblem?: (team: Team) => string | null;
   onStartPlan?: (team: Team, plan: ScheduledPlan) => void;
   /** v1.2.2 (#94): a game already started from this plan on this device (pending or refused link), and the repair action. */
   planStart?: (team: Team, plan: ScheduledPlan) => PlanStart | null;
@@ -64,7 +65,7 @@ function keepVolatile(key: string, entry: Editing | null) {
 export function Teams({ draftContext = null, ...props }: TeamsProps) {
   return <TeamsForContext key={JSON.stringify(draftContext)} {...props} draftContext={draftContext} />;
 }
-function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onImport, onBack, backLabel = '← Back to setup', inGame = false, draftContext = null, canReadDraft, canEdit, canDelete, cloudStatus, canCreate = true, allocationLeft = null, teamGroup, openTeamId = null, onOpenTeamConsumed, onOpenTeam, games = [], onOpenStats, profiles = [], templates = [], canStart, onStartPlan, planStart, onRetryLink }: TeamsProps) {
+function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onImport, onBack, backLabel = '← Back to setup', inGame = false, draftContext = null, canReadDraft, canEdit, canDelete, cloudStatus, canCreate = true, allocationLeft = null, teamGroup, openTeamId = null, onOpenTeamConsumed, onOpenTeam, games = [], onOpenStats, profiles = [], templates = [], canStart, startProblem, onStartPlan, planStart, onRetryLink }: TeamsProps) {
   const store = useMemo(() => { try { return rosterDraftStore(window.localStorage, draftContext); } catch { return null; } }, [draftContext]);
   const key = (teamId: string) => rosterDraftKey(draftContext, teamId);
   const entries = (): Editing[] => {
@@ -159,7 +160,7 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
       <div className="seg side-pill team-sections" role="group" aria-label="Team sections">{(['roster', 'lineups', 'games'] as const).map(k => <button type="button" key={k} aria-pressed={section === k} onClick={() => setSection(k)}>{k === 'roster' ? 'Roster' : k === 'lineups' ? 'Lineups' : 'Games'}</button>)}</div>
       {section === 'lineups' && <TeamLineups team={team} onChange={update} disabled={saving} />}
       {section === 'games' && <TeamGames team={team} games={games} onOpenStats={onOpenStats} profiles={profiles} templates={templates} onChange={update} onCommit={commit} canEdit={!saving} canStart={canStart?.(team) ?? false} onStartPlan={onStartPlan ? p => onStartPlan(team, p) : undefined}
-        planStart={planStart ? p => planStart(team, p) : undefined} onRetryLink={onRetryLink ? p => onRetryLink(team, p) : undefined} otherChanges={edit.dirty ? draftChanges(baseline, team) : []} />}
+        startProblem={startProblem?.(team)} planStart={planStart ? p => planStart(team, p) : undefined} onRetryLink={onRetryLink ? p => onRetryLink(team, p) : undefined} otherChanges={edit.dirty ? draftChanges(baseline, team) : []} />}
       {section === 'roster' && <>
       <div className="section-heading"><h2>Roster</h2><span className="muted">{team.players.filter(p => p.active).length} active of {team.players.length}</span></div>
       <TeamRoster team={team} disabled={saving} onChange={players => update({ players })} /></>}
@@ -225,8 +226,12 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
       <p>Delete <strong>{confirmDelete.name}</strong> and its {confirmDelete.players.length} saved {confirmDelete.players.length === 1 ? 'player' : 'players'}? Games already played keep their own copy of the roster. Export first if you may want it back.</p>
       <div className="button-row"><button type="button" className="secondary" onClick={() => setConfirmDelete(null)}>Keep team</button><button type="button" className="danger" disabled={busy} onClick={() => void onDelete(confirmDelete).then(() => setConfirmDelete(null))}>Delete team</button></div></Dialog>}
     {scheduleTeam && <Dialog title={`Upcoming · ${scheduleTeam.name}`} onClose={() => setScheduleTeamId(null)}>
-      <TeamGames team={scheduleTeam} games={games} profiles={profiles} canEdit={false} canStart={canStart?.(scheduleTeam) ?? false} onStartPlan={onStartPlan ? p => onStartPlan(scheduleTeam, p) : undefined}
-        planStart={planStart ? p => planStart(scheduleTeam, p) : undefined} onRetryLink={onRetryLink ? p => onRetryLink(scheduleTeam, p) : undefined} />
+      <TeamGames team={scheduleTeam} games={games} profiles={profiles} canEdit={false} canStart={canStart?.(scheduleTeam) ?? false} onStartPlan={onStartPlan ? p => {
+        // The app reports an unavailable Started game outside this modal.
+        if (p.status === 'started') setScheduleTeamId(null);
+        onStartPlan(scheduleTeam, p);
+      } : undefined}
+        startProblem={startProblem?.(scheduleTeam)} planStart={planStart ? p => planStart(scheduleTeam, p) : undefined} onRetryLink={onRetryLink ? p => onRetryLink(scheduleTeam, p) : undefined} />
     </Dialog>}
   </section>;
 }
@@ -317,9 +322,10 @@ function LineupEditor({ team, spec, named, initialName, title, disabled, onSave,
 }
 
 /** v0.9.5 (SK-10): the Games section holds prepared games, their own lineups and the games already saved on this device. */
-export function TeamGames({ team, games, onOpenStats, profiles = [], templates = [], onChange, onCommit, canEdit = false, canStart = false, onStartPlan, planStart, onRetryLink, otherChanges = [] }: {
+export function TeamGames({ team, games, onOpenStats, profiles = [], templates = [], onChange, onCommit, canEdit = false, canStart = false, startProblem, onStartPlan, planStart, onRetryLink, otherChanges = [] }: {
   team: Team; games: readonly LibrarySummary[]; onOpenStats?: () => void; profiles?: LeagueProfile[]; templates?: LeagueProfile[];
   onChange?: (team: Team) => void; canEdit?: boolean; canStart?: boolean; onStartPlan?: (plan: ScheduledPlan) => void;
+  startProblem?: string | null;
   /** v1.2.2 (#94): a game already started from the plan on this device; such a plan is not offered for a second start. */
   planStart?: (plan: ScheduledPlan) => PlanStart | null; onRetryLink?: (plan: ScheduledPlan) => void;
   /** v1.2.2 (#97, D-68): the other draft changes Save scheduled game and Cancel game also save. */
@@ -351,16 +357,18 @@ export function TeamGames({ team, games, onOpenStats, profiles = [], templates =
       <h2>Upcoming games</h2>
       {canEdit && onChange && <button type="button" className="secondary small" onClick={() => setEditing(newPlan())}>+ Schedule a game</button>}
     </div>
+    {startProblem && upcoming.some(p => !planStart?.(p)) && <p className="muted" role="status">{startProblem}</p>}
     {canEdit && onChange && upcoming.length > 0 && <OtherChanges changes={otherChanges} action="Cancel game" />}
     {upcoming.length === 0 ? <p className="muted">No upcoming games. {canEdit && onChange ? 'Schedule one so its lineup is ready before game time.' : 'A Captain or Co-Captain prepares them.'}</p>
       : <ul className="plan-list" aria-label="Upcoming games">{upcoming.map(p => {
         const begun = planStart?.(p) ?? null;
-        const start = canStart && onStartPlan && !p.pendingStartGameId && !begun
+        const start = canStart && !startProblem && onStartPlan && !p.pendingStartGameId && !begun
           ? <button type="button" className="primary" onClick={() => onStartPlan(p)}>Start scoring</button> : null;
         // v1.2.2 (#94): a refused link stays shown with its game; it can be opened or linked again, never started a second time.
-        const repair = begun?.link === 'refused' && canStart && onStartPlan ? <>
+        const repair = begun && canStart && onStartPlan ? <>
           <button type="button" className="secondary" onClick={() => onStartPlan(p)}>Open game</button>
-          {onRetryLink && <button type="button" className="secondary" onClick={() => onRetryLink(p)}>Try the link again</button>}</> : null;
+          {begun.link === 'refused' && begun.reason !== 'AMBIGUOUS' && begun.reason !== 'PLAN_ALREADY_STARTED' && onRetryLink &&
+            <button type="button" className="secondary" onClick={() => onRetryLink(p)}>Try the link again</button>}</> : null;
         const prepare = !start || !p.lineup.length;
         const edit = <button type="button" className="primary" onClick={() => setEditing(p)}>{p.lineup.length ? 'Edit lineup' : 'Prepare lineup'}</button>;
         return <li key={p.id}>

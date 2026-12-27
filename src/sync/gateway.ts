@@ -124,6 +124,7 @@ export interface CloudGateway {
   listTeams(): Promise<CloudTeam[]>;
   teamRecords(teamId: string): Promise<TeamRecords>;
   listGames(teamId: string): Promise<CloudGameRow[]>;
+  gameDisposition(teamId: string, gameId: string): Promise<Pick<CloudGameRow, 'discarded_at' | 'version' | 'head_hash'> | null>;
   gameConfig(gameId: string): Promise<GameConfig | null>;
   /** Events with seq > afterSeq, in order. */
   gameEvents(gameId: string, afterSeq: number): Promise<CloudEvent[]>;

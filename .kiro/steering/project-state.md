@@ -2,11 +2,12 @@
 Release facts only: tags, merge commits, deploys and pending typed approvals. Update this file in the same commit that changes one of them. Work in progress, open items, questions and evidence requests are GitHub issues in the Diamond Ledger Project (D-74, `project-management.md`). Keep it under 40 lines.
 ## Releases
 - Last release: **v1.1.0**, pilot feedback part 1 (B-227 opponent-run correction #51 with migration `20261222000100`, the sync scroll-jump fix, the Final-game handoff fix, sync diagnostics, and the move to GitHub Issues, D-74, PR #66), merge commit `9589438` on `main`, annotated tag `v1.1.0`. PR #28 CI green (run 51671999767); main has no push CI (D-55). Previous: v1.0.0 (`d790659`).
-- Development site: https://scorekeeper-dev.pages.dev, deployed from `deploy/development` (`v1.2.2` at `f74fac1`: v1.2.1 plus WP-2, draft PR #101, CI run 51891422876, deploy run 51894414157, 2026-12-26; no new migrations). Previous: `4fd61b3` (v1.2.1).
+- Development site: https://scorekeeper-dev.pages.dev, deployed from `deploy/development` (`v1.2.3` at `df2ea3e`: WP-1 and WP-2 audit fixes, PR #102, CI run 52055469806, deploy run 52059124962, 2026-12-26; no new migrations). Previous: `f74fac1` (v1.2.2).
 - Production: no instance yet (D-14). `deploy/production` is never pushed without Giovanni's separate approval.
 - In progress: **v1.2.0** on `feature/v1.2.0` (name confirmed 2026-12-24), milestone `v1.2.0`. Spec to be regenerated, including call-up tracking (#58).
 - v1.2.1 (WP-1: #89, #90, #91, part of #48; D-76) merged into `feature/v1.2.0` ("Merge v1.2.1", PR #92, merge commit `a3f7667`, CI run 51731280824). Deployed to development (see above); reconciliation pilot checks 8 (conflict) and 9 (privacy) passed on Giovanni's devices 2026-12-25. Its issues stay Awaiting release until v1.2.0 reaches `main`.
 - v1.2.2 (WP-2: #94, #95, #96, #97, #60; D-81, D-82) merged into `feature/v1.2.0` ("Merge v1.2.2", PR #101, merge commit `3bdf640`, CI run 51900908480 on head `8c701cc`; visible changes approved by Giovanni, independent review waived by him). Deployed to development as `f74fac1` (same app code). Its issues stay Awaiting release until v1.2.0 reaches `main`.
+- v1.2.3 (WP-1 and WP-2 audit fixes: #94, #95, #96, #89; parts of #60 and #48), PR #102 into `feature/v1.2.0`, milestone `v1.2.3`. Independent review waived by Giovanni 2026-12-26; no visual differences. Deployed to development (see above). Awaiting device acceptance and "Merge v1.2.3".
 ## Pending approvals
 - None.
 ## Waiting on Giovanni

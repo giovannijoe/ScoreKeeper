@@ -17,7 +17,7 @@ export function ScheduledGame({ plan, profiles, teamName, start = null, children
   const day = Date.parse(plan.date);
   const home = plan.side === 'home';
   const started = plan.status === 'started';
-  const pending = !!plan.pendingStartGameId || start?.link === 'pending';
+  const pending = start ? start.link === 'pending' : !!plan.pendingStartGameId;
   const refused = !pending && start?.link === 'refused';
   return <div className="scheduled-game">
     <div className="game-when">

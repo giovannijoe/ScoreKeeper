@@ -27,14 +27,17 @@ export function conflictLocalGameId(c: Pick<ConflictCopy, 'json'>): string | nul
 export interface CachedTeam { team: CloudTeam; records: TeamRecords; games: CloudGameRow[]; fetchedAt: string }
 export interface CachedGame { gameId: string; teamId: string; config: GameConfig; events: GameEvent[]; hashes: string[]; fetchedAt: string }
 
-export interface RosterRoleSnapshot { version: number; roles: ReadonlyMap<string, Role>; seen: ReadonlySet<string> }
+export interface RosterRoleSnapshot { version: number; roles: ReadonlyMap<string, Role>; seen: ReadonlySet<string>; startSignInId?: string }
 export const readableTeam = (membership: RosterRoleSnapshot, teamId: string, pendingCreate = false): boolean =>
   membership.version === 0 || membership.roles.has(teamId) || (pendingCreate && !membership.seen.has(teamId));
 export const readableGameTeam = (membership: RosterRoleSnapshot | null | undefined, teamId: string, pendingCreate = false): boolean =>
   !!membership && ((membership.version > 0 && membership.roles.has(teamId)) || (pendingCreate && !membership.seen.has(teamId)));
-interface StoredRosterRoles { requested: number; confirmed: number; roles: [string, Role][]; seen?: string[]; registrations?: [string, number][] }
+interface StoredRosterRoles { requested: number; confirmed: number; roles: [string, Role][]; seen?: string[]; registrations?: [string, number][]; startSignInId?: string }
 const emptyRosterRoles = (): StoredRosterRoles => ({ requested: 0, confirmed: 0, roles: [] });
-const rosterSnapshot = (state: StoredRosterRoles): RosterRoleSnapshot => ({ version: state.confirmed, roles: new Map(state.roles), seen: new Set(state.seen ?? state.roles.map(([teamId]) => teamId)) });
+const rosterSnapshot = (state: StoredRosterRoles): RosterRoleSnapshot => ({
+  version: state.confirmed, roles: new Map(state.roles), seen: new Set(state.seen ?? state.roles.map(([teamId]) => teamId)),
+  ...(state.startSignInId ? { startSignInId: state.startSignInId } : {}),
+});
 
 interface CacheEntry { userId: string; kind: 'team' | 'game'; value: CachedTeam | CachedGame }
 export class AckRegressionError extends Error {}
@@ -112,11 +115,6 @@ export class SyncStore {
   assignGame(userId: string, gameId: string, teamId: string): Promise<void> {
     return this.tx<void>('meta', 'readwrite', s => { const k = key('assign', userId), r = s.get(k); r.onsuccess = () => s.put({ ...(r.result ?? {}), [gameId]: teamId }, k); });
   }
-  /** D-81 (#96): set when this account's roles were read live from the server in the current sign-in session; removed at sign-out.
-   *  It only lets the last verified Scorer-or-above role start a new team game offline. It never grants a role for uploads. */
-  async hasStartAllowance(userId: string): Promise<boolean> { return (await this.get<string>('meta', key('start-allowance', userId))) !== undefined; }
-  grantStartAllowance(userId: string, at: string): Promise<void> { return this.tx<void>('meta', 'readwrite', s => { s.put(at, key('start-allowance', userId)); }); }
-  endStartAllowance(userId: string): Promise<void> { return this.tx<void>('meta', 'readwrite', s => { s.delete(key('start-allowance', userId)); }); }
   async hiddenGames(userId: string): Promise<Set<string>> { return new Set((await this.get<string[]>('meta', key('hidden', userId))) ?? []); }
   /** A game removed from this device is never downloaded into it again (it stays in the cloud for the team). */
   hideGame(userId: string, gameId: string): Promise<void> {
@@ -157,7 +155,7 @@ export class SyncStore {
     });
   }
 
-  async confirmRosterRoles(userId: string, check: number, roles: [string, Role][]): Promise<RosterRoleSnapshot> {
+  async confirmRosterRoles(userId: string, check: number, roles: [string, Role][], startSignInId?: string): Promise<RosterRoleSnapshot> {
     const { snapshot, changed } = await this.tx<{ snapshot: RosterRoleSnapshot; changed: boolean }>('meta', 'readwrite', (s, done) => {
       const k = key('roster-roles', userId), r = s.get(k);
       r.onsuccess = () => {
@@ -172,7 +170,8 @@ export class SyncStore {
           }
           for (const [teamId] of roles) { seen.add(teamId); registrations.delete(teamId); }
           changed = state.confirmed === 0 || old.size !== roles.length || seen.size !== oldSeen || roles.some(([teamId, role]) => old.get(teamId) !== role);
-          state = { ...state, confirmed: check, roles, seen: [...seen], registrations: [...registrations] };
+          changed ||= state.startSignInId !== startSignInId;
+          state = { ...state, confirmed: check, roles, seen: [...seen], registrations: [...registrations], startSignInId };
           s.put(state, k);
         }
         done({ snapshot: rosterSnapshot(state), changed });
@@ -224,6 +223,10 @@ export class SyncStore {
 
   // ---- Conflict copies: kept until the user removes them ----
   async addConflict(c: Omit<ConflictCopy, 'id'>): Promise<ConflictCopy> { const copy = { ...c, id: newId() }; await this.put('conflicts', copy.id, copy); return copy; }
+  async getConflict(userId: string, id: string): Promise<ConflictCopy | null> {
+    const copy = await this.get<ConflictCopy>('conflicts', id);
+    return copy?.userId === userId ? copy : null;
+  }
   async listConflicts(userId: string): Promise<ConflictCopy[]> { return (await this.all<ConflictCopy>('conflicts')).filter(c => c.userId === userId).sort((a, b) => a.createdAt.localeCompare(b.createdAt)); }
   removeConflict(id: string): Promise<void> { return this.del('conflicts', id); }
 

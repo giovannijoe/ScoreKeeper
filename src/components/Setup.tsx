@@ -50,13 +50,14 @@ function Roster({ batting, title, players, onChange, note, coed, across, badge, 
       </li>; })}</ol>
     <button type="button" className="secondary" onClick={() => onChange([...players, { id: uid(), name: '', number: '' }])}>+ Add {title === 'Batting order' ? 'batter' : 'bench player'}</button></section>;
 }
-export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManageTeams, onManageRules, onSaveTeam, canEditTeam, quick, profiles = [], scheduledProfile, globals, onQuickStart, step: routeStep, onStep, onEditPlan, onUnschedule, onDraftChange }: {
+export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManageTeams, onManageRules, onSaveTeam, canEditTeam, quick, profiles = [], scheduledProfile, globals, onQuickStart, step: routeStep, onStep, onEditPlan, onUnschedule, onDraftChange, startProblem }: {
   busy: boolean; onNext: (basics: Basics) => void; legacyBanner?: ReactNode; initial?: Basics | null; teams?: Team[]; onManageTeams?: () => void; /** v0.9.2: opens the Rule profiles screen. */ onManageRules?: () => void; onSaveTeam?: (team: Team, isNew: false, expected: Team) => Promise<boolean>; canEditTeam?: (team: Team) => boolean;
   step?: 'game' | 'lineup'; onStep?: (step: 'game' | 'lineup', back?: boolean) => void;
   quick?: QuickPrefs | null; profiles?: LeagueProfile[]; scheduledProfile?: LeagueProfile; globals?: GlobalDefaults; onQuickStart?: (config: GameConfig, basics: Basics) => void;
   /** v1.2.2 (#94): opens the prepared game's plan; offered only to Co-Captain or above (src/sync/permissions.ts). */ onEditPlan?: () => void;
   /** v1.2.2 (#94): "Start as an unscheduled game" clears the plan link on purpose; the setup so far is kept. */ onUnschedule?: (basics: Basics) => void;
   /** v1.2.2 (#60, D-82): a prepared setup's current values, kept as a local draft. */ onDraftChange?: (basics: Basics) => void;
+  startProblem?: (team: Team | undefined) => string | null;
 }) {
   // v0.6 Task 4: a returning user (last game started from a saved team that still exists) gets the quick layout, starting from the remembered selections.
   // Back from Confirm Game (initial) always wins over remembered selections. A new user, or one who never used a saved team, sees the original layout.
@@ -85,6 +86,7 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
   // Task 2: the starting batting order and bench come from the team's default lineup or a named preset ('default' | preset id). Roster data is read, never written, by moves made here.
   const [lineupChoice, setLineupChoice] = useState(initial?.lineupChoice ?? start0?.lineupChoice ?? 'default'); const [presetName, setPresetName] = useState(''); const [lineupNote, setLineupNote] = useState('');
   const team = teams.find(x => x.teamId === savedTeam);
+  const blockedStart = startProblem?.(team) ?? null;
   const applyLineup = (t: Team, choice: string) => { const spec = choice === 'default' ? t.defaultLineup : t.presets?.find(x => x.id === choice); const r = resolveLineup(t, spec); setLineup(r.lineup); setBench(r.bench); setLineupNote(''); };
   const loadTeam = (teamId: string) => { setSavedTeam(teamId); setLineupChoice('default'); const t = teams.find(x => x.teamId === teamId); if (!t) return; setTeamName(t.name); applyLineup(t, 'default'); };
   const chooseLineup = (choice: string) => { setLineupChoice(choice); if (team) applyLineup(team, choice); };
@@ -120,9 +122,10 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
   /** Problems on the Game page, checked when the game is started (its fields are hidden while the Lineup page shows; the page reopens on a problem). */
   const gameProblem = (data: FormData): string => !String(data.get('teamName') ?? '').trim() ? 'Enter your team’s name.' : !String(data.get('opponent') ?? '').trim() ? 'Enter the opponent.'
     : !/^\d{4}-\d{2}-\d{2}$/.test(String(data.get('date') ?? '')) ? 'Choose the game date.' : !(Number(innings) >= 1 && Number(innings) <= 12) ? 'Scheduled innings must be 1–12.' : !(Number(cap) >= 1 && Number(cap) <= 99) ? 'Run cap must be 1–99.' : '';
-  const toLineup = () => { setError(''); setStep('lineup'); window.scrollTo({ top: 0 }); };
+  const toLineup = () => { if (!blockedStart) { setError(''); setStep('lineup'); window.scrollTo({ top: 0 }); } };
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (blockedStart) return;
     if (step === 'game') { toLineup(); return; } // Enter on the Game page goes to the Lineup page, like Next
     const data = new FormData(event.currentTarget);
     const problem = gameProblem(data); if (problem) { setError(problem); setStep('game'); return; }
@@ -135,7 +138,7 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
   };
   /** Quick Start: validate the complete effective configuration (setup + saved profile + saved ROE) and create the game without the rules screen. */
   const quickStart = () => {
-    if (!form.current || !profile || !globals || !onQuickStart) return;
+    if (blockedStart || !form.current || !profile || !globals || !onQuickStart) return;
     const problem = gameProblem(new FormData(form.current)); if (problem) { setQuickErrors([problem]); setStep('game'); return; }
     const b = currentBasics(new FormData(form.current)), plan = quickPlan(b, profile, globals, uid(), team?.roeDefault);
     setQuickErrors(plan.problems);
@@ -256,10 +259,11 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
     {coed && unmarked.length > 0 && <p className="notice">Coed: tap M or F for {unmarked.map(p => p.name || 'a new player').join(', ')} on the Lineup page.</p>}
     {plan.unresolved.length > 0 && <p className="muted" aria-label="Rules that may need an umpire ruling">The umpire may have to rule on: {plan.unresolved.map(u => u.label.toLowerCase()).join(', ')}.</p>}
     {quickErrors.length > 0 && <div className="error" role="alert"><strong>Before Start:</strong><ul className="summary-list">{quickErrors.map(p => <li key={p}>{p}</li>)}</ul></div>}
-    <button type="button" className="primary full big" disabled={busy} onClick={quickStart}>Start game →</button>
+    <button type="button" className="primary full big" disabled={busy || !!blockedStart} onClick={quickStart}>Start game →</button>
   </section>;
   return <>{legacyBanner}
     <form ref={form} className="panel setup-form" onSubmit={submit} noValidate>
+      {blockedStart && <p className="notice" role="status">{blockedStart}</p>}
       <div hidden={step !== 'game'}>
         <div className="section-heading"><h2>1 · Game</h2>{plan && <span className="badge">Quick setup</span>}</div>
         <StepBar at="game" />
@@ -280,7 +284,7 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
         </div>
         {summary}
         {step === 'game' && error && <p className="error" role="alert">{error}</p>}
-        <div className="sticky-actions"><button type="button" className={`${plan ? 'secondary' : 'primary'} full big`} disabled={busy} onClick={toLineup}>Next · lineup →</button></div>
+        <div className="sticky-actions"><button type="button" className={`${plan ? 'secondary' : 'primary'} full big`} disabled={busy || !!blockedStart} onClick={toLineup}>Next · lineup →</button></div>
       </div>
       <div hidden={step !== 'lineup'}>
         <div className="section-heading"><h2>2 · Lineup</h2><button type="button" className="quiet small" onClick={() => { setError(''); setStep('game', true); }}>← Game</button></div>
@@ -292,8 +296,8 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
         {onManageTeams && <button type="button" className="secondary" onClick={onManageTeams}>Manage teams &amp; rosters</button>}
         {step === 'lineup' && error && <p className="error" role="alert">{error}</p>}
         {plan && quickErrors.length > 0 && <div className="error" role="alert"><strong>Before Start:</strong><ul className="summary-list">{quickErrors.map(p => <li key={p}>{p}</li>)}</ul></div>}
-        <div className="sticky-actions">{plan && <button type="button" className="primary full big" disabled={busy} onClick={quickStart}>Start game →</button>}
-          <button className={`${plan ? 'secondary' : 'primary'} full big`} disabled={busy}>Next · confirm league rules →</button></div>
+        <div className="sticky-actions">{plan && <button type="button" className="primary full big" disabled={busy || !!blockedStart} onClick={quickStart}>Start game →</button>}
+          <button className={`${plan ? 'secondary' : 'primary'} full big`} disabled={busy || !!blockedStart}>Next · confirm league rules →</button></div>
       </div>
     </form></>;
 }
@@ -302,9 +306,10 @@ function Status({ status, field, origin, onChange }: { status: FieldStatus; fiel
   return <span style={{ display: 'flex', gap: 'var(--space-1)', flexWrap: 'wrap', alignItems: 'center' }}><select aria-label={`${FIELD_LABELS[field]} status`} className={`status-chip ${status}`} style={{ width: 'auto', minHeight: 'var(--tap-min)', padding: 'var(--space-1) var(--space-2)' }} value={status} onChange={e => onChange(e.target.value as FieldStatus)}><option value="confirmed">confirmed</option><option value="proposed">proposed</option><option value="unconfirmed">unconfirmed</option></select>{origin === 'override' && <span className="status-chip override">changed for this game</span>}{origin === 'global' && <span className="status-chip proposed">global default</span>}</span>;
 }
 const MODES: [FenceMode, string][] = [['none', 'No fence (N/A)'], ['unlimited', 'Unlimited'], ['fixed', 'Fixed total C'], ['match', 'Match, then lead by K'], ['unconfirmed', 'Unconfirmed named mode']];
-export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, preferredProfile, teamRoe, pinnedProfile, publishTemplate }: {
+export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, preferredProfile, teamRoe, pinnedProfile, publishTemplate, startProblem }: {
   basics: Basics; profiles: LeagueProfile[]; globals: GlobalDefaults; busy: boolean; preferredProfile?: string;
   teamRoe?: boolean; pinnedProfile?: LeagueProfile;
+  startProblem?: string | null;
   onBack: () => void; onStart?: (config: GameConfig) => void;
   publishTemplate?: { draft: LeagueProfile; onPublish: (draft: LeagueProfile) => Promise<void> };
 }) {
@@ -348,7 +353,7 @@ export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, 
   const setCourtesy = (policy: CourtesyPolicy, sameBatterOnce: boolean) => setG(old => { const { courtesy: _old, ...rest } = old; return policy === 'none' ? rest : { ...rest, courtesy: { policy, sameBatterOnce } }; });
   const num = (v: string) => v === '' ? null : Number(v);
   const start = () => {
-    if (problems.length) return;
+    if (startProblem || problems.length) return;
     onStart?.(configFrom(basics, gameplay, resolved.league, resolved.stat, uid()));
   };
   const publish = async () => {
@@ -451,9 +456,10 @@ export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, 
       <p className="muted">Changing league rules later never changes this game.</p></section>}
     </>}
     {problems.length > 0 && <div className="error" role="alert"><strong>{publishTemplate ? 'Before publishing' : 'Before Start:'}</strong><ul className="summary-list">{problems.map(p => <li key={p}>{p}</li>)}</ul></div>}
+    {startProblem && <p className="notice" role="status">{startProblem}</p>}
     {message && <p className="info" role="status">{message}</p>}
     <div className="sticky-actions">{publishTemplate
       ? <button type="button" className="primary full big" disabled={publishing || busy || problems.length > 0 || !templateName.trim()} onClick={() => void publish()}>Publish version {profile.version}</button>
-      : <button className="primary full big" disabled={busy || problems.length > 0} onClick={start}>Start game →</button>}</div>
+      : <button className="primary full big" disabled={busy || !!startProblem || problems.length > 0} onClick={start}>Start game →</button>}</div>
   </div>;
 }

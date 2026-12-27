@@ -57,6 +57,7 @@ export interface TeamDashboardProps {
   /** v1.2.2 (#94): a game already started from a plan on this device (pending or refused link), and the repair action. */
   planStart?: (team: Team, plan: ScheduledPlan) => PlanStart | null;
   onRetryLink?: (team: Team, plan: ScheduledPlan) => void;
+  startProblem?: string | null;
 }
 
 const resultLabel = (result: 'W' | 'L' | 'T' | 'live'): string =>
@@ -97,6 +98,7 @@ export function TeamDashboard({
   onRestoreGame,
   planStart,
   onRetryLink,
+  startProblem,
 }: TeamDashboardProps) {
   const caps = teamCapabilities({ role, isOwner, deviceOnly });
   const badge = teamBadge({ role, isOwner, deviceOnly });
@@ -106,6 +108,7 @@ export function TeamDashboard({
   );
   const sorted = useMemo(() => sortGames(teamGames), [teamGames]);
   const nextPlan = upcomingPlans(team)[0] ?? null;
+  const nextStart = nextPlan ? planStart?.(team, nextPlan) ?? null : null;
   // The season is the year of the team's game dates (library seasonKey). With no games
   // yet, the next scheduled game's year is the useful season; then the current year.
   const seasonYear = sorted[0]?.summary.date.slice(0, 4)
@@ -114,7 +117,7 @@ export function TeamDashboard({
   const view = seasonView(teamGames, seasonKey(team.name, `${seasonYear}-01-01`));
   const kpis = view?.kpis;
   const recent = sorted.filter(game => isFinalGame(game)).slice(0, 3);
-  const action = primaryTeamAction({ team, games: teamGames, openGame, nextPlan }, caps);
+  const action = primaryTeamAction({ team, games: teamGames, openGame, nextPlan }, caps, !startProblem || !!nextStart);
   const resumeTarget = openGame && !isFinalGame(openGame)
     ? openGame
     : sorted.find(game => !isFinalGame(game)) ?? null;
@@ -226,7 +229,7 @@ export function TeamDashboard({
           : null;
       case 'start':
         return nextPlan && onStartPlan
-          ? <button type="button" className="primary big full" disabled={busy} onClick={() => onStartPlan(team, nextPlan)}>Start Scoring</button>
+          ? <button type="button" className="primary big full" disabled={busy} onClick={() => onStartPlan(team, nextPlan)}>{nextStart ? 'Open game' : 'Start Scoring'}</button>
           : null;
       case 'prepare':
         return nextPlan && (onPrepareLineup || onSectionChange)
@@ -269,7 +272,7 @@ export function TeamDashboard({
   </section>;
 
   const gamesSection = <section className="team-content" aria-label="Games">
-    <TeamGames team={current} games={gameSummaries} onOpenStats={onOpenStats} profiles={profiles} templates={templates}
+    <TeamGames team={current} games={gameSummaries} onOpenStats={onOpenStats} profiles={profiles} templates={templates} startProblem={startProblem}
       onChange={canEdit && caps.schedule ? replaceDraft : undefined}
       onCommit={canEdit && caps.schedule ? commit : undefined}
       canEdit={canEdit && caps.schedule}
@@ -325,7 +328,9 @@ export function TeamDashboard({
     <section className="panel" aria-labelledby="team-next-heading">
       <div className="section-heading"><h2 id="team-next-heading">Next game</h2></div>
       {nextPlan
-        ? <ScheduledGame plan={nextPlan} profiles={profiles} start={planStart?.(team, nextPlan) ?? null} />
+        ? <ScheduledGame plan={nextPlan} profiles={profiles} start={nextStart}>
+            {startProblem && !nextStart && <p className="muted" role="status">{startProblem}</p>}
+          </ScheduledGame>
         : <p className="muted">No upcoming games.</p>}
     </section>
 
