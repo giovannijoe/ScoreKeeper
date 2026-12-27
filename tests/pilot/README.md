@@ -3,8 +3,10 @@
 The **Pilot acceptance** workflow tests the deployed ScoreKeeper pilot at
 `scorekeeper-dev.pages.dev`. It runs separately from Validate scorekeeper
 and its simulated cloud. The pilot workflow must be on GitHub's default
-branch before GitHub exposes **Run workflow**. Pull requests run only
-typechecking, mailbox and diagnostic tests, and Playwright test discovery.
+branch before GitHub exposes **Run workflow**. Pull requests validate the
+registry, diagnostics, mailbox parsing, types and test discovery. The
+functional browser suite exercises the shared account and device helpers
+against the simulated cloud without pilot credentials.
 
 ## Set up the live run once
 
@@ -47,9 +49,12 @@ matches for the run's opponent so repeated runs can share a QA team.
 Check 2 verifies the cancelled plan's refusal in Account & sync. Check 3
 blocks cloud data requests during fresh sign-in to reliably reproduce the
 offline window. Check 6 attempts to re-invite the same Scorer afterward.
-Check 8 blocks background game list refreshes while leaving the live
-disposition check online. The Started card's known lifecycle limitation
-is outside that assertion.
+Check 8 blocks background game list refreshes but requires a live check
+of the game's discard status. The sync that shows the Started card can
+already put a copy in the library. The test checks that opening the card
+leaves that record and the active game unchanged, downloads no file and
+fetches no game config or plays. The Started card's known lifecycle
+limitation is outside that assertion.
 
 The workflow writes check results and short game IDs to the run summary
 and saves masked screenshots for failed checks. It uses the QA mailbox
@@ -60,6 +65,33 @@ game for the Captain. If a job is interrupted during a role or membership
 change, check the Scorer's access before running again. A clean full run
 of the v1.2.3 plan on the specified build emits the pass phrase. The
 workflow has read-only GitHub permissions.
+
+## Choose coverage for a patch
+
+Keep **Build** equal to the exact version and commit in About. Use the
+**Plan** and **Checks** fields to reuse scenarios on a later build.
+Preflight lists the selected scenarios in the summary without executing
+them. Live mode runs preflight automatically.
+
+| Purpose | Plan | Checks |
+| --- | --- | --- |
+| Original release acceptance on `v1.2.3 (df2ea3e)` | `v1.2.3` | `all` |
+| Investigate just the two discard failures on that build | `v1.2.3` | `8,9` |
+| Quick scoring and cloud save on another build | `regression` | `smoke` |
+| Patch affecting removal or discard | `regression` | `smoke,discard` |
+| Patch affecting permissions and draft privacy | `regression` | `smoke,access,setup` |
+
+Groups are **smoke** (1), **prepared** (1, 2), **access** (3, 4),
+**setup** (5, 6), **conflict** (7) and **discard** (8, 9). Overlapping
+checks run once. Check 6 temporarily removes team membership and runs last.
+The regression plan's `all` runs the current catalog. Only the full original
+release plan on its pinned build can print the v1.2.3 pass phrase.
+
+Choose groups from the user-visible changes in the patch. A new behavior
+still needs its own acceptance criteria. Cover deterministic cases in
+regular CI and add a live scenario when it needs the deployed app or real
+services. After a test fix reaches main, use **Run workflow** for a new
+run. Re-running an old job uses the old test code.
 
 ## If a live run stops during setup
 
@@ -75,9 +107,8 @@ same cloud team.
 ## Add a scenario
 
 Implement a `Scenario` in `scenarios/` with a check number, title and
-`run(pilot)`. Register it in the applicable plan in `plan.ts`. Reuse
-`app.ts` for UI, device, identity and cloud operations. Use
+`run(pilot)`. Add it to the catalog and its group in `plan.ts`, then extend
+`plan.test.ts`. Reuse `app.ts` for UI, device, identity and cloud operations. Use
 `pilot.opponent()` for isolation and `pilot.track(id)` when a game ID
-becomes available. For a new plan, add a separate registry entry and
-select it by ID from the workflow. Put cases that revoke access after the
-cases that depend on that access, and restore roles in a `finally` block.
+becomes available. Add a separate release entry only if its scope needs to
+be pinned. Put cases that revoke access after the cases that depend on that access, and restore roles in a `finally` block.
