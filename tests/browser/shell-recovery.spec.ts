@@ -79,16 +79,20 @@ test('a browser stuck on the v0.9.0 worker is recovered by publishing this build
   // worker's own activate step must remove the v0.9.0 shell cache, and the poll below fails with the states reached if it does not.
   await page.close(); page = await context.newPage();
   const retire = await context.newCDPSession(page);
-  await retire.send('ServiceWorker.enable'); await retire.send('ServiceWorker.skipWaiting', { scopeURL: `${host.origin}/` }); await retire.detach();
+  await retire.send('ServiceWorker.enable');
   await page.goto(`${host.origin}/`); await appVisible(page);
-  await expect.poll(() => page.evaluate(async () => {
+  // The deployed worker may still be installing when the window closes. skipWaiting sent before it reaches `waiting` is a no-op, so
+  // repeat it while the same final condition is checked. This models DevTools' "skipWaiting" without racing the browser's install.
+  await expect.poll(async () => {
+    try { await retire.send('ServiceWorker.skipWaiting', { scopeURL: `${host.origin}/` }); } catch { /* no waiting worker yet, or it just activated */ }
     const registration = await navigator.serviceWorker.getRegistration();
     return {
       oldShellCache: (await caches.keys()).some(name => name.includes('v090')),
       installing: registration?.installing?.state ?? null, waiting: registration?.waiting?.state ?? null, active: registration?.active?.state ?? null,
     };
-  }), { timeout: 20_000, message: 'the deployed worker should have replaced the v0.9.0 worker once its window was closed' })
+  }, { timeout: 20_000, message: 'the deployed worker should have replaced the v0.9.0 worker once its window was closed' })
     .toEqual({ oldShellCache: false, installing: null, waiting: null, active: 'activated' });
+  await retire.detach();
   await page.reload(); await appVisible(page);
   await page.reload(); await appVisible(page);
   const marker = await page.evaluate(() => new Promise(resolve => {
