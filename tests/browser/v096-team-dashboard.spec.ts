@@ -504,3 +504,37 @@ test.describe('v1.2.4 one record per game', () => {
     }
   });
 });
+
+test('#100: a signed-out device can reopen a live scheduled game and its Final leaves Started', async ({ page }) => {
+  await openSetup(page);
+  await importTeams(page, [SLUGGERS]);
+  await tap(page, 'Manage teams & rosters');
+  await tap(page, 'Edit Sluggers');
+  await section(page, 'Games').click();
+  await tap(page, '+ Schedule a game');
+  const editor = page.getByRole('region', { name: 'Scheduled game' });
+  await editor.getByLabel('Opponent').fill('Local Owls');
+  await editor.getByLabel('Game date').fill('2026-12-28');
+  await tap(page, 'Save scheduled game');
+  await section(page, 'Overview').click();
+  await startPreparedGame(page, 'Local Owls', '2026-12-28');
+  const id = await activeId(page);
+  await strikeout(page);
+
+  await page.goto('/#/teams/team-sluggers/games');
+  const started = page.getByRole('list', { name: 'Started scheduled games' });
+  await started.getByRole('button', { name: 'Open game' }).click();
+  await expect(page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
+  expect(await activeId(page)).toBe(id);
+  await tap(page, 'Game ⋯');
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'End game', exact: true }).click();
+  await dialog.getByRole('button', { name: /^Keep actual score/ }).click();
+  await dialog.getByLabel(/Reason \/ umpire decision \(required\)/).fill('Time');
+  await dialog.getByRole('button', { name: 'End Game', exact: true }).click();
+  await expect(page.getByText('Final', { exact: true })).toBeVisible();
+
+  await page.goto('/#/teams/team-sluggers/games');
+  await expect(started).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Team games' }).getByText(/(?:Win|Loss|Tie) \d+–\d+/u)).toBeVisible();
+});

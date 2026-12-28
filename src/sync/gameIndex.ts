@@ -7,7 +7,7 @@ import type { CloudGameRow } from './gateway.ts';
 /** The game's state for the team. The server's row decides for a team game; the device's copy for a device-only game. */
 export type GameLifecycle = 'live' | 'final' | 'discarded';
 /** The copy's relationship to the team on this device (audit 3.1, principle 4). */
-export type CopyState = 'scoring-here' | 'following' | 'device-only' | 'needs-review' | 'not-here';
+export type CopyState = 'scoring-here' | 'following' | 'device-only' | 'needs-review' | 'not-here' | 'unknown';
 /** Who holds scoring, as far as this device knows (the same values as the sync snapshot's `scorer`). */
 export type Holder = 'this-device' | 'other-device' | 'nobody' | 'unknown';
 
@@ -21,8 +21,10 @@ export interface LocalCopy {
   team?: { teamId: string; uploads: boolean };
   /** The device team chosen at Start (device-only games). */
   deviceTeamId?: string;
-  /** Plays on this copy the team has not accepted (0 when all are accepted, or the copy never uploads). */
-  unsent: number;
+  /** Plays the team has not accepted. Null when acceptance of the local history cannot be established. */
+  unsent: number | null;
+  /** The upload or the prepared link requires review, or the histories demonstrably diverge. */
+  needsReview?: boolean;
 }
 export interface GameIndexInput {
   /** The team record: game rows of teams this account may read (including discarded rows). */
@@ -44,7 +46,7 @@ export interface GameIndexEntry {
   acceptedVersion: number | null;
   /** Plays on this device's copy; null when it is not here. */
   localPlays: number | null;
-  unsent: number;
+  unsent: number | null;
   holder: Holder;
   planId: string | null;
   open: boolean;
@@ -69,9 +71,14 @@ export function gameIndex(input: GameIndexInput): Map<string, GameIndexEntry> {
     const holder: Holder = row ? holderOfRow(row, input.device)
       : copy?.team ? (copy.team.uploads ? 'this-device' : 'unknown') : 'this-device';
     let state: CopyState;
-    if (input.conflicts.has(id)) state = 'needs-review';
-    else if (row) state = !copy ? 'not-here' : holder === 'this-device' ? 'scoring-here' : copy.unsent > 0 ? 'needs-review' : 'following';
-    else if (copy?.team) state = copy.team.uploads ? 'scoring-here' : 'following';
+    if (input.conflicts.has(id) || copy?.needsReview) state = 'needs-review';
+    else if (row) {
+      if (!copy) state = 'not-here';
+      else if (holder === 'this-device' && copy.team?.uploads) state = 'scoring-here';
+      else if (copy.unsent === null) state = 'unknown';
+      else state = copy.unsent > 0 ? 'needs-review' : 'following';
+    }
+    else if (copy?.team) state = copy.team.uploads ? 'scoring-here' : 'unknown';
     else state = 'device-only';
     out.set(id, {
       gameId: id,
@@ -80,7 +87,7 @@ export function gameIndex(input: GameIndexInput): Map<string, GameIndexEntry> {
       copy: state,
       acceptedVersion: row ? row.version : null,
       localPlays: copy ? copy.plays : null,
-      unsent: copy?.unsent ?? 0,
+      unsent: copy ? copy.unsent : 0,
       holder,
       planId: plans.get(id) ?? null,
       open: copy?.open ?? false,

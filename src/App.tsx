@@ -659,8 +659,15 @@ export default function App() {
     return planStartState(plan, recorded, holdsGame);
   };
   void draftEpoch;
-  /** v1.2.4 (#100): a started plan's game from the sync engine's game index (src/sync/gameIndex.ts). */
-  const linkedGame = (gameId: string) => cloud?.snap?.index?.get(gameId) ?? null;
+  /** A device plan has its own saved game even when no cloud sync engine is running. */
+  const linkedGame = (gameId: string) => {
+    const saved = library?.find(row => row.gameId === gameId && row.deviceTeamId);
+    if (saved?.deviceTeamId) {
+      const status = readableGame?.config.id === gameId ? readableGame.view.status : saved.status;
+      return { teamId: saved.deviceTeamId, lifecycle: status === 'complete' ? 'final' as const : 'live' as const };
+    }
+    return cloud?.snap?.index?.get(gameId) ?? null;
+  };
   /** Keep a prepared setup as a local draft with the saved team it began from (#60). Never after its game started. */
   const keepSetupDraft = (b: Basics) => {
     const teamId = b.savedTeamId, planId = b.scheduledPlanId;
@@ -1147,10 +1154,24 @@ export default function App() {
   const openScheduledPlan = (team: Team, plan: ScheduledPlan) => {
     if (!isCurrentAccount() || !teams.some(t => t.teamId === team.teamId)) return;
     if (plan.status === 'started') {
-      if (!plan.startedGameId) return;
+      const gameId = plan.startedGameId;
+      if (!gameId) return;
       void (async () => {
-        try { await openLatest(plan.startedGameId!, 'That game was not opened.', 'That started game is not available on this device yet. Sync, then try again.'); }
-        catch (e) { setError(e instanceof Error ? e.message : 'That game could not be opened.'); }
+        try {
+          if (!teamCopy(team.teamId)) {
+            const { rows } = await readLibraryShelf(await gameScope());
+            if (!isCurrentAccess()) return;
+            const saved = rows.find(row => row.gameId === gameId && row.deviceTeamId === team.teamId);
+            const parsed = saved && importBackup(saved.json);
+            if (!parsed || !parsed.ok || parsed.state.config.id !== gameId) {
+              setError('That started game is not available on this device.');
+              return;
+            }
+            await openGame(parsed.state, null);
+          } else {
+            await openLatest(gameId, 'That game was not opened.', 'That started game is not available on this device yet. Sync, then try again.');
+          }
+        } catch (e) { setError(e instanceof Error ? e.message : 'That game could not be opened.'); }
       })();
       return;
     }

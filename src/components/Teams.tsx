@@ -50,7 +50,7 @@ interface TeamsProps {
   /** v1.2.2 (#94): a game already started from this plan on this device (pending or refused link), and the repair action. */
   planStart?: (team: Team, plan: ScheduledPlan) => PlanStart | null;
   /** v1.2.4 (#100): a started plan's game from the game index. */
-  linkedGame?: (gameId: string) => GameIndexEntry | null;
+  linkedGame?: (gameId: string) => Pick<GameIndexEntry, 'teamId' | 'lifecycle'> | null;
   onRetryLink?: (team: Team, plan: ScheduledPlan) => void;
 }
 export type TeamGroup = 'owned' | 'member' | 'device';
@@ -335,7 +335,7 @@ export function TeamGames({ team, games, onOpenStats, profiles = [], templates =
   /** v1.2.2 (#97, D-68): the other draft changes Save scheduled game and Cancel game also save. */
   otherChanges?: readonly string[];
   /** v1.2.4 (#100): the started plan's game, from the game index (src/sync/gameIndex.ts); null while this device does not know it. */
-  linkedGame?: (gameId: string) => GameIndexEntry | null;
+  linkedGame?: (gameId: string) => Pick<GameIndexEntry, 'teamId' | 'lifecycle'> | null;
   /** Saving or cancelling a scheduled game commits the team at once (it uploads for a cloud team), instead of leaving a device-only
    *  draft that waits for Save team. Resolves false when the team was not saved; the change is then kept in the draft. */
   onCommit?: (team: Team) => Promise<boolean>;
@@ -354,8 +354,11 @@ export function TeamGames({ team, games, onOpenStats, profiles = [], templates =
     const entry = p.startedGameId ? linkedGame?.(p.startedGameId) ?? null : null;
     return entry?.teamId === team.teamId ? entry : null;
   };
-  const started = (team.scheduledGames ?? []).filter(p => !p.deletedAt && p.status === 'started' && showsAsStarted(startedGame(p)));
-  const mine = games.filter(g => g.teamName.trim().toLowerCase() === team.name.trim().toLowerCase()).sort((a, b) => b.date.localeCompare(a.date));
+  const linkedPlans = (team.scheduledGames ?? []).filter(p => !p.deletedAt && p.status === 'started');
+  const started = linkedPlans.filter(p => showsAsStarted(startedGame(p)));
+  const linkedFinalIds = new Set(linkedPlans.filter(p => startedGame(p)?.lifecycle === 'final').map(p => p.startedGameId));
+  const mine = games.filter(g => (g.status === 'complete' && linkedFinalIds.has(g.gameId))
+    || g.teamName.trim().toLowerCase() === team.name.trim().toLowerCase()).sort((a, b) => b.date.localeCompare(a.date));
   const text = { W: 'Win', L: 'Loss', T: 'Tie', live: 'In progress' } as const;
   const newPlan = (): ScheduledPlan => {
     const r = resolveLineup(team, team.defaultLineup);

@@ -152,6 +152,8 @@ export class SyncEngine {
   private roleCheckedAt = -Infinity;
   /** #99: true once a pull has read the team lists in this session; before that the index reads the cached lists. */
   private rowsPulled = false;
+  /** Library replays are immutable. Reuse their hashes across refreshes while the replay is in memory. */
+  private indexHashes = new WeakMap<GameState, string[]>();
   private roleRequest: Promise<void> | null = null;
   private localRosterRoles: RosterRoleSnapshot = this.snap.membership;
 
@@ -519,11 +521,40 @@ export class SyncEngine {
     }
   }
   private async upload(teamId: string, state: GameState): Promise<UploadResult> {
-    try { return await uploadGame(this.ctx, teamId, state); }
-    catch (e) {
+    try {
+      const recovered = await this.recoverDownloadAck(teamId, state);
+      if (recovered) return recovered;
+      return await uploadGame(this.ctx, teamId, state);
+    } catch (e) {
       if (isGatewayError(e, 'forbidden')) return { kind: 'refused', code: 'NOT_A_MEMBER', detail: PROBLEM.forbidden };
       throw e;
     }
+  }
+
+  /** A download and its acknowledgement use separate stores. The cache is written before the
+   * local copy, so it can identify a possible interrupted install even after a restart. */
+  private async recoverDownloadAck(teamId: string, state: GameState): Promise<UploadResult | null> {
+    const { store, userId, gateway } = this.ctx;
+    const id = state.config.id;
+    const ack = await store.getAck(userId, id);
+    if (!ack || ack.teamId !== teamId || ack.review || ack.ackVersion >= state.events.length) return null;
+    const cached = await store.getGameCache(userId, id);
+    if (!cached || cached.teamId !== teamId || !keepsHistory(state, cached)) return null;
+
+    const localVersion = state.events.length;
+    if (cached.hashes[ack.ackVersion] !== ack.ackHash) return null;
+    const live = await gateway.gameDisposition(teamId, id);
+    // Require a live, matching head. A stale cache must never acknowledge plays lost in a
+    // server rollback, plays in a discarded game, or any local tail the team has not accepted.
+    if (!live || live.discarded_at || live.version < localVersion) return null;
+    const proof = live.version >= cached.hashes.length
+      ? (await downloadGame(this.ctx, teamId, id, { version: live.version, head_hash: live.head_hash })).cached
+      : cached;
+    if (proof.hashes[live.version] !== live.head_hash || proof.hashes[localVersion] !== cached.hashes[localVersion]) return null;
+    this.assertAccount();
+    // The download proves the plays were accepted. It does not confer scoring authority.
+    await store.advanceAck(userId, { ...ack, ackVersion: localVersion, ackHash: proof.hashes[localVersion] });
+    return { kind: 'cloud-saved', version: localVersion, head: null };
   }
 
   // ---- Pull ----
@@ -552,27 +583,29 @@ export class SyncEngine {
     const active = await this.o.local.activeGame();
     const fresh: GameState[] = [], provenance = new Map<string, string>();
     let followed = false;
-    this.rows = new Map();
+    // Publish the full team list before a single game's download can fail.
+    const rows = new Map<string, CloudGameRow>();
     for (const p of pulled) {
       if (!this.roles.has(p.team.teamId)) continue;
       const cache = await this.ctx.store.getTeamCache(this.ctx.userId, p.team.teamId);
-      for (const row of cache?.games ?? []) {
-        if (row.team_id !== p.team.teamId) continue;
-        this.rows.set(row.id, row);
-        if (row.discarded_at || hidden.has(row.id) || row.version === 0) continue;
-        const have = active?.config.id === row.id ? active : library.get(row.id);
-        if (have && have.events.length >= row.version) continue; // nothing newer (a different history is found when uploading)
-        if (active?.config.id === row.id) {
-          // The open game is never written underneath, except a clean follower's copy (#98): see followOpen.
-          try { if (await this.followOpen(row, active)) followed = true; }
-          catch (e) { if (isGatewayError(e, 'unreachable') || isGatewayError(e, 'signed-out')) throw e; this.problems.set(row.id, `This game could not be downloaded: ${e instanceof Error ? e.message : String(e)}`); }
-          continue;
-        }
-        try { fresh.push((await downloadGame(this.ctx, p.team.teamId, row.id, row)).state); provenance.set(row.id, row.team_id); }
-        catch (e) { if (isGatewayError(e, 'unreachable') || isGatewayError(e, 'signed-out')) throw e; this.problems.set(row.id, `This game could not be downloaded: ${e instanceof Error ? e.message : String(e)}`); }
-      }
+      for (const row of cache?.games ?? []) if (row.team_id === p.team.teamId) rows.set(row.id, row);
     }
+    this.assertAccount();
+    this.rows = rows;
     this.rowsPulled = true;
+    for (const row of rows.values()) {
+      if (row.discarded_at || hidden.has(row.id) || row.version === 0) continue;
+      const have = active?.config.id === row.id ? active : library.get(row.id);
+      if (have && have.events.length >= row.version) continue; // nothing newer (a different history is found when uploading)
+      if (active?.config.id === row.id) {
+        // The open game is never written underneath, except a clean follower's copy (#98): see followOpen.
+        try { if (await this.followOpen(row, active)) followed = true; }
+        catch (e) { if (isGatewayError(e, 'unreachable') || isGatewayError(e, 'signed-out')) throw e; this.problems.set(row.id, `This game could not be downloaded: ${e instanceof Error ? e.message : String(e)}`); }
+        continue;
+      }
+      try { fresh.push((await downloadGame(this.ctx, row.team_id, row.id, row)).state); provenance.set(row.id, row.team_id); }
+      catch (e) { if (isGatewayError(e, 'unreachable') || isGatewayError(e, 'signed-out')) throw e; this.problems.set(row.id, `This game could not be downloaded: ${e instanceof Error ? e.message : String(e)}`); }
+    }
     if (fresh.length) await withDeviceGameDisposition(async () => {
       this.assertAccount();
       const hiddenNow = await this.ctx.store.hiddenGames(this.ctx.userId);
@@ -622,7 +655,7 @@ export class SyncEngine {
     const games: GameSync[] = [];
     const startList = await this.o.local.preparedStarts?.list() ?? [];
     const starts = new Map(startList.map(s => [s.gameId, s.prepared]));
-    const uploading = new Map<string, { teamId: string; unsent: number }>();
+    const uploading = new Map<string, { teamId: string; unsent: number; needsReview: boolean }>();
     for (const g of await this.candidates()) {
       if (!canRead(g.teamId)) continue;
       const id = g.state.config.id, ack = await this.ctx.store.getAck(this.ctx.userId, id), u = deriveUnsynced(g.state.config, g.state.events, ack);
@@ -630,7 +663,7 @@ export class SyncEngine {
       const unsynced = blocked ? g.state.events.length : u.kind === 'events' ? u.events.length : u.kind === 'not-uploaded' ? g.state.events.length : 0;
       const conflict = conflictFor(id), row = this.rows.get(id) ?? null;
       const refused = prepared?.link === 'refused' || prepared?.link === 'conflict';
-      uploading.set(id, { teamId: g.teamId, unsent: unsynced });
+      uploading.set(id, { teamId: g.teamId, unsent: unsynced, needsReview: refused || !!ack?.review || u.kind === 'mismatch' });
       const scoringAccessLost = this.localRosterRoles.roles.get(g.teamId) === 'viewer'
         && (unsynced > 0 || blocked || u.kind === 'not-uploaded');
       games.push({
@@ -672,7 +705,7 @@ export class SyncEngine {
     this.emit({ ...patch, games, conflicts, index, teams: teams.sort((a, b) => a.name.localeCompare(b.name)) });
   }
   /** #99: gather this account's facts on this device and hand them to the pure selector (src/sync/gameIndex.ts). Reads only. */
-  private async readIndex(canRead: (teamId: string) => boolean, conflicts: readonly ConflictCopy[], uploading: ReadonlyMap<string, { teamId: string; unsent: number }>,
+  private async readIndex(canRead: (teamId: string) => boolean, conflicts: readonly ConflictCopy[], uploading: ReadonlyMap<string, { teamId: string; unsent: number; needsReview: boolean }>,
     starts: readonly BoundStart[], teams: readonly Team[]): Promise<GameIndex> {
     const { store, userId, gateway } = this.ctx;
     let rows: CloudGameRow[];
@@ -697,7 +730,18 @@ export class SyncEngine {
         : tm?.kind === 'cloud' ? { teamId: tm.teamId, uploads: false }
         : row && tm?.kind !== 'device' ? { teamId: row.team_id, uploads: false } : undefined;
       if (team && !canRead(team.teamId)) continue;
-      local.push({ gameId: id, plays: s.events.length, final: s.view.status === 'complete', open: active?.config.id === id, unsent: up?.unsent ?? 0,
+      let unsent = up?.unsent ?? null;
+      let needsReview = up?.needsReview ?? false;
+      if (team && row?.team_id === team.teamId) {
+        const proof = await this.indexHistory(row, s);
+        if (proof) {
+          unsent = proof.unsent;
+          needsReview ||= proof.diverged;
+        } else {
+          unsent = null;
+        }
+      }
+      local.push({ gameId: id, plays: s.events.length, final: s.view.status === 'complete', open: active?.config.id === id, unsent, needsReview,
         ...(team ? { team } : {}), ...(!team && tm?.kind === 'device' ? { deviceTeamId: tm.teamId } : {}) });
     }
     const conflicted = new Set<string>();
@@ -711,6 +755,27 @@ export class SyncEngine {
     for (const s of starts) if (s.prepared.link !== 'detached') plans.push({ teamId: s.teamId, planId: s.prepared.planId, gameId: s.gameId });
     return gameIndex({ rows, local, conflicts: conflicted, plans, device: { userId, deviceId: gateway.deviceId } });
   }
+  /** Use only the listed head or a verified cached chain containing that head. A shorter local
+   * log and a newer list row alone cannot prove that the histories agree. */
+  private async indexHistory(row: CloudGameRow, state: GameState): Promise<{ unsent: number | null; diverged: boolean } | null> {
+    const { config, events } = state;
+    let local = this.indexHashes.get(state);
+    if (!local) {
+      try { local = chainHashes(config, events); }
+      catch { return null; } // A legacy copy may not have a cloud-compatible encoding.
+      this.indexHashes.set(state, local);
+    }
+    if (local[row.version] === row.head_hash) return { unsent: events.length - row.version, diverged: false };
+    if (local[0] !== row.config_hash) return { unsent: events.length, diverged: true };
+    const cached = await this.ctx.store.getGameCache(this.ctx.userId, row.id);
+    if (cached?.teamId === row.team_id && cached.hashes[row.version] === row.head_hash) {
+      let common = 0;
+      while (common < Math.min(events.length, row.version) && local[common + 1] === cached.hashes[common + 1]) common++;
+      return { unsent: events.length - common, diverged: common < Math.min(events.length, row.version) };
+    }
+    return local.length > row.version ? { unsent: null, diverged: true } : null;
+  }
+
   /** Who may score a game, as far as this device knows. A game this device created and has not uploaded is its own. */
   scorerOf(gameId: string, neverUploaded = false): Scorer {
     const row = this.rows.get(gameId);

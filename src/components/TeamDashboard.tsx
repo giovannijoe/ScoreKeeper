@@ -58,7 +58,7 @@ export interface TeamDashboardProps {
   /** v1.2.2 (#94): a game already started from a plan on this device (pending or refused link), and the repair action. */
   planStart?: (team: Team, plan: ScheduledPlan) => PlanStart | null;
   /** v1.2.4 (#100): a started plan's game from the game index. */
-  linkedGame?: (gameId: string) => GameIndexEntry | null;
+  linkedGame?: (gameId: string) => Pick<GameIndexEntry, 'teamId' | 'lifecycle'> | null;
   onRetryLink?: (team: Team, plan: ScheduledPlan) => void;
   startProblem?: string | null;
 }
@@ -146,7 +146,7 @@ export function TeamDashboard({
   const current = canEdit ? (edit?.draft ?? team) : team;
   const dirty = canEdit && edit !== null;
   const stale = canEdit && edit !== null && !sameSavedTeam(edit.baseline, team);
-  const gameSummaries = useMemo<LibrarySummary[]>(() => teamGames.map(game => game.summary), [teamGames]);
+  const gameSummaries = useMemo<LibrarySummary[]>(() => games.map(game => game.summary), [games]);
 
   const keepDraft = (next: { draft: Team; baseline: Team; token: string | null }): string | null => {
     setErrors([]);

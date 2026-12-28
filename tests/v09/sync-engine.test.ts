@@ -13,6 +13,7 @@ import type { LocalData } from '../../src/sync/engine.ts';
 import { GatewayError } from '../../src/sync/gateway.ts';
 import { explainGame, formatDiagnostics } from '../../src/sync/diagnostics.ts';
 import { keepsHistory } from '../../src/sync/history.ts';
+import { showsAsStarted } from '../../src/sync/gameIndex.ts';
 import type { Role } from '../../src/sync/gateway.ts';
 import { createGame, replay } from '../../src/domain/engine.ts';
 import { statsCsv, importBackup, backupJson } from '../../src/domain/export.ts';
@@ -571,6 +572,7 @@ test('v1.2.2 (#94, #96): a refused offline start link is reported to the device 
   assert.deepEqual([...w.cloud.games.keys()], [], 'a rejected start never becomes an independent game');
   assert.equal(w.cloud.scheduled.get(t.teamId)?.get(plan.id)?.started_game_id, null);
   assert.equal(status(a, 'g-refused')?.status, 'conflict');
+  assert.equal(a.engine.snapshot().index?.get('g-refused')?.copy, 'needs-review');
   await a.engine.syncNow();
   assert.equal(refusals.length, 1, 'reported once');
   assert.deepEqual([...w.cloud.games.keys()], []);
@@ -897,6 +899,8 @@ test('#98: an open copy with plays the cloud lacks is never written underneath, 
   await b.engine.syncNow();
   assert.deepEqual((await b.local.activeGame())?.events.map(e => e.id), mine.events.map(e => e.id), 'the open copy keeps its own plays');
   assert.equal((await b.local.activeGame())?.config.id, id);
+  assert.equal(b.engine.snapshot().index?.get(id)?.copy, 'needs-review');
+  assert.equal(b.engine.snapshot().index?.get(id)?.unsent, 1);
 });
 test('#98: an open copy with an open Conflict is never written underneath', async () => {
   const { w, a, b, s, id } = await followerWorld('c98');
@@ -972,3 +976,66 @@ test('#99: before the first pull, the index reads the cached team list (offline 
   assert.equal(restarted.snapshot().index?.get('g-o99')?.lifecycle, 'final');
   assert.equal(restarted.snapshot().index?.get('g-o99')?.copy, 'following');
 });
+
+
+test('#99/#100: an interrupted play download keeps the complete team game list', async () => {
+  const { w, a, b, s, id } = await followerWorld('partial');
+  const later = 'g-z-later', teamId = 't-partial';
+  const other = scoreMore(newGame(later), 4);
+  a.local.score(other); await a.engine.assign(later, teamId); await a.engine.syncNow();
+  await b.engine.syncNow();
+  assert.equal(await a.engine.discardForTeam(later), null);
+  await b.engine.syncNow();
+  assert.equal(b.engine.snapshot().index?.get(later)?.lifecycle, 'discarded');
+  b.local.gameTeams = async () => new Map([id, later].map(key => [key, { kind: 'cloud', teamId }]));
+  a.local.score(scoreMore(s, 1)); await a.engine.syncNow();
+  const read = b.ctx.gateway.gameEvents.bind(b.ctx.gateway);
+  b.ctx.gateway.gameEvents = async (gameId, after) => {
+    if (gameId === id) throw new GatewayError('unreachable', 'Interrupted download');
+    return read(gameId, after);
+  };
+  await b.engine.syncNow();
+  assert.equal(b.engine.snapshot().phase, 'offline');
+  const list = await b.ctx.store.getTeamCache(w.mate.id, teamId);
+  assert.ok(list?.games.find(r => r.id === later)?.discarded_at);
+  assert.equal(b.engine.snapshot().index?.get(later)?.lifecycle, 'discarded');
+  assert.equal(showsAsStarted(b.engine.snapshot().index?.get(later)), false);
+  b.ctx.gateway.gameEvents = read;
+  assert.ok((await a.ctx.gateway.undiscardGame(later)).ok);
+  await b.engine.syncNow();
+  assert.equal(b.engine.snapshot().index?.get(later)?.lifecycle, 'live');
+  assert.equal(showsAsStarted(b.engine.snapshot().index?.get(later)), true);
+});
+
+for (const path of ['receipt failure', 'closed library', 'explicit download'] as const) {
+  test(`#98/#110: accepted events after handoff are not re-sent after ${path}`, async () => {
+    const w = world(), a = w.device(w.owner, 'a'), b = w.device(w.mate, 'b');
+    const id = 'g-receipt', teamId = 't-receipt';
+    await a.engine.shareTeam(team(teamId)); await invite(w, a, teamId, w.mate, 'scorer');
+    a.local.score(scoreMore(newGame(id), 6)); await a.engine.assign(id, teamId); await a.engine.syncNow();
+    assert.equal(await a.engine.release(id), null);
+    await b.engine.syncNow();
+    const claim = await b.engine.becomeScorer(id, 'claim'); assert.ok('state' in claim);
+    const done = finish(scoreMore(claim.state, 2));
+    b.local.score(done); await b.engine.syncNow();
+    if (path === 'closed library') a.local.open(null);
+    if (path === 'explicit download') {
+      const opened = await a.engine.latest(id, { install: async (state) => { a.local.score(state); return true; } });
+      assert.ok(opened.ok);
+    } else {
+      const advance = a.ctx.store.advanceAck.bind(a.ctx.store);
+      if (path === 'receipt failure') a.ctx.store.advanceAck = async () => { throw new Error('Local receipt write failed'); };
+      try { await a.engine.syncNow(); } finally { a.ctx.store.advanceAck = advance; }
+    }
+    assert.deepEqual(a.local.game(id)?.events, done.events);
+    const append = a.ctx.gateway.appendEvents.bind(a.ctx.gateway);
+    let attempts = 0;
+    a.ctx.gateway.appendEvents = (...args) => { attempts++; return append(...args); };
+    const restarted = new SyncEngine({ ctx: a.ctx, local: a.local, now: () => 0 });
+    await restarted.syncNow();
+    assert.equal(attempts, 0);
+    assert.equal((await a.ctx.store.getAck(w.owner.id, id))?.ackVersion, done.events.length);
+    assert.equal((await a.ctx.store.listConflicts(w.owner.id)).length, 0);
+    assert.deepEqual(cloudIds(w, id), done.events.map(e => e.id));
+  });
+}

@@ -140,11 +140,14 @@ The game index (`src/sync/gameIndex.ts`) is a pure selector with one entry per
 game ID this account may read on this device. Each entry gives the team ID,
 the lifecycle (live, Final or discarded, from the team's game row; a
 device-only game from its own copy), the copy state (scoring here, following,
-device only, needs review, not here), the accepted version, the local and
-unsent plays, the scoring holder and the plan link. It is not a store and holds
+device only, needs review, not here, or unknown), the accepted version, the local
+and unsent plays, the scoring holder and the plan link. A refused link or proven
+divergence needs review. When the accepted history cannot be established, the
+unsent count is null. It is not a store and holds
 no totals. The engine builds it on every refresh and publishes it on the sync
 snapshot as `index`. Before the first pull in a session it reads the cached team
-lists, so it also works after an offline start.
+lists, so it also works after an offline start. Each pull publishes the complete
+team game list before downloading individual play histories.
 
 A device that follows a game with it open now receives newer accepted plays,
 including the Final, within one sync (#98). The open copy is written only when
@@ -153,12 +156,17 @@ no open Conflict, and the downloaded history contains every play of it. The app
 then writes through `persist` with the scoring slot's revision check, keeps the
 copy's team binding and does not change the view. A former scorer's copy that
 follows this way moves its acknowledgement forward to the accepted version.
+If a download leaves an old acknowledgement, the next upload attempt checks
+the cached history against the current cloud head. When that proves every local
+play was accepted, it repairs the acknowledgement and skips the append.
 A scorer's copy, or any copy with a local tail or a Conflict, is still never
 written underneath.
 
 A started plan's card follows its game (#100): it stays under **Started** while
 the game is live or while this device does not know the game's state, and leaves
-when the game is Final or discarded for the team. A restore brings it back.
+when the game is Final or discarded for the team. An available linked Final result
+stays under Saved games after a team rename. Device-only plans use their local
+game binding. A restore brings a live game back to Started.
 Removing or repointing a started plan stays in #48 (WP-9).
 
 The parity report (`src/sync/gameParity.ts`) compares, per team and year, the
