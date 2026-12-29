@@ -72,6 +72,11 @@ test('a browser stuck on the v0.9.0 worker is recovered by publishing this build
     }
     return false;
   }), { timeout: 20_000 }).toBe(true);
+  // The poll above sees the page copy while the deployed worker may still be fetching the other shell files. skipWaiting below only acts
+  // on a worker that has reached `waiting`; sent earlier it does nothing and the old worker stays active (v1.2.4 CI run 52371481888). So wait
+  // for the install to finish first: the worker is then waiting, already active, or redundant, and the poll after the swap reports which.
+  await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.installing?.state ?? null),
+    { timeout: 20_000, message: 'the deployed worker should finish installing' }).toBeNull();
   // v0.9.4 (B-117): "idle" is not guaranteed. The old worker can stay busy with the page load it answered with the refused copy, and the browser
   // then holds the swap, and any reload or page load behind it, until it retires that worker: up to minutes. Main CI run 48901082567 hung on
   // the reload for 118 s; closing the window first still hung on the next page load in K3 on macOS. So, in this test only, do at once what the

@@ -15,6 +15,7 @@ import { ScheduledGame } from './ScheduledGame.tsx';
 import { rosterDraftStore, sameSavedTeam } from '../storage/rosterDrafts.ts';
 import type { DraftContext } from '../storage/rosterDrafts.ts';
 import { TeamGames, TeamLineups } from './Teams.tsx';
+import type { GameIndexEntry } from '../sync/gameIndex.ts';
 import { TeamAccess } from './Cloud.tsx';
 
 export interface TeamDashboardProps {
@@ -56,6 +57,8 @@ export interface TeamDashboardProps {
   onRestoreGame?: (gameId: string) => Promise<string | null>;
   /** v1.2.2 (#94): a game already started from a plan on this device (pending or refused link), and the repair action. */
   planStart?: (team: Team, plan: ScheduledPlan) => PlanStart | null;
+  /** v1.2.4 (#100): a started plan's game from the game index. */
+  linkedGame?: (gameId: string) => Pick<GameIndexEntry, 'teamId' | 'lifecycle'> | null;
   onRetryLink?: (team: Team, plan: ScheduledPlan) => void;
   startProblem?: string | null;
 }
@@ -99,6 +102,7 @@ export function TeamDashboard({
   planStart,
   onRetryLink,
   startProblem,
+  linkedGame,
 }: TeamDashboardProps) {
   const caps = teamCapabilities({ role, isOwner, deviceOnly });
   const badge = teamBadge({ role, isOwner, deviceOnly });
@@ -142,7 +146,7 @@ export function TeamDashboard({
   const current = canEdit ? (edit?.draft ?? team) : team;
   const dirty = canEdit && edit !== null;
   const stale = canEdit && edit !== null && !sameSavedTeam(edit.baseline, team);
-  const gameSummaries = useMemo<LibrarySummary[]>(() => teamGames.map(game => game.summary), [teamGames]);
+  const gameSummaries = useMemo<LibrarySummary[]>(() => games.map(game => game.summary), [games]);
 
   const keepDraft = (next: { draft: Team; baseline: Team; token: string | null }): string | null => {
     setErrors([]);
@@ -280,7 +284,8 @@ export function TeamDashboard({
       onStartPlan={onStartPlan ? plan => onStartPlan(current, plan) : undefined}
       planStart={planStart ? plan => planStart(current, plan) : undefined}
       onRetryLink={onRetryLink ? plan => onRetryLink(current, plan) : undefined}
-      otherChanges={canEdit && edit ? draftChanges(edit.baseline, edit.draft) : []} />
+      otherChanges={canEdit && edit ? draftChanges(edit.baseline, edit.draft) : []}
+      linkedGame={linkedGame} />
     {caps.score && onImportGames && <div className="library-file"><h3>Import games</h3>
       <p className="muted">{deviceOnly ? `Games in the file are added to ${current.name} on this device.` : `Games in the file are added to ${current.name} and upload to the cloud for every member.`}</p>
       <div className="button-row"><label className="secondary file-picker">Import games (JSON)<input type="file" accept="application/json,.json" disabled={busy}

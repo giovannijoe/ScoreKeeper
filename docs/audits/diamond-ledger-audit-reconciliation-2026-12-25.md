@@ -618,6 +618,12 @@ Work package names are working titles. Branch names follow the minor-branch rule
 - **Regression and migration.** The open-game protection for a holder with unsent plays stays. No persisted format change.
 - **If work stops here.** Correct states and no stuck followers. The labels are still old.
 
+**v1.2.4 audit follow-up ([PR #109](https://github.com/giovannijoe/ScoreKeeper/pull/109)).**
+- #99 publishes the full team game list before individual downloads. The index flags refused links and divergent copies, and leaves the unsent count unknown when it cannot verify the history.
+- #98 and #110 repair a stale acknowledgement when the current cloud history proves every local play was accepted. The same check covers open followers, closed copies and explicit downloads.
+- #100 keeps a linked Final visible after a rename. Device-only schedules use the saved local link. Server-side plan removal and repointing remain in #48 (WP-9).
+- Seven local regression checks failed before the fixes. Afterward, 26 targeted tests and TypeScript passed. The full suite, build, CI, signed-out browser scenario, pilot checks and second review are pending.
+
 ### WP-3b Copy states and discard everywhere
 
 - **Outcome.**
