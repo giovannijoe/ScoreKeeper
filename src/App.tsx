@@ -79,7 +79,7 @@ import { newId } from './newId.ts';
 import { cloudLibrary, localGameWriteGuard, mayReadGame, readGameScope, readRosterShelf, saveCloudGame } from './storage/scopedAccess.ts';
 
 const id = (): string => newId();
-export const BUILD = 'v1.2.5';
+export const BUILD = 'v1.2.6';
 declare const __BUILD_COMMIT__: string | undefined;
 /** v1.2.1 (#91): the commit this build came from (vite.config.ts), so two development deploys of one version can be told apart. */
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ === 'string' ? __BUILD_COMMIT__ : '';

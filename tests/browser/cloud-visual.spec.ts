@@ -110,7 +110,7 @@ test('cloud screens: Home, Team Overview, sign in, account and team access, unsy
   await a.page.getByRole('button', { name: 'Team access' }).click();
   const access = a.page.getByRole('region', { name: 'Access' });
   await expect(access).toBeVisible();
-  await expect(access.getByText(/^Members could not be loaded\./)).toBeVisible({ timeout: 15_000 });
+  await expect(access.getByText(/^Members and invitations could not be loaded\./)).toBeVisible({ timeout: 15_000 });
   await appLink(a.page, 'HOME').click();
   await expect(a.page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
   await tap(a.page, 'Resume');

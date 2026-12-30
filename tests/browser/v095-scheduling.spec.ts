@@ -95,7 +95,8 @@ test.describe('scheduled games', () => {
     await back(owner.page);
 
     // The Scorer starts it with the cloud unreachable. The plan marker is written in the account-scoped copy.
-    // The join flow leaves this page on Account & sync, where Sync now is available.
+    // WP-5a (NEW-9): joining opens the team screen; Sync now is on Account & sync.
+    await openAccount(scorer.page);
     await tap(scorer.page, 'Sync now');
     await expect(scorer.page.getByRole('region', { name: 'Teams in the cloud' }).getByRole('listitem').filter({ hasText: team })).toContainText('In the cloud', { timeout: 30_000 });
     await openTeams(scorer.page);
