@@ -36,7 +36,8 @@ against the simulated cloud without pilot credentials.
 
 ## Run
 
-Open **Actions → Pilot acceptance → Run workflow**. Use **preflight** to
+Open **Actions → Pilot acceptance → Run workflow** and keep **Use workflow
+from** on `main`. Use **preflight** to
 verify the exact About version and commit without sign-in. For a live run
 select **live**, the plan ID and `all` or a comma-separated list such as
 `2,4,7`. A run checks the expected build before touching the QA team.
@@ -79,6 +80,26 @@ change, check the Scorer's access before running again. A clean full run
 of the v1.2.3 plan on the specified build emits the pass phrase. The
 workflow has read-only GitHub permissions.
 
+## Choose the code to test
+
+The workflow definition and the `pilot-qa` environment stay on `main`.
+**Test ref** chooses whose pilot tests (and app code) run. It defaults to
+`deploy/development`, the branch the pilot site is deployed from, so the
+tests match the deployed app. **Build** defaults to `auto`, which expects
+About to show the `BUILD` label in `src/App.tsx` and the short commit of
+**Test ref**, for example `v1.2.7 (f15d450)`. The run summary names the
+ref, the commit and the expected build.
+
+| Purpose | Test ref | Build |
+| --- | --- | --- |
+| Accept what is on the pilot site now | `deploy/development` | `auto` |
+| New or fixed pilot tests on a branch, against the deployed build | `v1.2.7`, `feature/v1.2.0` or `automation/<name>` | The exact About value |
+| Repeat the v1.2.3 release acceptance | `main` | `v1.2.3 (df2ea3e)` with plan `v1.2.3` (that build must be deployed) |
+
+Accepted refs are `deploy/development`, `main`, `feature/vX.Y.Z`,
+`vX.Y.Z`, `automation/<name>` and commit SHAs in this repository. A live
+run gives that code the QA secrets, so run only refs you have reviewed.
+
 ## Choose coverage for a patch
 
 Keep **Build** equal to the exact version and commit in About. Use the
@@ -105,8 +126,8 @@ release plan on its pinned build can print the v1.2.3 pass phrase.
 Choose groups from the user-visible changes in the patch. A new behavior
 still needs its own acceptance criteria. Cover deterministic cases in
 regular CI and add a live scenario when it needs the deployed app or real
-services. After a test fix reaches main, use **Run workflow** for a new
-run. Re-running an old job uses the old test code.
+services. A test fix takes effect on its branch: run it with that
+**Test ref**. Re-running an old job reuses its old inputs and test code.
 
 ## If a live run stops during setup
 
