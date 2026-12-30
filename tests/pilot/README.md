@@ -103,10 +103,10 @@ ref, the commit and the expected build.
 | Purpose | Test ref | Build |
 | --- | --- | --- |
 | Accept what is on the pilot site now | `deploy/development` | `auto` |
-| New or fixed pilot tests on a branch, against the deployed build | `v1.2.7`, `feature/v1.2.0` or `automation/<name>` | The exact About value |
+| New or fixed pilot tests on a branch, against the deployed build | `v1.3.1`, `feature/v1.3.x` or `automation/<name>` | The exact About value |
 | Repeat the v1.2.3 release acceptance | `main` | `v1.2.3 (df2ea3e)` with plan `v1.2.3` (that build must be deployed) |
 
-Accepted refs are `deploy/development`, `main`, `feature/vX.Y.Z`,
+Accepted refs are `deploy/development`, `main`, `feature/vX.Y.x` (D-90), `feature/vX.Y.Z`,
 `vX.Y.Z`, `automation/<name>` and commit SHAs in this repository. A live
 run gives that code the QA secrets, so run only refs you have reviewed.
 
