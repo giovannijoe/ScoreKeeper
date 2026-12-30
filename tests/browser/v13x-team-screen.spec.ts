@@ -1,13 +1,13 @@
 // v1.3.x WP-7 (#70, #72, #85, #71, #131): one team screen for every signed-in path (D-94), hidden sections explained, Back to the
 // origin, in-game Teams showing the game's team, Discarded games in the team's Games, no duplicate Quick links, signed-in TEAMS
-// without Setup-era controls, and a Standard User's team on this device. Red-first: each test fails on feature/v1.3.x at 36e238e
+// without Setup-era controls, a Standard User's team on this device, and the Captain's preview of a discarded game (G9, Requirement 14). Red-first: each test fails on feature/v1.3.x at 36e238e
 // at the step named in the verification map of .kiro/specs/v1.3.x-team-game-navigation/requirements.md.
 import { expect, test } from '@playwright/test';
-import { allow, device, email, nextSeq, openAccount, signIn, SIM_URL, startFor, strikeout } from './cloud-support.ts';
+import { activeId, allow, device, email, nextSeq, openAccount, signIn, SIM_URL, startFor, strikeout } from './cloud-support.ts';
 import { gameTab, openGameStats, tap } from './support.ts';
 import {
-  appLink, discardForTeam, endGame, gameNav, goHome, invite, join, listItem, openTeamFromHome, scoreText, statsView, syncedCloudTeam,
-  schedulePlan, syncNow, teamPrimary, teamSection, teamSections,
+  appLink, discardForTeam, endGame, gameNav, gamePage, gamePageUrl, gamePageView, goHome, invite, join, libraryKeys, listItem,
+  openTeamFromHome, playByPlay, scoreText, statsView, syncedCloudTeam, syncNow, teamPrimary, teamSection, teamSections,
 } from './v13x-support.ts';
 
 const OWNER_SECTIONS = ['Overview', 'Roster', 'Games', 'Access'], MEMBER_SECTIONS = ['Overview', 'Roster', 'Games'];
@@ -206,19 +206,32 @@ test.describe('v1.3.x one team screen', () => {
     } finally { await p.context.close(); }
   });
 
-  test('W1: the Setup of a scheduled game never says "plan" (Requirement 33, D-97)', async ({ browser }) => {
-    const ownerEmail = email('w1-owner'), team = `W1 ${nextSeq()}`;
+  test('G9: a Captain previews a team-discarded game from the team\'s Discarded games, with Restore as its only action (Requirement 14)', async ({ browser }) => {
+    const ownerEmail = email('g9-owner'), team = `G9 ${nextSeq()}`;
     const a = await device(browser);
     try {
       await syncedCloudTeam(a.page, ownerEmail, team);
-      await schedulePlan(a.page, team, 'Wording Owls', '2099-05-01');
+      await startFor(a.page, team, { opponent: 'Gone Owls', date: '2026-12-29' });
+      const id = await activeId(a.page);
+      await strikeout(a.page);
+      await endGame(a.page);
+      await openGameStats(a.page);
+      await discardForTeam(a.page, 'Gone Owls');
+      const before = await libraryKeys(a.page);
       await openTeamFromHome(a.page, team);
-      await tap(a.page, 'Start Scoring');
-      await expect(a.page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
-      // Red today: Setup offers "Edit the plan".
-      await expect(a.page.getByRole('button', { name: 'Edit the scheduled game', exact: true })).toBeVisible();
-      await expect(a.page.getByText(/\bplans?\b/i)).toHaveCount(0);
-      await expect(a.page.getByRole('button', { name: /\bplans?\b/i })).toHaveCount(0);
+      await teamSection(a.page, 'Games').click();
+      // Red today: Discarded games are listed only under Access, with no preview.
+      const discarded = a.page.getByRole('region', { name: 'Discarded games' });
+      await expect(discarded).toBeVisible({ timeout: 30_000 });
+      await listItem(discarded, 'Gone Owls').getByRole('button', { name: 'View game' }).click();
+      await expect(a.page).toHaveURL(gamePageUrl(id));
+      await gamePageView(a.page, 'Play-by-play').click();
+      await expect(playByPlay(a.page).getByRole('listitem')).not.toHaveCount(0);
+      await expect(gamePage(a.page).getByRole('button', { name: 'Restore' })).toBeVisible();
+      for (const other of ['Discard for the team', 'Reopen this game', 'Take over scoring', 'Resume', 'Save game file']) {
+        await expect(gamePage(a.page).getByRole('button', { name: other, exact: true })).toHaveCount(0);
+      }
+      expect(await libraryKeys(a.page)).toEqual(before);
     } finally { await a.context.close(); }
   });
 });

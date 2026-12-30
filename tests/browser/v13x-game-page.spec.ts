@@ -9,8 +9,8 @@ import { dialog, freezeClock, gameTab, openGame, openGameStats, openWithLibrary,
 import { withBases } from '../v05/helpers.ts';
 import type { GameState } from '../../src/domain/types.ts';
 import {
-  appLink, discardForTeam, endGame, escapeRe, expectNoDialog, gameNav, gamePage, gamePageBack, gamePageHref, gamePageUrl, gamePageView,
-  goHome, hasActiveGame, invite, join, libraryKeys, listItem, openTeamFromHome, playByPlay, schedulePlan, scoreRegion, scoreText,
+  appLink, endGame, escapeRe, expectNoDialog, gameNav, gamePage, gamePageBack, gamePageHref, gamePageUrl, gamePageView,
+  goHome, hasActiveGame, invite, join, listItem, openTeamFromHome, playByPlay, schedulePlan, scoreRegion, scoreText,
   startPreparedGame, statsView, syncedCloudTeam, syncNow, teamPrimary, teamSection,
 } from './v13x-support.ts';
 
@@ -240,35 +240,6 @@ test.describe('v1.3.x Game page for team games (signed in)', () => {
         await gamePageView(a.page, 'Play-by-play').click();
         await expect(playByPlay(a.page).getByRole('listitem')).not.toHaveCount(0);
       });
-    } finally { await a.context.close(); }
-  });
-
-  test('G9: a Captain previews a team-discarded game from the team\'s Discarded games, with Restore as its only action (Requirement 14)', async ({ browser }) => {
-    const ownerEmail = email('g9-owner'), team = `G9 ${nextSeq()}`;
-    const a = await device(browser);
-    try {
-      await syncedCloudTeam(a.page, ownerEmail, team);
-      await startFor(a.page, team, { opponent: 'Gone Owls', date: '2026-12-29' });
-      const id = await activeId(a.page);
-      await strikeout(a.page);
-      await endGame(a.page);
-      await openGameStats(a.page);
-      await discardForTeam(a.page, 'Gone Owls');
-      const before = await libraryKeys(a.page);
-      await openTeamFromHome(a.page, team);
-      await teamSection(a.page, 'Games').click();
-      // Red today: Discarded games are listed only under Access, with no preview.
-      const discarded = a.page.getByRole('region', { name: 'Discarded games' });
-      await expect(discarded).toBeVisible({ timeout: 30_000 });
-      await listItem(discarded, 'Gone Owls').getByRole('button', { name: 'View game' }).click();
-      await expect(a.page).toHaveURL(gamePageUrl(id));
-      await gamePageView(a.page, 'Play-by-play').click();
-      await expect(playByPlay(a.page).getByRole('listitem')).not.toHaveCount(0);
-      await expect(gamePage(a.page).getByRole('button', { name: 'Restore' })).toBeVisible();
-      for (const other of ['Discard for the team', 'Reopen this game', 'Take over scoring', 'Resume', 'Save game file']) {
-        await expect(gamePage(a.page).getByRole('button', { name: other, exact: true })).toHaveCount(0);
-      }
-      expect(await libraryKeys(a.page)).toEqual(before);
     } finally { await a.context.close(); }
   });
 

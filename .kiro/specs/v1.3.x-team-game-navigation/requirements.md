@@ -1,6 +1,6 @@
 # Requirements Document: v1.3.x Team and game navigation
 
-**Status: draft for Giovanni's review, 2026-12-30. Not approved.** `design.md` and `tasks.md` are not written yet. This folder has no `.config.kiro`, because Kiro does not document that file's format. To register the spec, create it in the IDE (Feature, Requirements-First) under this folder name and keep this file.
+**Status: draft for Giovanni's review, 2026-12-30. Not approved.** Written directly, without Kiro's spec workflow, so the folder has no `.config.kiro` (D-101). See `design.md` and `tasks.md`.
 
 ## Introduction
 
@@ -18,10 +18,11 @@ Sources:
 - `docs/audits/pilot-feedback-2026-12-20-issue-proposal.md`, items N3, N4, N5, N15 and N18
 - the issues listed below
 
-Acceptance criteria carry test IDs in brackets. The red-first browser tests for WP-6 and WP-7 are in:
-- `tests/browser/v13x-game-page.spec.ts`
-- `tests/browser/v13x-team-screen.spec.ts`
-- `tests/browser/v13x-return-to-scoring.spec.ts`
+Acceptance criteria carry test IDs in brackets. The red-first browser tests for WP-6, WP-7 and #133 are in:
+- `tests/browser/v13x-game-page.spec.ts` (WP-6)
+- `tests/browser/v13x-team-screen.spec.ts` (WP-7, including G9)
+- `tests/browser/v13x-return-to-scoring.spec.ts` (WP-7)
+- `tests/browser/v13x-wording.spec.ts` (#133)
 
 Each test names its requirement. WP-4 tests, unit tests and property tests are written with `design.md` and `tasks.md`, because they depend on function names the design has not chosen yet.
 
@@ -78,11 +79,10 @@ Settled on 2026-12-30:
 - #69 is approved (D-100).
 - Branches: the approved spec is committed to `feature/v1.3.x`. The sub-branches are `v1.3.1` (WP-6, Game page), `v1.3.2` (WP-4, team season) and `v1.3.3` (WP-7, team screen and return to scoring). #133 is committed directly to `feature/v1.3.x`. Each red-first test file moves to the branch whose code turns it green.
 
-Still open:
-1. **The team's main action (D-95 (3)).**
-   - D-95 says "Start scoring today's plan". Today's rule uses the next upcoming scheduled game and has a Prepare Lineup step for Co-Captains and above when its lineup is empty (`primaryTeamAction` in `src/domain/teamActions.ts`).
-   - This draft keeps both, which matters because D-95 (2) lists past-dated scheduled games after today's and future ones, so the next upcoming scheduled game is today's on game day.
-   - **Recommended:** confirm this reading. Requirement 28 states it.
+- The team's main action (D-95 (3)) keeps the current reading: the next upcoming scheduled game, with the Prepare Lineup step (D-102). Requirement 28 states it.
+- The spec is written directly, without Kiro's spec workflow (D-101).
+
+No open points remain.
 
 ## Glossary
 
@@ -411,7 +411,7 @@ Source: #70; D-95 (2); IA-06.
 
 ### Requirement 28: The team's main action
 
-Source: #70; D-95 (3); IA-06; open point 1.
+Source: #70; D-95 (3), D-102; IA-06.
 
 #### Acceptance Criteria
 
@@ -493,13 +493,12 @@ Source: #133; D-97.
 
 ## D-84 compliance
 
-`design.md` and `tasks.md` are not written yet. The design and task links are added when they are.
 
 | Principle | Acceptance | Design | Verification |
 |---|---|---|---|
-| Cloud-first, offline resilient | The cloud record is authoritative for team seasons (1.1 to 1.4, 3.1, 3.2). Local saves come first, and scoring never waits: viewing never writes the Scoring_Slot (8.1), and Return to scoring works offline (26.3). The Game_Page works offline for held games (13.2). Guest and device-only games stay local (2.1, 12.1, 25.3) | To be linked | G1, G4, G7, G8, R1; pilot check 12 (#123) |
-| One entity, one consistent experience | One Game_Page per game ID from every entry point (7.1, 7.2). One Team_Screen from every signed-in path (18.1, 21.1). One game file (15.1). The same actions for the same role from the Capability_Mirror (10.1). The same season on every device (1.3). Back returns to the origin (9.1, 20.1) | To be linked | G2, G5, G10, S1, S4, R4 |
-| Minimum user intervention | Plain screen words, with no internal terms (33.1). No prompt when viewing or returning (13.4, 26.3). Hidden sections explain themselves (19.1). A removed download stays removed (13.1). Adding a device-only game is the one meaningful decision, confirmed in plain language (4.3) | To be linked | G8, S2, R1, W1; #69 tests with WP-4 |
+| Cloud-first, offline resilient | The cloud record is authoritative for team seasons (1.1 to 1.4, 3.1, 3.2). Local saves come first, and scoring never waits: viewing never writes the Scoring_Slot (8.1), and Return to scoring works offline (26.3). The Game_Page works offline for held games (13.2). Guest and device-only games stay local (2.1, 12.1, 25.3) | [Game page](design.md#game-page-requirements-6-to-8-10-to-13-15-16), [Team record and season](design.md#team-record-and-season-wp-4-requirements-1-to-5), [Return to scoring and Home](design.md#return-to-scoring-and-home-requirements-26-to-29) | G1, G4, G7, G8, R1; pilot check 12 (#123); tasks [B4, B5](tasks.md#b-v131-wp-6-game-page-82-55), [C2, C3, C8](tasks.md#c-v132-wp-4-team-season-68-69-121-122-123-124-132), [D7](tasks.md#d-v133-wp-7-team-screen-home-and-return-to-scoring-70-72-85-71-131) |
+| One entity, one consistent experience | One Game_Page per game ID from every entry point (7.1, 7.2). One Team_Screen from every signed-in path (18.1, 21.1). One game file (15.1). The same actions for the same role from the Capability_Mirror (10.1). The same season on every device (1.3). Back returns to the origin (9.1, 20.1) | [Routes and Back](design.md#routes-and-back-requirements-6-9-17-20), [Game page](design.md#game-page-requirements-6-to-8-10-to-13-15-16), [Team screen](design.md#team-screen-requirements-18-to-25-14), [Authorization and the capability mirror](design.md#authorization-and-the-capability-mirror) | G2, G5, G10, S1, S4, R4; tasks [B2, B3, B6, B8](tasks.md#b-v131-wp-6-game-page-82-55), [C2](tasks.md#c-v132-wp-4-team-season-68-69-121-122-123-124-132), [D2, D3, D6, D9](tasks.md#d-v133-wp-7-team-screen-home-and-return-to-scoring-70-72-85-71-131) |
+| Minimum user intervention | Plain screen words, with no internal terms (33.1). No prompt when viewing or returning (13.4, 26.3). Hidden sections explain themselves (19.1). A removed download stays removed (13.1). Adding a device-only game is the one meaningful decision, confirmed in plain language (4.3) | [Game page](design.md#game-page-requirements-6-to-8-10-to-13-15-16), [Team screen](design.md#team-screen-requirements-18-to-25-14), [Team record and season](design.md#team-record-and-season-wp-4-requirements-1-to-5) | G8, S2, R1, W1; tasks [A2](tasks.md#a-featurev13x-direct-commits), [B4](tasks.md#b-v131-wp-6-game-page-82-55), [C5](tasks.md#c-v132-wp-4-team-season-68-69-121-122-123-124-132), [D5, D7](tasks.md#d-v133-wp-7-team-screen-home-and-return-to-scoring-70-72-85-71-131) |
 
 ## Verification map: red-first browser tests
 
@@ -513,7 +512,7 @@ Source: #133; D-97.
 | G6 | 11 | `v13x-game-page.spec.ts` | Home lists a teammate's live game under Unfinished games with Resume (IA-06) |
 | G7 | 12 | `v13x-game-page.spec.ts` | No play-by-play for a guest's past game |
 | G8 | 13 | `v13x-game-page.spec.ts` | Offline, Home's Recent scores cannot be tapped and there is no Game page |
-| G9 | 14 | `v13x-game-page.spec.ts` | Discarded games are only in Access, without a preview |
+| G9 | 14 | `v13x-team-screen.spec.ts` (with #85, WP-7) | Discarded games are only in Access, without a preview |
 | G10 | 15 | `v13x-game-page.spec.ts` | Game ⋯ saves "Save game file (JSON)" as `diamond-ledger-v0.5-backup.json` |
 | G11 | 16, 9 | `v13x-game-page.spec.ts` | `#/games/...` is not a route |
 | G12 (guest, signed in) | 17 | `v13x-game-page.spec.ts` (two tests) | A bare launch opens Score for any game in the slot, including a Final (D-47) |
@@ -530,7 +529,7 @@ Source: #133; D-97.
 | R3 | 27 | `v13x-return-to-scoring.spec.ts` | Home has "Unfinished games" with Resume for any game |
 | R4 | 28 | `v13x-return-to-scoring.spec.ts` | The following device's main action is "Resume Scoring" (the scoring device's guard passes) |
 | R5 | 27 | `v13x-return-to-scoring.spec.ts` | Past-dated scheduled games are not marked |
-| W1 | 33 | `v13x-team-screen.spec.ts` | Setup of a scheduled game shows "Edit the plan" |
+| W1 | 33 | `v13x-wording.spec.ts` | Setup of a scheduled game shows "Edit the plan" |
 | R6 | 29 | `v13x-return-to-scoring.spec.ts` | Rule profiles is reachable only from Setup; Join a team only on Account |
 
 G4 (property test), the criteria marked "with the design", and the WP-4 tests are written with `design.md` and `tasks.md`.
