@@ -173,7 +173,7 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
   const planNote = pinned && <div className="rule-field">
     <p className="muted">The team, opponent, date and side come from the scheduled game and are fixed here. Today’s lineup can still change.</p>
     <div className="button-row">
-      {onEditPlan && <button type="button" className="secondary small" onClick={onEditPlan}>Edit the plan</button>}
+      {onEditPlan && <button type="button" className="secondary small" onClick={onEditPlan}>Edit the scheduled game</button>}
       {onUnschedule && <button type="button" className="secondary small" disabled={busy} onClick={unschedule}>Start as an unscheduled game</button>}
     </div></div>;
   // v0.8.1: "Your team" is the first field of the Game page, so playing for another team (another league) is one choice, not a long scroll.

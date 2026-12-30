@@ -115,7 +115,7 @@ test.describe('v1.2.2 prepared games start once, as prepared', () => {
       await expect(a.page.getByLabel('Game date')).toHaveAttribute('readonly', '');
       await expect(a.page.getByLabel('Playing for')).toBeDisabled();
       await expect(a.page.getByRole('group', { name: 'We are' }).getByRole('button', { name: 'Home · bat bottom' })).toBeDisabled();
-      await expect(a.page.getByRole('button', { name: 'Edit the plan' })).toBeVisible();
+      await expect(a.page.getByRole('button', { name: 'Edit the scheduled game' })).toBeVisible();
       await expect(a.page.getByRole('button', { name: 'Start as an unscheduled game' })).toBeVisible();
 
       // Today's lineup still changes (D-24): Cy goes to the bench.

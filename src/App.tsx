@@ -755,7 +755,7 @@ export default function App() {
         if (!planTeam || !plan || plan.status !== 'scheduled' || plan.deletedAt) { setError('This scheduled game can no longer be started here. Choose Start as an unscheduled game, or open it from the team’s schedule.'); return; }
         if (planStartFor(planTeam, plan)) { setError('A game was already started from this scheduled game on this device. Open it from the team’s schedule.'); return; }
         const wrong = identityMismatches({ savedTeamId: teamId, opponent: config.opponent, date: config.date, side: config.side }, planTeam, plan);
-        if (wrong.length) { setError(`This game no longer matches its scheduled game (${wrong.map(f => IDENTITY_LABEL[f]).join(', ')}). Start it as an unscheduled game, or edit the plan.`); return; }
+        if (wrong.length) { setError(`This game no longer matches its scheduled game (${wrong.map(f => IDENTITY_LABEL[f]).join(', ')}). Start it as an unscheduled game, or edit the scheduled game.`); return; }
       }
       const copy = teamId && teamCopy(teamId);
       if (copy && accountId) {
