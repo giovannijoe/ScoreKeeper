@@ -13,12 +13,17 @@ test('patches can combine existing coverage without a new version registration',
   assert.deepEqual(ids('regression', 'smoke,discard'), [1, 8, 9]);
   assert.deepEqual(ids('regression', 'setup,access,conflict,6'), [3, 4, 5, 7, 6]);
   assert.deepEqual(ids('regression', 'prepared,smoke,1'), [1, 2]);
-  assert.deepEqual(ids('regression', 'all'), ids('v1.2.3', 'all'));
+  // The regression catalog grows; the v1.2.3 release plan stays pinned to checks 1-9. Check 6 still runs last.
+  assert.deepEqual(ids('regression', 'all'), [1, 2, 3, 4, 5, 7, 8, 9, 10, 6]);
+  assert.deepEqual(ids('regression', 'handoff,conflict'), [7, 10]);
+  assert.deepEqual(ids('regression', '6,10'), [10, 6]);
 });
 
 test('unknown plans, empty groups and mixed invalid selections fail closed', () => {
   assert.throws(() => ids('unknown', 'all'));
-  for (const bad of ['smoke,typo', '8,', 'discard,10', 'all,1', 'constructor', 'toString']) {
+  assert.throws(() => ids('v1.2.3', '10'));
+  assert.throws(() => ids('v1.2.3', 'handoff'));
+  for (const bad of ['smoke,typo', '8,', 'discard,11', 'all,1', 'constructor', 'toString']) {
     assert.throws(() => ids('regression', bad));
   }
 });

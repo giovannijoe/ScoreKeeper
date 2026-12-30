@@ -239,3 +239,61 @@ export async function setRole(pilot: ScenarioContext, role: 'scorer' | 'viewer')
   }
   await expect(select).toHaveValue(role);
 }
+// #110 (check 10): handoff, claim, end game and the evidence reads it needs.
+// The app asks again before replacing a different game in the active slot.
+export const openGamePrompt = /^Open .+ on this device\? The game open now stays in Stats → Games\.$/iu;
+/** Hand off scoring from Account & sync → Games in the cloud. The row must be Cloud Saved with nothing waiting. */
+export async function handOff(page: Page, opponent: string) {
+  await account(page);
+  const entry = gameRow(page, opponent);
+  await button(entry, 'Hand off scoring').click();
+  await expect(entry.getByRole('status')).toHaveText('Scoring handed off. Another scorer can now score this game.');
+}
+/** Claim a game nobody scores from Account & sync and open it for scoring on this device. */
+export async function claim(page: Page, opponent: string, id: string) {
+  await sync(page);
+  const active = (await snapshot(page))?.config.id;
+  const click = () => button(gameRow(page, opponent), 'Score this game here').click();
+  if (active && active !== id) await confirm(page, click, [openGamePrompt]);
+  else await click();
+  await expect(playing(page)).toBeVisible();
+  await expect.poll(async () => (await snapshot(page))?.config.id).toBe(id);
+}
+/** End the open game with its actual score, as an umpire's decision. */
+export async function endGame(page: Page) {
+  await page.bringToFront();
+  await button(page, 'Game ⋯').click();
+  const dialog = page.getByRole('dialog');
+  await button(dialog, 'End game').click();
+  await dialog.getByRole('button', { name: /^Keep actual score/u }).click();
+  await dialog.getByLabel(/Reason \/ umpire decision \(required\)/u).fill('QA time limit');
+  await button(dialog, 'End Game').click();
+  await expect(page.getByText('Final', { exact: true })).toBeVisible();
+}
+/** Count this page's append requests for one game (live cloud or simulated cloud). */
+export function countAppends(page: Page, id: string) {
+  let count = 0;
+  const onRequest = (request: import('@playwright/test').Request) => {
+    if (request.method() !== 'POST' || !new URL(request.url()).pathname.endsWith('/rest/v1/rpc/append_game_events')) return;
+    try { if ((request.postDataJSON() as { p_game_id?: unknown } | null)?.p_game_id === id) count++; } catch { count++; } // unreadable: count it
+  };
+  page.on('request', onRequest);
+  return { count: () => count, stop: () => page.off('request', onRequest) };
+}
+/** Play IDs in this device's library copy of a game, or null when the device has no copy. */
+export async function libraryPlayIds(page: Page, id: string): Promise<string[] | null> {
+  return page.evaluate(gameId => new Promise<string[] | null>((resolve, reject) => {
+    const open = indexedDB.open('diamond-ledger-v4');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const request = db.transaction('snapshots').objectStore('snapshots').get(`game:${gameId}`);
+      request.onerror = () => { db.close(); reject(request.error); };
+      request.onsuccess = () => {
+        db.close();
+        const json = (request.result as { json?: unknown } | undefined)?.json;
+        resolve(typeof json === 'string' ? (JSON.parse(json).events as Array<{ id: string }>).map(e => e.id) : null);
+      };
+    };
+  }), id);
+}
