@@ -179,7 +179,9 @@ test.describe('v1.2.2 prepared games start once, as prepared', () => {
 
   test('#60: a revoked draft and its notice never disclose schedule details across accounts', async ({ browser }) => {
     const captain = email('private-captain'), scorer = email('private-scorer'), other = email('private-other');
-    const team = `Private ${nextSeq()}`, opponent = 'Private Owls', date = '2026-12-30';
+    // Never today: a cleared Setup shows today's date, so a fixed date fails this check on that day (CI run 52654066262).
+    // Two days ahead (UTC, as the devices are) also survives a run that crosses midnight.
+    const team = `Private ${nextSeq()}`, opponent = 'Private Owls', date = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
     const owner = await device(browser), shared = await device(browser);
     const { page } = shared;
     try {
