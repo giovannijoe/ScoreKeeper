@@ -10,7 +10,7 @@
   "issues": [
     {
       "key": "N1",
-      "title": "A Captain can remove or repoint a started scheduled game through an audited action (split from #48)",
+      "title": "A Co-Captain or above can remove or repoint a started scheduled game through an audited action (split from #48)",
       "labels": [
         "type:design",
         "area:sync",
