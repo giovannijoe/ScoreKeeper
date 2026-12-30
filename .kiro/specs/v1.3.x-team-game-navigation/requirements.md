@@ -10,7 +10,7 @@ v1.3.x carries reconciliation Waves 4 and 5 (D-83, D-85). It has three parts:
 - **WP-6:** one read-only Game page per game.
 - **WP-7:** one team screen, predictable Back, and a reliable return to scoring.
 
-The release lives on `feature/v1.3.x`, with versioned sub-branches (D-90). The navigation choices were decided on 2026-12-30 (D-91 to D-96), and every layout change follows the design guidelines (D-96). Screen text never says "plan" (D-97), and Last 5 follows game date and time (D-98).
+The release lives on `feature/v1.3.x`, with versioned sub-branches (D-90). The navigation choices were decided on 2026-12-30 (D-91 to D-96), and every layout change follows the design guidelines (D-96). Screen text never says "plan" (D-97), and Last 5 follows the date played and the optional scheduled-game time (D-98, D-99).
 
 Sources:
 - `docs/audits/diamond-ledger-audit-reconciliation-2026-12-25.md`, sections 3, 5 and 8
@@ -30,12 +30,12 @@ Each test names its requirement. WP-4 tests, unit tests and property tests are w
 | Issue | Legacy ID | Part | Scope in this release |
 |---|---|---|---|
 | [#68](https://github.com/giovannijoe/ScoreKeeper/issues/68) | | WP-4 | Season and team games from the team's cloud record by team ID (D-87). Requirement 1 |
-| [#69](https://github.com/giovannijoe/ScoreKeeper/issues/69) | | WP-4 | "On this device only" labels and a confirmed "Add this game to <team>" (D-67, D-87). Requirement 4. **Still has `gate:needs-decision`**, see open point 1 |
+| [#69](https://github.com/giovannijoe/ScoreKeeper/issues/69) | | WP-4 | "On this device only" labels and a confirmed "Add this game to <team>" (D-67, D-87, D-100). Requirement 4 |
 | [#121](https://github.com/giovannijoe/ScoreKeeper/issues/121) | | WP-4 | No season statistics signed out or for a device-only team. Requirement 2 |
 | [#122](https://github.com/giovannijoe/ScoreKeeper/issues/122) | | WP-4 | Offline season from the last sync, with its time. Requirement 3 |
 | [#123](https://github.com/giovannijoe/ScoreKeeper/issues/123) | | WP-4 | Live pilot check 12. Requirement 5 |
 | [#124](https://github.com/giovannijoe/ScoreKeeper/issues/124) | | WP-4 | Read-only listing of each pilot team's Final cloud games, reviewed before WP-4 merges. Requirement 5 |
-| [#132](https://github.com/giovannijoe/ScoreKeeper/issues/132) | | WP-4 | Last 5 and the team's game order by date, then time (D-98, NEW-10), and the season CSV's scope. Requirement 1. **Has `gate:needs-decision`** for games without a time, see open point 2 |
+| [#132](https://github.com/giovannijoe/ScoreKeeper/issues/132) | | WP-4 | Last 5 and the team's game order by date, then time (D-98, NEW-10), and the season CSV's scope (D-98, D-99). Requirement 1 |
 | [#82](https://github.com/giovannijoe/ScoreKeeper/issues/82) | | WP-6 | Read-only Game page (D-91) and launch landing (D-93). Requirements 6 to 14, 16 and 17 |
 | [#55](https://github.com/giovannijoe/ScoreKeeper/issues/55) | B-230 | WP-6 | One game file label and name (D-92). Requirement 15 |
 | [#70](https://github.com/giovannijoe/ScoreKeeper/issues/70) | | WP-7 | One team screen, hidden sections explained, TEAMS chrome, Home sections, main action order, Account links (D-94, D-95). Requirements 18 to 20, 24 and 27 to 29 |
@@ -66,20 +66,23 @@ Each test names its requirement. WP-4 tests, unit tests and property tests are w
 | D-95 | The Return to scoring bar, Home sections, the team's main action order, and the Account and Home links |
 | D-96 | Every layout change follows `.kiro/steering/design-system.md` and `docs/ux/design-system.md` |
 | D-97 | Screen text and accessible names never use the word "plan"; it is a "scheduled game" |
-| D-98 | Last 5 and the team's game order follow the game's date, newest first, then its time where it has one |
+| D-98, D-99 | Last 5 and the team's game order follow the date played, newest first; only the optional scheduled-game time breaks a tie; recorded timestamps are never used |
+| D-100 | #69: the "On this device only" label and the confirmed "Add this game to <team>" |
 | D-25, D-27, D-40, D-61, D-77 | Unchanged unless the rows above say otherwise |
 
 ### Open points for review before approval
 
-Settled on 2026-12-30: the accessible names the tests use are accepted as written (design-system section 10; renaming one later changes the tests in the same commit), and NEW-10 is filed as #132 (D-98).
+Settled on 2026-12-30:
+- The accessible names the tests use are accepted as written (design-system section 10). Renaming one later changes the tests in the same commit.
+- NEW-10 is filed as #132. Games without a time follow D-99, and recorded timestamps are never used.
+- #69 is approved (D-100).
+- Branches: the approved spec is committed to `feature/v1.3.x`. The sub-branches are `v1.3.1` (WP-6, Game page), `v1.3.2` (WP-4, team season) and `v1.3.3` (WP-7, team screen and return to scoring). #133 is committed directly to `feature/v1.3.x`. Each red-first test file moves to the branch whose code turns it green.
 
-1. **#69 still carries `gate:needs-decision`.** D-87 (4) already says an unlinked game counts only after "Add to team", in the same release. Two things are still to approve: the "On this device only" label in every list, and an explicit, confirmed "Add this game to <team>" that names who will see it, including for the open game (audit Q2, which extends D-67). **Recommended:** approve both as written in #69.
-2. **Games without a time on a shared date (#132).** D-98 orders by date, then time where a game has one. **Recommended:** a game with a scheduled time orders by it; a game without one orders by when its first play was recorded; a game with neither comes after those; the game ID breaks any remaining tie.
-3. **The team's main action (D-95 (3)).**
+Still open:
+1. **The team's main action (D-95 (3)).**
    - D-95 says "Start scoring today's plan". Today's rule uses the next upcoming scheduled game and has a Prepare Lineup step for Co-Captains and above when its lineup is empty (`primaryTeamAction` in `src/domain/teamActions.ts`).
    - This draft keeps both, which matters because D-95 (2) lists past-dated scheduled games after today's and future ones, so the next upcoming scheduled game is today's on game day.
    - **Recommended:** confirm this reading. Requirement 28 states it.
-4. **Branches.** The spec and the red-first tests are on the local branch `spec/v1.3-navigation`, cut from `feature/v1.3.x`, which is not pushed and never merges as a whole. **Recommended:** commit the approved spec directly to `feature/v1.3.x`, and move each red-first test file to the sub-branch whose code turns it green (Requirement 32).
 
 ## Glossary
 
@@ -112,10 +115,11 @@ Source: #68, #132; D-79, D-87 (1), D-98; reconciliation WP-4 and NEW-10; `domain
 3. WHEN two devices signed in to the same team have synced, THEY SHALL show the same record, game count and season lines, including when one of them holds a same-name device game.
 4. Live games and unsent plays SHALL show on the game itself, never in the season.
 5. Roll Previous Lineup SHALL take its source game from the team's record by team ID, never from a same-name device game.
-6. Last 5 and the team's game order SHALL follow each game's date, newest first, then its time where the game has one, and then the rule #132 settles for games without a time. The order SHALL never depend on when a copy was saved on a device (D-98).
-7. THE season CSV SHALL state the team, the season year, any filter applied (for example Last 5 games) and the number of games it covers (#132).
-8. THE WP-3a parity report (`src/sync/gameParity.ts`) SHALL be removed (#124).
-9. Statistics SHALL stay derived from plays, and no stored format SHALL change.
+6. Last 5 and the team's game order SHALL follow the date each game was played, newest first. On one date, only the optional time of the scheduled game it was started from SHALL break the tie, a game without a time SHALL sort after the timed games, and games that still tie SHALL be ordered by game ID (D-98, D-99).
+7. THE order SHALL never use a recorded timestamp: when plays were recorded, saved, uploaded or imported (D-99).
+8. THE season CSV SHALL state the team, the season year, any filter applied (for example Last 5 games) and the number of games it covers (#132).
+9. THE WP-3a parity report (`src/sync/gameParity.ts`) SHALL be removed (#124).
+10. Statistics SHALL stay derived from plays, and no stored format SHALL change.
 
 ### Requirement 2: No season statistics signed out or for a device-only team
 
@@ -138,7 +142,7 @@ Source: #122; D-87 (3); D-84 principle 1.
 
 ### Requirement 4: Where each team and game is saved, and Add to team
 
-Source: #69 (open point 1); D-67, D-87 (4).
+Source: #69; D-67, D-87 (4), D-100.
 
 #### Acceptance Criteria
 
@@ -407,7 +411,7 @@ Source: #70; D-95 (2); IA-06.
 
 ### Requirement 28: The team's main action
 
-Source: #70; D-95 (3); IA-06; open point 3.
+Source: #70; D-95 (3); IA-06; open point 1.
 
 #### Acceptance Criteria
 
