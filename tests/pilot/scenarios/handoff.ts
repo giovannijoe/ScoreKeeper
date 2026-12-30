@@ -15,7 +15,8 @@ export const handoff: Scenario = {
     await startPlan(b.page, opponent);
     await startScoring(b.page);
     const id = await gameId(pilot);
-    for (let i = 0; i < 3; i++) await play(b.page);
+    // One out only: three strikeouts would end the half, and the claimed copy then waits on Confirm End Half.
+    for (const outcome of ['K', 'BB', 'BB'] as const) await play(b.page, outcome);
     await saved(b.page);
     await handOff(b.page, opponent);
     // Close the copy: another game takes the active slot, so the handed-off game is only in the library.

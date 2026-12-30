@@ -62,7 +62,7 @@ fetches no game config or plays. The Started card's known lifecycle
 limitation is outside that assertion.
 
 Check 10 (#110) runs on the regression plan only. The Scorer starts a
-game, records three plays, hands off scoring and closes the game by
+game, records a strikeout and two walks (so the half stays open), hands off scoring and closes the game by
 starting a second labelled game. The Captain claims the first game,
 adds two walks and ends it. The Scorer then syncs twice, reloads and
 syncs again. The check passes when the Scorer sends no
