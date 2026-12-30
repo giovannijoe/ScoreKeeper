@@ -9,6 +9,11 @@
 - **Pilot checks 8 (conflict) and 9 (privacy) passed** on the development site (`4fd61b3`). Check 8 found #93 (no take-over for a started game with no accepted play) and confirmed the Started card stays after a team discard (#48, WP-3a).
 - **Still open from these:** whether device-only and guest games also count only when Final (D-79 leaves their current rule in place).
 
+**Status update, 30 December 2026.**
+- **WP-3b is complete and merged** into `feature/v1.2.0` as v1.2.5 (PR #114, merge commit `263afc4`; CI run 52684654136 on `a5925fd`; development deploy run 52686076513). Issues #46, #84 and #47 are Awaiting release. A two-round independent review at `7636ca4` found 2 Blocking, 3 Major and 1 Minor; all are fixed in `1c63015` with regression coverage.
+- **Completed in WP-3b:** a downloaded copy says it is the team's ("Synced", or "Updating" while newer plays download); every path offers the same Discard from one capability in `permissions.ts`, with a reason when unavailable; and D-77's discard reaches every device (clean copies removed through `persistence.ts`, unsent plays kept as a C7 Conflict, open games closed only in one checked transaction, restore once everywhere, each device's own removal choice preserved). Importing or restoring a discarded game's file says it was discarded. No server, migration or persisted-format change.
+- WP-1 (v1.2.1), WP-2 (v1.2.2/v1.2.3), WP-3a (v1.2.4) and WP-3b (v1.2.5) are on `feature/v1.2.0`. The minor release to `main` waits on the WP-3b pilot check and the typed "Merge v1.2.0".
+- **Still outside the completed packages:** the same-name rule (WP-4, #68), the read-only Game page (WP-6, #82), the discarded list's location (WP-7, #85), and server plan removal/repointing (WP-9, part of #48). Real-device pilot checks for WP-3b are not yet run.
 **Sources compared.**
 - **Original audit**: `docs/audits/information-architecture-audit.md`, commit `682e479`, cited as IA-01 to IA-14, C-1 to C-6 and K1 to K4.
 - **Codex audit**: `[codex]Diamond-Ledger-Audit.md`, dated 24 December, cited as E1 to E10.
@@ -643,6 +648,11 @@ Work package names are working titles. Branch names follow the minor-branch rule
   - The Conflict screen offers Download my version and Keep my game for a discarded game; it does not offer Use the cloud game. Importing a file of a discarded game says it was discarded for the team instead of re-adding it.
 - **If work stops here.** Team-bound games agree across devices. Same-name device games still count on the phone that holds them.
 
+**v1.2.5 implementation (PR #114).**
+- One capability, `gameDiscard` in `src/sync/permissions.ts` (the D-25 rule moved from `gameIntegrity.ts`, re-exported), drives Stats → Games (both entry points), the post-game box score and Game ⋯. Game ⋯ is no longer disabled by scoring authority; a disabled action names its reason. A followed copy, live or Final, shows "Synced" with the cloud icon, or "◌ Updating".
+- D-77 runs after each pull, only on this account's copies bound to the discarded game's team. A clean copy is verified against the cloud's hash chain and removed through `persistence.ts` (`removeDiscardedCopy`, binding kept); a copy holding plays the cloud lacks becomes a C7 Conflict first; the open game closes only in one checked transaction (`closeDiscardedSlot`, app-guarded). Device-only and unbound copies are untouched. No device-removal mark is written, so a restore brings the game back once on every device, including the one that discarded it and games with no plays; a copy removed from a device on purpose stays removed. A C7 Conflict whose plays the cloud accepted (a lost upload answer) ends once proven, so Keep my game cannot publish a duplicate.
+- The Conflict screen for a discarded game offers Download my version and Keep my game, not Use the cloud game (the engine refuses it too). Importing or restoring that game's file says it was discarded instead of re-adding it.
+- Independent review (two rounds, `7636ca4`): 2 Blocking (cross-tab play deletion, empty-game restore), 3 Major (false C7 after a lost answer, restore overriding a device's removal, in-game Stats missing the capability) and 1 Minor (live followed copy). All fixed in `1c63015`. Validation: 691 unit tests, CI run 52684654135 on `a5925fd` all jobs green (470 functional, 18 visual with no differences), development deploy run 52686076513. The real-device pilot check is pending.
 ### WP-4 A cloud team's games are its own (coordinated release)
 
 - **Outcome.** Every member's device shows the same team record and season. A field-fallback game is clearly not shared and can be added in one confirmed step.
