@@ -37,9 +37,16 @@ test('duplicate warning: same team, date and opponent (any case or spacing), act
   assert.deepEqual(duplicateGames(rows, 't', '2026-06-01', 'Owls', 'g1').map(r => r.id), ['g2']);
 });
 
-test('in progress elsewhere: a cloud game with no plays yet is not listed', () => {
+test('in progress elsewhere: a cloud game with no plays yet that no device holds is not listed (B-101)', () => {
   assert.equal(inProgressElsewhere(row()), true);
-  assert.equal(inProgressElsewhere(row({ version: 0 })), false);
+  assert.equal(inProgressElsewhere(row({ version: 0, scorer_user_id: null, scorer_device_id: null })), false);
   assert.equal(inProgressElsewhere(row({ status: 'complete' })), false);
   assert.equal(inProgressElsewhere(row({ discarded_at: 'x' })), false);
+});
+// #93: the scorer started online and lost signal before the first play reached the cloud. The game is held by that device, so another
+// device must list it (and offer Take over scoring) although the cloud has no plays yet. Final and discarded games stay out.
+test('#93: a held game with no accepted plays is in progress elsewhere', () => {
+  assert.equal(inProgressElsewhere(row({ version: 0 })), true);
+  assert.equal(inProgressElsewhere(row({ version: 0, status: 'complete' })), false);
+  assert.equal(inProgressElsewhere(row({ version: 0, discarded_at: 'x' })), false);
 });

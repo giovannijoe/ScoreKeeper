@@ -209,10 +209,10 @@ function hasFinal(input: PrimaryTeamActionInput): boolean {
  * setup (D-24), and a Scorer has no `schedule` capability to prepare the saved plan.
  * A Viewer therefore reaches only `summary` or `null`.
  */
-export function primaryTeamAction(input: PrimaryTeamActionInput, caps: TeamCapabilities): PrimaryActionResult {
+export function primaryTeamAction(input: PrimaryTeamActionInput, caps: TeamCapabilities, canStart = caps.score): PrimaryActionResult {
   if (hasNonFinal(input) && caps.score) return 'resume';
   const next = nextUpcoming(input);
-  if (next && caps.score && ((next.lineup?.length ?? 0) > 0 || !caps.schedule)) return 'start';
+  if (next && caps.score && canStart && ((next.lineup?.length ?? 0) > 0 || !caps.schedule)) return 'start';
   if (next && (next.lineup?.length ?? 0) === 0 && caps.schedule) return 'prepare';
   if (!next && caps.schedule) return 'schedule';
   if (hasFinal(input) && caps.view) return 'summary';

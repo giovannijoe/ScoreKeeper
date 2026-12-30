@@ -1,0 +1,145 @@
+{
+  "comment": "Issue plan for the v1.2.0 close-out preparation, approved by Giovanni 2026-12-30 in chat (D-88). Splits the unshipped parts of #48, #60 and #76 into their own deferred issues and files the NEW-17 investigation. Applied by scripts/ops/gh-apply-issue-plan.mjs.",
+  "id": "v120-closeout-2026-12-30",
+  "repo": "giovannijoe/ScoreKeeper",
+  "owner": "giovannijoe",
+  "projectNumber": 1,
+  "source": "v1.2.0 close-out, D-88 (2026-12-30)",
+  "proposal": "docs/project/decisions.md",
+  "audit": "docs/audits/diamond-ledger-audit-reconciliation-2026-12-25.md",
+  "issues": [
+    {
+      "key": "N1",
+      "title": "A Co-Captain or above can remove or repoint a started scheduled game through an audited action (split from #48)",
+      "labels": [
+        "type:design",
+        "area:sync",
+        "gate:needs-decision",
+        "gate:migration"
+      ],
+      "status": "Deferred",
+      "priority": "P2",
+      "size": "M",
+      "decisions": [
+        "D-77",
+        "D-88"
+      ],
+      "schedule": "WP-9 (plan lifecycle and retention), after PD-12",
+      "section": "#48 remainder",
+      "description": "Split from #48 at the v1.2.0 close-out (D-88). The Started card now follows its game (live, Final or discarded, #100) and a discarded game no longer comes back (D-77, WP-1 and WP-3b); those parts close with #48. Still missing: a started plan has no menu, the app never pushes one and `save_scheduled_game` refuses one (`ALREADY_STARTED`), so nobody can remove a started plan or point it at a different game. The reconciliation proposes an audited server action for Co-Captain and above. Server rule, pgTAP tests, fake gateway and contract cases ship together (`authorization.md`).",
+      "acceptance": [
+        "A Co-Captain or above can remove a started plan, or repoint it to another game of the same team, and the change is audited.",
+        "Games, plays and other plans are untouched; a Scorer or Viewer is refused by the Server.",
+        "pgTAP, fake gateway and contract tests cover the rule; `local-db-test.sh --reset --contract` passes."
+      ],
+      "auditRefs": "WP-9, PD-12",
+      "related": [
+        "#48",
+        "#100",
+        "#86"
+      ]
+    },
+    {
+      "key": "N2",
+      "title": "After a reconnect, name the lineups that would be lost before Keep my team (H2, split from #60)",
+      "labels": [
+        "type:hardening",
+        "area:sync",
+        "area:lineup"
+      ],
+      "status": "Deferred",
+      "priority": "P2",
+      "size": "S",
+      "decisions": [
+        "D-82",
+        "D-88"
+      ],
+      "schedule": "After evidence #63",
+      "section": "#60 remainder",
+      "description": "Split from #60 at the v1.2.0 close-out (D-88). H1 (an in-progress setup lineup survives reconnect, D-82) shipped in v1.2.2 and v1.2.3 and closes with #60. H2 is not implemented: when a reconnect would replace this device's unsent lineup changes, the prompt before \"Keep my team\" should name the lineups that would be lost. Blocked by the read-only SQL evidence in #63.",
+      "acceptance": [
+        "Before Keep my team replaces local lineup changes, the prompt names each affected lineup.",
+        "Nothing is replaced without that confirmation; a test reproduces the reconnect case."
+      ],
+      "auditRefs": "joint finding 4 (H2)",
+      "related": [
+        "#60",
+        "#63"
+      ]
+    },
+    {
+      "key": "N3",
+      "title": "Decide which of the previous game's final occupants and call-ups carry into Roll Previous Lineup (split from #76)",
+      "labels": [
+        "type:design",
+        "area:lineup",
+        "gate:needs-decision"
+      ],
+      "status": "Deferred",
+      "priority": "P2",
+      "size": "M",
+      "decisions": [
+        "D-86",
+        "D-87",
+        "D-88"
+      ],
+      "schedule": "WP-8c, after WP-4 (#68) chooses the source game by team ID; needs PD-10",
+      "section": "#76 remainder",
+      "description": "Split from #76 at the v1.2.0 close-out (D-88). v1.2.7 shipped the preview: Roll Previous Lineup names its source game, the batter it continues from, and the players carried, dropped and added before applying, so the person knows beforehand which lineup appears; that closes with #76. Still undecided: whether game 1's final occupants (substitutes, late arrivals added under D-86) and call-ups carry into today's list, and that a call-up who played game 1 keeps the same player ID (#56). The source game itself is chosen by team ID under WP-4 (D-87).",
+      "acceptance": [
+        "Giovanni's carry-forward rule is recorded as a D- entry and in `domain-rules.md`.",
+        "The preview and the applied lineup follow it, and a call-up who played game 1 keeps the same player ID (#56)."
+      ],
+      "auditRefs": "WP-8c, PD-10",
+      "related": [
+        "#76",
+        "#56",
+        "#57",
+        "#68",
+        "#58"
+      ]
+    },
+    {
+      "key": "N4",
+      "title": "Investigate browser storage eviction for device-only games on iPhone and iPad Safari (NEW-17)",
+      "labels": [
+        "type:investigation",
+        "area:sync"
+      ],
+      "status": "Ready",
+      "priority": "P1",
+      "size": "S",
+      "decisions": [
+        "D-84",
+        "D-87"
+      ],
+      "schedule": "Independent; a Wave 1 parallel item in the reconciliation that was never filed",
+      "section": "NEW-17",
+      "kind": "investigation",
+      "description": "Safari can evict a site's storage (IndexedDB and the service worker cache) after a period without use, or under storage pressure, unless the site is installed to the home screen or holds persistent storage. Plays scored offline, device-only games and signed-out games live only in IndexedDB until uploaded or exported, so eviction would lose them irreversibly. Check on iPhone and iPad Safari, both installed and in the browser: whether `navigator.storage.persist()` is granted, what `navigator.storage.estimate()` reports, and how long unused data survives. Under D-87 a cloud team's season no longer depends on device copies, so the remaining risk is unsent plays and games that exist only on the device.",
+      "outcome": "A short note on each device and mode, with a recommendation: request persistent storage, prompt scorers to install to the home screen, and/or remind about backing up games that exist only on the device. Any change it leads to gets its own issue.",
+      "auditRefs": "NEW-17, section 5.2 failure modes",
+      "related": [
+        "#121"
+      ]
+    }
+  ],
+  "comments": [
+    {
+      "issue": 48,
+      "body": "v1.2.0 close-out (D-88): this issue closes with v1.2.0 for what shipped. The Started card follows its game (#100, v1.2.4) and a discarded game no longer comes back (D-77, v1.2.1 and v1.2.5). Removing or repointing a started plan is not done and moves to {{N1}} (WP-9)."
+    },
+    {
+      "issue": 60,
+      "body": "v1.2.0 close-out (D-88): this issue closes with v1.2.0 for H1 (setup lineup kept across reconnect, D-82, v1.2.2 and v1.2.3). H2 (name lost lineups before Keep my team) is not implemented and moves to {{N2}}, blocked by #63."
+    },
+    {
+      "issue": 76,
+      "body": "v1.2.0 close-out (D-88): this issue closes with v1.2.0 for the preview shipped in v1.2.7 (source game, continues from, players carried, dropped and added, shown before applying). The carry-forward rule itself moves to {{N3}} (WP-8c, after WP-4)."
+    },
+    {
+      "issue": 58,
+      "body": "v1.2.0 close-out (D-88): leaves the v1.2.0 milestone. Still waits for D-73; scheduled with WP-8b."
+    }
+  ]
+}

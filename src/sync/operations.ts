@@ -198,16 +198,6 @@ export async function resendAfterRollback(ctx: SyncContext, teamId: string, stat
   }
   return uploadGame(ctx, teamId, state);
 }
-/** "Use the cloud game": downloads and verifies the cloud's copy, then records that this device now holds exactly that copy.
- *  The caller writes the returned state over the local game (after the user's version was downloaded) and conflict copies for the
- *  game are removed. Moving the acknowledgement backwards is allowed here because the user chose it explicitly. */
-export async function adoptCloudGame(ctx: SyncContext, teamId: string, gameId: string, head: Pick<GameHead, 'version' | 'head_hash' | 'authority_epoch'>): Promise<GameState> {
-  const { state, cached } = await downloadGame(ctx, teamId, gameId, head);
-  await ctx.store.advanceAck(ctx.userId, { gameId, teamId, ackVersion: cached.events.length, ackHash: cached.hashes[cached.hashes.length - 1], epoch: head.authority_epoch }, true);
-  for (const c of await ctx.store.listConflicts(ctx.userId)) if (c.gameId === gameId) await ctx.store.removeConflict(c.id);
-  return state;
-}
-
 // ---------------------------------------------------------------------------------------------
 // Teams, rosters, presets, league profiles
 // ---------------------------------------------------------------------------------------------

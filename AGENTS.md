@@ -2,8 +2,8 @@
 
 ## Project
 
-Diamond Ledger is an existing, working, offline-first slowpitch
-softball scorekeeping application.
+Diamond Ledger is an existing, working, cloud-first slowpitch
+softball scorekeeping application that supports offline scoring.
 
 Maintain it incrementally. Preserve working functionality, historical
 data, scoring behaviour and the current visual baseline.
@@ -69,13 +69,32 @@ clarification before changing protected behaviour.
 
 ## Architecture and product invariants
 
+Apply D-84 to every implementation, regardless of release scope.
+
+- **Cloud-first, offline resilient.** The cloud is the authoritative
+  source for shared team records. Save every play locally before upload.
+  Connectivity must never interrupt scoring. Synchronize and reconcile
+  automatically wherever safe. Keep a device cache and an outbox for
+  unaccepted plays (D-78). Distinguish local saves from cloud
+  acceptance. Device-only and guest games remain supported and stay
+  local until explicitly added to a team.
+- **One entity, one consistent experience.** Each team and game has one
+  identity, one authoritative state and one consistent user experience.
+  For the same user and state, every entry point must lead to the same
+  destination with the same information, permissions and available
+  actions.
+- **Minimum user intervention.** Manage storage, synchronization,
+  routine recovery and technical complexity on the user’s behalf. Prompt
+  only when a meaningful decision is required. Describe outcomes,
+  consequences and available actions in plain language.
+
+Keep these implementation boundaries in place.
+
 - Keep scoring and statistics in src/domain/.
 - Keep persistence and game-library writes in src/storage/.
 - Keep synchronization and capability mirrors in src/sync/.
 - Keep React screens focused on presentation and interaction.
 - Preserve src/frozen/ and read-only historical replay.
-- Preserve offline scoring and local-first saves.
-- Distinguish local and cloud save status.
 - Preserve append-only, hash-chained cloud history.
 - Derive statistics from plays. Never store derived statistics.
 - Preserve player identities, imported records and team independence.
@@ -144,8 +163,9 @@ For features, cover the main workflow and important edge cases.
 Never delete, skip, weaken or loosen tests to make them pass.
 Investigate flaky tests instead of retrying them to obtain green.
 
-Use one specification per release. Minor maintenance does not require
-a full specification workflow.
+Use one specification per minor release and one for a patch when
+needed (release-process.md). Every release spec must demonstrate
+compliance with all three principles (specs.md).
 
 ## Environment and validation
 

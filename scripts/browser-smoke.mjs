@@ -147,8 +147,8 @@ check('saved bar shows the opponent action with Undo', /Opponent \+1 run/.test(a
 await page.getByRole('navigation', { name: 'Game views' }).getByRole('button', { name: 'Box Score' }).click(); await page.waitForTimeout(200);
 const stats = page.getByRole('region', { name: 'Box Score', exact: true });
 await page.getByRole('button', { name: 'More columns', exact: true }).click();
-await stats.getByText('Plate appearances, BB2 and HR breakdown', { exact: true }).click();
-const batting = stats.getByRole('region', { name: /^Game batting/ });
+// #87: PA, BB2 and the HR types live in the expanded totals; the separate breakdown disclosure is gone.
+const batting = stats.getByRole('region', { name: 'Game batting totals' });
 const tables = await batting.getByRole('table').all();
 const headers = await batting.getByRole('columnheader').allInnerTexts();
 check('stats sheet columns include 2B and 3B; LDP removed', headers.includes('2B') && headers.includes('3B') && !headers.includes('LDP'), headers.join(' '));

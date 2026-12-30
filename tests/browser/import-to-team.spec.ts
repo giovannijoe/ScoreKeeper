@@ -57,6 +57,7 @@ async function join(page: Page, address: string, code: string, team: string, rol
   await tap(page, 'Join', { exact: true });
   await tap(page, 'Join this team');
   await expect(page.getByText(`You joined ${team} as ${role}.`)).toBeVisible();
+  await openAccount(page); // WP-5a (NEW-9): joining opens the team screen
   await tap(page, 'Sync now');
   await expect(page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · In the cloud · ${role}`, { timeout: 30_000 });
 }

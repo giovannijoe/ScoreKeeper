@@ -42,7 +42,7 @@ network request. A test proves it.
   **Use the cloud team**, and for a cloud restored to an earlier point (C10) **Re-send from this device**
   (owner or the scorer), which only sends plays after the point the cloud still has.
 - **Team edits** go up with the row version they were based on; a teammate's change in between is a
-  Conflict, never last-write-wins. The roster, team name, current default lineup and presets are writable by Owner and Scorer of that team only. Viewer sees the roster read-only; neither team imports nor deletion in the Teams editor can replace a shared roster. The last successfully checked role is kept per account and team. It lets known editors stage local roster changes even after a long outage or restart. It never authorizes upload or new-game scoring. Every sync round checks current membership before sending writes; a confirmed downgrade or missing membership replaces the saved role and leaves refused edits on this device. An older installation needs one successful check before it can allow offline edits to an existing shared roster.
+  Conflict, never last-write-wins. The roster, team name, current default lineup and presets are writable by Owner and Scorer of that team only. Viewer sees the roster read-only; neither team imports nor deletion in the Teams editor can replace a shared roster. The last successfully checked role is kept per account and team. It lets known editors stage local roster changes even after a long outage or restart. It never authorizes upload. D-81 (v1.2.2, #96): a Scorer-or-above role confirmed live in the current sign-in session also lets the member start a new team game offline, after any wait; the start is provisional (saved on the device, linked and uploaded on reconnect, where the server checks the role again; a refusal keeps every play). Signing out, a change of account or a role the server removed ends it. Scoring an existing game still follows the one-scorer rules. Every sync round checks current membership before sending writes; a confirmed downgrade or missing membership replaces the saved role and leaves refused edits on this device. An older installation needs one successful check before it can allow offline edits to an existing shared roster.
 - **Removing a game** from a device (Discard) is blocked while it has plays not in the cloud; afterwards
   the device does not download it again. It stays in the cloud for the team.
 
@@ -59,6 +59,121 @@ The browser specs use a second build of the same app (`dist-cloud/`, built by `p
 with the simulator's address). The real Supabase stack is covered by the contract tests in CI
 (Milestone 3); the definition of done on two real phones against the `dev` project is a Milestone 5 gate.
 
+## Scoring access in the current sign-in (v1.2.3, #96)
+
+Dashboard, schedule and Setup use the start permission confirmed for this
+sign-in. The last confirmed roster role still controls what can be read.
+A fresh server role check saves its sign-in ID with the membership
+snapshot. Reloading or refreshing a token keeps that ID. Signing in again
+gets a new one. Sessions created before this change need one online role
+check before they can start another cloud team game offline.
+
+When a scorer becomes a Viewer, the game and its plays stay saved on this
+device and can be downloaded from Account & sync. The Viewer cannot
+upload, retry a link or share it as a separate team game. When an online
+check confirms scoring access again, a start paused because of the Viewer
+role retries the original link. A cancelled plan or a competing start is
+handled by the existing repair or Conflict choices. When membership is
+removed altogether, the shared copy and its recovery actions are hidden
+until access returns. Its local bytes are retained.
+
+## Opening or removing a team game (v1.2.3, #48 and NEW-4)
+
+Opening the cloud copy from a Started card, the duplicate warning or
+**Load it** checks the game's current team disposition before and after
+fetching its plays. A team-discarded game is refused even when the last
+sync still shows it. A cloud download needs a connection. Existing device
+copies can still be read offline.
+
+Removing a team copy from this device first saves the account's hide
+mark, then deletes the local bytes. A failed deletion rolls back the mark
+if that attempt created it. If interrupted, the copy is either still on
+the device or already protected from automatic download. Sync rechecks
+the mark at installation. Browser tabs with Web Locks serialize that
+check and local write with removal. Explicit re-download asks first and
+clears the mark only after the copy is installed. Propagating a team
+discard to devices that already hold a copy is part of WP-3b.
+
+## Choosing a saved game conflict (v1.2.3, #89)
+
+**Download my version** and **Keep my game** resolve the selected conflict
+by its ID. They use the saved scorebook or a replayable continuation from
+this device. A continuation has the same immutable configuration and the
+same full sequence of saved events, including their timestamps and actions.
+
+**Keep my game** first compares the downloaded cloud version with the
+game's live cloud head, not the last sync, because another device may
+still be scoring it. It then publishes the downloaded plays under a new
+game ID. A retry reuses the ID for that conflict. The client verifies the new game's
+cloud head against the download before replacing local copies, clearing
+the selected conflict or attempting to discard the earlier cloud game.
+The Captain and Co-Captain discard rule still applies. **Use the cloud
+game** saves the verified cloud copy before clearing the selected conflict.
+Other conflict copies stay available for review.
+
+## Starting a scheduled game (v1.2.3, #94 and #96)
+
+The first IndexedDB transaction saves the active game, library copy and
+account/team binding together. The binding includes the plan ID and a pending
+start. **Retry save** repeats that transaction for the same game. A team card
+or Setup receipt can show the start, but losing either cannot release an upload.
+The game format, exported files and server records are unchanged.
+
+| Local start state | What sync does |
+| --- | --- |
+| Pending | Call `start_scheduled_game` with the same team, plan, game ID and configuration. Repeat on reconnect or after a lost response. Scoring continues locally. |
+| Linked | Verify the returned plan ID and configuration hash before allowing ordinary game sync. Cloud Saved still requires acknowledgement of the plays. |
+| Refused | Keep the plays on this device. Account & sync retains the reason and recovery actions even if the team cancelled the plan. A scorer can retry or confirm sharing separately. |
+| Conflict | Another start won the plan. Preserve the local game and the winning ID in the existing C6 recovery flow. |
+| Detached | The scorer explicitly chose to share this game separately. Upload the original game ID and plays without changing the schedule. |
+
+Before upload, sync upgrades v1.2.2 pending team markers and saved Setup
+receipts for the current account. A recorded refusal takes priority over a
+pending marker. Conflicting plan IDs require review. An existing binding
+decision takes priority over both sources. A team assignment or a game
+acknowledgement alone cannot establish a plan link. Older games with no
+surviving start evidence cannot be matched reliably by date or opponent.
+This change does not remove games already shared by an older client.
+
+## One record per game and the follower update (v1.2.4, #99, #98, #100)
+The game index (`src/sync/gameIndex.ts`) is a pure selector with one entry per
+game ID this account may read on this device. Each entry gives the team ID,
+the lifecycle (live, Final or discarded, from the team's game row; a
+device-only game from its own copy), the copy state (scoring here, following,
+device only, needs review, not here, or unknown), the accepted version, the local
+and unsent plays, the scoring holder and the plan link. A refused link or proven
+divergence needs review. When the accepted history cannot be established, the
+unsent count is null. It is not a store and holds
+no totals. The engine builds it on every refresh and publishes it on the sync
+snapshot as `index`. Before the first pull in a session it reads the cached team
+lists, so it also works after an offline start. Each pull publishes the complete
+team game list before downloading individual play histories.
+
+A device that follows a game with it open now receives newer accepted plays,
+including the Final, within one sync (#98). The open copy is written only when
+this device does not score it, it has no unsent plays, no pending start link and
+no open Conflict, and the downloaded history contains every play of it. The app
+then writes through `persist` with the scoring slot's revision check, keeps the
+copy's team binding and does not change the view. A former scorer's copy that
+follows this way moves its acknowledgement forward to the accepted version.
+If a download leaves an old acknowledgement, the next upload attempt checks
+the cached history against the current cloud head. When that proves every local
+play was accepted, it repairs the acknowledgement and skips the append.
+A scorer's copy, or any copy with a local tail or a Conflict, is still never
+written underneath.
+
+A started plan's card follows its game (#100): it stays under **Started** while
+the game is live or while this device does not know the game's state, and leaves
+when the game is Final or discarded for the team. An available linked Final result
+stays under Saved games after a team rename. Device-only plans use their local
+game binding. A restore brings a live game back to Started.
+Removing or repointing a started plan stays in #48 (WP-9).
+
+The parity report (`src/sync/gameParity.ts`) compares, per team and year, the
+game IDs today's name-and-year views include with the IDs the team would include
+by team ID, with a reason for each difference. It is read-only evidence for #68;
+no screen counts from it. `node --experimental-strip-types
+tests/v09/game-parity-report.ts` prints it for the test fixtures.
 ## Team creation and upgrade (v0.9.1)
 
 - Creating a team signed in saves the roster and a create intent to IndexedDB in the same transaction. Sync retries with the same account, stable team/player IDs and original create name, then uses normal row-version checks for edits. `Teams & rosters` and `Account & sync` distinguish device-only, pending, offline, cloud-saved, blocked and conflict states. A conflicting copy is kept for explicit recovery. Requests already sent before sign-out may finish under the old account; the next account cannot resume them.

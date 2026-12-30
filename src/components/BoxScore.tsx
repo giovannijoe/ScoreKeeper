@@ -3,7 +3,7 @@ import { boxScore } from '../domain/boxScore.ts';
 import { matchup, summarize } from '../domain/library.ts';
 import { statPolicyLabel } from '../domain/statLabels.ts';
 import type { CreditField, GameState } from '../domain/types.ts';
-import { BattingGrid, BattingTable } from './BattingTable.tsx';
+import { BattingTable } from './BattingTable.tsx';
 import { Dialog } from './Dialog.tsx';
 
 export const RESULT_TEXT = { W: 'Win', L: 'Loss', T: 'Tie', live: 'In progress' } as const;
@@ -66,7 +66,7 @@ function displayCounts(counts: ReturnType<typeof boxScore>['totals'], pending: R
 function GameTotals({ state, help, closeHelp }: { state: GameState; help: boolean; closeHelp: () => void }) {
   const { label, players, totals, fields, pendingCount, highlights } = boxScore(state);
   const rows = players.map(p => ({
-    key: p.id, name: p.name, number: p.number, pending: p.fields.size > 0, values: displayCounts(p.values, p.fields),
+    key: p.id, name: p.substitute ? `${p.name} (substitute)` : p.name, number: p.number, pending: p.fields.size > 0, values: displayCounts(p.values, p.fields),
   }));
   const team = displayCounts(totals, fields);
   return <>
@@ -79,10 +79,6 @@ function GameTotals({ state, help, closeHelp }: { state: GameState; help: boolea
         <dd>{entries.map((p, i) => <span key={p.id}>{i > 0 && ', '}{p.name}{p.number.trim() && ` #${p.number}`}&nbsp;<strong>{p.count}{p.pending && '…'}</strong></span>)}</dd>
       </div>)}
     </dl>}
-    <details className="box-breakdown">
-      <summary>Plate appearances, BB2 and HR breakdown</summary>
-      <BattingGrid rows={rows} totals={team} label="Game batting breakdown" columns={['PA', 'BB2', 'HR(F)', 'HR(I)']} />
-    </details>
     {help && <Dialog title="About batting statistics" onClose={closeHelp}>
       <p>{label[0].toUpperCase() + label.slice(1)}. An ellipsis (…) marks pending credit.</p>
       <dl className="info-list">

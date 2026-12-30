@@ -50,6 +50,7 @@ test.describe('Cloud: identity, team admins and invitations', () => {
     await expect(b.page.getByRole('region', { name: 'Teams in the cloud' }).locator('ul.summary-list')).not.toContainText(team);
     await tap(b.page, 'Join', { exact: true }); await tap(b.page, 'Join this team');
     await expect(b.page.getByText(`You joined ${team} as Scorer.`)).toBeVisible();
+    await openAccount(b.page); // WP-5a (NEW-9): joining opens the team screen
     await expect(b.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · In the cloud · Scorer`);
     // Joining a team does not make anyone a team admin.
     await openTeams(b.page);

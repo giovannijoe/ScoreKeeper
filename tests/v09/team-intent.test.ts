@@ -27,7 +27,7 @@ function setup() {
   disk.resetDatabaseHandle(); installFakeIndexedDb();
   const cloud = new FakeCloud(), store = new SyncStore();
   const owner = cloud.addUser('owner@example.test'), other = cloud.addUser('other@example.test');
-  const device = (userId: string, deviceId = 'device-one', deviceStore = store) => {
+  const device = (userId: string, deviceId = 'device-one', deviceStore = store, signInId = `test-sign-in:${userId}`) => {
     const gateway = cloud.gateway(userId, deviceId);
     const local: LocalData = {
       activeGame: async () => { const state = (await disk.loadGame()).state; return state && await mayReadGame(userId, deviceStore, state.config.id, allow) ? state : null; },
@@ -44,10 +44,256 @@ function setup() {
       replaceGameCopy: async (id, json) => { try { if (json) await disk.captureArchive(json, 4, 'test'); await disk.releaseGameCopy(id, json, allow); return null; } catch (e) { return e instanceof Error ? e.message : 'failed'; } },
     };
     const ctx = { gateway, store: deviceStore, userId, now: () => at };
-    return { engine: new SyncEngine({ ctx, local, now: () => clock.now }), gateway, ctx };
+    return { engine: new SyncEngine({ ctx, local, signInId, now: () => clock.now }), gateway, ctx, local };
   };
   return { cloud, store, owner, other, device, clock };
 }
+
+test('#89: recovery cannot replace or remove a library copy that changed since it was checked', async () => {
+  const w = setup();
+  const binding = { userId: w.owner.id, teamId: 'recovery-team' };
+  const original = makeGame('recovery-copy'), continued = play(original, 'K');
+  await disk.saveGame(original, 0, binding);
+  const expected = (await disk.readGameCopy(original.config.id))!.json;
+  await disk.saveGame(continued, 1, binding);
+  await disk.saveGame(makeGame('other-active'), 2);
+  const current = (await disk.readGameCopy(original.config.id))!.json;
+  await assert.rejects(disk.replaceLibraryGame(original, binding, allow, expected), /changed/);
+  await assert.rejects(disk.releaseGameCopy(original.config.id, expected, allow, binding), /changed/);
+  await assert.rejects(disk.releaseGameCopy(original.config.id, current, allow, { ...binding, userId: w.other.id }), /account or team/);
+  assert.equal((await disk.readGameCopy(original.config.id))?.json, current);
+  await disk.replaceLibraryGame(original, binding, allow, current);
+  assert.equal((await disk.readGameCopy(original.config.id))?.json, expected);
+  await disk.releaseGameCopy(original.config.id, expected, allow, binding);
+  assert.equal(await disk.readGameCopy(original.config.id), null);
+});
+
+test('NEW-4: removal saves the hide before deletion and rolls it back on a failed write', async () => {
+  const w = setup(), a = w.device(w.owner.id);
+  const game = play(makeGame('remove-here'), 'K'), id = game.config.id;
+  const binding = { userId: w.owner.id, teamId: 'remove-team' };
+  await disk.saveGame(game, 0, binding);
+  const hide = w.store.hideGame.bind(w.store);
+  w.store.hideGame = async () => { throw Error('The hide write failed'); };
+  await assert.rejects(a.engine.removeHere(id, async () => assert.fail('Deletion before a durable hide')), /hide write failed/);
+  assert.deepEqual((await disk.loadGame()).state?.events, game.events);
+  w.store.hideGame = hide;
+
+  // A second database handle already sees the hide before the game transaction starts.
+  const restarted = new SyncStore();
+  await assert.rejects(a.engine.removeHere(id, async () => {
+    assert.ok((await restarted.hiddenGames(w.owner.id)).has(id));
+    assert.ok((await disk.readGameCopy(id))?.open);
+    return disk.discardGame(id, 0); // another tab has a newer revision
+  }), disk.StaleStorageError);
+  assert.ok(!(await restarted.hiddenGames(w.owner.id)).has(id), 'normal sync resumes after the failed deletion');
+  assert.deepEqual((await disk.loadGame()).state?.events, game.events);
+
+  assert.equal(await a.engine.removeHere(id, () => disk.discardGame(id, 1)), 2);
+  disk.resetDatabaseHandle(); // the process can restart before any library refresh or sync notification
+  const after = new SyncStore();
+  assert.ok((await after.hiddenGames(w.owner.id)).has(id));
+  assert.ok(!(await after.hiddenGames(w.other.id)).has(id));
+  assert.equal((await disk.loadGame()).state, null);
+  assert.equal((await disk.readGameCopy(id))?.json, '', 'the binding remains but the game bytes are gone');
+});
+
+/** The actual game binding, IndexedDB transaction and scoped library, including a cold start. */
+async function preparedFixture() {
+  const w = setup(), userId = w.owner.id, teamId = 'team-prepared', a = w.device(userId);
+  const plan = { id: 'plan', opponent: 'Owls', date: '2026-12-30', time: '', side: 'away' as const,
+    profileId: 'seed-generic', profileVersion: 1, lineup: ['player-1'], bench: [], notAttending: [], status: 'scheduled' as const };
+  assert.ok(await disk.writeScopedTeam({ ...team(teamId), scheduledGames: [plan] }, { kind: 'create', userId, allow }));
+  await a.engine.syncNow();
+  const row = () => w.cloud.scheduled.get(teamId)!.get(plan.id)!;
+  assert.equal(row().status, 'scheduled');
+  const game = createGame({ ...makeConfig(), id: 'local', opponent: plan.opponent, date: plan.date, side: plan.side });
+  assert.ok(game.ok);
+  const initial = game.state, scored = play(play(initial, 'BB'), 'K');
+  const binding = { userId, teamId, prepared: { planId: plan.id, link: 'pending' as const } };
+  const restart = () => w.device(userId);
+  return { ...w, a, userId, teamId, plan, row, initial, scored, binding, restart };
+}
+
+test('#94: failed initial transaction, Retry and a lost start response retain one scheduled identity across restart', async () => {
+  const w = await preparedFixture();
+  await assert.rejects(disk.saveGame(w.initial, 0, w.binding, () => false));
+  assert.equal(await disk.gameTeamBinding('local'), undefined);
+  assert.equal((await disk.loadGame()).state, null);
+  assert.deepEqual(await disk.listLibrary(), []);
+  await w.a.engine.syncNow();
+  assert.equal(w.cloud.games.size, 0);
+  await disk.saveGame(w.initial, 0, w.binding);
+  await assert.rejects(disk.saveGame({ ...w.initial, config: { ...w.initial.config, id: 'second' } }, 1, w.binding), /already exists/);
+  assert.equal(await disk.gameTeamBinding('second'), undefined);
+  await disk.saveGame(w.scored, 1, w.binding);
+  const link = w.a.gateway.startScheduledGame.bind(w.a.gateway);
+  w.a.gateway.startScheduledGame = (...args) => { w.cloud.loseNextResponse = true; return link(...args); };
+  await w.a.engine.syncNow();
+  assert.equal(w.row().started_game_id, 'local');
+  assert.equal((await disk.gameTeamBinding('local'))?.prepared?.link, 'pending');
+  assert.equal(w.cloud.games.get('local')?.version, 0);
+  const b = w.restart();
+  await b.engine.syncNow();
+  await b.engine.syncNow();
+  assert.equal(w.row().started_game_id, 'local');
+  assert.deepEqual([...w.cloud.games.keys()], ['local']);
+  assert.equal((await disk.gameTeamBinding('local'))?.prepared?.link, 'linked');
+  assert.deepEqual(w.cloud.games.get('local')!.events.map(e => e.event_id), w.scored.events.map(e => e.id));
+  assert.equal((await w.store.getAck(w.userId, 'local'))?.ackVersion, 2);
+  assert.equal(b.engine.snapshot().games.find(g => g.gameId === 'local')?.status, 'cloud-saved');
+  assert.deepEqual(b.engine.snapshot().conflicts, []);
+});
+
+test('#94: a declined team marker write and missing Setup receipt cannot lose the offline start', async () => {
+  const w = await preparedFixture();
+  await disk.saveGame(w.scored, 0, w.binding);
+  let attempted = false;
+  w.a.local.saveCloudTeam = async () => { attempted = true; return false; };
+  w.cloud.offline = true;
+  assert.deepEqual(await w.a.engine.startScheduledGame(w.teamId, w.plan.id, w.scored.config), { kind: 'offline' });
+  assert.ok(attempted);
+  assert.equal((await w.a.local.teams())[0].scheduledGames![0].pendingStartGameId, undefined);
+  assert.deepEqual(await w.device(w.other.id).local.preparedStarts!.list(), []);
+  assert.equal(await w.device(w.other.id).local.preparedStarts!.change('local', w.teamId, w.binding.prepared,
+    { planId: w.plan.id, link: 'detached' }), false);
+  w.cloud.offline = false;
+  const b = w.restart();
+  await b.engine.syncNow();
+  assert.deepEqual([...w.cloud.games.keys()], ['local']);
+  assert.equal(w.row().started_game_id, 'local');
+  assert.deepEqual(w.cloud.games.get('local')!.events.map(e => e.event_id), w.scored.events.map(e => e.id));
+  assert.deepEqual(b.engine.snapshot().conflicts, []);
+  assert.deepEqual((await disk.loadGame()).state?.events, w.scored.events);
+});
+
+test('#94: upgrade a pending team marker without adopting a device-only Setup receipt or interrupting sync', async () => {
+  const w = await preparedFixture();
+  const guest = createGame({ ...makeConfig(), id: 'guest' });
+  assert.ok(guest.ok);
+  await disk.saveGame(guest.state, 0, undefined, allow, 'device-team');
+  await disk.saveGame(w.scored, 1, { userId: w.userId, teamId: w.teamId });
+  const [team] = await w.a.local.teams();
+  assert.ok(await w.a.local.saveCloudTeam!({ ...team, scheduledGames: [{ ...w.plan, pendingStartGameId: 'local' }] }, team));
+  w.a.local.legacyStarts = () => [{ gameId: 'guest', teamId: 'device-team', prepared: w.binding.prepared }];
+  await w.a.engine.syncNow();
+  assert.equal(await disk.gameTeamBinding('guest'), undefined);
+  assert.equal(w.row().started_game_id, 'local');
+  assert.deepEqual([...w.cloud.games.keys()], ['local']);
+  assert.equal((await disk.gameTeamBinding('local'))?.prepared?.link, 'linked');
+  assert.equal(w.cloud.games.get('local')?.version, 2);
+});
+
+test('#94: contradictory legacy receipts cannot choose a plan or share a game automatically', async () => {
+  const w = await preparedFixture();
+  await disk.saveGame(w.scored, 0, { userId: w.userId, teamId: w.teamId });
+  w.a.local.legacyStarts = () => [w.plan.id, 'different-plan'].map(planId =>
+    ({ teamId: w.teamId, gameId: 'local', prepared: { planId, link: 'pending' } }));
+  await w.a.engine.syncNow();
+  const b = w.restart();
+  await b.engine.syncNow();
+  assert.equal((await disk.gameTeamBinding('local'))?.prepared?.reason, 'AMBIGUOUS');
+  assert.match((await b.engine.resolvePreparedStart('local', 'retry'))!, /conflicting schedule links/);
+  assert.deepEqual([...w.cloud.games.keys()], []);
+  assert.equal(w.row().started_game_id, null);
+  assert.deepEqual((await disk.loadGame()).state?.events, w.scored.events);
+});
+
+test('#94: a game saved after a sync round listed starts is checked again before upload', async () => {
+  const w = await preparedFixture();
+  // Hold this round's listings at the previous snapshot. Per-game reads still see the committed save.
+  const starts = w.a.local.preparedStarts!;
+  const before = await starts.list();
+  starts.list = async () => before;
+  await disk.saveGame(w.scored, 0, w.binding);
+  await w.a.engine.syncNow();
+  assert.deepEqual([...w.cloud.games.keys()], []);
+  assert.equal(await w.store.getAck(w.userId, 'local'), null);
+  assert.equal(w.row().started_game_id, null);
+  await w.restart().engine.syncNow();
+  assert.equal(w.row().started_game_id, 'local');
+  assert.deepEqual([...w.cloud.games.keys()], ['local']);
+  assert.equal(w.cloud.games.get('local')?.version, 2);
+});
+
+test('#94: a v1.2.2 refusal takes precedence over an older pending marker and survives losing both', async () => {
+  const w = await preparedFixture();
+  await disk.saveGame(w.scored, 0, { userId: w.userId, teamId: w.teamId });
+  const [team] = await w.a.local.teams();
+  assert.ok(await w.a.local.saveCloudTeam!({ ...team, scheduledGames: [{ ...w.plan, pendingStartGameId: 'local' }] }, team));
+  const refused = { planId: w.plan.id, link: 'refused' as const, reason: 'INVALID' };
+  w.a.local.legacyStarts = () => [{ gameId: 'local', teamId: w.teamId, prepared: refused }];
+  await w.a.engine.syncNow();
+  assert.equal((await w.a.local.teams())[0].scheduledGames![0].pendingStartGameId, undefined);
+  const b = w.restart();
+  await b.engine.syncNow();
+  assert.deepEqual((await disk.gameTeamBinding('local'))?.prepared, refused);
+  assert.equal(b.engine.snapshot().games.find(g => g.gameId === 'local')?.status, 'conflict');
+  assert.equal(w.row().started_game_id, null);
+  assert.deepEqual([...w.cloud.games.keys()], []);
+  assert.deepEqual((await disk.loadGame()).state?.events, w.scored.events);
+});
+
+for (const cancel of [false, true]) test('#94: ' + (cancel ? 'cancelled' : 'edited') + ' plan never uploads unlinked, even with an assignment and acknowledgement', async () => {
+  const w = await preparedFixture();
+  await disk.saveGame(w.scored, 0, w.binding);
+  await w.store.assignGame(w.userId, 'local', w.teamId);
+  await w.store.advanceAck(w.userId, { gameId: 'local', teamId: w.teamId, ackVersion: 0, ackHash: 'stale', epoch: 1 });
+  assert.ok((await w.a.gateway.saveScheduledGame(w.teamId, w.plan.id, w.row().row_version, { ...w.plan, date: '2026-12-31' }, cancel)).ok);
+  w.a.local.saveCloudTeam = async () => false;
+  await w.a.engine.syncNow();
+  const b = w.restart();
+  await b.engine.syncNow();
+  assert.deepEqual([...w.cloud.games.keys()], []);
+  assert.equal(w.row().started_game_id, null);
+  const saved = (await disk.gameTeamBinding('local'))?.prepared;
+  assert.equal(saved?.link, 'refused');
+  assert.equal(saved?.reason, cancel ? 'PLAN_CANCELLED' : 'INVALID');
+  assert.equal(b.engine.snapshot().games.find(g => g.gameId === 'local')?.status, 'conflict');
+  assert.deepEqual((await disk.loadGame()).state?.events, w.scored.events);
+  if (cancel) {
+    assert.equal(await b.engine.resolvePreparedStart('local', 'unscheduled'), null);
+  } else {
+    assert.ok((await b.gateway.saveScheduledGame(w.teamId, w.plan.id, w.row().row_version, w.plan)).ok);
+    assert.equal(await b.engine.resolvePreparedStart('local', 'retry'), null);
+  }
+  await w.restart().engine.syncNow();
+  assert.equal(w.row().started_game_id, cancel ? null : 'local');
+  assert.deepEqual([...w.cloud.games.keys()], ['local']);
+  assert.deepEqual(w.cloud.games.get('local')!.events.map(e => e.event_id), w.scored.events.map(e => e.id));
+});
+
+test('#94: a delayed start cannot leak an empty or scored game through concurrent sync when another device wins', async () => {
+  const w = await preparedFixture();
+  await disk.saveGame(w.initial, 0, w.binding);
+  const start = w.a.gateway.startScheduledGame.bind(w.a.gateway);
+  let release!: () => void;
+  const delayed = new Promise<void>(done => { release = done; });
+  let called!: () => void;
+  const sent = new Promise<void>(done => { called = done; });
+  w.a.gateway.startScheduledGame = async (...args) => { called(); await delayed; return start(...args); };
+  const slow = w.a.engine.syncNow();
+  await sent;
+  const other = w.cloud.gateway(w.userId, 'other-device');
+  assert.ok((await other.startScheduledGame(w.teamId, w.plan.id, 'other-device', { ...w.initial.config, id: 'winner' })).ok);
+  await disk.saveGame(w.scored, 1, w.binding);
+  const tab = w.restart();
+  await tab.engine.syncNow();
+  assert.deepEqual([...w.cloud.games.keys()], ['winner']);
+  release();
+  await slow;
+  const b = w.restart();
+  await b.engine.syncNow();
+  assert.equal(w.row().started_game_id, 'winner');
+  assert.deepEqual([...w.cloud.games.keys()], ['winner']);
+  assert.equal(b.engine.snapshot().conflicts.length, 1);
+  const c = b.engine.snapshot().conflicts[0];
+  assert.equal(c.case, 'C6');
+  assert.equal(c.gameId, 'winner');
+  assert.deepEqual(JSON.parse(c.json).events, w.scored.events);
+  assert.deepEqual((await disk.loadGame()).state?.events, w.scored.events);
+  assert.equal(await w.store.getAck(w.userId, 'local'), null);
+});
 
 test('offline create is account-bound and durable; lost create answer reuses the ID after rename and attaches the offline game unchanged', async () => {
   const w = setup(), id = 'pioneers';
@@ -128,6 +374,10 @@ test('same-device role downgrade, unknown membership and wrong team reject write
   assert.equal(reopened.engine.canEditShared(t.teamId), true, 'the editor is available on a cold offline reopen');
   assert.equal(await reopened.engine.verifyRosterEdit(t.teamId), true);
   assert.equal(await reopened.engine.verifyTeamScoring(t.teamId), false, 'offline roster rights do not grant scoring authority');
+  // D-81 (#96), starting only: a role verified earlier in this sign-in session lets the member start a new team game offline,
+  // after any wait. The start is provisional; uploads still need the server's live role (scoring authority above is unchanged).
+  assert.equal(await reopened.engine.verifyTeamStart(t.teamId), true, 'D-81: the last verified Co-Captain role starts a game offline after four hours');
+  assert.equal(reopened.engine.role(t.teamId), null, 'D-81 grants no remote role for uploads');
   const queued = { ...edit, name: 'Saved offline' };
   assert.ok(await disk.writeScopedTeam(queued, { kind: 'edit', userId: w.other.id, expected: edit, allow: () => reopened.engine.canEditShared(t.teamId) }));
   await reopened.engine.syncNow();
@@ -152,6 +402,7 @@ test('same-device role downgrade, unknown membership and wrong team reject write
   assert.equal((await disk.accountTeamCopies(w.other.id))[0].team.name, refused.name);
   w.cloud.offline = true;
   assert.equal(await reopened.engine.verifyRosterEdit(t.teamId), false, 'another tab’s confirmed downgrade wins even during an outage');
+  assert.equal(await reopened.engine.verifyTeamStart(t.teamId), false, 'D-81: a role the server removed ends the start allowance, and a Viewer never has it');
   const afterDowngrade = w.device(w.other.id, 'device-one', new SyncStore());
   await afterDowngrade.engine.syncNow();
   assert.equal(afterDowngrade.engine.snapshot().teams[0].status, 'blocked');
@@ -168,6 +419,82 @@ test('same-device role downgrade, unknown membership and wrong team reject write
   assert.equal((await disk.listTeams())[0].name, 'Unattributed old copy', 'legacy copy preserved unchanged in storage');
 });
 
+
+test('D-81 (#96): a Scorer starts offline after two minutes under the role verified in this sign-in session; signing out ends it', async () => {
+  const w = setup(), a = w.device(w.owner.id), t = team('start-team');
+  assert.ok(await disk.writeScopedTeam(t, { kind: 'create', userId: w.owner.id, allow })); await a.engine.syncNow();
+  const invitation = await a.gateway.createInvitation(t.teamId, w.other.email, 'scorer'); assert.ok(invitation.ok);
+  const never = w.device(w.other.id, 'device-two', new SyncStore('scorekeeper-never'));
+  assert.ok((await never.gateway.acceptInvitation(invitation.code)).ok);
+  w.cloud.offline = true;
+  assert.equal(await never.engine.verifyTeamStart(t.teamId), false, 'a role never verified on this device does not start a game offline');
+  w.cloud.offline = false;
+  const b = w.device(w.other.id);
+  await b.engine.syncNow();
+  assert.equal(await b.engine.verifyTeamStart(t.teamId), true, 'online, the live Scorer role starts a game');
+  w.cloud.offline = true;
+  w.clock.now += 2 * 60 * 1000;
+  assert.equal(await b.engine.verifyTeamScoring(t.teamId), false, 'the fresh-role scoring check still expires after 30 seconds');
+  assert.equal(await b.engine.verifyTeamStart(t.teamId), true, 'D-81: two minutes offline, the start is still allowed');
+  const cold = w.device(w.other.id);
+  assert.equal(await cold.engine.verifyTeamStart(t.teamId), true, 'D-81: a cold offline launch in the same sign-in session starts too');
+  assert.equal(await cold.engine.verifyTeamStart('another-team'), false, 'never for a team without a verified role');
+  const nextSignIn = w.device(w.other.id, 'device-one', w.store, 'different-sign-in');
+  const cached = await w.store.rosterRoles(w.other.id);
+  assert.equal(cached.roles.get(t.teamId), 'scorer');
+  assert.equal(nextSignIn.engine.startRole(t.teamId, cached), null, 'the new sign-in cannot use an earlier sign-in’s allowance');
+  assert.equal(await nextSignIn.engine.verifyTeamStart(t.teamId), false, 'D-81: signing out ends the allowance');
+  w.cloud.offline = false;
+  await nextSignIn.engine.syncNow();
+  assert.equal(await nextSignIn.engine.verifyTeamStart(t.teamId), true, 'signing in again and verifying the role restores it');
+  assert.ok((await a.gateway.changeRole(t.teamId, w.other.id, 'viewer')).ok);
+  await nextSignIn.engine.syncNow();
+  w.cloud.offline = true;
+  assert.equal(await nextSignIn.engine.verifyTeamStart(t.teamId), false, 'D-81: a Viewer never gets the allowance');
+});
+
+test('#96: a Viewer can recover a refused scheduled start as a file, and scoring access restores the original link', async () => {
+  const w = await preparedFixture();
+  const invitation = await w.a.gateway.createInvitation(w.teamId, w.other.email, 'scorer');
+  assert.ok(invitation.ok);
+  const scorer = w.device(w.other.id, 'role-switch');
+  assert.ok((await scorer.gateway.acceptInvitation(invitation.code)).ok);
+  await scorer.engine.syncNow();
+  await disk.saveGame(w.scored, 0, { ...w.binding, userId: w.other.id });
+  assert.ok((await w.a.gateway.changeRole(w.teamId, w.other.id, 'viewer')).ok);
+  await scorer.engine.syncNow();
+  const visible = scorer.engine.snapshot().games.find(g => g.gameId === 'local');
+  assert.equal(visible?.scoringAccessLost, true);
+  assert.equal(visible?.unsynced, 2);
+  assert.deepEqual((await disk.loadGame()).state?.events, w.scored.events);
+  assert.deepEqual([...w.cloud.games.keys()], []);
+  assert.equal(w.row().started_game_id, null);
+  const file = await scorer.engine.unsyncedGameFile('local', w.teamId);
+  assert.ok(file);
+  const downloaded = importBackup(file);
+  assert.ok(downloaded.ok);
+  assert.deepEqual(downloaded.state.events, w.scored.events);
+  assert.equal(await scorer.engine.unsyncedGameFile('local', 'different-team'), null);
+  assert.ok(await scorer.engine.resolvePreparedStart('local', 'unscheduled'), 'a viewer cannot share the game');
+  assert.ok(await scorer.engine.resolvePreparedStart('local', 'retry'), 'a viewer cannot retry a team write');
+
+  assert.ok((await w.a.gateway.removeMember(w.teamId, w.other.id)).ok);
+  await scorer.engine.syncNow();
+  assert.equal(scorer.engine.snapshot().games.some(g => g.gameId === 'local'), false);
+  assert.equal(await scorer.engine.unsyncedGameFile('local', w.teamId), null);
+  assert.deepEqual((await disk.loadGame()).state?.events, w.scored.events);
+  assert.deepEqual([...w.cloud.games.keys()], []);
+
+  const restored = await w.a.gateway.createInvitation(w.teamId, w.other.email, 'scorer');
+  assert.ok(restored.ok);
+  assert.ok((await scorer.gateway.acceptInvitation(restored.code)).ok);
+  const cold = w.device(w.other.id, 'role-switch');
+  await cold.engine.syncNow();
+  assert.equal(w.row().started_game_id, 'local');
+  assert.deepEqual([...w.cloud.games.keys()], ['local']);
+  assert.deepEqual(w.cloud.games.get('local')!.events.map(e => e.event_id), w.scored.events.map(e => e.id));
+  assert.equal(cold.engine.snapshot().games.find(g => g.gameId === 'local')?.status, 'cloud-saved');
+});
 
 test('another account cannot reuse an editor role; a successful omission revokes local staging and retains former-owner work', async () => {
   const w = setup(), a = w.device(w.owner.id), b = w.device(w.other.id), t = team('bound-team');
@@ -229,7 +556,7 @@ test('team download and claim persist account/team provenance; game exports leav
     assert.deepEqual(await exportedGames(tabletStore, userId), ['local-only']);
     assert.equal(await mayReadGame(userId, tabletStore, game.config.id, allow), false);
   }
-  const latest = await tablet.engine.latest(game.config.id); assert.ok(latest);
+  const latest = await tablet.engine.latest(game.config.id); if (!latest.ok) throw new Error(`not opened: ${latest.reason}`);
   assert.equal(await saveCloudGame(latest.state, 1, latest.source, w.other.id, tabletStore, allow), 2);
   assert.equal((await disk.loadGame()).state?.config.id, game.config.id);
   const claim = await tablet.engine.becomeScorer(game.config.id, 'claim'); assert.ok('state' in claim);
@@ -441,7 +768,9 @@ test('a stale tab cannot download the saved game or roster conflict after confir
   const gameConflict = await store.addConflict({ userId: account, teamId, gameId: 'no-local-game', case: 'C4', createdAt: at, detail: 'game copy', json: '{"kept":"game"}' });
   const rosterConflict = await store.addConflict({ userId: account, teamId, gameId: null, case: 'record', createdAt: at, detail: 'roster copy', json: '{"kept":"roster"}' });
   assert.equal(await conflictExportJson(account, staleTab, gameConflict, undefined, allow), gameConflict.json);
-  assert.equal(await conflictExportJson(account, staleTab, gameConflict, '{"newer":true}', allow), '{"newer":true}');
+  // v1.2.1 (#89): a working copy that is not a continuation of the saved conflict copy never replaces it in the download
+  // (before, any working copy won, which let a replaced copy stand in for this device's version). Continuations: replacement-guard.test.ts.
+  assert.equal(await conflictExportJson(account, staleTab, gameConflict, '{"newer":true}', allow), gameConflict.json);
   assert.equal(await conflictExportJson(w.other.id, staleTab, gameConflict, undefined, allow), null);
   assert.equal(await conflictExportJson(account, staleTab, rosterConflict, undefined, () => false), null);
   check = await store.beginRosterRoleCheck(account);
@@ -530,4 +859,74 @@ test('v0.9.1: the copy open in the active slot and a changed copy are never repl
   await disk.releaseGameCopy('open-game', shelved!.json);
   assert.equal(await disk.readGameCopy('open-game'), null);
   assert.equal((await disk.readGameCopy('library-game'))?.open, true, 'the open game is untouched');
+});
+
+// v1.2.5 (WP-3b, D-77, #47): the same rule against the real game library (src/storage/persistence.ts).
+test('D-77: removing a discarded copy needs the checked bytes and this team\'s binding, never touches the open game, and keeps the binding', async () => {
+  setup();
+  const binding = { userId: 'u-d77', teamId: 'team-d77' };
+  const game = play(makeGame('d77-copy'), 'K');
+  await disk.saveGame(game, 0, binding); await disk.saveGame(makeGame('d77-open'), 1);   // the copy moves to the library
+  const json = (await disk.readGameCopy(game.config.id))!.json;
+  await assert.rejects(disk.removeDiscardedCopy(game.config.id, json + ' ', binding, allow), /changed/);
+  await assert.rejects(disk.removeDiscardedCopy(game.config.id, json, { ...binding, teamId: 'another-team' }, allow), /account or team/);
+  await assert.rejects(disk.removeDiscardedCopy(game.config.id, json, binding, () => false), /access changed/);
+  await assert.rejects(disk.removeDiscardedCopy('d77-open', (await disk.readGameCopy('d77-open'))!.json, binding, allow), /open on this device/);
+  assert.equal((await disk.readGameCopy(game.config.id))?.json, json, 'every refusal kept the copy');
+  await disk.removeDiscardedCopy(game.config.id, json, binding, allow);
+  assert.equal((await disk.readGameCopy(game.config.id))?.json, '', 'the copy is gone');
+  assert.equal((await disk.gameTeamBinding(game.config.id))?.teamId, binding.teamId, 'its team binding stays for a restore');
+  assert.equal((await disk.loadGame()).state?.config.id, 'd77-open');
+});
+test('D-77 review: closing a discarded open game never removes a play or a game another tab saved after the check', async () => {
+  setup();
+  const binding = { userId: 'u-d77', teamId: 'team-d77' };
+  const game = play(makeGame('d77-close'), 'K');
+  await disk.saveGame(game, 0, binding);
+  const checked = (await disk.readGameCopy(game.config.id))!.json;
+  // Another tab saves a play after sync checked the copy: the slot's revision and bytes moved on.
+  const newer = play(game, 'K'); await disk.saveGame(newer, 1, binding);
+  await assert.rejects(disk.closeDiscardedSlot(game.config.id, 1, checked, binding, allow), /changed/);
+  assert.deepEqual((await disk.loadGame()).state?.events, newer.events, 'the newer play is kept');
+  // Another tab then opens a different game: the discarded game is no longer active, and its newer library copy stays.
+  await disk.saveGame(makeGame('d77-elsewhere'), 2);
+  const shelved = (await disk.readGameCopy(game.config.id))!.json;
+  await assert.rejects(disk.closeDiscardedSlot(game.config.id, 3, shelved, binding, allow), /changed/);
+  assert.equal((await disk.readGameCopy(game.config.id))?.json, shelved, 'the library copy with the newer play stays');
+  assert.equal((await disk.loadGame()).state?.config.id, 'd77-elsewhere');
+  // The slot as checked closes: emptied with a higher revision, the library copy removed, the binding kept.
+  await disk.saveGame(newer, 3, binding);
+  const open = (await disk.readGameCopy(game.config.id))!.json;
+  await assert.rejects(disk.closeDiscardedSlot(game.config.id, 3, open, binding, allow), (e: unknown) => e instanceof disk.StaleStorageError);
+  await assert.rejects(disk.closeDiscardedSlot(game.config.id, 4, open, { ...binding, teamId: 'other-team' }, allow), /account or team/);
+  assert.equal(await disk.closeDiscardedSlot(game.config.id, 4, open, binding, allow), 5);
+  assert.deepEqual(await disk.loadGame(), { state: null, revision: 5 });
+  assert.equal((await disk.readGameCopy(game.config.id))?.json, '');
+  assert.equal((await disk.gameTeamBinding(game.config.id))?.teamId, binding.teamId);
+});
+test('D-77: a downloaded copy leaves the real library after a team discard and comes back with a restore; a device-only game stays', async () => {
+  const w = setup(), a = w.device(w.owner.id), t = team('team-d77-sync'), game = play(makeGame('d77-shared'), 'K');
+  assert.ok(await disk.writeScopedTeam(t, { kind: 'create', userId: w.owner.id, allow })); await a.engine.syncNow();
+  const invitation = await a.gateway.createInvitation(t.teamId, w.other.email, 'viewer'); assert.ok(invitation.ok);
+  assert.ok((await w.device(w.other.id, 'tablet').gateway.acceptInvitation(invitation.code)).ok);
+  await disk.saveGame(game, 0, { userId: w.owner.id, teamId: t.teamId }); await a.engine.syncNow();
+  disk.resetDatabaseHandle(); installFakeIndexedDb();
+  const tabletStore = new SyncStore(), tablet = w.device(w.other.id, 'tablet', tabletStore), userId = w.other.id;
+  tablet.local.gameTeams = async () => {
+    const { rows, bindings } = await disk.readLibraryShelf(await readGameScope(userId, tabletStore));
+    return new Map(rows.flatMap(r => { const teamId = bindings.get(r.gameId); return teamId ? [[r.gameId, { teamId, kind: 'cloud' as const }]] : []; }));
+  };
+  tablet.local.removeDiscardedCopy = (id, json, teamId) => disk.removeDiscardedCopy(id, json, { userId, teamId }, allow);
+  await disk.saveGame(makeGame('d77-device'), 0); await disk.saveGame(makeGame('d77-device-open'), 1);
+  await tablet.engine.syncNow();
+  const library = async () => (await disk.listLibrary(await readGameScope(userId, tabletStore))).map(r => r.gameId).sort();
+  assert.deepEqual(await library(), ['d77-device', 'd77-device-open', 'd77-shared']);
+  assert.equal(w.cloud.games.get(game.config.id)?.version, game.events.length, 'every play was uploaded');
+  assert.ok((await a.gateway.discardGame(game.config.id, game.events.length)).ok);
+  await tablet.engine.syncNow();
+  assert.deepEqual(await library(), ['d77-device', 'd77-device-open'], 'the team\'s discarded game left; device-only games stayed');
+  assert.ok((await a.gateway.undiscardGame(game.config.id)).ok);
+  await tablet.engine.syncNow();
+  assert.deepEqual(await library(), ['d77-device', 'd77-device-open', 'd77-shared'], 'the restore brought it back');
+  assert.equal((await disk.gameTeamBinding(game.config.id))?.upload, false, 'still a follower\'s copy');
 });

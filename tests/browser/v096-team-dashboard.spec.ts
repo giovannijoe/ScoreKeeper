@@ -3,10 +3,10 @@
 // Owner is teams.owned_by, so a Standard User Captain keeps every Captain action (D-42).
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { allow, device, email, makeTeam, nextSeq, openAccount, pill, signIn, strikeout } from './cloud-support.ts';
+import { activeId, allow, back, cloudEvents, device, email, makeTeam, nextSeq, openAccount, pill, signIn, SIM_URL, startFor, strikeout } from './cloud-support.ts';
 import { backup, seasonGame } from './fixtures.ts';
 import { importTeams, openSetup, SLUGGERS, toConfirm, toLineup } from './setup-helpers.ts';
-import { tap } from './support.ts';
+import { gameTab, tap } from './support.ts';
 
 const appNav = (page: Page) => page.getByRole('navigation', { name: 'App views' });
 const appLink = (page: Page, name: 'HOME' | 'TEAMS' | 'STATS' | 'ACCOUNT') => appNav(page).getByRole('link', { name, exact: true });
@@ -299,6 +299,7 @@ test.describe('v0.9.6 Team dashboard', () => {
     const team = `Offline dashboard ${nextSeq()}`;
     const owner = await device(browser), scorer = await device(browser);
     try {
+      await scorer.page.clock.install(); // D-81 (#96): the outage below lasts over two minutes
       await allow(owner.page, ownerEmail);
       await signIn(owner.page, ownerEmail);
       await makeCloudTeam(owner.page, team);
@@ -315,6 +316,8 @@ test.describe('v0.9.6 Team dashboard', () => {
       await expectPrimary(scorer.page, 'Start Scoring');
 
       await scorer.context.setOffline(true);
+      // D-81 (#96): well past the old 30-second fresh-role window, the role verified in this sign-in session still starts the game.
+      await scorer.page.clock.fastForward('02:05');
       await startPreparedGame(scorer.page, 'Offline Owls', '2026-12-22');
       await strikeout(scorer.page);
 
@@ -329,4 +332,209 @@ test.describe('v0.9.6 Team dashboard', () => {
       await owner.context.close(); await scorer.context.close();
     }
   });
+});
+// v1.2.1 (WP-1): opening a game from a list never replaces this device's own plays (#89), and summaries never show a game the
+// current account cannot read (#90). Both reproduce the independent audit's E3 and E4 and failed before the fix.
+test.describe('v1.2.1 protect plays and private results', () => {
+  test.describe.configure({ timeout: 300_000 });
+  const downloadMine = async (page: Page): Promise<{ events: { id: string }[] }> => {
+    await openAccount(page);
+    const conflicts = page.getByRole('region', { name: 'Conflicts' });
+    const download = page.waitForEvent('download');
+    await conflicts.getByRole('button', { name: 'Download my version' }).click();
+    const stream = await (await download).createReadStream();
+    return JSON.parse(Buffer.concat(await stream.toArray()).toString('utf8'));
+  };
+  test('after an offline take-over, the Started card does not replace this device\'s plays, and Download my version stays this device\'s (#89)', async ({ browser }) => {
+    const ownerEmail = email('guard-owner'), team = `Guard ${nextSeq()}`;
+    const a = await device(browser), a2 = await device(browser);
+    try {
+      await allow(a.page, ownerEmail);
+      await signIn(a.page, ownerEmail);
+      await makeCloudTeam(a.page, team);
+      await schedulePlan(a.page, team, 'Guard Owls', '2026-12-27');
+      await openTeamFromHome(a.page, team);
+      await startPreparedGame(a.page, 'Guard Owls', '2026-12-27');
+      await strikeout(a.page); await expect(pill(a.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
+      await a.context.setOffline(true); await strikeout(a.page); await expect(pill(a.page)).toHaveText('● Local Saved');
+      // The same account takes over on a second device and records a different second play.
+      await signIn(a2.page, ownerEmail);
+      const games = a2.page.getByRole('region', { name: 'Games and sync' });
+      await expect(games).toContainText('Scoring on another device', { timeout: 15_000 });
+      a2.page.once('dialog', d => void d.accept()); await games.getByRole('button', { name: 'Take over scoring' }).click();
+      await expect(a2.page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
+      await strikeout(a2.page); await expect(pill(a2.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
+      await a.context.setOffline(false);
+      await expect(pill(a.page)).toHaveText('▲ Conflict', { timeout: 30_000 });
+      const before = await downloadMine(a.page);
+      expect(before.events).toHaveLength(2);
+      // The detour: the team's Started card for the same game.
+      await openTeamFromHome(a.page, team);
+      await section(a.page, 'Games').click();
+      await a.page.getByRole('list', { name: 'Started scheduled games' }).getByRole('button', { name: 'Open game' }).click();
+      await expect(a.page.getByText('This device has plays for this game that the copy being opened does not have, so nothing was replaced.', { exact: false })).toBeVisible();
+      const after = await downloadMine(a.page);
+      expect(after.events.map(e => e.id)).toEqual(before.events.map(e => e.id));
+    } finally {
+      await a.context.close(); await a2.context.close();
+    }
+  });
+  test('after sign-out, a same-named device team shows nothing of the account\'s open game (#90)', async ({ browser }) => {
+    const ownerEmail = email('namesake-owner'), team = `Comets ${nextSeq()}`;
+    const a = await device(browser);
+    try {
+      await allow(a.page, ownerEmail);
+      await signIn(a.page, ownerEmail);
+      await makeCloudTeam(a.page, team);
+      await startFor(a.page, team, { opponent: 'Private Hawks', date: '2026-12-26' });
+      await strikeout(a.page); await expect(pill(a.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
+      a.page.once('dialog', d => void d.accept());
+      await openAccount(a.page); await tap(a.page, 'Sign out');
+      await expect(a.page.getByRole('region', { name: 'Sign in' })).toBeVisible();
+      await back(a.page);
+      await expect(a.page.getByRole('heading', { name: 'Scorebook belongs to another account' })).toBeVisible();
+      await tap(a.page, 'Set up a new game');
+      await expect(a.page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
+      await makeTeam(a.page, team);   // a device team with the cloud team's name
+      await tap(a.page, 'Manage teams & rosters');
+      await tap(a.page, `Edit ${team}`);
+      await expect(a.page.getByRole('heading', { name: team, exact: true })).toBeVisible();
+      await expectPrimary(a.page, 'Schedule Game');   // not Resume Scoring for the other account's game
+      await expect(a.page.locator('section[aria-labelledby="team-overview-heading"]')).not.toContainText('Private Hawks');
+      await section(a.page, 'Games').click();
+      await expect(a.page.locator('.team-dashboard')).toBeVisible();
+      await expect(a.page.locator('.team-dashboard')).not.toContainText('Private Hawks');
+      await a.page.reload();
+      await expect(a.page.locator('.team-dashboard')).toBeVisible();
+      await expect(a.page.locator('.team-dashboard')).not.toContainText('Private Hawks');
+    } finally {
+      await a.context.close();
+    }
+  });
+});
+
+// v1.2.4 (WP-3a): one record per game. A follower with the game open receives the Final within one sync (#98, reconciliation
+// pilot check 6), and the Started card follows its game: it leaves when the game is discarded for the team and returns with a
+// restore (#100, pilot check 8). Both failed before the change.
+test.describe('v1.2.4 one record per game', () => {
+  test.describe.configure({ timeout: 300_000 });
+  const rpc = (page: Page, name: 'discard_game' | 'undiscard_game', body: Record<string, unknown>) => page.evaluate(async ([sim, fn, args]) => {
+    const { accessToken } = JSON.parse(localStorage.getItem('scorekeeper-cloud-session-1')!);
+    const response = await fetch(`${sim}/rest/v1/rpc/${fn}`, {
+      method: 'POST', headers: { apikey: 'x', Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify(args),
+    });
+    return response.ok && (await response.json()).ok === true;
+  }, [SIM_URL, name, body] as const);
+  const syncNow = async (page: Page) => {
+    await openAccount(page);
+    await tap(page, 'Sync now');
+  };
+  test('a follower with the game open shows Final within one sync, with no Resume (#98)', async ({ browser }) => {
+    const ownerEmail = email('follow-owner'), team = `Follow ${nextSeq()}`;
+    const a = await device(browser), a2 = await device(browser);
+    try {
+      await allow(a.page, ownerEmail);
+      await signIn(a.page, ownerEmail);
+      await makeCloudTeam(a.page, team);
+      await startFor(a.page, team, { opponent: 'Follow Owls', date: '2026-12-28' });
+      await strikeout(a.page); await expect(pill(a.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
+      // The same account follows on a second device, with the game open.
+      await signIn(a2.page, ownerEmail);
+      await tap(a2.page, 'Sync now');
+      await goHome(a2.page);
+      const unfinished = a2.page.getByRole('list', { name: 'Unfinished games' }).getByRole('listitem').filter({ hasText: 'Follow Owls' });
+      await expect(unfinished).toBeVisible({ timeout: 30_000 });
+      await unfinished.getByRole('button', { name: 'Resume' }).click();
+      await expect(a2.page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
+      await expect(a2.page.getByRole('status', { name: 'Scoring authority' })).toBeVisible({ timeout: 30_000 });
+      // The scorer ends the game.
+      await tap(a.page, 'Game ⋯');
+      const dlg = a.page.getByRole('dialog');
+      await dlg.getByRole('button', { name: 'End game', exact: true }).click();
+      await dlg.getByRole('button', { name: /^Keep actual score/ }).click(); await dlg.getByLabel(/Reason \/ umpire decision \(required\)/).fill('Time');
+      await dlg.getByRole('button', { name: 'End Game', exact: true }).click();
+      await expect(a.page.getByText('Final', { exact: true })).toBeVisible();
+      await expect(pill(a.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
+      // One sync on the follower.
+      await syncNow(a2.page);
+      await back(a2.page);
+      await gameTab(a2.page, 'Score').click();
+      await expect(a2.page.getByText('Final', { exact: true })).toBeVisible({ timeout: 30_000 });
+      await goHome(a2.page);
+      await expect(a2.page.getByText('No unfinished games.')).toBeVisible();
+      await expect(a2.page.getByRole('list', { name: 'Recent scores' })).toContainText('Follow Owls');
+    } finally {
+      await a.context.close(); await a2.context.close();
+    }
+  });
+  test('the Started card leaves when its game is discarded for the team and returns when it is restored (#100)', async ({ browser }) => {
+    const ownerEmail = email('started-owner'), team = `Started ${nextSeq()}`;
+    const a = await device(browser), a2 = await device(browser);
+    try {
+      await allow(a.page, ownerEmail);
+      await signIn(a.page, ownerEmail);
+      await makeCloudTeam(a.page, team);
+      await schedulePlan(a.page, team, 'Card Owls', '2026-12-28');
+      await openTeamFromHome(a.page, team);
+      await startPreparedGame(a.page, 'Card Owls', '2026-12-28');
+      await strikeout(a.page); await expect(pill(a.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
+      const gameId = await activeId(a.page);
+      // The other device sees the live game under Started.
+      await signIn(a2.page, ownerEmail);
+      await tap(a2.page, 'Sync now');
+      await expect(a2.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(team, { timeout: 30_000 });
+      await openTeamFromHome(a2.page, team);
+      await section(a2.page, 'Games').click();
+      await expect(a2.page.getByRole('list', { name: 'Started scheduled games' })).toContainText('Card Owls', { timeout: 30_000 });
+      // Discarded for the team: after one sync the card leaves Started (and is not under Upcoming).
+      expect(await rpc(a.page, 'discard_game', { p_game_id: gameId, p_expected_version: await cloudEvents(a.page, gameId) })).toBe(true);
+      await syncNow(a2.page);
+      await openTeamFromHome(a2.page, team);
+      await section(a2.page, 'Games').click();
+      await expect(a2.page.getByRole('list', { name: 'Started scheduled games' })).toHaveCount(0, { timeout: 30_000 });
+      await expect(a2.page.getByText('No upcoming games.', { exact: false })).toBeVisible();
+      // Restored: the card comes back with its game.
+      expect(await rpc(a.page, 'undiscard_game', { p_game_id: gameId })).toBe(true);
+      await syncNow(a2.page);
+      await openTeamFromHome(a2.page, team);
+      await section(a2.page, 'Games').click();
+      await expect(a2.page.getByRole('list', { name: 'Started scheduled games' })).toContainText('Card Owls', { timeout: 30_000 });
+    } finally {
+      await a.context.close(); await a2.context.close();
+    }
+  });
+});
+
+test('#100: a signed-out device can reopen a live scheduled game and its Final leaves Started', async ({ page }) => {
+  await openSetup(page);
+  await importTeams(page, [SLUGGERS]);
+  await tap(page, 'Manage teams & rosters');
+  await tap(page, 'Edit Sluggers');
+  await section(page, 'Games').click();
+  await tap(page, '+ Schedule a game');
+  const editor = page.getByRole('region', { name: 'Scheduled game' });
+  await editor.getByLabel('Opponent').fill('Local Owls');
+  await editor.getByLabel('Game date').fill('2026-12-28');
+  await tap(page, 'Save scheduled game');
+  await section(page, 'Overview').click();
+  await startPreparedGame(page, 'Local Owls', '2026-12-28');
+  const id = await activeId(page);
+  await strikeout(page);
+
+  await page.goto('/#/teams/team-sluggers/games');
+  const started = page.getByRole('list', { name: 'Started scheduled games' });
+  await started.getByRole('button', { name: 'Open game' }).click();
+  await expect(page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
+  expect(await activeId(page)).toBe(id);
+  await tap(page, 'Game ⋯');
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'End game', exact: true }).click();
+  await dialog.getByRole('button', { name: /^Keep actual score/ }).click();
+  await dialog.getByLabel(/Reason \/ umpire decision \(required\)/).fill('Time');
+  await dialog.getByRole('button', { name: 'End Game', exact: true }).click();
+  await expect(page.getByText('Final', { exact: true })).toBeVisible();
+
+  await page.goto('/#/teams/team-sluggers/games');
+  await expect(started).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Team games' }).getByText(/(?:Win|Loss|Tie) \d+–\d+/u)).toBeVisible();
 });

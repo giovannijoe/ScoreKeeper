@@ -87,6 +87,8 @@ Route selection is pure (`src/appRoute.ts`: `resolveAppRoute`, `navFor`, `appDes
 
 **Account & sync.** Sign-in state and sync, `LeagueAdminPanel` (status, allocation, owned teams, transfer), `AppAdminPanel` (rendered only for an App Admin), conflicts, games and teams in the cloud, Join a team, then a collapsed **Sync details for troubleshooting** section (`src/components/SyncDetails.tsx`: per-game reason, Refresh details, Copy report, read-only Full report text area). `TeamAccess` offers Captain invitations and Captain role changes only to the team's Owner.
 
+**Prepared games (v1.2.2, #94, #60, #95).** Setup opened from a scheduled game shows its team, opponent, date and side as fixed (read-only fields on the sunken surface, a disabled Playing for and side pill). Below them: **Edit the plan** (Co-Captain or above, through `teamCapabilities`) and **Start as an unscheduled game**, which clears the plan link after a confirmation. Today's lineup stays editable (D-24). The setup is kept as a local draft per account, team and plan (`src/storage/setupDrafts.ts`, D-82); a refresh restores it, or a notice says setup was lost. A plan whose game is on this device is not offered for a second start: its card shows **Start saved on this device · cloud link pending**, or **Not linked** with the reason in plain words and **Open game** and **Try the link again**. Home **Start Quick Game** always opens an empty setup. A team game the cloud has not accepted yet reads **Upload pending · Waiting for the team to confirm this game** in the header (D-81). In a team draft, the scheduled-game editor and the Upcoming list name the other draft changes that Save scheduled game or Cancel game also saves (#97, D-68).
+
 **Setup.** Three stages on the `StepBar`: Game (cards: Team and league, This game, Format), Lineup (batting order, bench, not attending), League rules (Confirm Game). Game and Lineup are two pages of one form that stays mounted, so nothing typed is lost; Confirm Game is its own route. A returning user gets quick setup with a summary and Start game. Team configuration also happens outside Setup, on the Team Dashboard and in Teams.
 
 **Live scoring (v0.9.8).** Only the Score view shows the dark scoreboard. On Deck and In Hole use the compact saved-play padding even before a play, keeping the ordinary single-name rows below 40px (F6). A single strip holds outs, runs this half and the cap. Call last inning stays one tap away in the header. Active fence limits, warnings and the running timer stay visible for game decisions. The inning table and routine fence information follow the controls. The opponent retains live and Quick Score entry.
@@ -103,13 +105,72 @@ The diamond shows the player who reached and a CR tag when applicable. Lineup & 
 
 **Game navigation (D-61).** Box Score opens the current or just-finished game directly at `#/game/box-score`. Show the matchup, date, status, inning scores and batting totals together. Scorebook and Teams retain their existing roles. More includes *Season stats & past games*, exports, Account, new game setup and Restore.
 
-**Batting statistics (v1.0.0).** The info sheet holds explanations. Reverted projections, the scoring policy and pending credit remain visible. D-60 sets separate defaults. Box Score shows AB, R, H, RBI, BB and SO, a team total and a compact summary of doubles, triples, homers and total bases by player. The breakdown retains PA, BB2 and each home run type. Season shows GP, H, R, RBI, OBP and OPS. More columns sits above the list so full rosters cannot push it off the first screen at normal text size. It adds 2B, 3B, HR, SF, GIDP and TB for a game. Season groups AVG, OBP, SLG and OPS after the counting stats. The table scrolls independently with player names pinned.
+**Batting statistics (v1.0.0).** The info sheet holds explanations. Reverted projections, the scoring policy and pending credit remain visible. D-60 sets separate defaults. Box Score shows AB, R, H, RBI, BB and SO, a team total and a compact summary of doubles, triples, homers and total bases by player. The expanded totals retain PA, BB2 and each home run type; the separate breakdown disclosure is removed, and the batting summary lists HR(F) and HR(I) (#87). The box score lists the batting order and players who entered it: a substitute is marked, an unused bench player is left out, and a courtesy-only runner has no batting line (#54). Season shows GP, H, R, RBI, OBP and OPS. More columns sits above the list so full rosters cannot push it off the first screen at normal text size. It adds 2B, 3B, HR, SF, GIDP and TB for a game. Season groups AVG, OBP, SLG and OPS after the counting stats. The table scrolls independently with player names pinned.
 
 **Stats (D-61).** App_Nav STATS, the Setup link and More → Season stats & past games open Season by default. Games is the only other tab. Show a selector when multiple team seasons are available. In a game, `#/game/stats` keeps More selected and defaults to the active team and year. A saved game opens a read-only Box Score with *All games*, backup and discard actions. Viewing it never replaces the active game.
 
 **Season players: Batting / Clutch (B-212).** Leaders and the shared player filters sit above the Batting and Clutch tables and the season summary. Exclude Call-ups uses current roster status for players linked to a saved team. Batting starts sorted by OPS descending, with a stat selector and sort direction control. Player buttons in the leaderboard and batting table open a total and one line per opponent for the selected game window. Clutch shows the heading *Clutch hitting* and `ClutchTable`: Min RISP AB (Any, 5, 10, 20) and Min 3B OPP (Any, 3, 5, 10) selects in a `.filter-row`, a "N of M players" count, then Player, RISP AB, AVG/RISP, OPS/RISP, 3B OPP, SR3B and SR3B% in `table.season-table.clutch-table` inside `.table-scroll`, sorted by OPS/RISP descending at first. An undefined or below-minimum rate shows a dash with a visually hidden reason. A `<details class="clutch-help">` defines each term. The category, selects and sort are component state only. The Games pill opens the library. Home and browser history provide return paths from app-level Stats.
 
 **Setup rosters.** A row is drag grip, order, jersey, name and a ⋮ `RowMenu` (move to the top / up / down / to the bottom, bench, remove, with names such as "Move Mike up"); M / F and call-up marks sit on a second line. One menu is open at a time; Escape or a tap outside closes it and focus returns to its ⋮.
+
+### Restoring Game Setup (v1.2.3, #60 and #95)
+
+After reload, Setup restores the selected prepared game only after checking
+the current account and its access to the team. **Start Quick Game** clears
+the selection, so it opens with the remembered team and settings and an empty
+opponent after reload. The team's schedule still opens each saved draft.
+Drafts saved before v1.2.3 can be reopened from the schedule to select them.
+
+If a selected setup is unavailable, show a dismissible notice with no team,
+opponent or date. Remove it when the account changes. Review the notice and
+restored Lineup at 360×800 and 390×844 using the existing layout and controls.
+
+### Start and recovery access (v1.2.3, #96)
+
+Show a reason beside the schedule when the account cannot start a new
+team game. For a roster role that needs verifying, explain that the
+account must connect. For a Viewer, explain that a Scorer can start the
+game. Quick Setup and Confirm Game show the same restriction when the
+selected team becomes read-only.
+
+A downgraded scorer can review the saved game in Account & sync and
+download its plays. Account & sync hides that game and its actions after
+membership removal. Check these notices and controls at 360×800 and
+390×844 using the existing status and button styles.
+
+### Opening a Started game (v1.2.3, #48)
+
+A Started card uses the existing app notice to explain that a team game
+was discarded, needs a connection to check, or changed while downloading.
+Opening from the Upcoming dialog closes it so the notice can be read.
+A game removed from this device needs confirmation before re-download.
+Review the notice and prompt at 360×800 and 390×844.
+### Copy states and Discard (v1.2.5, WP-3b: #46, #84, #47)
+A copy this device follows (downloaded, scored elsewhere) shows the status
+"Synced" with the cloud icon, or "◌ Updating" while newer plays
+download. Stats → Games, the box score after the game ends
+and Game ⋯ offer the same Discard, from one capability in
+`src/sync/permissions.ts`; scoring authority does not disable it. When it is
+unavailable, the reason is shown under the button in muted text. After a team
+discard, sync removes clean copies on every device (D-77); an open game closes
+with the existing info notice. A Conflict for a discarded game offers
+Download my version and Keep my game, not Use the cloud game.
+Review at 360×800 and 390×844.
+
+### Scheduled start recovery (v1.2.3, #94 and #96)
+
+Home, the Team Dashboard and Games show the same pending or refused start.
+**Open game** returns to the saved game. A refused link adds a notice on
+Score with **Review in Account & sync**. The matching game row keeps the
+reason visible even if the plan is gone. A scorer can **Try the link again**
+when the plan is identifiable. **Share as an unscheduled game** asks for
+confirmation because all plays will be shared and the team could end up
+with two games. When another device wins the plan, use the existing
+Conflicts choices. A pending link requires no decision.
+
+Use the existing status pill, notice and wrapping button rows. Check these
+states at 360×800 and 390×844 with normal text and retain the existing
+large-text coverage. Unaffected games keep their existing layout.
 
 ## Large text
 - `.scoreboard`, `.scoring`, `.bottom-nav`, `.rule-summary`, `.leader-list` and the game list are size containers; their queries use em of the container's own text.
@@ -132,5 +193,11 @@ The approval rules are in `.kiro/steering/release-process.md`: baselines change 
 ### Rolling a scheduled lineup
 
 In **Edit lineup** and the scheduled game's **Lineup** step, **Roll Previous Lineup** sits above the batting order. It shows the source date and opponent, or explains why rolling is unavailable. The latest readable final on this device through the game date supplies the next batting slot. Same-day games use the last recorded event time so download order cannot change the selection. The draft keeps only today's batters, preserves the circular order of returning players and appends newcomers for manual placement. Bench and attendance stay unchanged.
+
+### Late-arrival and absent-batter controls (v1.2.7, WP-8a)
+Manage lineup row menus offer **Move down one**, **Move to bottom** and **Add to bottom of order** only when the B-221 rules allow them. The engine owns those rules; the closed lineup sheet keeps its existing layout. The absent-batter card offers **He's here · bat now** first, with the profile's skip or auto-out as the alternative.
+
+### Roll Previous Lineup preview (#76)
+Before applying, Roll Previous Lineup names the source game and shows **Continues from**, **Carried**, **Dropped** and **Added**, so the result is predictable. It does not change the carry-forward rule.
 
 Pregame batting rows add **Set as Leadoff Batter** to the ⋮ menu. It rotates the full order around that player. **Move to the top** still moves only one row. Review, drag or edit before saving the scheduled lineup or starting the game. These are the only expected visual changes. Saved presets and live scoring controls are unchanged.

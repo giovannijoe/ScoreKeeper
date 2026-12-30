@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { correctableOpponentHalves, latestActiveEvent, mercyOffer, transition } from '../domain/engine.ts';
 import { fencePreview, FIELD_LABELS, RULE_FIELDS, statusOf } from '../domain/profiles.ts';
 import { unknownFenceHalves } from '../domain/fence.ts';
@@ -20,6 +20,9 @@ type Props = {
   onScorer?: () => void;
   onSave: () => void;
   onDiscard: () => void;
+  /** #84 (WP-3b): Discard follows the discard capability (src/sync/permissions.ts), not scoring authority: a Captain who follows a
+   *  game may still discard it. `reason` names why it is unavailable. */
+  discard: { disabled: boolean; reason: string | null };
   header: ReactNode;
   board: ReactNode;
   navigation: ReactNode;
@@ -46,8 +49,9 @@ export function ControlIcon({ name }: { name: keyof typeof icons }) {
   </svg>;
 }
 
-export function GameControls({ state, disabled, readOnly, run, now, initialEnd, onClose, onSave, onDiscard,
+export function GameControls({ state, disabled, readOnly, run, now, initialEnd, onClose, onSave, onDiscard, discard,
   onEarly, onScorer, header, board, navigation, error }: Props) {
+  const discardReasonId = useId();
   const c = state.config, v = state.view, g = c.league.gameplay, t = v.control.timer, remaining = timerRemainingMs(t, now);
   const [scope, setScope] = useState<'current' | 'next'>('next'), [open, setOpen] = useState(g.openLastInning), [declReason, setDeclReason] = useState('');
   const [adjust, setAdjust] = useState(5), [adjustReason, setAdjustReason] = useState('');
@@ -107,8 +111,9 @@ export function GameControls({ state, disabled, readOnly, run, now, initialEnd, 
           </div>
           <div className="control-files">
             <button className="quiet small" onClick={onSave}>Save game file (JSON)</button>
-            <button className="quiet small" disabled={disabled} onClick={onDiscard}>Discard this game</button>
+            <button className="quiet small" disabled={discard.disabled} aria-describedby={discard.reason ? discardReasonId : undefined} onClick={onDiscard}>Discard this game</button>
           </div>
+          {discard.reason && <p id={discardReasonId} className="muted">{discard.reason}</p>}
         </> : <>
           <button className="quiet small control-back" onClick={() => setPanel('menu')}><ControlIcon name="back" />Back to game controls</button>
           {panel === 'rules' && <section className="rule-field">

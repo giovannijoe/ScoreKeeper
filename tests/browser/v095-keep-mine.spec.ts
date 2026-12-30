@@ -1,7 +1,7 @@
 // v0.9.5 (JF-1): a real game-log disagreement can be kept as a new cloud game; the old log is never edited.
 import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
-import { activeId, allow, back, cloudEvents, device, email, makeTeam, openAccount, pill, signIn, startFor, strikeout } from './cloud-support.ts';
+import type { Download, Page } from '@playwright/test';
+import { activeId, allow, cloudEvents, device, email, makeTeam, openAccount, pill, signIn, SIM_URL, startFor, strikeout } from './cloud-support.ts';
 
 const gameRow = (page: Page, id: string) => page.evaluate(async (id) => {
   const r = await fetch(`http://127.0.0.1:54399/__sim/game?id=${encodeURIComponent(id)}`);
@@ -32,8 +32,8 @@ test.describe('Keep my game', () => {
     await expect(conflicts).toBeVisible();
     const before = await gameRow(a.page, oldId);
     expect(before).not.toBeNull();
-    const downloads: string[] = [];
-    a.page.on('download', d => downloads.push(d.suggestedFilename()));
+    const downloads: Download[] = [];
+    a.page.on('download', d => downloads.push(d));
     a.page.on('dialog', d => void d.accept());
     await conflicts.getByRole('button', { name: 'Keep my game' }).click();
     await expect.poll(() => downloads.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
@@ -42,6 +42,19 @@ test.describe('Keep my game', () => {
     const newId = await activeId(a.page);
     expect(newId).not.toBe(oldId);
     await expect.poll(() => cloudEvents(a.page, newId), { timeout: 30_000 }).toBe(3);
+    const mine = downloads.find(file => file.suggestedFilename().endsWith('-my-version.json'));
+    expect(mine).toBeDefined();
+    const stream = await mine!.createReadStream();
+    const backup = JSON.parse(Buffer.concat(await stream.toArray()).toString('utf8'));
+    const published = await a.page.evaluate(async ([sim, id]) => {
+      const { accessToken } = JSON.parse(localStorage.getItem('scorekeeper-cloud-session-1')!);
+      const response = await fetch(`${sim}/rest/v1/game_events?select=event_id,at,action&game_id=eq.${id}&seq=gt.0&order=seq.asc`,
+        { headers: { apikey: 'x', Authorization: `Bearer ${accessToken}` } });
+      if (!response.ok) throw Error('Could not read the published plays.');
+      const rows: { event_id: string; at: string; action: unknown }[] = await response.json();
+      return rows.map(row => ({ id: row.event_id, at: row.at, action: row.action }));
+    }, [SIM_URL, newId] as const);
+    expect(published).toEqual(backup.events);
     await expect(pill(a.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
     const after = await gameRow(a.page, oldId);
     expect(after?.version).toBe(before!.version);
@@ -69,7 +82,6 @@ test.describe('Keep my game', () => {
     await scorer.page.getByRole('button', { name: 'Join', exact: true }).click();
     await scorer.page.getByRole('button', { name: 'Join this team' }).click();
     await expect(scorer.page.getByText(`You joined ${team} as Scorer`)).toBeVisible({ timeout: 20_000 });
-    await back(scorer.page);
     await startFor(scorer.page, team);
     await strikeout(scorer.page);
     await expect(pill(scorer.page)).toHaveText('Cloud Saved');

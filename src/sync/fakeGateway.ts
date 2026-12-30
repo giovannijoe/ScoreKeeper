@@ -10,7 +10,7 @@ import { GatewayError } from './gateway.ts';
 import type { CloudEvent, CloudGameRow, CloudGateway, CloudPlayer, CloudPreset, CloudProfile, CloudScheduledPlan, CloudTeam, AccountStatus, CaptainAccountRequest, CaptainAccountStatus, GameHead, GameSummary, LeagueAdmin, LeagueAdminRequest, LeagueAdminStatus, Member, PlayerWrite, Role, ScheduledPlanWrite, TeamOwnership, TeamRecords } from './gateway.ts';
 
 const RANK: Record<Role, number> = { viewer: 1, scorer: 2, co_captain: 3, owner: 4 }; // v0.9.4: as private.role_rank
-const ACTION_TYPES = new Set(['play', 'runnerOut', 'opponentMode', 'opponentRun', 'opponentOut', 'opponentFence', 'quickScore', 'fenceReconcile', 'opponentRunsCorrection', 'endHalf', 'substitute', 'courtesyRunner', 'availability', 'slotSkip', 'absentOut', 'coedChoice', 'declareFinal', 'timer', 'statResolve', 'endGame', 'group', 'undo']);
+const ACTION_TYPES = new Set(['play', 'runnerOut', 'opponentMode', 'opponentRun', 'opponentOut', 'opponentFence', 'quickScore', 'fenceReconcile', 'opponentRunsCorrection', 'endHalf', 'substitute', 'lineupMove', 'lineupAdd', 'courtesyRunner', 'availability', 'slotSkip', 'absentOut', 'coedChoice', 'declareFinal', 'timer', 'statResolve', 'endGame', 'group', 'undo']);
 const forbidden = () => new GatewayError('forbidden', 'FORBIDDEN', 403);
 const invalid = (detail: string) => new GatewayError('invalid', `INVALID: ${detail}`, 400);
 /** v0.9.6 (Q-17): the accountable Owner's membership is structural; it cannot be removed, demoted or left. */
@@ -26,6 +26,8 @@ interface Invitation { id: string; team_id: string; email: string; role: Role; c
 interface CaptainRequest { id: number; user_id: string; email: string; note: string; status: 'pending' | 'approved' | 'declined'; created_at: string; decided_at: string | null; decided_by: string | null }
 interface GameRow { id: string; team_id: string; config: GameConfig; config_hash: string; version: number; head_hash: string; active_stack: string[]; status: 'active' | 'complete'; us: number | null; them: number | null; result: 'W' | 'L' | 'T' | null; scorer_user_id: string | null; scorer_device_id: string | null; authority_epoch: number; discarded_at: string | null; reopened_at?: string | null; reopened_by?: string | null; created_at: string; updated_at: string; events: CloudEvent[]; ids: Set<string> }
 
+/** The Server trims only leading and trailing spaces (btrim), not all JavaScript whitespace (#74). */
+const btrimCode = (code: string): string => code.replace(/^ +| +$/g, '');
 export class FakeCloud {
   users = new Map<string, User>();
   teams = new Map<string, TeamRow>();
@@ -131,6 +133,13 @@ export class FakeGateway implements CloudGateway {
       const uid = this.s.uid(this.userId);
       if (!this.s.roleOf(teamId, uid)) return [];
       return [...this.s.games.values()].filter(g => g.team_id === teamId).map(g => ({ id: g.id, team_id: g.team_id, config_hash: g.config_hash, version: g.version, head_hash: g.head_hash, status: g.status, us: g.us, them: g.them, result: g.result, game_date: g.config.date, opponent: g.config.opponent, side: g.config.side, scorer_user_id: g.scorer_user_id, scorer_device_id: g.scorer_device_id, authority_epoch: g.authority_epoch, discarded_at: g.discarded_at, reopened_at: g.reopened_at ?? null, updated_at: g.updated_at }));
+    });
+  }
+  gameDisposition(teamId: string, gameId: string): Promise<Pick<CloudGameRow, 'discarded_at' | 'version' | 'head_hash'> | null> {
+    return this.s.call(() => {
+      const game = this.s.games.get(gameId), uid = this.s.uid(this.userId);
+      if (game?.team_id !== teamId || !this.s.roleOf(teamId, uid)) return null;
+      return { discarded_at: game.discarded_at, version: game.version, head_hash: game.head_hash };
     });
   }
   gameConfig(gameId: string): Promise<GameConfig | null> {
@@ -335,7 +344,7 @@ export class FakeGateway implements CloudGateway {
       const uid = this.s.uid(this.userId); const hour = this.s.now() - 3600000;
       const fails = (this.s.failedCodes.get(uid) ?? []).filter(t => t > hour); this.s.failedCodes.set(uid, fails);
       if (fails.length >= 10) return { ok: false as const, code: 'RATE_LIMITED' as const };
-      const inv = typeof code === 'string' ? this.s.invitations.find(i => i.code_hash === sha256Hex(code.trim())) : undefined;
+      const inv = typeof code === 'string' ? this.s.invitations.find(i => i.code_hash === sha256Hex(btrimCode(code))) : undefined;
       const email = this.s.users.get(uid)!.email;
       if (!inv || inv.accepted_at || inv.revoked_at || inv.expires_at <= this.s.now() || inv.email !== email || !this.s.teams.get(inv.team_id) || this.s.teams.get(inv.team_id)!.deleted_at) {
         fails.push(this.s.now()); return { ok: false as const, code: 'INVALID_INVITATION' as const };
@@ -619,7 +628,7 @@ export class FakeGateway implements CloudGateway {
       const uid = this.s.uid(this.userId); const hour = this.s.now() - 3600000;
       const fails = (this.s.failedPreviews.get(uid) ?? []).filter(t => t > hour); this.s.failedPreviews.set(uid, fails);
       if (fails.length >= 10) return { ok: false as const, code: 'RATE_LIMITED' as const };
-      const inv = typeof code === 'string' ? this.s.invitations.find(i => i.code_hash === sha256Hex(code.trim())) : undefined;
+      const inv = typeof code === 'string' ? this.s.invitations.find(i => i.code_hash === sha256Hex(btrimCode(code))) : undefined;
       const team = inv ? this.s.teams.get(inv.team_id) : undefined;
       if (!inv || !team || team.deleted_at || inv.accepted_at || inv.revoked_at || inv.expires_at <= this.s.now() || inv.email !== this.s.users.get(uid)!.email) {
         fails.push(this.s.now()); return { ok: false as const, code: 'INVALID_INVITATION' as const };

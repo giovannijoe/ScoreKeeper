@@ -1,0 +1,108 @@
+{
+  "comment": "Issue plan for D-87 (season statistics come only from the cloud team's record), approved by Giovanni 2026-12-30 in chat. Applied by scripts/ops/gh-apply-issue-plan.mjs. {{N1}} etc. are replaced by the issue numbers GitHub assigns.",
+  "id": "d87-2026-12-30",
+  "repo": "giovannijoe/ScoreKeeper",
+  "owner": "giovannijoe",
+  "projectNumber": 1,
+  "source": "D-87 (Giovanni, 2026-12-30)",
+  "proposal": "docs/project/decisions.md",
+  "audit": "docs/audits/diamond-ledger-audit-reconciliation-2026-12-25.md",
+  "issues": [
+    {
+      "key": "N1",
+      "title": "Signed out and for device-only teams, show each game's Box Score but no season statistics (D-87)",
+      "labels": ["type:planned", "area:stats", "area:ui", "gate:baseline-approval"],
+      "status": "Ready",
+      "priority": "P1",
+      "size": "M",
+      "decisions": ["D-87", "D-79", "D-61"],
+      "schedule": "WP-4 in the v1.3.0 spec, in the same release as #68 and #69",
+      "section": "D-87 (2)",
+      "description": "D-87 makes season statistics always the cloud team's. Signed out, and for a team that exists only on this device, Stats offers no season view (season batting, rates, leaders, Clutch, games played, Last 5, season CSV). Each game keeps its own read-only Box Score and Scorebook, and the game list stays, so no game's record is lost. Today these views group by team name and year (`seasonKey` in `src/domain/library.ts`). Say plainly where season statistics come from, for example \"Season statistics are for cloud teams. Sign in and add this team to the cloud to see them.\" Removes an existing view, so the visual change needs baseline approval.",
+      "acceptance": [
+        "Signed out, Stats shows the games and each game's Box Score and Scorebook, and no season batting, leaders, Clutch or season CSV.",
+        "A device-only team's dashboard and Stats show no season totals and explain why in one sentence.",
+        "Game records, exports and imports are unchanged; no stored data is removed.",
+        "Unit and browser tests cover a guest and a device-only team; existing per-game statistics tests still pass."
+      ],
+      "auditRefs": "PD-2, WP-4",
+      "related": ["#68", "#69", "{{N2}}"]
+    },
+    {
+      "key": "N2",
+      "title": "Offline, season statistics show the team's last synced record with its time (D-87)",
+      "labels": ["type:planned", "area:stats", "area:sync", "area:ui", "gate:baseline-approval"],
+      "status": "Ready",
+      "priority": "P1",
+      "size": "S",
+      "decisions": ["D-87", "D-84"],
+      "schedule": "WP-4 in the v1.3.0 spec, with #68",
+      "section": "D-87 (3)",
+      "description": "Signed in but offline, a cloud team's season statistics come from the team record last synced to this device and say so, for example \"As of 4:12 PM, last sync\". Local plays the server has not accepted never enter the season (D-79). Keeps the app usable at a field with no signal (D-84, cloud-first and offline resilient).",
+      "acceptance": [
+        "Offline, the team's season statistics equal those shown at the last successful sync and carry its time.",
+        "Back online, the label clears after the next sync and the figures follow the cloud.",
+        "A browser test covers offline and reconnect."
+      ],
+      "auditRefs": "PD-2, WP-4",
+      "related": ["#68", "{{N1}}"]
+    },
+    {
+      "key": "N3",
+      "title": "Live pilot check 12: every device shows the cloud team's season, and a same-name local game never counts (D-87)",
+      "labels": ["type:planned", "area:tests", "area:ci", "area:stats"],
+      "status": "Ready",
+      "priority": "P1",
+      "size": "M",
+      "decisions": ["D-87", "D-79"],
+      "schedule": "WP-4 in the v1.3.0 spec; runs on the regression plan from the build that ships #68",
+      "section": "D-87, WP-4 acceptance",
+      "description": "Proves D-87 on the deployed app with real devices and the real Server, and replaces the device parity review as the gate before counting changes. In `tests/pilot/scenarios/`, as check 12 in a new group (for example `season`), regression plan only. (1) The Captain and Scorer each read the QA team's season totals (games played and one batting line). (2) On the Scorer's phone, signed out or as a device-only team, a dummy game named like the QA team is scored and finished. (3) Signed in again and synced, both phones show the same totals as before, equal to the QA team's Final cloud games read under the Captain's normal access. Add a deterministic version to the regular CI suite against the simulated cloud (as for check 11 in `tests/browser/pilot-helpers.spec.ts`), and extend `plan.test.ts`.",
+      "acceptance": [
+        "Check 12 passes on the WP-4 build and fails on a build that still groups seasons by team name.",
+        "Both phones' season totals are equal to each other and to the team's Final cloud games.",
+        "The dummy game stays on the device with its own Box Score and never appears in the team's season.",
+        "The run leaves only labelled QA games; the README lists the check and its group."
+      ],
+      "auditRefs": "PD-2, WP-4, section 5.1 (Wave 2 gate)",
+      "related": ["#68", "{{N1}}", "{{N4}}", "#99"]
+    },
+    {
+      "key": "N4",
+      "title": "Read-only listing of each pilot team's Final cloud games, reviewed before WP-4 changes the counts (D-87)",
+      "labels": ["type:planned", "area:stats", "area:ci", "gate:pilot-data"],
+      "status": "Ready",
+      "priority": "P1",
+      "size": "S",
+      "decisions": ["D-87", "D-79", "D-74"],
+      "schedule": "Before WP-4 ships; needs the #61 decision and the Outcasts original from #47",
+      "section": "D-87, pilot data",
+      "description": "Under D-87 a team's season is exactly its cloud record, so the Server alone shows what will count; no phone report is needed. Add a read-only script in `scripts/ops/` (logging to `${SK_LOG_DIR:-/tmp/sk-ops}/<name>.log`) that lists, for each development-site team, the games in its cloud record that are Final with an accepted log, by season year, with short game IDs, opponent and date, and flags likely duplicates (same date and opponent). Giovanni reviews it with the pilot data decisions (#61 duplicates, the discarded Outcasts original in #47) so every team's season is right before the rule ships. It writes nothing. The WP-3a device parity report (`src/sync/gameParity.ts`, #99) is no longer needed and is removed in WP-4.",
+      "acceptance": [
+        "The script makes only read requests and prints no emails, keys or connection strings; issue comments cite game IDs by short prefix.",
+        "Each team's listed Final games, per year, match what WP-4's season shows for that team.",
+        "Giovanni has reviewed the listing and decided #61 before WP-4 is merged."
+      ],
+      "auditRefs": "PD-2, NEW-8, WP-4 prerequisites",
+      "related": ["#68", "#61", "#47", "#99", "{{N3}}"]
+    }
+  ],
+  "comments": [
+    {
+      "issue": 68,
+      "body": "**Decided: D-87** (`docs/project/decisions.md`, 2026-12-30), option A, extended. Season statistics come only from the team's cloud record by team ID: games it lists and has not discarded, once Final and accepted (D-79). A same-name local game never counts on any device. Signed out and for device-only teams there are no season statistics (supersedes D-80); offline shows the last synced season with its time; an unlinked game counts only after Add to team (#69, same release). `domain-rules.md` states the rule, marked as taking effect with WP-4.\n\n**Recommended WP-4 order** (for the v1.3.0 spec):\n1. {{N4}}: read-only listing of each pilot team's Final cloud games, reviewed with #61 and the Outcasts original (#47).\n2. This issue (count by team ID), #69 (Add to team, labels), {{N1}} (no local season stats) and {{N2}} (offline \"as of\") in one build, so no game disappears without an explanation.\n3. {{N3}}: live pilot check 12 plus its CI version, as the acceptance gate.\n4. Remove the device parity report (`src/sync/gameParity.ts`, #99).\n\nThe device parity review is no longer a gate: {{N3}} and {{N4}} replace it."
+    },
+    {
+      "issue": 69,
+      "body": "D-87 (2026-12-30): a game not linked to its cloud team counts in the season only after it is added to the team and is Final and accepted. This issue's \"Add to <team>\" ships in the same release as #68 so such a game never seems to vanish from the season."
+    },
+    {
+      "issue": 99,
+      "body": "D-87 (2026-12-30): seasons come only from the cloud record, so the device parity report is no longer needed as a gate. It is replaced by {{N4}} (a read-only listing of each team's Final cloud games) and {{N3}} (live pilot check 12). `src/sync/gameParity.ts` and its tests are removed in WP-4."
+    },
+    {
+      "issue": 61,
+      "body": "D-87 (2026-12-30): once WP-4 ships, a team's season is exactly its Final cloud games. If these duplicates are in the cloud record they will count. Decide before WP-4 merges; {{N4}} lists them for review."
+    }
+  ]
+}

@@ -61,6 +61,7 @@ test.describe('Two devices', () => {
     await b.page.getByLabel('Invitation code').fill(code); await tap(b.page, 'Join');
     await expect(b.page.getByRole('group', { name: 'Confirm joining' })).toContainText('You are joining'); await tap(b.page, 'Join this team');
     await expect(b.page.getByText(/^You joined /)).toBeVisible();
+    await openAccount(b.page); // WP-5a (NEW-9): joining opens the team screen
     await expect(b.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · In the cloud · Viewer`);
     await openSetupFromHome(b.page);
     await expect(b.page.getByLabel('Playing for').locator('option', { hasText: team })).toHaveCount(1);
@@ -181,7 +182,7 @@ test.describe('Two devices', () => {
     const second = a.page.waitForEvent('download'); await conflicts.getByRole('button', { name: 'Use the cloud game' }).click(); await second;
     // The open game is now the cloud's copy (with the new scorer's play); this device follows it read-only.
     await expect(a.page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
-    await expect(pill(a.page)).toHaveText('Cloud Saved');
+    await expect(pill(a.page)).toHaveText('Synced'); // v1.2.5 (#46): a followed copy says "Synced"; only the scorer says "Cloud Saved"
     await expect(a.page.getByRole('status', { name: 'Scoring authority' })).toBeVisible();
     await openAccount(a.page); await expect(a.page.getByRole('region', { name: 'Conflicts' })).toHaveCount(0);
     await a.context.close(); await a2.context.close();

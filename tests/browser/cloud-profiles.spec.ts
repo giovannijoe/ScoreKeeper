@@ -30,7 +30,7 @@ test.describe('Team league profiles', () => {
     }, [SIM_URL, teamId, profiles] as const);
     expect(statuses).toEqual([200, 200, 200]);
     await a.page.getByRole('button', { name: 'Team access' }).click();
-    await a.page.getByLabel('Their email').fill(mate); await a.page.getByLabel('Invite as').selectOption('viewer');
+    await a.page.getByLabel('Their email').fill(mate); await a.page.getByLabel('Invite as').selectOption('scorer');
     await tap(a.page, 'Create invitation');
     const code = await a.page.getByLabel('Code to send').inputValue();
     await openAccount(a.page);

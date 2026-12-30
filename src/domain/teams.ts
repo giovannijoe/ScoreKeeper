@@ -155,6 +155,29 @@ export function withScheduledPlanCancelled(team: Team, planId: string, now: stri
   const plans = (team.scheduledGames ?? []).map(p => p.id === planId ? { ...p, deletedAt: p.deletedAt ?? now } : p);
   return { ...team, scheduledGames: plans, updatedAt: now };
 }
+/** v1.2.2 (#97, D-68): the changes in a team draft other than its scheduled games, in plain words. Save scheduled game and
+ *  Cancel game save the whole draft; this names what else is saved with them. Empty when there is nothing else. */
+export function draftChanges(baseline: Team | null, draft: Team): string[] {
+  const label = (p: RosterPlayer) => p.name.trim() || 'Unnamed player';
+  if (!baseline) return [`The new team ${draft.name.trim() || 'Unnamed team'}, its roster and lineups`];
+  const out: string[] = [];
+  if (baseline.name.trim() !== draft.name.trim()) out.push(`Team name: ${baseline.name.trim()} → ${draft.name.trim()}`);
+  if ((baseline.teamType ?? null) !== (draft.teamType ?? null)) out.push('Team type');
+  if ((baseline.roeDefault ?? null) !== (draft.roeDefault ?? null)) out.push('ROE default');
+  const before = new Map(baseline.players.map(p => [p.id, p])), after = new Map(draft.players.map(p => [p.id, p]));
+  const facts = (p: RosterPlayer) => JSON.stringify([p.name.trim(), p.number.trim(), p.category ?? null, rosterStatusOf(p)]);
+  const added = draft.players.filter(p => !before.has(p.id)), removed = baseline.players.filter(p => !after.has(p.id));
+  const changed = baseline.players.filter(p => after.has(p.id) && facts(p) !== facts(after.get(p.id)!));
+  out.push(...added.map(p => `Added ${label(p)}`), ...removed.map(p => `Removed ${label(p)}`), ...changed.map(p => `Changed ${label(after.get(p.id)!)}`));
+  const common = (list: RosterPlayer[], other: Map<string, RosterPlayer>) => list.filter(p => other.has(p.id)).map(p => p.id).join('|');
+  if (!added.length && !removed.length && !changed.length && common(baseline.players, after) !== common(draft.players, before)) out.push('Roster order');
+  if (JSON.stringify(baseline.defaultLineup ?? null) !== JSON.stringify(draft.defaultLineup ?? null)) out.push('Default lineup');
+  const was = new Map((baseline.presets ?? []).map(x => [x.id, x])), now = new Map((draft.presets ?? []).map(x => [x.id, x]));
+  for (const x of draft.presets ?? []) if (!was.has(x.id)) out.push(`Added lineup “${x.name.trim()}”`);
+  for (const x of baseline.presets ?? []) if (!now.has(x.id)) out.push(`Removed lineup “${x.name.trim()}”`);
+  for (const x of draft.presets ?? []) { const old = was.get(x.id); if (old && JSON.stringify([old.name.trim(), old.lineup, old.bench]) !== JSON.stringify([x.name.trim(), x.lineup, x.bench])) out.push(`Changed lineup “${x.name.trim()}”`); }
+  return out;
+}
 /** Prepared games to show: cancelled and started-pending records stay out of the Upcoming list. */
 export const upcomingPlans = (team: Pick<Team, 'scheduledGames'>): ScheduledPlan[] =>
   (team.scheduledGames ?? []).filter(p => !p.deletedAt && p.status === 'scheduled')

@@ -1,4 +1,6 @@
 import type { LeagueProfile } from '../domain/profiles.ts';
+import type { PlanStart } from '../domain/preparedGame.ts';
+import type { ScheduledPlan } from '../domain/teams.ts';
 import { ScheduledGame } from './ScheduledGame.tsx';
 import { matchup } from '../domain/library.ts';
 import { homeSections, summaryOf } from '../domain/teamActions.ts';
@@ -10,6 +12,7 @@ export interface HomeProps {
   /** Cloud teams and Device_Teams already read from this device. */
   profiles?: readonly LeagueProfile[];
   onOpenSchedule?: (teamId: string) => void;
+  planStart?: (team: { teamId: string }, plan: ScheduledPlan) => PlanStart | null;
   teams?: readonly HomeTeamInput[];
   /** Every game this device holds, including the game in the active slot when present. */
   games?: readonly DeviceGame[];
@@ -31,7 +34,7 @@ const resultLabel = (result: 'W' | 'L' | 'T' | 'live'): string =>
  * Requirement 17 (B-206): the signed-in landing screen. All four lists come from the
  * pure homeSections selector; App supplies local data, so this never waits on the cloud.
  */
-export function Home({ profiles = [], onOpenSchedule, teams = [], games = [], gameTeamIds = {}, busy = false, onQuickGame, onResume, onOpenTeam }: HomeProps) {
+export function Home({ profiles = [], onOpenSchedule, planStart, teams = [], games = [], gameTeamIds = {}, busy = false, onQuickGame, onResume, onOpenTeam }: HomeProps) {
   const sections = homeSections({ teams, games });
   const canResume = (game: DeviceGame): boolean => {
     const gameId = summaryOf(game).gameId;
@@ -58,7 +61,7 @@ export function Home({ profiles = [], onOpenSchedule, teams = [], games = [], ga
       {sections.empty.upcoming ? <p className="muted">No upcoming games.</p>
         : <ul className="plan-list" aria-label="Upcoming games">{sections.upcoming.map(({ teamId, teamName, plan }) =>
           <li key={`${teamId}:${plan.id}`}>
-            <ScheduledGame teamName={teamName} plan={plan} profiles={profiles}>
+            <ScheduledGame teamName={teamName} plan={plan} profiles={profiles} start={planStart?.({ teamId }, plan)}>
               {onOpenSchedule && <button type="button" className="secondary small" onClick={() => onOpenSchedule(teamId)}>View schedule</button>}
             </ScheduledGame>
           </li>)}</ul>}

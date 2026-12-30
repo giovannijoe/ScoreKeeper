@@ -3,10 +3,11 @@ import { setup } from './scenarios/setup.ts';
 import { conflict } from './scenarios/conflict.ts';
 import { discardCases } from './scenarios/discard.ts';
 import { handoff } from './scenarios/handoff.ts';
+import { lineupCases } from './scenarios/lineup.ts';
 
 // The catalog sets execution order. Revoke membership last so cleanup
 // cannot interrupt checks that still need the original Scorer role.
-const catalog = [...prepared, ...setup.filter(test => test.check !== 6), conflict, ...discardCases, handoff, ...setup.filter(test => test.check === 6)];
+const catalog = [...prepared, ...setup.filter(test => test.check !== 6), conflict, ...discardCases, handoff, ...lineupCases, ...setup.filter(test => test.check === 6)];
 const groups = new Map<string, number[]>([
   ['smoke', [1]],
   ['prepared', [1, 2]],
@@ -15,6 +16,7 @@ const groups = new Map<string, number[]>([
   ['conflict', [7]],
   ['discard', [8, 9]],
   ['handoff', [10]],
+  ['lineup', [11]],
 ]);
 
 // Keep historical release membership explicit when adding new checks.

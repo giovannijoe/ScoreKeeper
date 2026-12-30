@@ -3,7 +3,7 @@ inclusion: fileMatch
 fileMatchPattern: ".kiro/specs/**"
 ---
 # Spec conventions
-One Kiro spec per release; it replaces the old plan and feature-status files.
+Use one Kiro spec per minor release. A patch needs a spec only when its scope calls for one (`release-process.md`).
 
 ## Layout
 - `.kiro/specs/vX.Y.Z-<short-name>/` for a release, for example `v0.9.6-auth-ia-redesign`. Create it through Kiro's spec workflow (feature, requirements-first) so `.config.kiro` is generated, then rename the folder if needed.
@@ -14,6 +14,15 @@ One Kiro spec per release; it replaces the old plan and feature-status files.
 - Start with a scope table: each GitHub issue in the release (number, and legacy ID such as B- or JF- where it has one), and the deferrals Giovanni approved. The issues carry the release milestone.
 - Every requirement cites its source (issue number or legacy B- or Q- ID, and D- IDs) and states acceptance criteria that a test can check.
 - Questions that block the design become `type:question` issues labelled `gate:needs-decision`, asked in one batch with a recommended option.
+
+### Product principles (D-84)
+Every future release spec, including any patch spec, must include a compliance table in `requirements.md`. Give each principle its own row. Link the relevant acceptance criteria, design choices in `design.md` and verification tasks in `tasks.md`. For an unaffected principle, explain why the release preserves it.
+
+| Principle | What the spec must demonstrate |
+| --- | --- |
+| Cloud-first, offline resilient | Identify the authoritative record and show how local saves precede upload, scoring continues offline, safe reconciliation runs automatically on reconnect and device-only and guest games remain supported. |
+| One entity, one consistent experience | Trace each entry point to the same team or game identity, state and destination. Compare information, permissions and actions for the same user and state. |
+| Minimum user intervention | Describe automatic storage, sync and recovery. Identify each prompt, the decision it requires and the plain-language outcomes, consequences and actions shown. |
 
 ## design.md
 - Name the files, functions, migrations and screens that change, and the expected visual baseline changes (which screens, both phone sizes).

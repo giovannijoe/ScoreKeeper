@@ -21,10 +21,10 @@ export function Stepper({ label, name, value, onChange, min, max, less, more }: 
 }
 
 /** Away / Home as a two-option pill (was a select). */
-export function SidePicker({ side, onChange }: { side: 'home' | 'away'; onChange: (s: 'home' | 'away') => void }) {
+export function SidePicker({ side, onChange, disabled = false }: { side: 'home' | 'away'; onChange: (s: 'home' | 'away') => void; /** v1.2.2 (#94): fixed by a prepared game. */ disabled?: boolean }) {
   return <div className="side-field"><span className="field-label" aria-hidden="true">We are</span>
     <div className="seg side-pill" role="group" aria-label="We are">
-      <button type="button" aria-pressed={side === 'away'} onClick={() => onChange('away')}>Away · bat top</button>
-      <button type="button" aria-pressed={side === 'home'} onClick={() => onChange('home')}>Home · bat bottom</button>
+      <button type="button" aria-pressed={side === 'away'} disabled={disabled} onClick={() => onChange('away')}>Away · bat top</button>
+      <button type="button" aria-pressed={side === 'home'} disabled={disabled} onClick={() => onChange('home')}>Home · bat bottom</button>
     </div></div>;
 }

@@ -1,6 +1,6 @@
 import { RollPreviousLineup } from './RollPreviousLineup.tsx';
 import { rotateLineup } from '../domain/rollingLineup.ts';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { applyAssociation, ASSOCIATION_KEYS, ASSOCIATIONS, associationStatus, assumedRules, COED_CHOICES, COED_PRESETS, coedPreset, currentProfiles, FIELD_LABELS, fencePreview, resolveSnapshots, roePreload, ruleRows, statusOf, unresolvedRules } from '../domain/profiles.ts';
 import type { Association } from '../domain/profiles.ts';
@@ -8,7 +8,8 @@ import type { GlobalDefaults, LeagueProfile } from '../domain/profiles.ts';
 import { activePlayers, defaultCategory, keepInactive, lineupBeingReplaced, MAX_PLAYERS, resolveLineup, specFromPlayers, withDefaultLineup, withoutPreset, withPreset } from '../domain/teams.ts';
 import type { Team } from '../domain/teams.ts';
 import { configFrom, initialGameplay, lineupLabel, pickProfile, profileKey, quickPlan, quickStartLineup } from '../domain/quickSetup.ts';
-import type { GameBasics, QuickPrefs } from '../domain/quickSetup.ts';
+import type { GameBasics, QuickPrefs, SetupBasics } from '../domain/quickSetup.ts';
+import { setupStartLineup, withoutPlan } from '../domain/preparedGame.ts';
 import type { CourtesyPolicy, FenceMode, FieldStatus, GameConfig, GameplayRules, Player, RuleCategory, RuleField } from '../domain/types.ts';
 import { COURTESY_POLICIES, COURTESY_POLICY_LABEL, courtesyText } from '../domain/courtesy.ts';
 import { statPolicyLabel } from '../domain/statLabels.ts';
@@ -20,8 +21,8 @@ import type { DragBinding } from './RosterParts.tsx';
 
 const uid = () => newId();
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-/** Setup values handed to Confirm Game. savedTeamId / lineupChoice / profileKey (v0.6) are selections, remembered after Start; they never enter the game record. */
-interface Basics extends GameBasics { coedOverride?: boolean; savedTeamId?: string; lineupChoice?: string; profileKey?: string; /** v0.9.5 (SK-10): set when this Setup was opened from a scheduled game; the start links the plan to the new game. */ scheduledPlanId?: string }
+/** Setup values handed to Confirm Game (src/domain/quickSetup.ts, SetupBasics). */
+type Basics = SetupBasics;
 const SAMPLE: Player[] = [['Mike', '12'], ['Giovanni', '24'], ['Chris', '7'], ['Alex', '18'], ['Taylor', '31'], ['Jordan', '9'], ['Sam', '42'], ['Riley', '5'], ['Morgan', '16'], ['Casey', '33']].map(([name, number]) => ({ id: `${name.toLowerCase()}-${number}`, name, number }));
 function Roster({ batting, title, players, onChange, note, coed, across, badge, dnd }: { batting?: boolean; title: string; players: Player[]; onChange: (p: Player[]) => void; note: string; coed: boolean; across?: { label: string; aria: string; onMove: (p: Player) => void }; /** v0.9.2: a small label for a player (a call-up is marked so nobody is mistaken for a regular). v0.9.3 (F1): on the row's second line, so the ⋮ menu keeps its place. */ badge?: (p: Player) => ReactNode;
   /** v0.9.3 (F4): the shared drag binding, so a row can be dragged to the other list as well as within this one. */ dnd: DragBinding }) {
@@ -49,10 +50,14 @@ function Roster({ batting, title, players, onChange, note, coed, across, badge, 
       </li>; })}</ol>
     <button type="button" className="secondary" onClick={() => onChange([...players, { id: uid(), name: '', number: '' }])}>+ Add {title === 'Batting order' ? 'batter' : 'bench player'}</button></section>;
 }
-export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManageTeams, onManageRules, onSaveTeam, canEditTeam, quick, profiles = [], scheduledProfile, globals, onQuickStart, step: routeStep, onStep }: {
+export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManageTeams, onManageRules, onSaveTeam, canEditTeam, quick, profiles = [], scheduledProfile, globals, onQuickStart, step: routeStep, onStep, onEditPlan, onUnschedule, onDraftChange, startProblem }: {
   busy: boolean; onNext: (basics: Basics) => void; legacyBanner?: ReactNode; initial?: Basics | null; teams?: Team[]; onManageTeams?: () => void; /** v0.9.2: opens the Rule profiles screen. */ onManageRules?: () => void; onSaveTeam?: (team: Team, isNew: false, expected: Team) => Promise<boolean>; canEditTeam?: (team: Team) => boolean;
   step?: 'game' | 'lineup'; onStep?: (step: 'game' | 'lineup', back?: boolean) => void;
   quick?: QuickPrefs | null; profiles?: LeagueProfile[]; scheduledProfile?: LeagueProfile; globals?: GlobalDefaults; onQuickStart?: (config: GameConfig, basics: Basics) => void;
+  /** v1.2.2 (#94): opens the prepared game's plan; offered only to Co-Captain or above (src/sync/permissions.ts). */ onEditPlan?: () => void;
+  /** v1.2.2 (#94): "Start as an unscheduled game" clears the plan link on purpose; the setup so far is kept. */ onUnschedule?: (basics: Basics) => void;
+  /** v1.2.2 (#60, D-82): a prepared setup's current values, kept as a local draft. */ onDraftChange?: (basics: Basics) => void;
+  startProblem?: (team: Team | undefined) => string | null;
 }) {
   // v0.6 Task 4: a returning user (last game started from a saved team that still exists) gets the quick layout, starting from the remembered selections.
   // Back from Confirm Game (initial) always wins over remembered selections. A new user, or one who never used a saved team, sees the original layout.
@@ -60,8 +65,12 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
   const [quickMode] = useState(() => !!quickTeam && !!onQuickStart && profiles.length > 0 && !!globals);
   const [start0] = useState(() => !initial && quickMode && quick && quickTeam ? quickStartLineup(quickTeam, quick) : null);
   // v0.5: Back from Confirm Game returns here with everything already entered (names, numbers, order, M/F, coed).
-  const [lineup, setLineup] = useState<Player[]>(initial?.lineup ?? start0?.lineup ?? SAMPLE);
-  const [bench, setBench] = useState<Player[]>(initial?.bench ?? start0?.bench ?? [{ id: 'pat-3', name: 'Pat', number: '3' }]);
+  // v1.2.2 (#60): sample players only for a team typed by hand, never for a saved team.
+  const startTeamId = initial?.savedTeamId ?? (start0 && quick ? quick.teamId : '');
+  const [lineup, setLineup] = useState<Player[]>(() => setupStartLineup(initial?.lineup, start0?.lineup, startTeamId, SAMPLE));
+  const [bench, setBench] = useState<Player[]>(() => setupStartLineup(initial?.bench, start0?.bench, startTeamId, [{ id: 'pat-3', name: 'Pat', number: '3' }]));
+  // v1.2.2 (#94): a prepared game's team, opponent, date and side are fixed here; the lineup stays today's choice (D-24).
+  const pinned = !!initial?.scheduledPlanId;
   const [teamName, setTeamName] = useState(initial?.teamName ?? (start0 && quickTeam ? quickTeam.name : 'Sunday Sluggers')); const [savedTeam, setSavedTeam] = useState(initial?.savedTeamId ?? (start0 && quick ? quick.teamId : ''));
   const remembered = !initial && quickMode ? quick : null;
   const [side, setSide] = useState<'home' | 'away'>(initial?.side ?? remembered?.side ?? 'away');
@@ -77,6 +86,7 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
   // Task 2: the starting batting order and bench come from the team's default lineup or a named preset ('default' | preset id). Roster data is read, never written, by moves made here.
   const [lineupChoice, setLineupChoice] = useState(initial?.lineupChoice ?? start0?.lineupChoice ?? 'default'); const [presetName, setPresetName] = useState(''); const [lineupNote, setLineupNote] = useState('');
   const team = teams.find(x => x.teamId === savedTeam);
+  const blockedStart = startProblem?.(team) ?? null;
   const applyLineup = (t: Team, choice: string) => { const spec = choice === 'default' ? t.defaultLineup : t.presets?.find(x => x.id === choice); const r = resolveLineup(t, spec); setLineup(r.lineup); setBench(r.bench); setLineupNote(''); };
   const loadTeam = (teamId: string) => { setSavedTeam(teamId); setLineupChoice('default'); const t = teams.find(x => x.teamId === teamId); if (!t) return; setTeamName(t.name); applyLineup(t, 'default'); };
   const chooseLineup = (choice: string) => { setLineupChoice(choice); if (team) applyLineup(team, choice); };
@@ -112,9 +122,10 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
   /** Problems on the Game page, checked when the game is started (its fields are hidden while the Lineup page shows; the page reopens on a problem). */
   const gameProblem = (data: FormData): string => !String(data.get('teamName') ?? '').trim() ? 'Enter your team’s name.' : !String(data.get('opponent') ?? '').trim() ? 'Enter the opponent.'
     : !/^\d{4}-\d{2}-\d{2}$/.test(String(data.get('date') ?? '')) ? 'Choose the game date.' : !(Number(innings) >= 1 && Number(innings) <= 12) ? 'Scheduled innings must be 1–12.' : !(Number(cap) >= 1 && Number(cap) <= 99) ? 'Run cap must be 1–99.' : '';
-  const toLineup = () => { setError(''); setStep('lineup'); window.scrollTo({ top: 0 }); };
+  const toLineup = () => { if (!blockedStart) { setError(''); setStep('lineup'); window.scrollTo({ top: 0 }); } };
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (blockedStart) return;
     if (step === 'game') { toLineup(); return; } // Enter on the Game page goes to the Lineup page, like Next
     const data = new FormData(event.currentTarget);
     const problem = gameProblem(data); if (problem) { setError(problem); setStep('game'); return; }
@@ -127,7 +138,7 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
   };
   /** Quick Start: validate the complete effective configuration (setup + saved profile + saved ROE) and create the game without the rules screen. */
   const quickStart = () => {
-    if (!form.current || !profile || !globals || !onQuickStart) return;
+    if (blockedStart || !form.current || !profile || !globals || !onQuickStart) return;
     const problem = gameProblem(new FormData(form.current)); if (problem) { setQuickErrors([problem]); setStep('game'); return; }
     const b = currentBasics(new FormData(form.current)), plan = quickPlan(b, profile, globals, uid(), team?.roeDefault);
     setQuickErrors(plan.problems);
@@ -143,15 +154,31 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
   // v0.7.2: switches (styled checkboxes, same labels and names), text first and the switch at the end of the row.
   const openLastField = <label className="check switch"><span>Scheduled final inning is open (no run cap; outs still apply)</span><input type="checkbox" name="openLast" checked={openLast} onChange={e => setOpenLast(e.target.checked)} /></label>;
   const coedField = <label className="check coed-switch switch"><span><strong>Coed game</strong> — every player needs M or F.</span><input type="checkbox" checked={coed} onChange={e => setCoed(e.target.checked)} /></label>;
-  const teamField = <div className="team-identity"><Monogram name={teamName} /><label>Our team<input name="teamName" value={teamName} onChange={e => setTeamName(e.target.value)} maxLength={100} required /></label></div>;
+  const teamField = <div className="team-identity"><Monogram name={teamName} /><label>Our team<input name="teamName" value={teamName} onChange={e => setTeamName(e.target.value)} readOnly={pinned} maxLength={100} required /></label></div>;
   const primaryFields = <>
-    <label>Opponent<input name="opponent" defaultValue={initial?.opponent ?? ''} placeholder="e.g. Northside Owls" maxLength={100} required /></label>
-    <label>Game date<input type="date" name="date" value={gameDate} onChange={e => setGameDate(e.target.value)} required /></label>
+    {pinned ? <label>Opponent<input name="opponent" value={initial?.opponent ?? ''} readOnly maxLength={100} required /></label>
+      : <label>Opponent<input name="opponent" defaultValue={initial?.opponent ?? ''} placeholder="e.g. Northside Owls" maxLength={100} required /></label>}
+    <label>Game date<input type="date" name="date" value={gameDate} onChange={e => setGameDate(e.target.value)} readOnly={pinned} required /></label>
     </>;
-  const sideField = <SidePicker side={side} onChange={setSide} />;
+  const sideField = <SidePicker side={side} onChange={setSide} disabled={pinned} />;
+  /** The setup as it stands, from state (the prepared game's identity is fixed, so no form read is needed). */
+  const pinnedBasics = (): Basics | null => initial && pinned && Number(innings) >= 1 && Number(innings) <= 12 && Number(cap) >= 1 && Number(cap) <= 99
+    ? { ...initial, innings: Number(innings), runCap: Number(cap), openLastInning: openLast, coed, coedOverride, lineup, bench, lineupChoice } : null;
+  // v1.2.2 (#60, D-82): keep the prepared setup as a local draft, so a refresh, remount or account change restores it.
+  useEffect(() => { const b = pinnedBasics(); if (b) onDraftChange?.(b); }, [lineup, bench, innings, cap, openLast, coedOverride, lineupChoice]); // eslint-disable-line react-hooks/exhaustive-deps
+  const unschedule = () => {
+    const b = pinnedBasics(); if (!b || !onUnschedule) return;
+    if (window.confirm(`Start as an unscheduled game? It will not be linked to the scheduled game against ${initial?.opponent ?? 'this opponent'}, which stays scheduled. You can then change the team, opponent, date and side.`)) onUnschedule(withoutPlan(b));
+  };
+  const planNote = pinned && <div className="rule-field">
+    <p className="muted">The team, opponent, date and side come from the scheduled game and are fixed here. Today’s lineup can still change.</p>
+    <div className="button-row">
+      {onEditPlan && <button type="button" className="secondary small" onClick={onEditPlan}>Edit the plan</button>}
+      {onUnschedule && <button type="button" className="secondary small" disabled={busy} onClick={unschedule}>Start as an unscheduled game</button>}
+    </div></div>;
   // v0.8.1: "Your team" is the first field of the Game page, so playing for another team (another league) is one choice, not a long scroll.
   const yourTeam = <div className="your-team">
-    {teams.length > 0 && <label>Playing for<select value={savedTeam} onChange={e => loadTeam(e.target.value)}><option value="">Enter a team by hand</option>{teams.map(t => <option key={t.teamId} value={t.teamId}>{t.name} · {activePlayers(t).length} active</option>)}</select></label>}
+    {teams.length > 0 && <label>Playing for<select value={savedTeam} disabled={pinned} onChange={e => loadTeam(e.target.value)}><option value="">Enter a team by hand</option>{teams.map(t => <option key={t.teamId} value={t.teamId}>{t.name} · {activePlayers(t).length} active</option>)}</select></label>}
     {onManageTeams && <button type="button" className="secondary small" onClick={onManageTeams}>Manage teams &amp; rosters</button>}
     {onManageRules && <button type="button" className="secondary small" onClick={onManageRules}>Rule profiles</button>}</div>;
   const leagueField = scheduledProfile ? <p>Scheduled rules: {scheduledProfile.name} · v{scheduledProfile.version}</p>
@@ -232,10 +259,11 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
     {coed && unmarked.length > 0 && <p className="notice">Coed: tap M or F for {unmarked.map(p => p.name || 'a new player').join(', ')} on the Lineup page.</p>}
     {plan.unresolved.length > 0 && <p className="muted" aria-label="Rules that may need an umpire ruling">The umpire may have to rule on: {plan.unresolved.map(u => u.label.toLowerCase()).join(', ')}.</p>}
     {quickErrors.length > 0 && <div className="error" role="alert"><strong>Before Start:</strong><ul className="summary-list">{quickErrors.map(p => <li key={p}>{p}</li>)}</ul></div>}
-    <button type="button" className="primary full big" disabled={busy} onClick={quickStart}>Start game →</button>
+    <button type="button" className="primary full big" disabled={busy || !!blockedStart} onClick={quickStart}>Start game →</button>
   </section>;
   return <>{legacyBanner}
     <form ref={form} className="panel setup-form" onSubmit={submit} noValidate>
+      {blockedStart && <p className="notice" role="status">{blockedStart}</p>}
       <div hidden={step !== 'game'}>
         <div className="section-heading"><h2>1 · Game</h2>{plan && <span className="badge">Quick setup</span>}</div>
         <StepBar at="game" />
@@ -247,6 +275,7 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
         <div className="setup-card"><h3 className="card-label">This game</h3>
           <div className="form-grid">{primaryFields}</div>
           {sideField}
+          {planNote}
         </div>
         <div className="setup-card"><h3 className="card-label">Format</h3>
           <div className="stepper-grid">{basicsFields}</div>
@@ -255,7 +284,7 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
         </div>
         {summary}
         {step === 'game' && error && <p className="error" role="alert">{error}</p>}
-        <div className="sticky-actions"><button type="button" className={`${plan ? 'secondary' : 'primary'} full big`} disabled={busy} onClick={toLineup}>Next · lineup →</button></div>
+        <div className="sticky-actions"><button type="button" className={`${plan ? 'secondary' : 'primary'} full big`} disabled={busy || !!blockedStart} onClick={toLineup}>Next · lineup →</button></div>
       </div>
       <div hidden={step !== 'lineup'}>
         <div className="section-heading"><h2>2 · Lineup</h2><button type="button" className="quiet small" onClick={() => { setError(''); setStep('game', true); }}>← Game</button></div>
@@ -267,8 +296,8 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
         {onManageTeams && <button type="button" className="secondary" onClick={onManageTeams}>Manage teams &amp; rosters</button>}
         {step === 'lineup' && error && <p className="error" role="alert">{error}</p>}
         {plan && quickErrors.length > 0 && <div className="error" role="alert"><strong>Before Start:</strong><ul className="summary-list">{quickErrors.map(p => <li key={p}>{p}</li>)}</ul></div>}
-        <div className="sticky-actions">{plan && <button type="button" className="primary full big" disabled={busy} onClick={quickStart}>Start game →</button>}
-          <button className={`${plan ? 'secondary' : 'primary'} full big`} disabled={busy}>Next · confirm league rules →</button></div>
+        <div className="sticky-actions">{plan && <button type="button" className="primary full big" disabled={busy || !!blockedStart} onClick={quickStart}>Start game →</button>}
+          <button className={`${plan ? 'secondary' : 'primary'} full big`} disabled={busy || !!blockedStart}>Next · confirm league rules →</button></div>
       </div>
     </form></>;
 }
@@ -277,9 +306,10 @@ function Status({ status, field, origin, onChange }: { status: FieldStatus; fiel
   return <span style={{ display: 'flex', gap: 'var(--space-1)', flexWrap: 'wrap', alignItems: 'center' }}><select aria-label={`${FIELD_LABELS[field]} status`} className={`status-chip ${status}`} style={{ width: 'auto', minHeight: 'var(--tap-min)', padding: 'var(--space-1) var(--space-2)' }} value={status} onChange={e => onChange(e.target.value as FieldStatus)}><option value="confirmed">confirmed</option><option value="proposed">proposed</option><option value="unconfirmed">unconfirmed</option></select>{origin === 'override' && <span className="status-chip override">changed for this game</span>}{origin === 'global' && <span className="status-chip proposed">global default</span>}</span>;
 }
 const MODES: [FenceMode, string][] = [['none', 'No fence (N/A)'], ['unlimited', 'Unlimited'], ['fixed', 'Fixed total C'], ['match', 'Match, then lead by K'], ['unconfirmed', 'Unconfirmed named mode']];
-export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, preferredProfile, teamRoe, pinnedProfile, publishTemplate }: {
+export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, preferredProfile, teamRoe, pinnedProfile, publishTemplate, startProblem }: {
   basics: Basics; profiles: LeagueProfile[]; globals: GlobalDefaults; busy: boolean; preferredProfile?: string;
   teamRoe?: boolean; pinnedProfile?: LeagueProfile;
+  startProblem?: string | null;
   onBack: () => void; onStart?: (config: GameConfig) => void;
   publishTemplate?: { draft: LeagueProfile; onPublish: (draft: LeagueProfile) => Promise<void> };
 }) {
@@ -323,7 +353,7 @@ export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, 
   const setCourtesy = (policy: CourtesyPolicy, sameBatterOnce: boolean) => setG(old => { const { courtesy: _old, ...rest } = old; return policy === 'none' ? rest : { ...rest, courtesy: { policy, sameBatterOnce } }; });
   const num = (v: string) => v === '' ? null : Number(v);
   const start = () => {
-    if (problems.length) return;
+    if (startProblem || problems.length) return;
     onStart?.(configFrom(basics, gameplay, resolved.league, resolved.stat, uid()));
   };
   const publish = async () => {
@@ -426,9 +456,10 @@ export function ConfirmGame({ basics, profiles, globals, busy, onBack, onStart, 
       <p className="muted">Changing league rules later never changes this game.</p></section>}
     </>}
     {problems.length > 0 && <div className="error" role="alert"><strong>{publishTemplate ? 'Before publishing' : 'Before Start:'}</strong><ul className="summary-list">{problems.map(p => <li key={p}>{p}</li>)}</ul></div>}
+    {startProblem && <p className="notice" role="status">{startProblem}</p>}
     {message && <p className="info" role="status">{message}</p>}
     <div className="sticky-actions">{publishTemplate
       ? <button type="button" className="primary full big" disabled={publishing || busy || problems.length > 0 || !templateName.trim()} onClick={() => void publish()}>Publish version {profile.version}</button>
-      : <button className="primary full big" disabled={busy || problems.length > 0} onClick={start}>Start game →</button>}</div>
+      : <button className="primary full big" disabled={busy || !!startProblem || problems.length > 0} onClick={start}>Start game →</button>}</div>
   </div>;
 }

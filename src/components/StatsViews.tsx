@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 import { importBackup } from '../domain/export.ts';
 import { filterGames, opponentsOf, opponentViews, formatLeader, formatRate, leaderMetrics, leaders, libraryGames, matchup, NO_FILTER, seasonCsv, seasonKey, seasons, seasonView } from '../domain/library.ts';
 import { seasonStatsLabel } from '../domain/statLabels.ts';
@@ -13,6 +14,7 @@ import { ClutchTable } from './ClutchTable.tsx';
 import { Dialog } from './Dialog.tsx';
 import { DEFAULT_CLUTCH_SORT, DEFAULT_CLUTCH_THRESHOLDS } from '../domain/clutch.ts';
 import type { ClutchSort, ClutchThresholds } from '../domain/clutch.ts';
+import type { GameDiscard } from '../sync/permissions.ts';
 
 type StatsTab = 'season' | 'games';
 interface Props {
@@ -21,6 +23,8 @@ interface Props {
   game: GameState | null; records: LibraryRecord[] | null; busy: boolean;
   /** v0.8.1: Discard (asks first): deletes the game from this device, whichever game it is. */
   onRemove: (gameId: string, label: string) => Promise<boolean>; onDownload: (state: GameState) => void;
+  /** #84 (WP-3b): what Discard offers for a game, the same answer as the post-game box score and Game ⋯ (src/sync/permissions.ts). */
+  discardFor: (gameId: string) => GameDiscard;
   /** v0.8.1: one backup file for every saved game, and importing one. */
   onExportAll?: () => void; onImportAll?: (file: File | undefined) => void;
   /** v0.8.1: downloads a CSV the Stats views built (the season stats). */
@@ -41,7 +45,20 @@ function GameRow({ g, onOpen }: { g: LibraryGame; onOpen: () => void }) {
     <span className="game-row-score">{s.us}–{s.them}</span></button></li>;
 }
 
-export function StatsScreen({ initialTab = 'season', game, records, teams, gameTeamIds, busy, onRemove, onDownload, onExportAll, onImportAll, onDownloadCsv, libraryNote }: Props) {
+/** #84 (WP-3b): the one Discard control of a game's box score (Stats → Games and the box score after the game ends). Disabled only
+ *  when neither discard is possible, and then it says why. */
+export function DiscardGame({ offer, busy, onDiscard, children }: { offer: GameDiscard; busy: boolean; onDiscard: () => void; children?: ReactNode }) {
+  const reasonId = useId(), reason = !offer.team && !offer.device ? offer.reason : null;
+  return <>
+    <div className="button-row">
+      {children}
+      <button className="danger" disabled={busy || !!reason} aria-describedby={reason ? reasonId : undefined} onClick={onDiscard}>Discard game</button>
+    </div>
+    {reason && <p id={reasonId} className="muted">{reason}</p>}
+  </>;
+}
+
+export function StatsScreen({ initialTab = 'season', game, records, teams, gameTeamIds, busy, onRemove, onDownload, discardFor, onExportAll, onImportAll, onDownloadCsv, libraryNote }: Props) {
   const [tab, setTab] = useState<StatsTab>(initialTab);
   const [openId, setOpenId] = useState<string | null>(null);
   /** Replay each saved game once. The game in the active slot always comes from memory, so it is never behind the screen. */
@@ -56,13 +73,10 @@ export function StatsScreen({ initialTab = 'season', game, records, teams, gameT
   // Resolve by id on every render. Losing access immediately removes the saved game from view.
   if (opened) return <>
     <BoxScore key={opened.summary.gameId} state={opened.state} onBack={() => setOpenId(null)} />
-    <div className="button-row">
-      <button className="secondary" onClick={() => onDownload(opened.state)}>Download JSON backup</button>
-      <button className="danger" disabled={busy} onClick={async () => {
-        const s = opened.summary;
-        if (await onRemove(s.gameId, `${matchup(s)} (${dateText(s.date)})`)) setOpenId(null);
-      }}>Discard game</button>
-    </div>
+    <DiscardGame offer={discardFor(opened.summary.gameId)} busy={busy} onDiscard={async () => {
+      const s = opened.summary;
+      if (await onRemove(s.gameId, `${matchup(s)} (${dateText(s.date)})`)) setOpenId(null);
+    }}><button className="secondary" onClick={() => onDownload(opened.state)}>Download JSON backup</button></DiscardGame>
   </>;
   return <div className="stats-screen">
     {game ? <div className="section-heading"><h2>Stats</h2></div> : <h2 className="sr-only">Season stats and past games</h2>}

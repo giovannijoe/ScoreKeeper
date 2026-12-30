@@ -34,22 +34,48 @@ export function previousFinal(records: readonly LibraryRecord[], team: Pick<Team
   return previous;
 }
 
-/** Replay already accounts for undo, skips and completed turns. An unfinished
- * appearance still owns the cursor. Never infer it from PA totals or stats. */
-export function rollPreviousLineup({ config, view }: GameState, batting: readonly string[]): string[] | null {
+export interface RollPreview {
+  /** The order Roll Previous Lineup will apply. */
+  order: string[];
+  /** Players carried from the source game's final order (in the order they will bat). */
+  carried: string[];
+  /** Final occupants of the source game who are not in today's list. */
+  dropped: string[];
+  /** Players in today's list who were not in the source game's final order (they go last). */
+  added: string[];
+}
+/** WP-8a (#76 preview): show the source game's final order and exactly who will be carried, dropped and added before applying.
+ *  Replay already accounts for undo, skips and completed turns. An unfinished appearance still owns the cursor. */
+export function rollPreview({ config, view }: GameState, batting: readonly string[]): RollPreview | null {
   if (view.status !== 'complete') return null;
   const remaining = new Set(batting);
   if (remaining.size !== batting.length) return null;
-  const returning: string[] = [];
+  const today = new Set(batting), returning: string[] = [], finalOccupants: string[] = [];
+  const order = view.order ?? config.lineup;
   let first = -1;
-  for (const slot of rotateLineup(config.lineup, view.cursor)) {
+  for (const slot of rotateLineup(order, view.cursor)) {
     // Prefer the final occupant. Restore the starter's place if the sub isn't batting today.
     const current = occupant(view, slot.slotId);
+    finalOccupants.push(current);
     const id = remaining.has(current) ? current : slot.playerId;
     if (!remaining.delete(id)) continue;
     if (first < 0 && isAvailable(view, slot.slotId)) first = returning.length;
     returning.push(id);
   }
   if (first < 0) return null;
-  return [...rotateLineup(returning, first), ...remaining];
+  return {
+    order: [...rotateLineup(returning, first), ...remaining],
+    carried: rotateLineup(returning, first),
+    dropped: [...new Set(finalOccupants.filter(id => !today.has(id)))],
+    added: [...remaining],
+  };
+}
+/** #76: a preview names each player from today's roster, else from the source game's roster; never an internal id. */
+export function previewName(id: string, today: readonly { id: string; name: string }[], source: GameState): string {
+  return today.find(p => p.id === id)?.name ?? source.config.roster.find(p => p.id === id)?.name ?? 'Unknown player';
+}
+/** Replay already accounts for undo, skips and completed turns. An unfinished
+ * appearance still owns the cursor. Never infer it from PA totals or stats. */
+export function rollPreviousLineup(state: GameState, batting: readonly string[]): string[] | null {
+  return rollPreview(state, batting)?.order ?? null;
 }

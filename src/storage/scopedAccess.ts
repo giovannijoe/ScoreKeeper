@@ -2,8 +2,9 @@ import { backupJson } from '../domain/export.ts';
 import type { GameState } from '../domain/types.ts';
 import { canScore } from '../sync/gateway.ts';
 import { readableGameTeam, readableTeam } from '../sync/syncStore.ts';
+import { conflictVersionJson } from '../sync/history.ts';
 import type { ConflictCopy, RosterRoleSnapshot, SyncStore } from '../sync/syncStore.ts';
-import { accountTeamCopies, canReadGame, gameTeamBinding, importLibrary, replaceLibraryGame, saveGame, visibleTeams } from './persistence.ts';
+import { accountTeamCopies, canReadGame, gameTeamBinding, importLibrary, preparedStartStore, replaceLibraryGame, saveGame, visibleTeams } from './persistence.ts';
 import type { GameReadScope, GameTeamBinding } from './persistence.ts';
 
 async function rosterAccess(userId: string | null, store: SyncStore) {
@@ -56,15 +57,18 @@ export async function mayExportSharedTeam(userId: string, store: SyncStore, team
   return (await store.rosterRoles(userId)).roles.has(teamId) && isCurrent();
 }
 
-/** The separately saved conflict is scoped even when no active or library game remains. */
+/** The separately saved conflict is scoped even when no active or library game remains. It is this device's version: the
+ *  working copy is preferred only when it still holds every play of the saved copy (this device kept scoring, as after C10).
+ *  v1.2.1 (#89): a working copy replaced by another history since (the team's copy, opened from a list) never stands in for it. */
 export async function conflictExportJson(userId: string, store: SyncStore, conflict: ConflictCopy, currentJson: string | undefined, isCurrent: () => boolean) {
   if (conflict.userId !== userId || !conflict.teamId || !await mayExportSharedTeam(userId, store, conflict.teamId, isCurrent)) return null;
-  return currentJson ?? conflict.json;
+  return conflictVersionJson(conflict.json, currentJson);
 }
 
 /** Only verified downloads from this account's sync engine enter these paths. */
 export function cloudLibrary(userId: string, store: SyncStore, isCurrent: () => boolean) {
   return {
+    preparedStarts: preparedStartStore(userId, isCurrent),
     async importGames(states: readonly GameState[], teams: ReadonlyMap<string, string>) {
       const { roles } = await store.rosterRoles(userId);
       if (!isCurrent()) return;
@@ -73,10 +77,10 @@ export function cloudLibrary(userId: string, store: SyncStore, isCurrent: () => 
         return teamId && roles.has(teamId) ? [{ state, json: backupJson(state), savedAt: new Date().toISOString(), binding: { userId, teamId, upload: false } }] : [];
       }), undefined, isCurrent);
     },
-    async replaceGame(state: GameState, source: GameTeamBinding) {
+    async replaceGame(state: GameState, source: GameTeamBinding, expectedJson?: string) {
       const { roles } = await store.rosterRoles(userId);
       if (source.userId !== userId || !isCurrent() || !roles.has(source.teamId)) throw new Error('This account no longer has access to the game.');
-      await replaceLibraryGame(state, source, isCurrent);
+      await replaceLibraryGame(state, source, isCurrent, expectedJson);
     },
   };
 }
