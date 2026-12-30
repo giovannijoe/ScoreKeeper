@@ -1,0 +1,92 @@
+name: Pilot acceptance
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/pilot-acceptance.yml'
+      - 'playwright.pilot.config.ts'
+      - 'tests/pilot/**'
+  workflow_dispatch:
+    inputs:
+      plan:
+        description: 'Use v1.2.3 for release acceptance or regression to reuse checks on other builds'
+        required: true
+        default: 'v1.2.3'
+      checks:
+        description: 'Use all, numbers (8,9), or groups (smoke, prepared, access, setup, conflict, discard, handoff)'
+        required: true
+        default: all
+      build:
+        description: Exact version and commit shown in About
+        required: true
+        default: 'v1.2.3 (df2ea3e)'
+      mode:
+        description: Verify the deployment without accounts, or execute live tests
+        type: choice
+        options: [preflight, live]
+        default: preflight
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Check plan selection, mailbox parsing, diagnostics and scenario discovery
+        run: |
+          node --experimental-strip-types --test tests/pilot/*.test.ts
+          npx playwright test --config playwright.pilot.config.ts --list
+
+  pilot:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'giovannijoe/ScoreKeeper' && github.ref_name == github.event.repository.default_branch
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 38
+    concurrency:
+      group: scorekeeper-live-pilot
+      cancel-in-progress: false
+    environment: ${{ inputs.mode == 'live' && 'pilot-qa' || 'pilot-preflight' }}
+    env:
+      PILOT_BUILD: ${{ inputs.build }}
+      PILOT_PLAN: ${{ inputs.plan }}
+      PILOT_CHECKS: ${{ inputs.checks }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Verify deployed build
+        run: npx playwright test --config playwright.pilot.config.ts --grep @preflight
+      - name: Run selected live pilot checks
+        if: inputs.mode == 'live'
+        env:
+          PILOT_TEAM: ${{ vars.PILOT_TEAM }}
+          PILOT_OTP_SENDER: ${{ vars.PILOT_OTP_SENDER }}
+          PILOT_CAPTAIN_EMAIL: ${{ secrets.PILOT_CAPTAIN_EMAIL }}
+          PILOT_SCORER_EMAIL: ${{ secrets.PILOT_SCORER_EMAIL }}
+          PILOT_THIRD_EMAIL: ${{ secrets.PILOT_THIRD_EMAIL }}
+          PILOT_GMAIL_OAUTH: ${{ secrets.PILOT_GMAIL_OAUTH }}
+        run: npx playwright test --config playwright.pilot.config.ts --grep @live
+      - name: Upload masked failure screenshots
+        if: failure() && inputs.mode == 'live'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pilot-failure-screenshots
+          path: test-results/pilot-evidence/*.png
+          if-no-files-found: ignore
+          retention-days: 7
