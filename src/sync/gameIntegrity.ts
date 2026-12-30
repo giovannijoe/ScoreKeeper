@@ -15,5 +15,8 @@ const same = (a: string | null | undefined, b: string | null | undefined) => (a 
 export function duplicateGames(rows: readonly CloudGameRow[], teamId: string, date: string, opponent: string, newGameId?: string): CloudGameRow[] {
   return rows.filter(r => r.team_id === teamId && r.id !== newGameId && !r.discarded_at && r.status === 'active' && r.game_date === date && same(r.opponent, opponent));
 }
-/** The in-progress-elsewhere list: a cloud game with no plays yet is not a game in progress (B-101). */
-export const inProgressElsewhere = (row: Pick<CloudGameRow, 'discarded_at' | 'status' | 'version'>): boolean => !row.discarded_at && row.status === 'active' && row.version > 0;
+/** The in-progress-elsewhere list: an active, not discarded cloud game with plays, or with no plays yet while a device holds its
+ *  scoring (#93: the scorer lost signal before the first play reached the cloud, and the Captain must still be able to take over).
+ *  An empty game nobody holds is not a game in progress (B-101). Listing a game does not download it (WP-3a). */
+export const inProgressElsewhere = (row: Pick<CloudGameRow, 'discarded_at' | 'status' | 'version' | 'scorer_device_id'>): boolean =>
+  !row.discarded_at && row.status === 'active' && (row.version > 0 || !!row.scorer_device_id);

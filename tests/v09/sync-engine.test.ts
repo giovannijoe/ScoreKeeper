@@ -1207,3 +1207,23 @@ test('D-77 review: a lost upload answer before a team discard leaves no false Co
   assert.deepEqual(a.local.closes.closed, [{ id, kept: false }], 'the copy closed as a clean one');
   assert.deepEqual([...w.cloud.games.keys()], [id], 'no second game was published');
 });
+// #93: the Scorer starts a team game online and loses signal before the first play reaches the cloud (version 0, held by the Scorer's
+// device). The Captain's device must list it as scoring on another device and be able to take it over, without downloading it beforehand.
+test('#93: a started game with no accepted plays, held by another device, can be taken over by the Captain', async () => {
+  const w = world(), a = w.device(w.owner, 'a'), b = w.device(w.mate, 'b');
+  await a.engine.shareTeam(team('t-93')); await invite(w, a, 't-93', w.mate, 'scorer');
+  await b.engine.syncNow();
+  const empty = newGame('g-93'); b.local.score(empty); await b.engine.assign('g-93', 't-93'); await b.engine.syncNow();
+  assert.equal(w.cloud.games.get('g-93')?.version, 0, 'the cloud has the game but no plays');
+  // The Scorer's first play stays on that device (offline).
+  b.local.score(scoreMore(empty, 1));
+  await a.engine.syncNow();
+  assert.equal(a.local.game('g-93'), undefined, 'a game with no accepted plays is still not downloaded (#93 keeps WP-3a)');
+  const listed = a.engine.snapshot().games.find(g => g.gameId === 'g-93');
+  assert.ok(listed, 'the Captain sees the game in progress elsewhere');
+  assert.equal(listed.scorer, 'other-device');
+  const r = await a.engine.becomeScorer('g-93', 'take-over');
+  assert.ok('state' in r, `take-over succeeds: ${'reason' in r ? r.reason : ''}`);
+  assert.equal(r.state.events.length, 0);
+  assert.equal(w.cloud.games.get('g-93')?.scorer_user_id, w.owner.id, 'the Captain now holds scoring');
+});
