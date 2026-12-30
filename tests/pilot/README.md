@@ -69,6 +69,16 @@ syncs again. The check passes when the Scorer sends no
 `append_game_events` request for that game, shows no Conflict for it,
 and its library copy holds exactly the cloud's plays. On a build without
 the #110 fix it is expected to fail. The explicit-download variant is #112.
+
+Check 11 (WP-8a, #45) runs on the regression plan only and needs v1.2.7
+or later with migration `20261230000100` applied. The Scorer starts a
+planned game, records a strikeout, then moves the due batter down one
+place in **Manage lineup / substitutes** and records another strikeout.
+The check passes when the next batter follows the new order and the
+team's cloud plays equal the Scorer's plays, including the `lineupMove`
+play. Check 6's re-join pastes the invitation code with spaces (#74) and
+reads the membership back on Account, because a join opens the team
+(#116).
 The workflow writes check results and short game IDs to the run summary
 and saves masked screenshots for failed checks. It uses the QA mailbox
 only to read codes. Raw traces, browser storage, mailbox content and
@@ -94,10 +104,11 @@ them. Live mode runs preflight automatically.
 | Patch affecting removal or discard | `regression` | `smoke,discard` |
 | Patch affecting permissions and draft privacy | `regression` | `smoke,access,setup` |
 | Patch affecting handoff or follower sync | `regression` | `smoke,conflict,handoff` |
+| Patch affecting in-game lineup changes | `regression` | `smoke,lineup` |
 
 Groups are **smoke** (1), **prepared** (1, 2), **access** (3, 4),
-**setup** (5, 6), **conflict** (7), **discard** (8, 9) and **handoff** (10,
-regression plan only). Overlapping
+**setup** (5, 6), **conflict** (7), **discard** (8, 9), **handoff** (10) and **lineup** (11); handoff and
+lineup are on the regression plan only. Overlapping
 checks run once. Check 6 temporarily removes team membership and runs last.
 The regression plan's `all` runs the current catalog. Only the full original
 release plan on its pinned build can print the v1.2.3 pass phrase.

@@ -105,7 +105,7 @@ The diamond shows the player who reached and a CR tag when applicable. Lineup & 
 
 **Game navigation (D-61).** Box Score opens the current or just-finished game directly at `#/game/box-score`. Show the matchup, date, status, inning scores and batting totals together. Scorebook and Teams retain their existing roles. More includes *Season stats & past games*, exports, Account, new game setup and Restore.
 
-**Batting statistics (v1.0.0).** The info sheet holds explanations. Reverted projections, the scoring policy and pending credit remain visible. D-60 sets separate defaults. Box Score shows AB, R, H, RBI, BB and SO, a team total and a compact summary of doubles, triples, homers and total bases by player. The breakdown retains PA, BB2 and each home run type. Season shows GP, H, R, RBI, OBP and OPS. More columns sits above the list so full rosters cannot push it off the first screen at normal text size. It adds 2B, 3B, HR, SF, GIDP and TB for a game. Season groups AVG, OBP, SLG and OPS after the counting stats. The table scrolls independently with player names pinned.
+**Batting statistics (v1.0.0).** The info sheet holds explanations. Reverted projections, the scoring policy and pending credit remain visible. D-60 sets separate defaults. Box Score shows AB, R, H, RBI, BB and SO, a team total and a compact summary of doubles, triples, homers and total bases by player. The expanded totals retain PA, BB2 and each home run type; the separate breakdown disclosure is removed, and the batting summary lists HR(F) and HR(I) (#87). The box score lists the batting order and players who entered it: a substitute is marked, an unused bench player is left out, and a courtesy-only runner has no batting line (#54). Season shows GP, H, R, RBI, OBP and OPS. More columns sits above the list so full rosters cannot push it off the first screen at normal text size. It adds 2B, 3B, HR, SF, GIDP and TB for a game. Season groups AVG, OBP, SLG and OPS after the counting stats. The table scrolls independently with player names pinned.
 
 **Stats (D-61).** App_Nav STATS, the Setup link and More → Season stats & past games open Season by default. Games is the only other tab. Show a selector when multiple team seasons are available. In a game, `#/game/stats` keeps More selected and defaults to the active team and year. A saved game opens a read-only Box Score with *All games*, backup and discard actions. Viewing it never replaces the active game.
 
@@ -193,5 +193,11 @@ The approval rules are in `.kiro/steering/release-process.md`: baselines change 
 ### Rolling a scheduled lineup
 
 In **Edit lineup** and the scheduled game's **Lineup** step, **Roll Previous Lineup** sits above the batting order. It shows the source date and opponent, or explains why rolling is unavailable. The latest readable final on this device through the game date supplies the next batting slot. Same-day games use the last recorded event time so download order cannot change the selection. The draft keeps only today's batters, preserves the circular order of returning players and appends newcomers for manual placement. Bench and attendance stay unchanged.
+
+### Late-arrival and absent-batter controls (v1.2.7, WP-8a)
+Manage lineup row menus offer **Move down one**, **Move to bottom** and **Add to bottom of order** only when the B-221 rules allow them. The engine owns those rules; the closed lineup sheet keeps its existing layout. The absent-batter card offers **He's here · bat now** first, with the profile's skip or auto-out as the alternative.
+
+### Roll Previous Lineup preview (#76)
+Before applying, Roll Previous Lineup names the source game and shows **Continues from**, **Carried**, **Dropped** and **Added**, so the result is predictable. It does not change the carry-forward rule.
 
 Pregame batting rows add **Set as Leadoff Batter** to the ⋮ menu. It rotates the full order around that player. **Move to the top** still moves only one row. Review, drag or edit before saving the scheduled lineup or starting the game. These are the only expected visual changes. Saved presets and live scoring controls are unchanged.

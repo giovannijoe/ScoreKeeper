@@ -1,8 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { account, claim, countAppends, endGame, handOff, libraryPlayIds, play, saved, snapshot, sync } from '../pilot/app.ts';
 import { localCopy } from '../pilot/scenarios/discard.ts';
+import { lastTypes, moveSecondBatterDown } from '../pilot/scenarios/lineup.ts';
 import { switchAccountAndOpenSetup } from '../pilot/scenarios/setup.ts';
-import { SIM_URL, activeId, allow, device, email, makeTeam, nextSeq, signIn, startFor, strikeout } from './cloud-support.ts';
+import { SIM_URL, activeId, allow, cloudEvents, device, email, makeTeam, nextSeq, signIn, startFor, strikeout } from './cloud-support.ts';
 
 test('pilot navigation waits for an account screen that is still loading without a header button', async ({ page }) => {
   await page.setContent('<main>Opening your scorebook…</main>');
@@ -105,5 +106,29 @@ test('pilot check 10 helpers hand off, claim, end the game and count appends for
     await saved(b.page);
   } finally {
     await Promise.all([a.context.close(), b.context.close()]);
+  }
+});
+test('pilot check 11 moves the due batter down and the cloud accepts the same plays (WP-8a, #45)', async ({ browser }) => {
+  test.setTimeout(90_000);
+  const owner = email('pilot-lineup'), team = `QA-Lineup-${nextSeq()}`;
+  const { page, context } = await device(browser);
+  try {
+    await allow(page, owner);
+    await signIn(page, owner);
+    await makeTeam(page, team);
+    await sync(page);
+    await saved(page);
+    await startFor(page, team);
+    await play(page);
+    const { second, third } = await moveSecondBatterDown(page);
+    expect(second).not.toBe(third);
+    await play(page);
+    await saved(page);
+    const local = (await snapshot(page))!.events;
+    expect(lastTypes(local)).toEqual(['play', 'lineupMove', 'play']);
+    const id = await activeId(page);
+    await expect.poll(() => cloudEvents(page, id)).toBe(local.length);
+  } finally {
+    await context.close();
   }
 });

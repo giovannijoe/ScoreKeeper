@@ -41,9 +41,10 @@ export function BattingTable({ rows, summary, season = false, hasCourtesy, total
   const [sort, setSort] = useState<BattingSort>(defaultSort);
   const id = useId();
   const compact = season ? seasonColumns : gameColumns;
+  // #87: PA, BB2 and each home-run type stay available in the expanded game table and the exports.
   const full = season
     ? fullSeasonColumns(hasCourtesy)
-    : [...gameColumns, '2B', '3B', 'HR', 'SF', 'GIDP', 'TB'];
+    : [...gameColumns, 'PA', 'BB2', '2B', '3B', 'HR', 'HR(F)', 'HR(I)', 'SF', 'GIDP', 'TB'];
   const columns = expanded ? full : compact;
   const activeSort = full.includes(sort.field) ? sort : defaultSort;
   const sortedRows = season ? [...rows].sort((a, b) => {

@@ -179,7 +179,10 @@ export function DueTurnCard({ state, disabled, run }: { state: GameState; disabl
     <p>{v.availability[slot.slotId]?.reason ? `Reason: ${v.availability[slot.slotId].reason}. ` : ''}{treatment === 'skip' ? 'Profile: skip — no PA, no AB, no out.' : treatment === 'auto-out' ? `Profile: auto-out (${g.repeat === 'once' ? 'once per slot' : 'each due turn'}); ${g.stat === 'pending' ? 'player PA/AB pending until attribution is confirmed' : 'team-only, player PA 0 / AB 0'}.` : 'Absence policy unresolved: record the umpire’s ruling.'}</p>
     {treatment === 'umpire' && <label>Umpire’s ruling (required)<input value={note} maxLength={300} onChange={e => setNote(e.target.value)} placeholder="e.g. Umpire: skip this turn" /></label>}
     <div className="button-row">
-      {treatment !== 'auto-out' && <button className="primary" disabled={disabled || (treatment === 'umpire' && !note.trim())} onClick={() => void run({ type: 'slotSkip', slotId: slot.slotId, ...(note.trim() ? { note: note.trim() } : {}) })}>Record skip · {name}</button>}
+      {/* #49 (WP-8a): a late arrival can bat now without an out. The existing availability event clears the mark; the league's
+          auto-out or skip stays available as the alternative. */}
+      <button className="primary" disabled={disabled} onClick={() => void run({ type: 'availability', slotId: slot.slotId, available: true })}>He's here · bat now</button>
+      {treatment !== 'auto-out' && <button className="secondary" disabled={disabled || (treatment === 'umpire' && !note.trim())} onClick={() => void run({ type: 'slotSkip', slotId: slot.slotId, ...(note.trim() ? { note: note.trim() } : {}) })}>Record skip · {name}</button>}
       {treatment !== 'skip' && <button className="danger" disabled={disabled || (treatment === 'umpire' && !note.trim())} onClick={() => void run({ type: 'absentOut', slotId: slot.slotId, ...(note.trim() ? { note: note.trim() } : {}) })}>Confirm absent-slot auto-out (+1 OUT)</button>}
     </div><p className="muted">Or open Manage lineup to mark the slot available or substitute.</p></div>;
 }

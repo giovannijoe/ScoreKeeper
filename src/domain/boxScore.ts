@@ -34,18 +34,26 @@ export function boxScore(state: GameState) {
   const { stats, label } = officialProjection(state);
   const pending = pendingFor(state);
   const byId = strikeouts(state);
-  const totals = { ...zeroStats(), SO: 0, HR: 0 };
-  const players = state.config.roster.map(({ id, name, number }) => {
+  const totals = { ...zeroStats(), SO: 0, HR: 0, 'HR(F)': 0, 'HR(I)': 0 };
+  const valuesOf = (id: string) => {
     const line = stats[id];
-    const values = { ...line, SO: byId.get(id) ?? 0, HR: line.HR_F + line.HR_I };
-    for (const field of STAT_FIELDS) totals[field] += line[field];
-    totals.SO += values.SO;
-    totals.HR += values.HR;
+    return { ...line, SO: byId.get(id) ?? 0, HR: line.HR_F + line.HR_I, 'HR(F)': line.HR_F, 'HR(I)': line.HR_I };
+  };
+  for (const { id } of state.config.roster) {
+    const values = valuesOf(id);
+    for (const field of STAT_FIELDS) totals[field] += values[field];
+    totals.SO += values.SO; totals.HR += values.HR; totals['HR(F)'] += values['HR(F)']; totals['HR(I)'] += values['HR(I)'];
+  }
+  // #54 (WP-8a): the box score lists the batting order and the players who entered it. A bench player who never appeared is
+  // left out. A substitute stays listed (even at zero) and is marked. A courtesy runner is not a substitute and is not listed
+  // here: this game box score has no CR column, so a courtesy-only appearance has no line; season lines keep their CR count.
+  const players = state.config.roster.filter(({ id }) => state.view.everInLineup.includes(id)).map(({ id, name, number }) => {
     const fields = new Set(pending.filter(p => p.playerId === id).flatMap(p => p.fields));
-    return { id, name, number, values, fields };
+    return { id, name, number, values: valuesOf(id), fields, substitute: (state.view.activity[id]?.subsIn ?? 0) > 0 };
   });
   const fields = new Set<CreditField>(pending.flatMap(p => p.fields));
-  const highlights = (['2B', '3B', 'HR', 'TB'] as const).map(field => ({
+  // #87 (WP-8a): home runs are listed by type in the batting summary; PA and BB2 stay in the detailed exports.
+  const highlights = (['2B', '3B', 'HR(F)', 'HR(I)', 'TB'] as const).map(field => ({
     field,
     entries: players.filter(p => p.values[field] > 0 || (field === 'TB' && p.fields.has('TB')))
       .sort((a, b) => b.values[field] - a.values[field])

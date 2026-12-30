@@ -1,10 +1,10 @@
 import type {
   Action, Activity, Base, Command, ControlAction, CourtesyUse, CreditField, EndReason, GameConfig, GameEvent, GameState, GroupChild, Half, InningScore,
-  CaughtKind, ClutchCreditField, Movement, Outcome, Participant, PendingCredit, PlateAppearanceRecord, PlayAction, PlayerStats, PlayProposal, ReplayResult, Runner, TransitionResult, UnitSummary, ViewState,
+  CaughtKind, ClutchCreditField, LineupSlot, Movement, Outcome, Participant, PendingCredit, PlateAppearanceRecord, PlayAction, PlayerStats, PlayProposal, ReplayResult, Runner, TransitionResult, UnitSummary, ViewState,
 } from './types.ts';
 import { awardDestinations, availableActions, capFor, defaultRbi, groundForceDP, HIT_BASES, isCaught, isOurHalf, requiredBatterKind, sacFlyEligible, sacFlyRuleOf, TIMING_KINDS, validatePlayRules } from './rules.ts';
 import { bbAward, entitlementAfterBB2 } from './coed.ts';
-import { absenceTreatment, allUnavailable, currentBatterId, dueSlot, isAvailable, playerName } from './lineup.ts';
+import { absenceTreatment, allUnavailable, canAddLateArrival, canMoveDown, currentBatterId, dueSlot, entitlementStillDue, isAvailable, lineupTurnedOver, playerName } from './lineup.ts';
 import { allowanceCount as allowanceCountFor, fenceGate, fenceHalf, fenceHeadroom } from './fence.ts';
 import { gameplayProblems, verifySnapshotHashes } from './profiles.ts';
 import { courtesyBlock, courtesyChecks, courtesyRulesOf, runnerLabel, runnerPerson } from './courtesy.ts';
@@ -61,8 +61,9 @@ function validateConfig(config: GameConfig) {
 export function zeroStats(): PlayerStats { return { PA: 0, AB: 0, H: 0, '2B': 0, '3B': 0, BB: 0, TB: 0, R: 0, RBI: 0, SF: 0, GIDP: 0, HR_F: 0, HR_I: 0, BB2: 0 }; }
 const zeroActivity = (): Activity => ({ BB2: 0, electedBB: 0, skips: 0, autoOuts: 0, subsIn: 0 });
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
-type MutableView = Omit<Mutable<ViewState>, 'bases' | 'innings' | 'stats' | 'activity' | 'creditedRuns' | 'membership' | 'availability' | 'autoOuts' | 'everInLineup' | 'departed' | 'pending' | 'fence' | 'statsAtInning' | 'customLabels' | 'courtesy' | 'outsBy' | 'plateAppearances'> & {
+type MutableView = Omit<Mutable<ViewState>, 'bases' | 'innings' | 'stats' | 'activity' | 'creditedRuns' | 'order' | 'membership' | 'availability' | 'autoOuts' | 'everInLineup' | 'departed' | 'pending' | 'fence' | 'statsAtInning' | 'customLabels' | 'courtesy' | 'outsBy' | 'plateAppearances'> & {
   bases: Partial<Record<Base, Runner>>; innings: InningScore[]; stats: Record<string, PlayerStats>; activity: Record<string, Activity>;
+  order: LineupSlot[];
   creditedRuns: Record<string, readonly string[]>; membership: Record<string, string>; availability: Record<string, { available: boolean; reason: string }>;
   autoOuts: Record<string, number>; everInLineup: string[]; departed: string[]; pending: PendingCredit[]; fence: Mutable<ViewState['fence'][number]>[];
   statsAtInning: Record<number, Record<string, PlayerStats>>; customLabels: string[];
@@ -80,7 +81,7 @@ function initialView(config: GameConfig): MutableView {
   const view: MutableView = {
     inning: 1, half: 'top', status: 'active', score: { us: 0, opponent: 0 },
     innings: Array.from({ length: g.innings }, () => ({ us: null, opponent: null, usEnded: false, opponentEnded: false })),
-    outs: null, bases: {}, cursor: 0, membership: Object.fromEntries(config.lineup.map(s => [s.slotId, s.playerId])), availability: {}, autoOuts: {},
+    outs: null, bases: {}, order: config.lineup.map(s => ({ ...s })), cursor: 0, membership: Object.fromEntries(config.lineup.map(s => [s.slotId, s.playerId])), availability: {}, autoOuts: {},
     everInLineup: config.lineup.map(s => s.playerId), departed: [], halfRuns: 0, halfUnits: 0, opponentMode: 'live', quickScoreRecorded: false,
     stats: Object.create(null) as Record<string, PlayerStats>, activity: Object.create(null) as Record<string, Activity>, creditedRuns: Object.create(null) as Record<string, readonly string[]>,
     pending: [], fence: [], control: { scheduledFinal: g.innings, finalInning: g.innings, finalOpen: g.openLastInning, timer: { startedAt: null, pausedAt: null, pausedMs: 0, adjustMs: 0, minutes: g.time.minutes } },
@@ -302,7 +303,7 @@ function applyPlay(config: GameConfig, view: MutableView, id: string, action: Pl
   const before = { bases: view.bases };
   view.bases = {};
   for (const m of action.movements) if (typeof m.to === 'number') view.bases[m.to] = list.find(p => p.runner.id === m.runnerId)!.runner;
-  validateBases(config, view); view.outs = outCount; view.cursor = (view.cursor + 1) % config.lineup.length; view.halfUnits += 1;
+  validateBases(config, view); view.outs = outCount; view.cursor = (view.cursor + 1) % view.order.length; view.halfUnits += 1;
   for (const runnerId of action.outOrder ?? outs.map(m => m.runnerId)) { const actor = list.find(p => p.runner.id === runnerId); if (actor && outs.some(m => m.runnerId === runnerId)) view.outsBy.push(runnerPerson(actor.runner)); }
   addRuns(config, view, credited.length); updateStop(config, view);
   if (action.outcome === 'BB' && action.award === 2 && !action.elected) {
@@ -472,9 +473,36 @@ function applyControl(config: GameConfig, view: MutableView, id: string, at: str
       const shown = view.control.ended?.official ?? view.score;
       return unit('opponentRunsCorrection', `${config.opponent} runs corrected: ${target.half} ${target.inning} ${target.runs} → ${action.runs}. Score ${prior.us}–${prior.opponent} → ${shown.us}–${shown.opponent}${changed ? ` · result ${before} → ${after}` : ''}. Reason: ${action.note}`, { labels: ['opponent runs corrected'] });
     }
+    case 'lineupMove': {
+      assert(view.status === 'active', 'The game is complete.');
+      assert(!lineupTurnedOver(view), 'The lineup has turned over; the batting order cannot change this game.');
+      const index = view.order.findIndex(s => s.slotId === action.slotId);
+      assert(index >= 0, 'Unknown lineup slot.');
+      assert(Number.isSafeInteger(action.position), 'Choose where the slot moves: one place down or to the bottom.');
+      assert(canMoveDown(config, view, action.slotId, action.position), 'Only a slot that has not had a turn can move, one place down or to the bottom.');
+      const [slot] = view.order.splice(index, 1);
+      view.order.splice(action.position - 1, 0, slot);
+      if (!entitlementStillDue(config, view)) expireEntitlement(view, 'batting order changed');
+      return unit('lineupMove', `Lineup: ${name(view.membership[action.slotId])} moves to slot ${action.position} in the batting order. No plate appearance or out.`, { playerIds: [view.membership[action.slotId]] });
+    }
+    case 'lineupAdd': {
+      assert(view.status === 'active', 'The game is complete.');
+      assert(!lineupTurnedOver(view), 'The lineup has turned over; no player can be added to the batting order this game.');
+      assert(view.order.length < 30, 'The batting order holds at most 30 slots.');
+      assert(typeof action.slotId === 'string' && action.slotId.trim() !== '' && action.slotId.length <= 100, 'A new lineup slot needs an id.');
+      assert(!view.order.some(s => s.slotId === action.slotId) && view.membership[action.slotId] === undefined, 'That lineup slot already exists.');
+      assert(canAddLateArrival(config, view, action.playerId), 'That player cannot join the batting order now.');
+      if (view.departed.includes(action.playerId) && g.reentry === 'unconfirmed') text(action.note, 'Re-entry legality is unconfirmed: record the umpire check', 300);
+      optionalText(action.note, 'Late-arrival note');
+      view.order.push({ slotId: action.slotId, playerId: action.playerId });
+      view.membership[action.slotId] = action.playerId;
+      if (!view.everInLineup.includes(action.playerId)) view.everInLineup.push(action.playerId);
+      if (!entitlementStillDue(config, view)) expireEntitlement(view, 'batting order changed');
+      return unit('lineupAdd', `Lineup: ${name(action.playerId)} joins at the bottom of the batting order (slot ${view.order.length}). No plate appearance or out.${action.note ? ` Note: ${action.note}` : ''}`, { playerIds: [action.playerId] });
+    }
     case 'substitute': {
       assert(view.status === 'active', 'The game is complete.');
-      const slot = config.lineup.find(s => s.slotId === action.slotId); assert(slot, 'Unknown lineup slot.');
+      const slot = view.order.find(s => s.slotId === action.slotId); assert(slot, 'Unknown lineup slot.');
       assert(config.roster.some(p => p.id === action.playerId), 'Unknown player.'); optionalText(action.note, 'Substitution note');
       const old = view.membership[slot.slotId];
       assert(old !== action.playerId, 'That player already occupies this slot.');
@@ -489,7 +517,7 @@ function applyControl(config: GameConfig, view: MutableView, id: string, at: str
       if (!view.everInLineup.includes(action.playerId)) view.everInLineup.push(action.playerId);
       view.activity[action.playerId].subsIn += 1;
       if (view.entitlement?.slotId === slot.slotId) expireEntitlement(view, 'slot occupant changed (no implicit transfer)');
-      const order = config.lineup.indexOf(slot) + 1;
+      const order = view.order.indexOf(slot) + 1;
       return unit('substitute', `Lineup: ${name(action.playerId)} replaces ${name(old)} in slot ${order} (future turns). Runners and earlier statistics unchanged.${action.note ? ` Note: ${action.note}` : ''}`, { playerIds: [action.playerId, old] });
     }
     case 'courtesyRunner': {
@@ -511,13 +539,13 @@ function applyControl(config: GameConfig, view: MutableView, id: string, at: str
     }
     case 'availability': {
       assert(view.status === 'active', 'The game is complete.');
-      const slot = config.lineup.find(s => s.slotId === action.slotId); assert(slot, 'Unknown lineup slot.');
+      const slot = view.order.find(s => s.slotId === action.slotId); assert(slot, 'Unknown lineup slot.');
       assert(typeof action.available === 'boolean' && isAvailable(view, slot.slotId) !== action.available, action.available ? 'That slot is already available.' : 'That slot is already unavailable.');
       optionalText(action.reason, 'Availability reason', 100);
       view.availability[slot.slotId] = { available: action.available, reason: action.reason ?? '' };
       if (view.entitlement?.slotId === slot.slotId) expireEntitlement(view, 'slot availability changed');
       const player = view.membership[slot.slotId];
-      return unit('availability', `Lineup: ${name(player)} (slot ${config.lineup.indexOf(slot) + 1}) marked ${action.available ? 'available' : `unavailable${action.reason ? ` — ${action.reason}` : ''}`}. No plate appearance or out.`, { playerIds: [player] });
+      return unit('availability', `Lineup: ${name(player)} (slot ${view.order.indexOf(slot) + 1}) marked ${action.available ? 'available' : `unavailable${action.reason ? ` — ${action.reason}` : ''}`}. No plate appearance or out.`, { playerIds: [player] });
     }
     case 'slotSkip': case 'absentOut': {
       playable(view); assert(ours, 'Lineup turns are tracked only for our team.');
@@ -531,14 +559,14 @@ function applyControl(config: GameConfig, view: MutableView, id: string, at: str
       if (view.entitlement?.status === 'pending' && !(action.type === 'slotSkip' && treatment === 'skip')) expireEntitlement(view, 'intervening absent-slot turn');
       if (action.type === 'slotSkip') {
         assert(treatment !== 'auto-out', 'This game’s absence policy is auto-out for this slot; confirm the auto-out instead of skipping.');
-        view.cursor = (view.cursor + 1) % config.lineup.length; view.activity[player].skips += 1; view.halfUnits += 1;
+        view.cursor = (view.cursor + 1) % view.order.length; view.activity[player].skips += 1; view.halfUnits += 1;
         return unit('slotSkip', `Slot ${order} ${name(player)} skipped (absent) — no PA, no AB, no out.${action.note ? ` Umpire: ${action.note}` : ''}`, { playerIds: [player] });
       }
       assert(treatment !== 'skip', g.absence.policy === 'skip' ? 'This game skips absent slots; no out is added.' : 'One-time auto-out already applied for this slot; later turns are skipped.');
       view.plateAppearances.push({ unitId: id, kind: 'absent-out', batterId: player, inning: view.inning, half: view.half, outsBefore: view.outs ?? 0, basesBefore: basesSnapshot(view.bases),
         batterOut: true, countedRunIds: [], credit: clutchCredit(view.stats[player]), pending: g.absence.stat === 'pending' ? ['PA', 'AB'] : [] }); // B-212
       view.outs = (view.outs ?? 0) + 1; view.autoOuts[slot.slotId] = (view.autoOuts[slot.slotId] ?? 0) + 1;
-      view.cursor = (view.cursor + 1) % config.lineup.length; view.activity[player].autoOuts += 1; view.halfUnits += 1;
+      view.cursor = (view.cursor + 1) % view.order.length; view.activity[player].autoOuts += 1; view.halfUnits += 1;
       const pendingAttribution = g.absence.stat === 'pending';
       if (pendingAttribution) view.pending.push({ unitId: id, playerId: player, fields: ['PA', 'AB'], reason: 'Absent-slot auto-out: league AB/PA attribution not confirmed.', maxRbi: 0, inning: view.inning, half: view.half });
       updateStop(config, view);
@@ -669,7 +697,7 @@ function apply(config: GameConfig, view: MutableView, event: GameEvent): UnitSum
   if (action.type === 'play') return applyPlay(config, view, event.id, action);
   if (action.type === 'group') { if (action.label !== undefined) text(action.label, 'Group label', 100); return applyGroup(config, view, event, action.children); }
   if (action.type === 'undo') throw new Invalid('Undo is not a scoring unit.');
-  const known = ['runnerOut', 'opponentMode', 'opponentRun', 'opponentOut', 'opponentFence', 'quickScore', 'fenceReconcile', 'opponentRunsCorrection', 'endHalf', 'substitute', 'courtesyRunner', 'availability', 'slotSkip', 'absentOut', 'coedChoice', 'declareFinal', 'timer', 'statResolve', 'endGame'];
+  const known = ['runnerOut', 'opponentMode', 'opponentRun', 'opponentOut', 'opponentFence', 'quickScore', 'fenceReconcile', 'opponentRunsCorrection', 'endHalf', 'substitute', 'lineupMove', 'lineupAdd', 'courtesyRunner', 'availability', 'slotSkip', 'absentOut', 'coedChoice', 'declareFinal', 'timer', 'statResolve', 'endGame'];
   assert(known.includes(action.type), `Unsupported event action: ${String(action.type)}.`);
   return applyControl(config, view, event.id, event.at, action as ControlAction);
 }

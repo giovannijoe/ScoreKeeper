@@ -11,13 +11,14 @@ const report = (text: string) => {
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${text}\n`);
 };
 const build = () => {
-  const value = process.env.PILOT_BUILD ?? 'v1.2.3 (df2ea3e)';
+  // The workflow resolves PILOT_BUILD from its Build input (auto: the test ref's BUILD label and commit). There is no default build.
+  const value = process.env.PILOT_BUILD ?? '';
   if (!/^v\d+\.\d+\.\d+ \([a-f0-9]{7,40}\)$/u.test(value)) throw new Error('Use the exact version and commit shown in About.');
   return value;
 };
 
 test('deployed pilot About is reachable and matches the requested build', { tag: '@preflight' }, async ({ browser }) => {
-  const scenarios = selectScenarios(process.env.PILOT_PLAN ?? 'v1.2.3', process.env.PILOT_CHECKS ?? 'all');
+  const scenarios = selectScenarios(process.env.PILOT_PLAN ?? 'regression', process.env.PILOT_CHECKS ?? 'all');
   report(`Selected for ${build()} (preflight only verifies the build)\n`);
   for (const scenario of scenarios) report(`- Check ${scenario.check} — ${scenario.title}`);
   const phone = await makePhone(browser);
@@ -53,7 +54,7 @@ async function screenshot(page: Page, file: string, label: string) {
 }
 
 test('live pilot scenarios', { tag: '@live' }, async ({ browser }) => {
-  const plan = process.env.PILOT_PLAN ?? 'v1.2.3';
+  const plan = process.env.PILOT_PLAN ?? 'regression';
   const selection = process.env.PILOT_CHECKS ?? 'all';
   const scenarios = selectScenarios(plan, selection);
   const { team, captain, scorer, third } = settings(scenarios.some(scenario => scenario.check === 6));
