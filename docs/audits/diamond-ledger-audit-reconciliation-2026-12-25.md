@@ -17,6 +17,7 @@
 - **Wave 1 completion, 30 December 2026.** WP-5a is on `feature/v1.2.0` and deployed as v1.2.6 (`d050361`, CI run 52698932504, deploy run 52700133061): #74 whitespace, the #72 Account Back part, the #70 Open-team route, and NEW-9 as #116 (join opens the team and reports download), #117 (invitation wording) and #118 (Access offline state). WP-8a is in PR #119 (v1.2.7, CI run 52709858255): #45 with D-86 and the additive lineup-event migration, #49, #54, #87 and the #76 preview. #45 awaits independent review; #76’s carry-forward rule remains later.
 - **PD-2 decided (D-87, 30 December).** Option A, extended: season statistics always come from the cloud team's record; signed out and for device-only teams there are no season statistics (supersedes D-80); offline shows the last synced season with its time; an unlinked game counts only after "Add to team" (#69, same release). This replaces the device parity review as the gate before WP-4: a live pilot check 12 proves equal team totals on two devices with a same-name local game present, and a read-only listing of each pilot team's Final cloud games is reviewed with the pilot data decisions (#61, #47) before WP-4 ships. The WP-3a parity report (`src/sync/gameParity.ts`) is no longer needed and is removed in WP-4. Issues: see #68.
 - **Still outside the completed packages:** the same-name rule (WP-4, #68), the read-only Game page (WP-6, #82), the discarded list's location (WP-7, #85), and server plan removal/repointing (WP-9, part of #48). Real-device pilot checks for WP-3b are not yet run.
+- **Navigation choices decided (D-91 to D-96, 30 December).** Giovanni approved every recommendation for WP-6 and WP-7: the read-only Game page, which also settles PD-4 as option A (D-91); one game file (D-92); PD-9 as option A, superseding D-47 (D-93); one team screen, including in-game Teams and the Discarded list in Games (D-94); Home sections and the Return to scoring bar (D-95); and the design guidelines for every layout change (D-96). They feed the v1.3 navigation spec (PD-11, D-83).
 **Sources compared.**
 - **Original audit**: `docs/audits/information-architecture-audit.md`, commit `682e479`, cited as IA-01 to IA-14, C-1 to C-6 and K1 to K4.
 - **Codex audit**: `[codex]Diamond-Ledger-Audit.md`, dated 24 December, cited as E1 to E10.
@@ -1086,7 +1087,7 @@ Ordered by when the work needs them.
 - **Depends.** WP-4, WP-3b.
 - **If delayed.** WP-4 cannot be finalized.
 
-**PD-4 What "Remove from this device" means for a team game.**
+**PD-4 What "Remove from this device" means for a team game.** *Decided 30 December: A (D-91).*
 - **Alternatives.**
   - (A) Storage only: the team listing and totals stay; plays are fetched when online, and coverage shows offline.
   - (B) A personal hide that also drops the game from this device's totals (today).
@@ -1135,7 +1136,7 @@ Ordered by when the work needs them.
 - **Depends.** WP-10, NEW-15.
 - **If delayed.** Rare double counts, which a Captain can still remove.
 
-**PD-9 Launch landing (D-47).**
+**PD-9 Launch landing (D-47).** *Decided 30 December: A (D-93, supersedes D-47).*
 - **Alternatives.**
   - (A) Narrow D-47: a bare launch returns to Score only for an unfinished game this device holds; otherwise open Home with a link to the game.
   - (B) Keep D-47 as is.
@@ -1156,7 +1157,7 @@ Ordered by when the work needs them.
 - **Depends.** WP-8b, WP-8c.
 - **If delayed.** Participation errors stay preventable (#49) but not correctable.
 
-**PD-11 Commission the navigation spec.**
+**PD-11 Commission the navigation spec.** *Decided 25 December: A (D-83); its open choices were settled on 30 December (D-91 to D-96).*
 - **Alternatives.**
   - (A) One spec covering the route model, the Game page, one team screen, Home sections and return to scoring, implemented as two or three sub-branches.
   - (B) Separate specs per issue.
