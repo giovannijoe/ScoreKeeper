@@ -20,7 +20,7 @@ import { chainHashes, configHash, sha256Hex } from './canonical.ts';
 import { compareLogs, deriveUnsynced, syncStatus } from './model.ts';
 import type { RecordKey, RecordSync, SyncStatus } from './model.ts';
 import { adoptCloudTeam, becomeScorer, downloadGame, hasUnsentTeamEdits, pullTeams, pushProfile, pushTeam, resendAfterRollback, uploadGame } from './operations.ts';
-import { conflictVersionJson, keepsHistory } from './history.ts';
+import { conflictVersionJson, historyOfBackup, keepsHistory } from './history.ts';
 import { withDeviceGameDisposition } from './cloud.ts';
 import type { SyncContext, UploadResult } from './operations.ts';
 import { conflictLocalGameId, readableTeam } from './syncStore.ts';
@@ -67,6 +67,14 @@ export interface LocalData {
   /** #99: the team each library copy is bound to on this device, for this account (read-only): a cloud team binding, or the device
    *  team chosen at Start. */
   gameTeams?(): Promise<ReadonlyMap<string, { teamId: string; kind: 'cloud' | 'device' }>>;
+  /** D-77 (#47, WP-3b): delete this account's library copy of a game the team discarded (never the active slot). Through
+   *  persistence.ts, only when the copy still equals `expectedJson` and is bound to this account and team; the binding stays, so a
+   *  restore brings the copy back with the same role. Throws when nothing was removed. */
+  removeDiscardedCopy?(gameId: string, expectedJson: string, teamId: string): Promise<void>;
+  /** D-77: close the open game after the team discarded it. The app empties the scoring slot only when the same game is still open,
+   *  its saved copy equals `expectedJson` (the copy sync checked), nothing is saving and the binding matches, and says why.
+   *  `kept`: the plays the cloud lacks were kept as a Conflict first. False when nothing changed (sync tries again next round). */
+  closeDiscardedGame?(gameId: string, expectedJson: string, source: { userId: string; teamId: string }, kept: boolean): Promise<boolean>;
 }
 
 export type Scorer = 'this-device' | 'other-device' | 'nobody' | 'unknown';
@@ -594,8 +602,11 @@ export class SyncEngine {
     this.rows = rows;
     this.rowsPulled = true;
     for (const row of rows.values()) {
-      if (row.discarded_at || hidden.has(row.id) || row.version === 0) continue;
+      if (row.discarded_at || hidden.has(row.id)) continue;
       const have = active?.config.id === row.id ? active : library.get(row.id);
+      // A game with no accepted plays is not downloaded (#93), except where this account held it before a team discard removed it
+      // (D-77): its team binding stays, so a restore brings it back here too.
+      if (row.version === 0 && (have || !await this.heldBefore(row))) continue;
       if (have && have.events.length >= row.version) continue; // nothing newer (a different history is found when uploading)
       if (active?.config.id === row.id) {
         // The open game is never written underneath, except a clean follower's copy (#98): see followOpen.
@@ -609,11 +620,96 @@ export class SyncEngine {
     if (fresh.length) await withDeviceGameDisposition(async () => {
       this.assertAccount();
       const hiddenNow = await this.ctx.store.hiddenGames(this.ctx.userId);
-      const visible = fresh.filter(g => !hiddenNow.has(g.config.id));
+      // D-77: a game discarded for the team while it was downloading (here, by this person) is not added back.
+      const visible = fresh.filter(g => !hiddenNow.has(g.config.id) && !this.rows.get(g.config.id)?.discarded_at);
       if (visible.length) await this.o.local.importGames(visible, provenance);
     });
+    const removed = await this.applyTeamDiscards();
     if (teamsChanged) this.o.onLocalChange?.('teams');
-    if (fresh.length || followed) this.o.onLocalChange?.('games');
+    if (fresh.length || followed || removed) this.o.onLocalChange?.('games');
+  }
+  /** D-77 (#47, WP-3b): once the team list is read, a game the team discarded leaves this device, so it leaves the library, Stats,
+   *  Home and team lists. Only this account's copies bound to that team are touched: device-only, unbound and other teams' copies
+   *  never are. A clean copy (the team accepted every play of it) is deleted. A copy holding plays the cloud lacks is first kept as a
+   *  C7 Conflict (Download my version, Keep my game), then removed, so scoring it stops here. Nothing is deleted without proof: a copy
+   *  that cannot be read or checked now waits for the next sync. The open game is closed only by the app (closeDiscardedGame). No
+   *  device-removal mark is written, so a Captain's restore brings the game back at the next sync. True when a copy was removed. */
+  private async applyTeamDiscards(): Promise<boolean> {
+    const { local } = this.o, { userId } = this.ctx;
+    if (!local.gameCopy || !local.removeDiscardedCopy) return false;
+    const discarded = [...this.rows.values()].filter(r => r.discarded_at);
+    if (!discarded.length) return false;
+    const uploads = new Map((await this.candidates()).map(g => [g.state.config.id, g.teamId]));
+    const bound = await local.gameTeams?.() ?? new Map<string, { teamId: string; kind: 'cloud' | 'device' }>();
+    let removed = false;
+    for (const row of discarded) {
+      const id = row.id, teamId = row.team_id, binding = bound.get(id);
+      if ((uploads.get(id) ?? (binding?.kind === 'cloud' ? binding.teamId : undefined)) !== teamId) continue;
+      const copy = await local.gameCopy(id).catch(() => null);
+      if (!copy?.json || copy.teamId !== teamId) continue;
+      const parsed = importBackup(copy.json);
+      if (!parsed.ok || parsed.state.config.id !== id) continue;
+      const clean = await this.acceptedByTeam(row, parsed.state);
+      if (clean === null) continue;
+      if (!clean) await this.keepDiscardedPlays(row, parsed.state);
+      else await this.endAcceptedDiscardConflicts(row);
+      this.assertAccount();
+      if (copy.open) {
+        if (await local.closeDiscardedGame?.(id, copy.json, { userId, teamId }, !clean)) removed = true;
+        continue;
+      }
+      try { await local.removeDiscardedCopy(id, copy.json, teamId); removed = true; }
+      catch { /* the copy changed or was opened meanwhile: the next sync checks it again */ }
+    }
+    return removed;
+  }
+  /** D-77: this account held a copy of the game here (its team binding remains) and it is gone now. */
+  private async heldBefore(row: CloudGameRow): Promise<boolean> {
+    const copy = await this.o.local.gameCopy?.(row.id).catch(() => null);
+    return !!copy && !copy.json && copy.teamId === row.team_id;
+  }
+  /** True when the team accepted every play of this copy (its history is the accepted history or a prefix of it); false when it
+   *  holds plays the cloud lacks or a different history; null when that cannot be established now (it is checked again next sync). */
+  private async acceptedByTeam(row: CloudGameRow, state: GameState): Promise<boolean | null> {
+    let local: string[];
+    try { local = chainHashes(state.config, state.events); } catch { return null; }
+    const n = state.events.length;
+    if (n > row.version) return false;
+    if (local[n] === row.head_hash && n === row.version) return true;
+    if (local[0] !== row.config_hash) return false;
+    const cached = await this.ctx.store.getGameCache(this.ctx.userId, row.id);
+    let chain = cached?.teamId === row.team_id && cached.hashes.length === row.version + 1 && cached.hashes[row.version] === row.head_hash ? cached.hashes : null;
+    if (!chain) {
+      try { chain = (await downloadGame(this.ctx, row.team_id, row.id, row)).cached.hashes; }
+      catch (e) { if (isGatewayError(e, 'unreachable') || isGatewayError(e, 'signed-out')) throw e; return null; }
+    }
+    return chain[row.version] === row.head_hash ? chain[n] === local[n] : null;
+  }
+  /** A lost upload answer leaves the acknowledgement behind, so the next push meets the discard and records C7 although the team
+   *  accepted every play. Once that is proven against the cloud chain, the Conflict has nothing to recover and ends (a Keep my game
+   *  would only publish a duplicate). A Conflict holding any play the cloud lacks, or one that cannot be checked, stays. */
+  private async endAcceptedDiscardConflicts(row: CloudGameRow): Promise<void> {
+    const { store, userId } = this.ctx, id = row.id;
+    for (const c of await store.listConflicts(userId)) {
+      if (c.case !== 'C7' || c.gameId !== id || conflictLocalGameId(c) !== id) continue;
+      const kept = importBackup(c.json);
+      if (!kept.ok || await this.acceptedByTeam(row, kept.state) !== true) continue;
+      this.assertAccount();
+      await store.removeConflict(c.id);
+    }
+  }
+  /** Keep the plays the cloud lacks as a C7 Conflict before the copy leaves this device. A Conflict that already holds every play of
+   *  this copy (the upload's own C7 refusal, for example) is reused. */
+  private async keepDiscardedPlays(row: CloudGameRow, state: GameState): Promise<void> {
+    const { store, userId } = this.ctx, id = row.id;
+    for (const c of await store.listConflicts(userId)) {
+      if (c.gameId !== id && conflictLocalGameId(c) !== id) continue;
+      const kept = historyOfBackup(c.json);
+      if (kept && keepsHistory(state, kept)) return;
+    }
+    this.assertAccount();
+    await store.addConflict({ userId, gameId: id, teamId: row.team_id, case: 'C7', createdAt: new Date(this.now()).toISOString(),
+      detail: `DISCARDED with ${state.events.length} local plays @${state.events.length}`, json: backupJson(state) });
   }
   /** #98 (audit 2.2 item 5): the open copy follows the team's newer accepted version only when this device does not score it and the
    *  copy has nothing the cloud lacks: no unsent plays, no pending start link, no open Conflict, and the cloud's history contains every
@@ -1055,6 +1151,8 @@ export class SyncEngine {
     if (!version || version.json !== downloadedJson) return 'This conflict changed. Check the current version and try again.';
     const { gameId, teamId, localId } = version, row = this.rows.get(gameId);
     if (!row || row.team_id !== teamId) return 'Sync first: the cloud copy is not available to this account.';
+    // D-77: a game discarded for the team has no team copy to install; Download my version and Keep my game stay available.
+    if (row.discarded_at) return 'This game was discarded for the team, so there is no team copy to use. Your version was kept: download it, or keep it as a new game.';
     const mine = importBackup(downloadedJson);
     if (!mine.ok) return 'The saved version could not be verified. The conflict was kept.';
     const { state, cached } = await downloadGame(this.ctx, teamId, gameId, row);
@@ -1279,8 +1377,10 @@ export class SyncEngine {
   async restoreGame(gameId: string): Promise<string | null> {
     this.assertAccount();
     try { const r = await this.ctx.gateway.undiscardGame(gameId); if (!r.ok) return `Not restored (${r.code}).`; } catch (e) { return commandFailure(e); }
-    await this.keepHere(gameId);   // it comes back on this device too, even if it was discarded here
-    this.nudge(0); return null;
+    // D-77: it comes back at the next sync on every device, this one included. A copy someone removed from this device on purpose
+    // stays removed: the restore is the team's decision, the removal mark is this device's own (WP-3b review).
+    const row = this.rows.get(gameId); if (row) this.rows.set(gameId, { ...row, discarded_at: null });
+    await this.refresh({}); this.nudge(0); return null;
   }
   /** v0.9.4 (B-106, D-27): a Captain or Co-Captain reopens a Final game in the cloud. */
   async reopen(gameId: string): Promise<string | null> {
@@ -1292,6 +1392,15 @@ export class SyncEngine {
       this.rows.set(gameId, { ...row, status: 'active', reopened_at: r.reopened_at ?? null });
     } catch (e) { return commandFailure(e); }
     await this.refresh({}); this.nudge(0); return null;
+  }
+  /** D-77 (#47): after this person discarded a game for the team, delete this device's copy without a device-removal mark, so a
+   *  Captain's restore brings it back here at the next sync, as on every other device. */
+  async removeDiscarded<T>(gameId: string, remove: () => Promise<T>): Promise<T> {
+    return withDeviceGameDisposition(async () => {
+      this.assertAccount();
+      if (!this.rows.get(gameId)?.discarded_at) throw new Error('This game is not discarded for the team. Nothing was removed.');
+      return await remove();
+    });
   }
   /** A game removed from this device stays in the cloud for the team; it is not downloaded here again. */
   async forget(gameId: string): Promise<void> {

@@ -181,7 +181,7 @@ test.describe('Two devices', () => {
     const second = a.page.waitForEvent('download'); await conflicts.getByRole('button', { name: 'Use the cloud game' }).click(); await second;
     // The open game is now the cloud's copy (with the new scorer's play); this device follows it read-only.
     await expect(a.page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
-    await expect(pill(a.page)).toHaveText('Cloud Saved');
+    await expect(pill(a.page)).toHaveText('Synced'); // v1.2.5 (#46): a followed copy says "Synced"; only the scorer says "Cloud Saved"
     await expect(a.page.getByRole('status', { name: 'Scoring authority' })).toBeVisible();
     await openAccount(a.page); await expect(a.page.getByRole('region', { name: 'Conflicts' })).toHaveCount(0);
     await a.context.close(); await a2.context.close();
