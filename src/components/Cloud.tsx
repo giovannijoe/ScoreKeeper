@@ -15,7 +15,7 @@ import type { SyncStatus } from '../sync/model.ts';
 import { SupabaseGateway } from '../sync/supabaseGateway.ts';
 import { SyncStore } from '../sync/syncStore.ts';
 import type { ConflictCopy, RosterRoleSnapshot } from '../sync/syncStore.ts';
-import { normalizeInvitationCode } from '../sync/invitations.ts';
+import { joinMessage, joinOutcome, normalizeInvitationCode } from '../sync/invitations.ts';
 import { conflictLocalGameId } from '../sync/syncStore.ts';
 import { teamsExportJson } from '../domain/teams.ts';
 import type { Team } from '../domain/teams.ts';
@@ -231,8 +231,21 @@ function DiscardedGames({ gateway, teamId, onRestore }: { gateway: CloudGateway;
 export function TeamAccess({ gateway, teamId, myId, isOwner = false, onRestore }: { gateway: CloudGateway; teamId: string; myId: string; isOwner?: boolean; onRestore?: (gameId: string) => Promise<string | null> }) {
   const [members, setMembers] = useState<Member[] | null>(null); const [message, setMessage] = useState(''); const [loadProblem, setLoadProblem] = useState('');
   const [email, setEmail] = useState(''); const [role, setRole] = useState<Role>('scorer'); const [invite, setInvite] = useState<{ email: string; code: string; expires: string } | null>(null);
-  const load = async () => { try { setMembers(await gateway.listMembers(teamId)); setLoadProblem(''); } catch (e) { setMembers(old => old ?? []); setLoadProblem(`Members and invitations could not be loaded. ${commandFailure(e)}`); } };
+  // #118: a newer load always wins, so a slow failed read cannot bring the warning back after a later one succeeded.
+  const loads = useRef(0);
+  const load = async () => {
+    const seq = ++loads.current;
+    try { const list = await gateway.listMembers(teamId); if (seq === loads.current) { setMembers(list); setLoadProblem(''); } }
+    catch (e) { if (seq === loads.current) { setMembers(old => old ?? []); setLoadProblem(`Members and invitations could not be loaded. ${commandFailure(e)}`); } }
+  };
   useEffect(() => { void load(); }, [teamId]);
+  // #118: the offline notice follows the connection, and the list is read again when the connection comes back.
+  const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine !== false);
+  useEffect(() => {
+    const up = () => { setOnline(true); void load(); }, down = () => setOnline(false);
+    window.addEventListener('online', up); window.addEventListener('offline', down);
+    return () => { window.removeEventListener('online', up); window.removeEventListener('offline', down); };
+  }, [teamId, gateway]);
   useEffect(() => { if (!isOwner) setRole(r => r === 'owner' ? 'scorer' : r); }, [isOwner]);
   const act = async (fn: () => Promise<{ ok: boolean; code?: string }>, done: string) => {
     setMessage('');
@@ -241,15 +254,15 @@ export function TeamAccess({ gateway, teamId, myId, isOwner = false, onRestore }
   };
   const create = async () => {
     setMessage('');
-    try { const r = await gateway.createInvitation(teamId, email, role); if (r.ok) { setInvite({ email: email.trim().toLowerCase(), code: r.code, expires: r.expires_at.slice(0, 10) }); setEmail(''); } else setMessage(r.code === 'ALREADY_MEMBER' ? 'That email is already a member.' : `No invitation was created (${r.code}).`); }
+    try { const r = await gateway.createInvitation(teamId, email, role); if (r.ok) { setInvite({ email: email.trim().toLowerCase(), code: r.code, expires: r.expires_at.slice(0, 10) }); setEmail(''); await load(); } else setMessage(r.code === 'ALREADY_MEMBER' ? 'That email is already a member.' : `No invitation was created (${r.code}).`); }
     catch (e) { setMessage(commandFailure(e)); }
   };
   // Q-17: only the team's Owner may invite, promote, demote or remove a Captain (database role `owner`).
   const inviteRoles: Role[] = isOwner ? ['scorer', 'co_captain', 'viewer', 'owner'] : ['scorer', 'co_captain', 'viewer'];
   const memberRoles: Role[] = isOwner ? [...ROLES] : ROLES.filter(r => r !== 'owner');
   return <div className="team-access">
-    {loadProblem && <p className="notice" role="status">{loadProblem}</p>}
-    {typeof navigator !== 'undefined' && navigator.onLine === false && <p className="notice" role="status">You're offline. Invitations and member changes need a connection.</p>}
+    {loadProblem && <p className="notice" role="status">{loadProblem} <button type="button" className="small secondary" onClick={() => void load()}>Try again</button></p>}
+    {!online && <p className="notice" role="status">You're offline. Invitations and member changes need a connection.</p>}
     <h4>Members</h4>
     {members === null ? <p className="muted">Loading…</p> : members.length === 0 ? null : <ul className="summary-list">{members.map(m => {
       const captain = m.role === 'owner', mine = m.user_id === myId;
@@ -527,13 +540,16 @@ export function AccountSync({ cloud, teams, activeId, focusGame, busy, onBack, o
   canShareTeam: (team: Team) => boolean;
   /** v0.9.6: open one owned team from the League Admin panel. */
   onOpenTeam?: (teamId: string) => void;
-  /** WP-5a (NEW-9): after joining, open the team screen and show the membership/download outcome there. */
-  onJoined?: (teamId: string, message: string) => void;
+  /** WP-5a (NEW-9, #116): after joining, open the team screen and show the outcome there. Resolves false, without opening anything,
+   *  when the team is not on this device yet or this sign-in has ended; `message` words the outcome for whether the team is here. */
+  onJoined?: (teamId: string, message: (teamOnDevice: boolean) => string) => Promise<boolean>;
   /** Opens a game in the active slot (asks first when another game is open). */
   onOpenGame: (state: GameState, source: GameTeamBinding) => Promise<boolean>;
 }) {
   const { auth, session, snap, engine, gateway } = cloud;
   const [shown, setShown] = useState<{ where: string | null; text: string }>({ where: null, text: '' }); const [join, setJoin] = useState(''); const [preview, setPreview] = useState<{ code: string; team: string; role: Role } | null>(null); const [working, setWorking] = useState(false);
+  /** #116: a join the Server accepted whose team has not reached this device yet; kept visible with Try again. */
+  const [pendingJoin, setPendingJoin] = useState<{ teamId: string; team: string; role: Role } | null>(null);
   // v0.9.1 fix 2: a result is shown beside the button that was pressed (the page is long and the top may be out of view on a phone).
   // The text and the item it belongs to are set together when the action finishes, so overlapping actions can never show a result under the wrong item.
   const run = async (fn: () => Promise<string | null | void>, where: string | null = null) => { setWorking(true); setShown({ where: null, text: '' }); try { const r = await fn(); if (r) setShown({ where, text: r }); } catch (e) { setShown({ where, text: commandFailure(e) }); } finally { setWorking(false); } };
@@ -576,18 +592,25 @@ export function AccountSync({ cloud, teams, activeId, focusGame, busy, onBack, o
     return joinFailure(r.code, 'team_name' in r ? r.team_name : undefined);
   }, 'join');
   const accept = (p: { code: string; team: string; role: Role }) => run(async () => {
+    const who = auth.session();
     const r = await gateway!.acceptInvitation(normalizeInvitationCode(p.code));
     if (!r.ok) { setPreview(null); return joinFailure(r.code); }
     setPreview(null); setJoin('');
-    await engine?.syncNow();
-    // WP-5a (NEW-9): membership is accepted by the Server; say separately whether the team's roster and games actually arrived.
-    const downloaded = engine?.snapshot().phase === 'idle' && engine.snapshot().teams.some(t => t.teamId === r.team_id);
-    const message = downloaded
-      ? `You joined ${p.team} as ${ROLE_LABEL[p.role]}. Its roster and games are on this device now.`
-      : `You joined ${p.team} as ${ROLE_LABEL[p.role]}. Its roster and games have not downloaded yet; they arrive at the next sync.`;
-    onJoined?.(r.team_id, message);
-    return message;
+    return finishJoin({ teamId: r.team_id, team: p.team, role: p.role }, who);
   }, 'join');
+  /** WP-5a (NEW-9): membership is accepted by the Server; say separately whether the team's roster and games actually arrived.
+   *  #116: nothing is shown or opened once the sign-in that joined has ended, and a team that has not arrived stays here with Try again. */
+  const finishJoin = async (j: { teamId: string; team: string; role: Role }, who: Session | null): Promise<string | null> => {
+    await engine?.syncNow();
+    if (!sameSignIn(who, auth.session())) return null;
+    const snapAfter = engine?.snapshot() ?? null;
+    const message = (teamOnDevice: boolean) => joinMessage(j.team, ROLE_LABEL[j.role], joinOutcome(snapAfter, j.teamId, teamOnDevice));
+    const opened = onJoined ? await onJoined(j.teamId, message) : false;
+    if (!sameSignIn(who, auth.session())) return null;
+    if (opened) { setPendingJoin(null); return null; }
+    setPendingJoin(j);
+    return message(false);
+  };
   /** v0.9.2: the cloud's version is saved as a file BEFORE it is replaced; if that cannot be done, nothing changes. */
   const keepMine = (teamId: string, label: string, where: string | null) => run(async () => {
     if (!engine) return null;
@@ -718,7 +741,8 @@ export function AccountSync({ cloud, teams, activeId, focusGame, busy, onBack, o
         {preview && <div className="info" role="group" aria-label="Confirm joining">
           <p>You are joining <strong>{preview.team}</strong> as <strong>{ROLE_LABEL[preview.role]}</strong>.</p>
           <div className="button-row"><button type="button" className="primary" disabled={working} onClick={() => void accept(preview)}>Join this team</button><button type="button" className="quiet" disabled={working} onClick={() => setPreview(null)}>Cancel</button></div></div>}
-        {note('join')}</form>
+        {note('join')}
+        {pendingJoin && !working && <div className="button-row"><button type="button" className="secondary" disabled={!engine} onClick={() => void run(() => finishJoin(pendingJoin, auth.session()), 'join')}>Try again</button></div>}</form>
     </section>
     <SyncDetails engine={engine} appVersion={appVersion} />
   </>;

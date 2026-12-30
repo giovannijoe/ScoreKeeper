@@ -314,6 +314,7 @@ export default function App() {
   const refreshTeams = async (userId = accountId) => {
     const seq = ++rosterRefresh.current, shelf = await readTeams(userId);
     if (seq === rosterRefresh.current && isCurrentAccount(userId)) setTeamShelf(shelf);
+    return isCurrentAccount(userId) ? shelf : null;
   };
   useEffect(() => { void refreshTeams().catch(() => {}); }, [accountId, membershipStamp, cloud?.snap?.lastSyncAt]);
   // v0.9.1: the league profiles of the cloud teams this account belongs to, read-only from the team data cached on this device (offline too).
@@ -1381,7 +1382,12 @@ export default function App() {
     {gameVisible && (saveStatus === 'failed' || stale) && <div className="notice"><strong>{stale ? 'Scoring blocked to protect local data.' : saves.current.pending ? 'Accepted once but not saved. Scoring is locked; retry this exact state.' : 'Latest state may be unsaved.'}</strong> Export a JSON backup before closing. {game && <button className="small secondary" onClick={() => void withGameRead(game, () => download(BACKUP_NAME, backupJson(game), 'application/json'))}>Backup now</button>}{!stale && game && <button className="small secondary" disabled={busy} onClick={() => void retry()}>Retry save</button>}{stale && <button className="small secondary" onClick={() => window.location.reload()}>Reload latest</button>}</div>}
     <main>{loading ? <section className="panel"><h1>Opening your scorebook…</h1></section>
       : accountOpen && cloud ? <AccountSync appVersion={BUILD_LABEL} focusGame={scorerLink} key={accountId ?? 'device'} cloud={cloud} teams={teams} activeId={gameVisible ? game?.config.id ?? null : null} busy={disabled} onBack={() => route === 'game/account' ? back('game/more', 'game/score', 'game/box-score', 'game/book', 'game/teams', 'game/stats') : back('home', 'setup', 'lineup', 'confirm', 'teams')} onDownload={(name, json) => download(name, json, 'application/json')} onOpenGame={(state, source) => openGame(state, source, { replaceOwnPlays: true })} canReadTeam={canReadScopedGameTeam} canShareTeam={canShareTeam} onOpenTeam={teamId => openTeamSection(teamId, 'overview')}
-      onJoined={(teamId, message) => { void refreshTeams().finally(() => { setInfo(message); openTeamSection(teamId, 'overview'); }); }} />
+      onJoined={async (teamId, message) => {
+        // #116: open the team only for the sign-in that joined, and only once its team record is on this device.
+        const shelf = await refreshTeams().catch(() => null);
+        if (!shelf || !isCurrentAccount() || !shelf.copies.some(c => c.team.teamId === teamId)) return false;
+        setInfo(message(true)); openTeamSection(teamId, 'overview'); return true;
+      }} />
       : legacyView ? <LegacyView schema={legacyView.schema} state={legacyView.state} onClose={() => setLegacyView(null)} onDownload={legacyDownload(legacyView)} />
       : route === 'rules' ? <RuleProfiles key={accountId ?? 'guest'} profiles={currentTemplates} legacyProfiles={legacyProfiles}
           gateway={cloud?.gateway ?? null} onPublished={templatePublished} onBack={() => back(accountId ? 'account' : 'home', 'setup', 'lineup', 'confirm')} />
