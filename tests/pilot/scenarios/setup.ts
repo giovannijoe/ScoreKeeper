@@ -50,9 +50,14 @@ async function restoreScorer(pilot: ScenarioContext) {
     if (await button(b.page, 'Sign out').isVisible()) await signOut(b.page);
     await signIn(b.page, scorer, mailbox);
   }
-  await b.page.getByLabel('Invitation code').fill(await invite.inputValue());
+  // #74: paste the code with a leading, an internal and a non-breaking space; the app removes them before the Server sees it.
+  const code = await invite.inputValue();
+  await b.page.getByLabel('Invitation code').fill(` ${code.slice(0, 4)} ${code.slice(4)}\u00a0`);
   await button(b.page, 'Join').click();
   await button(b.page, 'Join this team').click();
+  // Since v1.2.6 (WP-5a, #116) a join opens the team once it is on this device, so read the membership back on Account.
+  await expect(b.page.getByText(`You joined ${team} as Scorer.`, { exact: false }).first()).toBeVisible({ timeout: 35_000 });
+  await account(b.page);
   const membership = b.page.getByRole('list', { name: 'Your teams', exact: true })
     .getByRole('listitem').filter({ has: b.page.getByText(team, { exact: true }) });
   await expect(membership).toHaveText(`${team} · Scorer`);
