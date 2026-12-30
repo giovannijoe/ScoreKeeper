@@ -1,161 +1,282 @@
-# Tasks: v1.3.x Team and game navigation
+# Implementation Plan: v1.3.x Team and game navigation
 
-**Status: draft for Giovanni's review, 2026-12-30. Not approved.**
+**Status: draft for Giovanni's review, 2026-12-30. Not approved.** Implements `requirements.md` and `design.md` in this folder (D-101).
 
 ## Conventions
 
-- Each task names the tests it adds or updates. Tests come before or with the code, never after the PR.
+- Each task names the tests it adds or changes and the acceptance criteria it satisfies (`_Requirements: 6.1, 9.2_`). Tests come before or with the code, never after the PR.
 - A finished task gets one short "Done:" line. Review history goes in `.agents/` or the commit message.
-- A sub-branch starts from the current `origin/feature/v1.3.x` in its own worktree, and raises the About label to its version (D-90).
+- A sub-branch starts from the current `origin/feature/v1.3.x` in its own worktree and raises the About label to its version (D-90).
+- Local checks for every task (`cost-discipline.md`):
+  - `npm test` for the touched modules;
+  - `npm run typecheck`;
+  - `npm run build`;
+  - the branch's red-first spec files.
 
-**Local checks for every task**, as described in `cost-discipline.md`:
-- `npm test` for the touched modules;
-- `npm run typecheck`;
-- `npm run build`;
-- that branch's red-first spec file(s) run locally.
+  The full browser and visual suites run in CI.
+- Every UI task follows D-96 (Requirement 30): existing components and `src/tokens.css` tokens, 360x800 and 390x844 first, 48px targets (44px minimum), accessible names and focus order, and appended CSS only.
+- Existing tests change only with the decision or issue named in Requirement 31.2, in the same commit, and keep every assertion.
+- The red-first browser tests already exist on the local branch `spec/v1.3-navigation` and fail on `36e238e` at their first new step:
+  - `tests/browser/v13x-support.ts`
+  - `v13x-wording.spec.ts`
+  - `v13x-game-page.spec.ts`
+  - `v13x-team-screen.spec.ts`
+  - `v13x-return-to-scoring.spec.ts`
 
-The full browser and visual suites run in CI.
+## A. `feature/v1.3.x`, direct commits
 
-**The red-first browser tests already exist** on the local branch `spec/v1.3-navigation`, confirmed red on `36e238e`:
-- `tests/browser/v13x-support.ts`
-- `v13x-wording.spec.ts`
-- `v13x-game-page.spec.ts`
-- `v13x-team-screen.spec.ts`
-- `v13x-return-to-scoring.spec.ts`
+- [ ] A1. Commit the approved spec and the shared test helpers to `feature/v1.3.x`
+  - Commit `requirements.md`, `design.md` and `tasks.md`, and `tests/browser/v13x-support.ts` (no spec file uses it yet, so nothing turns red).
+  - _Requirements: 32.1_
 
-## A. `feature/v1.3.x` (direct commits)
-
-- [ ] A1. Commit the approved `requirements.md`, `design.md` and `tasks.md`. Add `tests/browser/v13x-support.ts` with them, so every sub-branch starts with the shared helpers.
-- [ ] A2. Fix #133 (D-97), Requirement 33. The commit must contain W1 green and `v122-prepared-games.spec.ts:118` updated together.
-  - Add `tests/browser/v13x-wording.spec.ts` (W1) and confirm it fails.
-  - Reword `Setup.tsx:176` to "Edit the scheduled game".
-  - Reword `App.tsx:758` to end "…or edit the scheduled game."
-  - Update `v122-prepared-games.spec.ts:118`.
+- [ ] A2. Say "scheduled game" on screen, never "plan" (#133, D-97)
+  - [ ] A2.1 Add `tests/browser/v13x-wording.spec.ts` (W1) and confirm it fails at "Edit the scheduled game".
+    - _Requirements: 33.1_
+  - [ ] A2.2 Reword `Setup.tsx:176` to "Edit the scheduled game", and make the message at `App.tsx:758` end "…or edit the scheduled game.". In the same commit, change `v122-prepared-games.spec.ts:118` to the new label. W1 turns green.
+    - _Requirements: 33.1, 33.2, 31.2_
 
 ## B. `v1.3.1` WP-6 Game page (#82, #55)
 
-- [ ] B1. Create `v1.3.1` and raise About to `v1.3.1`. Add `v13x-game-page.spec.ts` (G1 to G8, G10 to G12) and confirm each test is red at its first new step.
-- [ ] B2. Routes and origin (Requirements 6.1, 9, 17).
-  - `appRoute.ts`: `game-page`, `gamePageHref`, `gamePageFromHash`; `navFor` takes the origin; `resolveAppRoute` takes `scoringHere`.
-  - `useAppRoute.ts`: origin hash, `goHref`, `replaceHref`.
-  - Add `tests/v09/v13x-game-route.test.ts`.
-  - Update `tests/v09/navigation.test.ts:10`, `:33` and `v096-properties.test.ts:417-426` (D-93).
-- [ ] B3. The game actions mirror (Requirement 10).
-  - Add `gameActions` to `permissions.ts`.
-  - Move `mayReopen` there from `gameIntegrity.ts`, re-exporting it so existing callers keep working.
-  - `Cloud.tsx`'s take-over checks read the mirror.
-  - Add `tests/v09/v13x-game-actions.test.ts`, extend `properties-permissions.test.ts`, and keep `permissions.test.ts` green.
-- [ ] B4. Where the Game page reads its game (Requirements 8, 13).
-  - Add `src/sync/gamePage.ts` (`gamePageSource`) and `engine.peekGame`, which writes no cache or library entry.
-  - Add `tests/v09/v13x-game-page.test.ts`, the `peekGame` cases in `sync-engine.test.ts`, and G4 in `tests/v09/v13x-game-page-properties.test.ts`.
-- [ ] B5. The Game page screen (Requirements 6, 9, 11, 13, 16).
-  - Add `GamePage.tsx` and `Scorebook` `readOnly`, and append the `.game-page` styles.
-  - Render the route in `App.tsx`, with Back and the shell taken from the origin.
-  - Tests G1, G7 and G11 turn green.
-- [ ] B6. Entry points and following (Requirements 7, 11).
-  - Repoint:
-    - Stats → Games;
+- [ ] B1. Create the `v1.3.1` sub-branch with its red-first tests
+  - Create `v1.3.1` from `origin/feature/v1.3.x` and raise About to `v1.3.1`.
+  - Add `v13x-game-page.spec.ts` (G1 to G8, G10 to G12). Run it and confirm each test is red at its first new step.
+  - _Requirements: 32.1_
+
+- [ ] B2. Game page address, origin and launch rule in the route model
+  - [ ] B2.1 Write `tests/v09/v13x-game-route.test.ts` first:
+    - `gamePageFromHash` handles views `summary`, `plays` and `file`, a missing or unknown view (gives `summary`), an encoded ID and malformed encoding;
+    - `navFor` chooses Game_Nav for a `game/*` origin and App_Nav otherwise;
+    - `resolveAppRoute` sends a bare launch to Score only when `scoringHere` is set.
+    - _Requirements: 6.1, 9.1, 17.1, 17.2_
+  - [ ] B2.2 Implement it:
+    - in `src/appRoute.ts`: the `game-page` route key, `gamePageHref`, `gamePageFromHash`, an origin-aware `navFor`, and `scoringHere` in `resolveAppRoute`;
+    - in `src/useAppRoute.ts`: `diamondLedgerFromHash`, `goHref` and `replaceHref`;
+    - in `App.tsx`: the hash normaliser at `:481-484` skips `game-page`.
+
+    In the same commit, update `tests/v09/navigation.test.ts:10`, `:33` and `tests/v09/v096-properties.test.ts:417-426` for D-93.
+    - _Requirements: 6.1, 9.1, 9.2, 17.1, 31.2_
+
+- [ ] B3. One game-action mirror in `src/sync/permissions.ts`
+  - [ ] B3.1 Write `tests/v09/v13x-game-actions.test.ts`: a table of every role (Viewer to Owner, plus Device_Team), copy state and lifecycle, listing each action and its reason. Extend `tests/v09/properties-permissions.test.ts` so the mirror is checked against the fake cloud.
+    - _Requirements: 10.1 to 10.7_
+  - [ ] B3.2 Implement `gameActions(input)`. Move `mayReopen` there from `src/sync/gameIntegrity.ts`, re-exporting it from the old file. Make the take-over checks in `Cloud.tsx:172-175` and `:685` read the mirror. `tests/v09/permissions.test.ts` stays green.
+    - _Requirements: 10.1 to 10.7_
+
+- [ ] B4. Read a game for viewing without writing anything
+  - [ ] B4.1 Write `tests/v09/v13x-game-page.test.ts` for `gamePageSource`: the order slot, library, cloud, listed, unavailable. Add `peekGame` cases to `tests/v09/sync-engine.test.ts`:
+    - no game-cache, library or slot write;
+    - a removed download stays removed;
+    - a refused read;
+    - offline.
+    - _Requirements: 8.1, 13.1, 13.2, 13.3, 16.2_
+  - [ ] B4.2 Write the G4 property test in `tests/v09/v13x-game-page-properties.test.ts`: any fast-check sequence of open, view change and Back across entry points leaves the slot's events, revision and stored state unchanged.
+    - _Requirements: 8.1, 8.3_
+  - [ ] B4.3 Implement `src/sync/gamePage.ts` (`gamePageSource`) and `engine.peekGame(gameId, options)`. `peekGame` verifies the hash chain the way `downloadGame` does and returns the state in memory only.
+    - _Requirements: 8.1, 13.1, 13.2, 13.4, 16.2_
+
+- [ ] B5. Build the Game page screen
+  - Add `src/components/GamePage.tsx`:
+    - the "Game page" region, the matchup heading, and the "Game page views" group;
+    - Summary uses `BoxScore`;
+    - Play-by-play uses a new `readOnly` prop on `Scorebook` (`Panels.tsx`), whose default output stays the same;
+    - Game file uses CSV exports that take the page's state.
+  - Render the `game-page` route in `App.tsx` with "← Back" and the shell taken from the origin.
+  - Append `.game-page` styles.
+  - G1, G7 and G11 turn green.
+  - _Requirements: 6.2, 6.3, 6.4, 9.1, 9.2, 9.3, 12.1, 13.2, 16.1, 16.2, 30.1 to 30.7_
+
+- [ ] B6. Point every entry at the Game page, and follow live games there
+  - Repoint each entry to `gamePageHref(id)`:
+    - Stats → Games rows (removing the inline box score);
     - "View Game Summary";
-    - the Started card for a game this device does not score;
-    - the team's Games "Live" and "Final games", in place of "Saved games";
-    - Home "Live in my teams" and "Recent finals".
+    - the Started card, for a game this device does not score;
+    - the team's Games "Live" (Follow) and "Final games" (View game), which replace "Saved games";
+    - Home "Live in my teams" (Follow) and "Recent finals" (View game), built from the Game_Index.
   - Resume appears only for a game this device scores.
-  - Update `v13x-support.ts` `discardForTeam` to use the Game page, keeping its assertions.
-  - Update `stats-library.spec.ts:171-188`, `touch-targets.spec.ts:231`, `cloud.spec.ts:280`, `v096-team-dashboard.spec.ts:201-202`, `:432`, `:465`, and `v125-discard-everywhere.spec.ts:37`, with D-91.
-  - Tests G2, G3/G5, G6 and G8 turn green.
-- [ ] B7. Launch landing (Requirement 17, D-93). Wire `scoringHere` in `App.tsx`. Update `v096-navigation.spec.ts:81` with D-93. Both G12 tests turn green.
-- [ ] B8. One game file (Requirement 15, D-92).
-  - Add `gameFileName` in `export.ts`, with unit cases in a new `tests/v09/v13x-game-file.test.ts`.
-  - Label every path "Save game file".
-  - Update the label and file-name assertions in `v092-teams-games.spec.ts:151,153`, `export-restore.spec.ts`, `quick-setup.spec.ts:178`, `discard-backup.spec.ts:77` and `tests/browser/README.md`.
-  - G10 turns green.
-- [ ] B9. Update `docs/ux/design-system.md`: a Game page entry, Navigation contexts, the Stats paragraph, and the game file under Game navigation (D-96).
-- [ ] B10. Release `v1.3.1`.
-  1. Open the PR to `feature/v1.3.x`, run `ci.yml` by hand, then `scripts/ops/ci-status.sh`.
-  2. If there are visual differences: `visual-gallery.sh`, the phrase "Approve v1.3.1 visual differences", then `release-baselines.sh`.
-  3. Run `deploy-dev.sh`, then device acceptance with reconciliation checks 7 and 13.
-  4. After "Merge v1.3.1": `gh pr merge --merge --match-head-commit <sha>`, following the tooling note in `release-process.md`.
-  5. Post handoffs on #82 and #55.
+  - The page reads its game again after each sync that changes the game's version.
+  - Update `discardForTeam` in `v13x-support.ts` to use the Game page, keeping its assertions.
+  - With D-91, update `stats-library.spec.ts:171-188`, `touch-targets.spec.ts:231`, `cloud.spec.ts:280`, `v096-team-dashboard.spec.ts:201-202`, `:432`, `:465` and `v125-discard-everywhere.spec.ts:37`.
+  - G2, G3/G5, G6 and G8 turn green.
+  - _Requirements: 7.1, 7.2, 8.2, 11.1, 11.2, 11.3, 31.2, 31.3_
+
+- [ ] B7. Bare launch goes to Score only while this device is scoring
+  - Compute `scoringHere` in `App.tsx` from the `notScorer` facts and the game status, and pass it to `resolveAppRoute`.
+  - With D-93, update `v096-navigation.spec.ts:81`.
+  - Both G12 tests turn green.
+  - _Requirements: 17.1, 17.2, 12.2, 31.2_
+
+- [ ] B8. One game file label and name
+  - [ ] B8.1 Write `tests/v09/v13x-game-file.test.ts` for `gameFileName`, with spaces, punctuation and accents in the opponent.
+    - _Requirements: 15.2_
+  - [ ] B8.2 Implement `gameFileName` in `src/domain/export.ts` and use it wherever a game's JSON is downloaded (it replaces `BACKUP_NAME`). Label the action "Save game file" in Game ⋯, on the Game page and in the About help.
+    - With D-92, update `v092-teams-games.spec.ts:151,153`, `export-restore.spec.ts`, `quick-setup.spec.ts:178`, `discard-backup.spec.ts:77` and `tests/browser/README.md`.
+    - G10 turns green.
+    - _Requirements: 15.1, 15.2, 15.3, 31.2_
+
+- [ ] B9. Update `docs/ux/design-system.md` for the Game page: a new Game page entry, Navigation contexts, the Stats paragraph, and the game file under Game navigation.
+  - _Requirements: 30.8_
 
 ## C. `v1.3.2` WP-4 team season (#68, #69, #121, #122, #123, #124, #132)
 
-- [ ] C1. Create `v1.3.2` after `v1.3.1` merges, and raise About to `v1.3.2`. Write the red-first tests and confirm each fails at its first new step:
-  - `tests/v09/v13x-team-season.test.ts`;
-  - the D-99 order cases in `tests/v08/library.test.ts`: a doubleheader with and without times, and an import whose event times fall on a later date;
-  - the season CSV scope;
-  - `rolling-lineup.test.ts` cases by team ID;
-  - `tests/browser/v13x-team-season.spec.ts`:
-    - two devices show equal totals while a same-name local game exists;
-    - a guest and a Device_Team have no season, with the sentence;
-    - offline shows "As of <time>, last sync";
-    - "On this device only" appears in TEAMS, Playing for and Stats;
-    - "Add this game to <team>" is confirmed and names who will see the game.
-- [ ] C2. The counted games and their order (Requirement 1, D-87, D-99).
-  - Add `src/sync/teamSeason.ts`, `orderGames`, the `seasonView` scope and the `seasonCsv` scope.
-  - Update `tests/v08/library.test.ts:55`, `63`, `186`, `201`, `217`, `229`, `team-actions.test.ts:110-121`, `v096-properties.test.ts:222`, and the `seasonView` callers in `box-score.test.ts:52`, `clutch-view.test.ts:33,193` and `v093-courtesy.test.ts:145-168`.
-- [ ] C3. Season screens (Requirements 1 to 3).
-  - `StatsViews.tsx`, `TeamDashboard.tsx` and `App.tsx` `exportSeason` read the team season.
-  - No season for guests or Device_Teams; the coverage note; the offline label (`engine.teamFetchedAt`).
-  - Move the guest season assertions in `stats-library.spec.ts:43`, `:69-150`, `:329` and `stats-clutch.spec.ts:22` to a signed-in team or to `seasonView` unit tests, keeping every figure.
-  - Change `:213` with D-79.
-  - Expected baseline change: `stats-season`.
-- [ ] C4. Rolling lineup by team ID with the D-99 order (Requirement 1.5). Update `rolling-lineup.test.ts:74-91`.
-- [ ] C5. Labels and Add to team (Requirement 4, D-100).
-  - Add the labels in `Teams.tsx`, `Setup.tsx` and `Home.tsx`, and the Stats rows.
-  - Add the `gameActions` case for "Add this game to <team>", the confirmation, and the link through `importLibrary` (library game) or `saveGame` plus `engine.assign` (open game).
-  - Extend `import-to-team.spec.ts` where it asserts the D-67 rules.
-- [ ] C6. Remove `src/sync/gameParity.ts`, its fixtures and report, the parity cases in `game-index.test.ts:88-130`, and `docs/cloud/sync.md:172-176`.
-- [ ] C7. Add `scripts/ops/team-final-games.sh` (#124): read-only, logs to `${SK_LOG_DIR:-/tmp/sk-ops}`, and covered by `scripts/ops/test-lib.sh`. Giovanni runs it, reviews the listing with #61 and the #47 original, and decides #61 before C10.
-- [ ] C8. Add live pilot check 12 (#123): `tests/pilot/scenarios/season.ts`, the `season` group in `tests/pilot/plan.ts`, `plan.test.ts`, the deterministic CI version in `tests/browser/pilot-helpers.spec.ts`, and its line in the pilot README.
-- [ ] C9. Docs. In `docs/project/domain-rules.md`, mark the Season and Last 5 rows as in effect by removing "Until WP-4 ships". In `docs/ux/design-system.md`, update the Stats and Team Dashboard paragraphs.
-- [ ] C10. Release `v1.3.2`.
-  1. Same steps as B10, with the phrase "Approve v1.3.2 visual differences".
-  2. Device acceptance runs check 12 and must pass, after #124's review and the #61 decision.
-  3. After "Merge v1.3.2", post handoffs on #68, #69, #121, #122, #123, #124 and #132.
+- [ ] C1. Create the `v1.3.2` sub-branch with its red-first tests
+  - Create `v1.3.2` after `v1.3.1` merges, and raise About to `v1.3.2`.
+  - Write these tests and confirm each fails at its first new step:
+    - `tests/v09/v13x-team-season.test.ts`;
+    - D-99 order cases in `tests/v08/library.test.ts`: a doubleheader with and without times, and an import whose event times fall on a later date;
+    - season CSV scope cases;
+    - `rolling-lineup.test.ts` cases by team ID;
+    - `tests/browser/v13x-team-season.spec.ts`:
+      - two devices show equal totals while a same-name local game exists;
+      - a guest and a Device_Team show no season, with the sentence;
+      - offline shows "As of <time>, last sync";
+      - the "On this device only" labels;
+      - "Add this game to <team>" is confirmed.
+  - _Requirements: 1.1 to 1.8, 2.1 to 2.3, 3.1, 3.2, 4.1 to 4.4, 32.1_
+
+- [ ] C2. Count the team's games from its cloud record, in D-99 order
+  - Add `src/sync/teamSeason.ts` (`teamSeasonGames`, returning counted, listed and missing).
+  - In `src/domain/library.ts`: `orderGames` (date, then the optional scheduled-game time, then game ID, never a timestamp), and the `seasonView` and `seasonCsv` scopes.
+  - Replace `recentFirst` (`teamActions.ts:85-89`) and the date-only sort in `Teams.tsx:361`.
+  - With D-87 and D-99, update `tests/v08/library.test.ts:55`, `63`, `186`, `201`, `217`, `229`, `team-actions.test.ts:110-121`, `v096-properties.test.ts:222`, and the `seasonView` callers in `box-score.test.ts:52`, `clutch-view.test.ts:33,193` and `v093-courtesy.test.ts:145-168`.
+  - _Requirements: 1.1, 1.2, 1.4, 1.6, 1.7, 1.8, 1.10, 31.2_
+
+- [ ] C3. Show the team season on screen, with no season for guests and offline as of the last sync
+  - `StatsViews.tsx`, `TeamDashboard.tsx` and `exportSeason` in `App.tsx` read the team season by team ID. The name rules (`sameTeam`, `dashboardOpenGame`, the team Games filter) move to team ID.
+  - Add the coverage note and `engine.teamFetchedAt` for the offline label.
+  - Guests and Device_Teams get no season, with the sentence.
+  - Move the guest season assertions in `stats-library.spec.ts:43`, `:69-150`, `:329` and `stats-clutch.spec.ts:22` to a signed-in team or to `seasonView` unit tests, keeping every figure. Change `:213` with D-79.
+  - _Requirements: 1.3, 2.1, 2.2, 2.3, 3.1, 3.2, 30.1 to 30.7, 31.2_
+
+- [ ] C4. Pick the rolling lineup's source game by team ID, in D-99 order
+  - Change `previousFinal` (`rollingLineup.ts`) to use the team ID and `orderGames`, with no name match and no event-time tie-break.
+  - Update `rolling-lineup.test.ts:74-91`.
+  - _Requirements: 1.5, 1.7, 31.2_
+
+- [ ] C5. Label device-only teams and games, and add a game to its team (D-100)
+  - Show "On this device only" in TEAMS, Playing for, Home My teams and the Stats rows.
+  - Add the "Add this game to <team>" case to `gameActions`, with cases in `v13x-game-actions.test.ts`.
+  - The confirmation names the team and who will see the game. Link the game through `importLibrary`'s relink path for a library game, or `saveGame` plus `engine.assign` for the open game. The D-77 discarded check runs first.
+  - Extend `import-to-team.spec.ts` where it asserts D-67.
+  - _Requirements: 4.1, 4.2, 4.3, 4.4_
+
+- [ ] C6. Remove the parity report: `src/sync/gameParity.ts`, `tests/v09/gameParityFixtures.ts`, `tests/v09/game-parity-report.ts`, the parity cases in `game-index.test.ts:88-130`, and `docs/cloud/sync.md:172-176`. The index cases stay green.
+  - _Requirements: 1.9_
+
+- [ ] C7. Add the read-only listing script `scripts/ops/team-final-games.sh` (#124)
+  - It lists each team's counted Final games by year, with short ID, opponent and date, and flags same-date, same-opponent pairs.
+  - It runs inside `BEGIN READ ONLY`, logs to `${SK_LOG_DIR:-/tmp/sk-ops}/team-final-games.log`, and prints no emails or keys.
+  - Add its argument and output checks to `scripts/ops/test-lib.sh`.
+  - _Requirements: 5.2_
+
+- [ ] C8. Add live pilot check 12 (#123)
+  - Add `tests/pilot/scenarios/season.ts` and the `season` group in `tests/pilot/plan.ts`, with cases in `tests/pilot/plan.test.ts`.
+  - Add the deterministic CI version to `tests/browser/pilot-helpers.spec.ts`, following check 11, and a line in the pilot README.
+  - _Requirements: 5.1_
+
+- [ ] C9. Update the documentation
+  - In `docs/project/domain-rules.md`, remove "Until WP-4 ships" from the Season and Last 5 rows.
+  - In `docs/ux/design-system.md`, update the Stats and Team Dashboard paragraphs.
+  - _Requirements: 1.6, 30.8_
 
 ## D. `v1.3.3` WP-7 team screen, Home and return to scoring (#70, #72, #85, #71, #131)
 
-- [ ] D1. Create `v1.3.3` after `v1.3.1` merges (after `v1.3.2` too, if it has landed), and raise About to `v1.3.3`. Add `v13x-team-screen.spec.ts` (S1 to S8, G9) and `v13x-return-to-scoring.spec.ts` (R1 to R6), and confirm each is red.
-- [ ] D2. Team origin and Back (Requirement 20).
-  - `openTeamSection` and Account's Team access use `goHref`, section changes use `replaceHref`, and the dashboard gets "← Back".
+- [ ] D1. Create the `v1.3.3` sub-branch with its red-first tests
+  - Create `v1.3.3` after `v1.3.1` merges (and after `v1.3.2`, if it has landed), and raise About to `v1.3.3`.
+  - Add `v13x-team-screen.spec.ts` (S1 to S8, G9) and `v13x-return-to-scoring.spec.ts` (R1 to R6). Confirm each is red.
+  - _Requirements: 32.1_
+
+- [ ] D2. Back from the team screen returns to where it was opened
+  - Make `openTeamSection` and Account's Team access use `goHref`, and section changes use `replaceHref`. Add "← Back" to `TeamDashboard.tsx`.
   - Add team-origin cases to `tests/v09/navigation.test.ts`.
   - S3 turns green.
-- [ ] D3. One team screen (Requirements 18, 24, 25).
-  - TEAMS gets the "Open <team>" button. A signed-in Create team saves and opens the dashboard. The older editor is for guests only.
-  - A Standard User's Create team makes a Device_Team.
-  - Signed-in TEAMS loses its Back and the restore picker; "Open a game file" moves to Stats → Games and the team files to Account.
-  - Update `cloud-support.ts` `makeTeam` and `openTeams`, keeping every assertion.
+  - _Requirements: 20.1, 20.2, 20.3_
+
+- [ ] D3. Every signed-in path opens one team screen
+  - TEAMS rows show "Open <team>". A signed-in Create team saves the team and opens the dashboard. The older editor is for guests only.
+  - A Standard User's Create team makes a Device_Team with no cloud intent.
+  - Signed-in TEAMS loses its Back and the restore picker. "Open a game file" moves to Stats → Games, and the team files move to Account.
+  - Update `makeTeam` and `openTeams` in `cloud-support.ts`, keeping every assertion.
   - Update `cloud.spec.ts:69`, `:226`, `scheduled-commit.spec.ts:88`, `v092-cloud.spec.ts:39`, `:42`, `:57`, `v096-account.spec.ts:45` and `v096-team-dashboard.spec.ts:400`.
   - S1, S7 and S8 turn green.
-- [ ] D4. Discarded games in Games, and the Captain's preview (Requirements 22, 14).
-  - First add a real-stack contract case showing that a Captain can read a team-discarded game's events, and run `scripts/ops/local-db-test.sh --reset --contract`. **If the Server refuses the read, stop and report to Giovanni** with options.
-  - Add `restoreGames` to the mirror, with cases in `properties-permissions.test.ts`.
-  - Move `DiscardedGames` to Games as a region with "View game" and "Restore". `peekGame` takes `allowDiscarded`.
-  - S5 and G9 turn green.
-- [ ] D5. The hidden-Access line and no Quick links (Requirements 19, 23).
-  - Update `v096-team-dashboard.spec.ts:134` (Quick links at `:166`, `:182`, `:191`) and `:268` (Quick links at `:278`; assert the Device_Team has no hidden-Access line), with #71.
+  - _Requirements: 18.1, 18.2, 18.3, 24.1 to 24.4, 25.1, 25.2, 25.3, 31.2, 31.3_
+
+- [ ] D4. Discarded games in the team's Games, and the Captain's preview
+  - [ ] D4.1 Add a real-stack contract case showing that a Captain can read a team-discarded game's events, and run `scripts/ops/local-db-test.sh --reset --contract`. **If the Server refuses the read, stop and report to Giovanni** with options before D4.2.
+    - _Requirements: 14.1_
+  - [ ] D4.2 Add the `restoreGames` capability (Captain), with cases in `properties-permissions.test.ts`.
+    - Move `DiscardedGames` from Access to Games as the "Discarded games" region, with the retention line, "View game" and "Restore".
+    - Add `allowDiscarded` to `peekGame`, with a case in `sync-engine.test.ts`.
+    - S5 and G9 turn green.
+    - _Requirements: 14.1, 14.2, 22.1, 22.2, 22.3_
+
+- [ ] D5. Explain hidden Access, and remove Quick links
+  - Show "Captains manage members and invitations." for Co-Captains, Scorers and Viewers. A link to Access replaces its address with Overview.
+  - Remove the Quick links panel.
+  - With #71, update `v096-team-dashboard.spec.ts:134` (`:166`, `:182`, `:191`) and `:268` (`:278`, plus no line for a Device_Team).
   - S2 and S6 turn green.
-- [ ] D6. In-game Teams shows the game's team inside the game shell (Requirement 21). `setup-layout.spec.ts:145-156` stays green, because a game without a saved team keeps the list. Update `cloud.spec.ts:254`, `:286`. S4 turns green.
-- [ ] D7. The Return_Bar (Requirement 26). Add `ReturnToScoring.tsx`, export `halfName`, and append the `.return-bar` and `.app.has-return` styles with tokens (D-96). Both R1 tests and R2 turn green. Expected baseline changes: `home-dashboard`, `team-overview` and `cloud-account-unsynced`.
-- [ ] D8. Home sections and Next up (Requirement 27).
-  - Add `homeSections` with the Game_Index and today, `upcomingPlans(team, today)`, `JoinTeam.tsx`, and the "Not started · <date>" mark.
-  - Update `team-actions.test.ts` and `v096-properties.test.ts`, and the Home list names in `v095-scheduling.spec.ts:34`, `:105`, `:118`, `v122-prepared-games.spec.ts:32`, `:34`, `scheduled-commit.spec.ts:28`, `team-mobile.spec.ts:46`, `v096-team-dashboard.spec.ts:106`, `:247`, `:445` and `v096-navigation.spec.ts:227`, `:239`.
+  - _Requirements: 19.1, 19.2, 19.3, 23.1, 23.2, 31.2_
+
+- [ ] D6. In-game Teams opens the game's team inside the game shell
+  - Render `TeamDashboard` for the game's team inside the game shell. A game with no saved team keeps the list, so `setup-layout.spec.ts:145-156` stays green.
+  - Update `cloud.spec.ts:254` and `:286`.
+  - S4 turns green.
+  - _Requirements: 21.1, 21.2, 21.3, 31.2_
+
+- [ ] D7. Add the Return to scoring bar
+  - Add `ReturnToScoring.tsx` and export `halfName`. Append the `.return-bar` and `.app.has-return` styles, using tokens.
+  - Add an R2 case to `v13x-return-to-scoring.spec.ts`: no bar after a handoff, and the bar back after a claim.
+  - R1 (both tests) and R2 turn green.
+  - _Requirements: 26.1 to 26.5, 30.1 to 30.7_
+
+- [ ] D8. Home sections, including Next up and Join a team
+  - Rewrite `homeSections` to use the Game_Index and today's date. Change `upcomingPlans(team, today)` so past-dated scheduled games come last, marked "Not started · <date>".
+  - Extract `JoinTeam.tsx` and use it on Account and Home.
+  - Update `team-actions.test.ts` and `v096-properties.test.ts`.
+  - Update the Home list names in `v095-scheduling.spec.ts:34`, `:105`, `:118`, `v122-prepared-games.spec.ts:32`, `:34`, `scheduled-commit.spec.ts:28`, `team-mobile.spec.ts:46`, `v096-team-dashboard.spec.ts:106`, `:247`, `:445` and `v096-navigation.spec.ts:227`, `:239`.
   - R3 and R5 turn green.
-- [ ] D9. The main action (Requirement 28, D-102). `primaryTeamAction` reads copy facts by team ID and gains `follow` and "Follow Live Game". Add cases to `team-actions.test.ts` and `v096-properties.test.ts`, including "a same-name device game never resumes". R4 turns green.
-- [ ] D10. Account's Rule profiles link, with `RuleProfiles` Back allowing `account` (Requirement 29). R6 turns green.
-- [ ] D11. Update `docs/ux/design-system.md`: Navigation contexts, the Screens entries (shell, Home, Team Dashboard, Account & sync, Game navigation), Copy states and Discard, Large text and Visual changes (D-96).
-- [ ] D12. Release `v1.3.3`.
-  1. Same steps as B10, with the phrase "Approve v1.3.3 visual differences".
-  2. Device acceptance runs IA audit pilot steps 5 and 6 and reconciliation check 2.
-  3. After "Merge v1.3.3", post handoffs on #70, #72, #85, #71 and #131.
+  - _Requirements: 27.1 to 27.4, 29.2, 31.2_
 
-## E. Release `feature/v1.3.x` to `main`
+- [ ] D9. Order the team's main action by who is scoring (D-102)
+  - Change `primaryTeamAction` to read copy facts by team ID, and add `follow` ("Follow Live Game", which opens the Game page).
+  - Add cases to `team-actions.test.ts` and `v096-properties.test.ts`, including "a same-name device game never resumes".
+  - R4 turns green.
+  - _Requirements: 28.1, 28.2, 28.3_
 
-- [ ] E1. Open the release PR from `feature/v1.3.x` to `main`, mark it ready for review, and run `scripts/ops/ci-status.sh`.
-- [ ] E2. Visual approval: any differences not already approved on a sub-branch go to Giovanni through `visual-gallery.sh`. After "Approve v1.3.Z visual differences", run `release-baselines.sh`.
-- [ ] E3. Run `scripts/ops/deploy-dev.sh`, then device acceptance on the development site with the whole release's pilot checks.
-- [ ] E4. After "Merge v1.3.Z", where Z is the latest version on the branch (D-90), run `scripts/ops/merge-release.sh v1.3.Z <pr> <head-sha>`.
-- [ ] E5. Close-out:
-  - add `Status: shipped in v1.3.Z (merge <sha>)` at the top of this file and check every task;
-  - update `.kiro/steering/project-state.md` and record any decisions;
-  - set the release's issues to Done and close the `v1.3.x` milestone.
+- [ ] D10. Add a Rule profiles link to Account
+  - `RuleProfiles` Back allows `account`.
+  - R6 turns green.
+  - _Requirements: 29.1, 29.3_
+
+- [ ] D11. Update `docs/ux/design-system.md`: Navigation contexts; the Screens entries for the shell, Home, Team Dashboard, Account & sync and Game navigation; Copy states and Discard; Large text; Visual changes.
+  - _Requirements: 30.8_
+
+## Release tasks (required by `specs.md`; these are not coding tasks)
+
+Each sub-branch releases in this order. The exact approval phrases are in `release-process.md`.
+
+- [ ] R-v1.3.1. Release the `v1.3.1` sub-branch
+  - Open the PR to `feature/v1.3.x`, run `ci.yml` by hand, then `scripts/ops/ci-status.sh`.
+  - For any visual differences: `visual-gallery.sh`, then "Approve v1.3.1 visual differences", then `release-baselines.sh`.
+  - Run `deploy-dev.sh`, then device acceptance (reconciliation checks 7 and 13).
+  - After "Merge v1.3.1", run `gh pr merge --merge --match-head-commit <sha>`.
+  - Post handoffs on #82 and #55.
+  - _Requirements: 31.1, 32.1, 32.2_
+- [ ] R-v1.3.2. Release the `v1.3.2` sub-branch
+  - Same steps as R-v1.3.1. Giovanni first reviews the C7 listing with #61 and the #47 original, and decides #61.
+  - Check 12 must pass on device acceptance.
+  - After "Merge v1.3.2", post handoffs on #68, #69, #121, #122, #123, #124 and #132.
+  - _Requirements: 5.1, 5.2, 5.3, 31.1, 32.2_
+- [ ] R-v1.3.3. Release the `v1.3.3` sub-branch
+  - Same steps as R-v1.3.1. Device acceptance runs IA audit pilot steps 5 and 6, and reconciliation check 2.
+  - After "Merge v1.3.3", post handoffs on #70, #72, #85, #71 and #131.
+  - _Requirements: 31.1, 32.2_
+- [ ] R-main. Release `feature/v1.3.x` to `main`
+  - Open the release PR, mark it ready, and run `ci-status.sh`.
+  - Get visual approval for any differences not already approved.
+  - Run `deploy-dev.sh`, then device acceptance for the whole release.
+  - After "Merge v1.3.Z" (the latest version, D-90), run `merge-release.sh v1.3.Z <pr> <head-sha>`.
+  - Close-out:
+    - add `Status: shipped in v1.3.Z (merge <sha>)` at the top of this file and check every task;
+    - update `project-state.md` and record any decisions;
+    - set the issues to Done and close the `v1.3.x` milestone.
+  - _Requirements: 32.2_
