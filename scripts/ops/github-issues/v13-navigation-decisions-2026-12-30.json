@@ -1,0 +1,67 @@
+{
+  "comment": "Issue plan for the v1.3 navigation decisions, approved by Giovanni 2026-12-30 in chat (D-91 to D-96). Records the decisions on #82, #55, #70, #72, #85 and #68, and files NEW-12 from reconciliation WP-7. Applied by scripts/ops/gh-apply-issue-plan.mjs.",
+  "id": "v13-navigation-decisions-2026-12-30",
+  "repo": "giovannijoe/ScoreKeeper",
+  "owner": "giovannijoe",
+  "projectNumber": 1,
+  "source": "v1.3 navigation decisions, D-91 to D-96 (2026-12-30)",
+  "proposal": "docs/audits/diamond-ledger-audit-reconciliation-2026-12-25.md",
+  "audit": "docs/audits/diamond-ledger-audit-reconciliation-2026-12-25.md",
+  "issues": [
+    {
+      "key": "N1",
+      "title": "A signed-in account without League Admin can create a team on this device",
+      "labels": [
+        "type:finding",
+        "area:ui",
+        "gate:baseline-approval"
+      ],
+      "status": "Ready",
+      "priority": "P2",
+      "size": "S",
+      "decisions": [
+        "D-94",
+        "D-96"
+      ],
+      "schedule": "WP-7 (one team screen) in the v1.3 navigation spec",
+      "section": "WP-7, NEW-12",
+      "description": "`authorization.md` says a Standard User (signed in, neither League Admin nor App Admin) keeps creating and scoring Device_Teams on this device. Signed in without League Admin, TEAMS shows \"League Admins create cloud teams, and your teams on this device still work.\" and no create form (`src/components/Teams.tsx:217`; `canCreate` in `src/App.tsx:1441` follows the account's `canCreateTeams`), so the account cannot create a team on this device at all. The reconciliation includes the fix in WP-7 (NEW-12). Creating a cloud team still needs League Admin; the Server is unchanged. The new team opens on the one team screen (D-94), and the form follows the design guidelines (D-96).",
+      "acceptance": [
+        "Signed in as a Standard User without League Admin, TEAMS offers Create team for a team on this device. The new team is listed under \"On this device only\" and opens on the team screen with every Device_Team action and no Access section.",
+        "Nothing is written to the cloud, and no League Admin quota is used.",
+        "A League Admin's and a guest's Create team behave as today.",
+        "A browser regression test fails before the fix and passes after it."
+      ],
+      "auditRefs": "WP-7, NEW-12",
+      "related": [
+        "#70"
+      ]
+    }
+  ],
+  "comments": [
+    {
+      "issue": 82,
+      "body": "**Handoff** 2026-12-30, Kiro\n- Status: Ready (was Needs decision); `gate:needs-decision` removed. Branch `feature/v1.3.x`, commit `eec001b` (docs only).\n- Done: Giovanni approved the Game page choices in chat. D-91: one read-only Game page per game ID (`#/games/<id>/<view>`: Summary & box score, Play-by-play, Game file), opened from Home, the team's Games, Stats → Games, the Started card and View Game Summary; viewing never changes the scoring slot; a game another device scores opens here as followed, with Take over by role; guest and device-only games use the same page; a team game not on this device shows from the cloud without keeping a copy (PD-4 option A); a Captain can preview a team-discarded game before restoring it. D-93: a bare launch returns to Score only when this device scores an unfinished game (supersedes D-47). Layout follows D-96.\n- Next: the v1.3 navigation spec's requirements and red-first tests for WP-6 (tests G1 to G12 in the chat summary of 2026-12-30). `v096-navigation.spec.ts:81` (D-47) and `stats-library.spec.ts:171` (inline box score) change only with D-93 and D-91.\n- Waiting on Giovanni: whether Kiro drafts the spec requirements or he continues writing them.\n- Checks run / not run: secrets guard passed. No app code changed; no tests run."
+    },
+    {
+      "issue": 55,
+      "body": "**Handoff** 2026-12-30, Kiro\n- Status: Ready. Branch `feature/v1.3.x`, commit `eec001b` (docs only).\n- Done: D-92 settles the label and name: \"Save game file\" on every path (the Game page's Game file view and Game ⋯), file `diamond-ledger-<date>-<opponent>.json`. It replaces \"Save game file (JSON)\" (`diamond-ledger-v0.5-backup.json`) and \"Download JSON backup\". The Game page (D-91, #82) is the file's main home.\n- Next: ships with WP-6. Test: Save game file from the Game page and from Game ⋯ gives the same name, and importing it on a fresh profile restores the same game ID and plays.\n- Waiting on Giovanni: none; the milestone stays his to set.\n- Checks run / not run: no app code changed; no tests run."
+    },
+    {
+      "issue": 70,
+      "body": "**Handoff** 2026-12-30, Kiro\n- Status: Ready (was In progress; the WP-5a route shipped in v1.2.6); `gate:needs-decision` removed. Branch `feature/v1.3.x`, commit `eec001b` (docs only).\n- Done: Giovanni approved the WP-7 choices in chat. D-94: the team dashboard is the only signed-in team screen, opened by tapping the team name from every path, the older editor is no longer a signed-in destination (including TEAMS → Create team), guests keep their flow until a later spec; a hidden Access section is explained to Co-Captains, Scorers and Viewers; signed-in TEAMS drops \"← Back to setup\" and the restore picker (Open a game file moves to Stats → Games, Export and Import teams to Account). D-95: Home sections in order (Scoring here, Live in my teams, Next up with past-dated plans marked \"Not started\", Recent finals, My teams, Join a team, Quick game), the team Overview's main-action order, and a Rule profiles link in Account. Layout follows D-96. NEW-12 (a signed-in account without League Admin creates a team on this device) is filed as {{N1}}.\n- Next: the v1.3 navigation spec's requirements and red-first tests (S1 to S8, R3 to R6 in the chat summary of 2026-12-30). The main-action expectations in `v096-team-dashboard.spec.ts:134` change only with D-95.\n- Waiting on Giovanni: whether Kiro drafts the spec requirements or he continues writing them.\n- Checks run / not run: secrets guard passed. No app code changed; no tests run."
+    },
+    {
+      "issue": 72,
+      "body": "**Handoff** 2026-12-30, Kiro\n- Status: Ready (was In progress; the Account Back part shipped in v1.2.6); `gate:needs-decision` removed. Branch `feature/v1.3.x`, commit `eec001b` (docs only).\n- Done: D-94 (2) changes D-61's in-game Teams tab: it opens the game's team on the one team screen inside the game shell, keeping Game_Nav; a game with no saved team keeps today's list. D-95 (1): while this device scores an unfinished game, every screen without Game_Nav shows one Return to scoring bar (\"Return to scoring · <team> vs <opponent> · <half inning>\"), above the bottom navigation where there is one; one tap returns to the same batter, runners and outs; not shown for a followed game or a Final. The bar and every other layout change follow D-96.\n- Next: the v1.3 navigation spec's requirements and red-first tests (S4, R1 and R2 in the chat summary of 2026-12-30). `setup-layout.spec.ts:153` (\"← Back to score\") changes only with D-94.\n- Waiting on Giovanni: whether Kiro drafts the spec requirements or he continues writing them.\n- Checks run / not run: no app code changed; no tests run."
+    },
+    {
+      "issue": 85,
+      "body": "**Handoff** 2026-12-30, Kiro\n- Status: Ready (was Needs decision). Branch `feature/v1.3.x`, commit `eec001b` (docs only).\n- Done: D-94 (4): Discarded games move from Access to the team's Games section, shown only to roles that may restore (Captain, D-25), with \"Discarded games are kept until a Captain restores them. Nothing is deleted automatically.\" #86 stays open. D-91 (5): a Captain can open a discarded game read-only from that list before restoring it. Layout follows D-96.\n- Next: ships with WP-7. Test: a Captain restores from team Games → Discarded; Co-Captains, Scorers and Viewers see no Discarded group; Access no longer lists it.\n- Waiting on Giovanni: none.\n- Checks run / not run: no app code changed; no tests run."
+    },
+    {
+      "issue": 68,
+      "body": "Note 2026-12-30, Kiro: reconciliation PD-4, a WP-4 prerequisite, is decided as option A in D-91 (4). \"Remove from this device\" for a team game frees storage only; the game stays in the team's Games and, under D-87, in its season. Branch `feature/v1.3.x`, commit `eec001b`. No change to this issue's Status."
+    }
+  ]
+}
