@@ -27,6 +27,7 @@ test.describe('League Admin account and ownership', () => {
     await tap(applicant.page, 'Join', { exact: true });
     await tap(applicant.page, 'Join this team');
     await expect(applicant.page.getByText(`You joined ${team} as Captain.`)).toBeVisible();
+    await openAccount(applicant.page); // WP-5a (NEW-9): joining opens the team screen
 
     const account = applicant.page.getByRole('region', { name: 'League Admin' });
     await expect(account).toContainText('This account does not create its own cloud teams.');

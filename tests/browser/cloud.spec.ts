@@ -61,6 +61,7 @@ test.describe('Two devices', () => {
     await b.page.getByLabel('Invitation code').fill(code); await tap(b.page, 'Join');
     await expect(b.page.getByRole('group', { name: 'Confirm joining' })).toContainText('You are joining'); await tap(b.page, 'Join this team');
     await expect(b.page.getByText(/^You joined /)).toBeVisible();
+    await openAccount(b.page); // WP-5a (NEW-9): joining opens the team screen
     await expect(b.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · In the cloud · Viewer`);
     await openSetupFromHome(b.page);
     await expect(b.page.getByLabel('Playing for').locator('option', { hasText: team })).toHaveCount(1);

@@ -15,6 +15,7 @@ import type { SyncStatus } from '../sync/model.ts';
 import { SupabaseGateway } from '../sync/supabaseGateway.ts';
 import { SyncStore } from '../sync/syncStore.ts';
 import type { ConflictCopy, RosterRoleSnapshot } from '../sync/syncStore.ts';
+import { normalizeInvitationCode } from '../sync/invitations.ts';
 import { conflictLocalGameId } from '../sync/syncStore.ts';
 import { teamsExportJson } from '../domain/teams.ts';
 import type { Team } from '../domain/teams.ts';
@@ -228,9 +229,9 @@ function DiscardedGames({ gateway, teamId, onRestore }: { gateway: CloudGateway;
 }
 
 export function TeamAccess({ gateway, teamId, myId, isOwner = false, onRestore }: { gateway: CloudGateway; teamId: string; myId: string; isOwner?: boolean; onRestore?: (gameId: string) => Promise<string | null> }) {
-  const [members, setMembers] = useState<Member[] | null>(null); const [message, setMessage] = useState('');
+  const [members, setMembers] = useState<Member[] | null>(null); const [message, setMessage] = useState(''); const [loadProblem, setLoadProblem] = useState('');
   const [email, setEmail] = useState(''); const [role, setRole] = useState<Role>('scorer'); const [invite, setInvite] = useState<{ email: string; code: string; expires: string } | null>(null);
-  const load = async () => { try { setMembers(await gateway.listMembers(teamId)); } catch (e) { setMembers(old => old ?? []); setMessage(`Members could not be loaded. ${commandFailure(e)}`); } };
+  const load = async () => { try { setMembers(await gateway.listMembers(teamId)); setLoadProblem(''); } catch (e) { setMembers(old => old ?? []); setLoadProblem(`Members and invitations could not be loaded. ${commandFailure(e)}`); } };
   useEffect(() => { void load(); }, [teamId]);
   useEffect(() => { if (!isOwner) setRole(r => r === 'owner' ? 'scorer' : r); }, [isOwner]);
   const act = async (fn: () => Promise<{ ok: boolean; code?: string }>, done: string) => {
@@ -247,6 +248,8 @@ export function TeamAccess({ gateway, teamId, myId, isOwner = false, onRestore }
   const inviteRoles: Role[] = isOwner ? ['scorer', 'co_captain', 'viewer', 'owner'] : ['scorer', 'co_captain', 'viewer'];
   const memberRoles: Role[] = isOwner ? [...ROLES] : ROLES.filter(r => r !== 'owner');
   return <div className="team-access">
+    {loadProblem && <p className="notice" role="status">{loadProblem}</p>}
+    {typeof navigator !== 'undefined' && navigator.onLine === false && <p className="notice" role="status">You're offline. Invitations and member changes need a connection.</p>}
     <h4>Members</h4>
     {members === null ? <p className="muted">Loading…</p> : members.length === 0 ? null : <ul className="summary-list">{members.map(m => {
       const captain = m.role === 'owner', mine = m.user_id === myId;
@@ -267,7 +270,7 @@ export function TeamAccess({ gateway, teamId, myId, isOwner = false, onRestore }
       <label>Invite as<select value={role} onChange={e => setRole(e.target.value as Role)}>{inviteRoles.map(r => <option key={r} value={r}>{ROLE_HELP[r]}</option>)}</select></label>
       <button className="secondary" disabled={!email.trim()}>Create invitation</button></form>
     {onRestore && <DiscardedGames gateway={gateway} teamId={teamId} onRestore={onRestore} />}
-    {invite && <div className="info" role="status"><p>Invitation for <strong>{invite.email}</strong>, valid until {invite.expires}. Send them this code. They open ScoreKeeper, sign in with that email, then enter the code under Join a team.</p>
+    {invite && <div className="info" role="status"><p>Invitation for <strong>{invite.email}</strong>, valid until {invite.expires}. Send them this code. They open <strong>Diamond Ledger</strong>, sign in with that email, then enter it under Join a team. It is not the 6-digit email sign-in code.</p>
       <label>Code to send<input readOnly value={invite.code} onFocus={e => e.target.select()} /></label></div>}
     {message && <p className="muted" role="status">{message}</p>}
   </div>;
@@ -515,7 +518,7 @@ function AppAdminPanel({ gateway, busy }: { gateway: CloudGateway; busy: boolean
   </section>;
 }
 
-export function AccountSync({ cloud, teams, activeId, focusGame, busy, onBack, onDownload, onOpenGame, canReadTeam, canShareTeam, onOpenTeam, appVersion = '' }: {
+export function AccountSync({ cloud, teams, activeId, focusGame, busy, onBack, onDownload, onOpenGame, canReadTeam, canShareTeam, onOpenTeam, onJoined, appVersion = '' }: {
   cloud: CloudApi; teams: Team[]; activeId: string | null; focusGame?: boolean; busy: boolean; onBack: () => void;
   /** Shown in the Sync details report. */
   appVersion?: string;
@@ -524,6 +527,8 @@ export function AccountSync({ cloud, teams, activeId, focusGame, busy, onBack, o
   canShareTeam: (team: Team) => boolean;
   /** v0.9.6: open one owned team from the League Admin panel. */
   onOpenTeam?: (teamId: string) => void;
+  /** WP-5a (NEW-9): after joining, open the team screen and show the membership/download outcome there. */
+  onJoined?: (teamId: string, message: string) => void;
   /** Opens a game in the active slot (asks first when another game is open). */
   onOpenGame: (state: GameState, source: GameTeamBinding) => Promise<boolean>;
 }) {
@@ -563,8 +568,26 @@ export function AccountSync({ cloud, teams, activeId, focusGame, busy, onBack, o
   const noAccess = 'This account no longer has access to this copy.';
   const joinFailure = (code: string, team?: string) => code === 'ALREADY_MEMBER' ? `You are already a member of ${team ?? 'that team'}.` : code === 'RATE_LIMITED' ? 'Too many attempts. Try again in an hour.' : 'That code is not valid for this email. Ask the owner for a new invitation.';
   /** v0.9.2: look first (nothing is joined), then confirm: the person sees the team and the role before accepting. */
-  const checkCode = () => run(async () => { const r = await gateway!.invitationPreview(join); if (r.ok) { setPreview({ code: join.trim(), team: r.team_name, role: r.role }); return null; } return joinFailure(r.code, 'team_name' in r ? r.team_name : undefined); }, 'join');
-  const accept = (p: { code: string; team: string; role: Role }) => run(async () => { const r = await gateway!.acceptInvitation(p.code); if (!r.ok) { setPreview(null); return joinFailure(r.code); } setPreview(null); setJoin(''); await engine?.syncNow(); return `You joined ${p.team} as ${ROLE_LABEL[p.role]}. Its roster and games are on this device now.`; }, 'join');
+  const checkCode = () => run(async () => {
+    const code = normalizeInvitationCode(join);
+    if (!code) return 'Enter the invitation code a Captain gave you.';
+    const r = await gateway!.invitationPreview(code);
+    if (r.ok) { setPreview({ code, team: r.team_name, role: r.role }); return null; }
+    return joinFailure(r.code, 'team_name' in r ? r.team_name : undefined);
+  }, 'join');
+  const accept = (p: { code: string; team: string; role: Role }) => run(async () => {
+    const r = await gateway!.acceptInvitation(normalizeInvitationCode(p.code));
+    if (!r.ok) { setPreview(null); return joinFailure(r.code); }
+    setPreview(null); setJoin('');
+    await engine?.syncNow();
+    // WP-5a (NEW-9): membership is accepted by the Server; say separately whether the team's roster and games actually arrived.
+    const downloaded = engine?.snapshot().phase === 'idle' && engine.snapshot().teams.some(t => t.teamId === r.team_id);
+    const message = downloaded
+      ? `You joined ${p.team} as ${ROLE_LABEL[p.role]}. Its roster and games are on this device now.`
+      : `You joined ${p.team} as ${ROLE_LABEL[p.role]}. Its roster and games have not downloaded yet; they arrive at the next sync.`;
+    onJoined?.(r.team_id, message);
+    return message;
+  }, 'join');
   /** v0.9.2: the cloud's version is saved as a file BEFORE it is replaced; if that cannot be done, nothing changes. */
   const keepMine = (teamId: string, label: string, where: string | null) => run(async () => {
     if (!engine) return null;
@@ -689,7 +712,8 @@ export function AccountSync({ cloud, teams, activeId, focusGame, busy, onBack, o
       {!cloudTeams.length && !localOnly.length && <p className="muted">No teams yet. Create one in Teams, or join one with an invitation code.</p>}
       <form onSubmit={e => { e.preventDefault(); if (!preview) void checkCode(); }}>
         <h4>Join a team</h4>
-        <label>Invitation code<input value={join} maxLength={100} autoComplete="off" readOnly={!!preview} onChange={e => { setJoin(e.target.value); setPreview(null); }} /></label>
+        <label>Team invitation code<input value={join} maxLength={100} autoComplete="off" readOnly={!!preview} onChange={e => { setJoin(e.target.value); setPreview(null); }} /></label>
+        <p className="muted">The code a Captain gave you (not the 6-digit email sign-in code). Spaces and line breaks are ignored.</p>
         {!preview && <button className="secondary" disabled={!join.trim() || working || !gateway}>Join</button>}
         {preview && <div className="info" role="group" aria-label="Confirm joining">
           <p>You are joining <strong>{preview.team}</strong> as <strong>{ROLE_LABEL[preview.role]}</strong>.</p>

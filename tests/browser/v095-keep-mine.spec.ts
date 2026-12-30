@@ -1,7 +1,7 @@
 // v0.9.5 (JF-1): a real game-log disagreement can be kept as a new cloud game; the old log is never edited.
 import { expect, test } from '@playwright/test';
 import type { Download, Page } from '@playwright/test';
-import { activeId, allow, back, cloudEvents, device, email, makeTeam, openAccount, pill, signIn, SIM_URL, startFor, strikeout } from './cloud-support.ts';
+import { activeId, allow, cloudEvents, device, email, makeTeam, openAccount, pill, signIn, SIM_URL, startFor, strikeout } from './cloud-support.ts';
 
 const gameRow = (page: Page, id: string) => page.evaluate(async (id) => {
   const r = await fetch(`http://127.0.0.1:54399/__sim/game?id=${encodeURIComponent(id)}`);
@@ -82,7 +82,6 @@ test.describe('Keep my game', () => {
     await scorer.page.getByRole('button', { name: 'Join', exact: true }).click();
     await scorer.page.getByRole('button', { name: 'Join this team' }).click();
     await expect(scorer.page.getByText(`You joined ${team} as Scorer`)).toBeVisible({ timeout: 20_000 });
-    await back(scorer.page);
     await startFor(scorer.page, team);
     await strikeout(scorer.page);
     await expect(pill(scorer.page)).toHaveText('Cloud Saved');
