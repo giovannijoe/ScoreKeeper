@@ -145,6 +145,16 @@ was discarded, needs a connection to check, or changed while downloading.
 Opening from the Upcoming dialog closes it so the notice can be read.
 A game removed from this device needs confirmation before re-download.
 Review the notice and prompt at 360×800 and 390×844.
+### Copy states and Discard (v1.2.5, WP-3b: #46, #84, #47)
+A copy this device follows (downloaded, scored elsewhere) shows the status
+"Following · Cloud Saved". Stats → Games, the box score after the game ends
+and Game ⋯ offer the same Discard, from one capability in
+`src/sync/permissions.ts`; scoring authority does not disable it. When it is
+unavailable, the reason is shown under the button in muted text. After a team
+discard, sync removes clean copies on every device (D-77); an open game closes
+with the existing info notice. A Conflict for a discarded game offers
+Download my version and Keep my game, not Use the cloud game.
+Review at 360×800 and 390×844.
 
 ### Scheduled start recovery (v1.2.3, #94 and #96)
 

@@ -36,9 +36,12 @@ test('Game controls syncs offline undo once, links to hand-off and blocks scorin
     await expect(page.getByRole('status', { name: 'Scoring authority' })).toBeVisible();
     await tap(page, 'Game ⋯');
     await expect(menu).toContainText('Read-only');
-    for (const name of ['Call last inning', 'End half early', 'Undo last action', 'End game', 'Discard this game']) {
+    for (const name of ['Call last inning', 'End half early', 'Undo last action', 'End game']) {
       await expect(menu.getByRole('button', { name, exact: true })).toBeDisabled();
     }
+    // #84 (WP-3b): Discard follows the discard capability, not scoring authority. The Captain may still discard this game,
+    // as Stats → Games already offered; before v1.2.5 Game ⋯ greyed it out here.
+    await expect(menu.getByRole('button', { name: 'Discard this game', exact: true })).toBeEnabled();
     await menu.getByRole('button', { name: 'Switch scorer' }).click();
     await expect(claim).toBeInViewport();
     await claim.click();

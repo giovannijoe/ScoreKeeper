@@ -59,5 +59,6 @@ come from replay, so a corrected engine rule fixes old games without any data ch
 
 The game copies that statistics replay are written and deleted only through `src/storage/persistence.ts`: `saveGame` (in the
 same transaction as the active slot), `importLibrary` and `replaceLibraryGame` (never the active slot), `removeFromLibrary`
-(never the open game) and `discardGame`. Who may discard is the permission matrix in `.kiro/steering/authorization.md`, not
+(never the open game), `discardGame` and `removeDiscardedCopy` (D-77: sync removes a copy of a game the team discarded, never
+the open game). Who may discard is the permission matrix in `.kiro/steering/authorization.md`, not
 the storage function. Tests: `tests/v08/over-limit.test.ts`, `associations.test.ts`, `library.test.ts`, `library-v081.test.ts`.

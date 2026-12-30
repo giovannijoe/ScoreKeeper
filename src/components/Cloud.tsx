@@ -84,11 +84,24 @@ export function useCloud(config: CloudConfig | null, local: (userId: string, isC
 
 const PILL: Record<SyncStatus, string> = { 'not-saved': '● NOT SAVED', conflict: '▲ Conflict', syncing: '◌ Syncing', 'local-saved': '● Local Saved', 'cloud-saved': 'Cloud Saved' };
 export type SavePill = { text: string; className: string; cloudSaved?: boolean };
+/** #46: the status of a copy this device follows (downloaded from the team, scored elsewhere). */
+export const FOLLOWING_PILL = 'Following · Cloud Saved';
+/** A Conflict's game, named from its own saved copy when this device no longer holds the game (D-77: a discarded game). */
+function conflictGameLabel(c: ConflictCopy): string | null {
+  try {
+    const config = JSON.parse(c.json)?.config;
+    return config?.teamName && config.opponent ? `${config.teamName} ${config.side === 'home' ? 'vs' : '@'} ${config.opponent} · ${config.date ?? ''}` : null;
+  } catch { return null; }
+}
 
 /** The first status pill in cloud mode (signed in, game in a cloud team). Null: show the v0.8.1 text. */
 export function cloudPill(cloud: CloudApi | null, gameId: string | null, localEvents?: number): SavePill | null {
   const g = gameId ? cloud?.snap?.games.find(x => x.gameId === gameId) : undefined;
-  if (!g) return null;
+  if (!g) {
+    // #46 (WP-3b): a downloaded copy of the team's game says it is the team's (the game index), not "Saved on this device".
+    const entry = gameId ? cloud?.snap?.index?.get(gameId) : undefined;
+    return entry?.copy === 'following' && entry.lifecycle !== 'discarded' ? { text: FOLLOWING_PILL, cloudSaved: true, className: 'is-ok' } : null;
+  }
   // The status was worked out for a different number of plays (one was just saved or undone): never claim Cloud Saved for it yet.
   const status = g.status === 'cloud-saved' && localEvents !== undefined && g.localEvents !== null && g.localEvents !== localEvents ? 'local-saved' : g.status;
   return { text: PILL[status], cloudSaved: status === 'cloud-saved', className: status === 'cloud-saved' ? 'is-ok' : status === 'conflict' ? 'status-bad' : status === 'syncing' ? '' : 'is-warn' };
@@ -613,10 +626,11 @@ export function AccountSync({ cloud, teams, activeId, focusGame, busy, onBack, o
     {snap && visibleConflicts.length > 0 && <section className="panel" aria-label="Conflicts"><h3>Conflicts</h3>
       <p className="muted">Nothing was overwritten. Choose what to keep; you can download your version while you have team access.{visibleConflicts.some(c => !c.gameId && c.teamId) ? ` ${KEEP_HELP}` : ''}</p>
       <ul className="summary-list">{visibleConflicts.map(c => { const localId = conflictLocalGameId(c) ?? c.gameId; const g = visibleGames.find(x => x.gameId === localId) ?? visibleGames.find(x => x.gameId === c.gameId); const t = snap.teams.find(x => x.teamId === c.teamId); return <li key={c.id}>
-        <strong>{c.gameId ? (g?.label ?? 'A game') : `Team ${t?.name ?? ''}`}</strong> · {CASE_TEXT[c.case] ?? c.case}
+        <strong>{c.gameId ? (g?.label ?? conflictGameLabel(c) ?? 'A game') : `Team ${t?.name ?? ''}`}</strong> · {CASE_TEXT[c.case] ?? c.case}
         <div className="button-row">
           <button className="secondary small" onClick={() => void run(async () => await downloadConflict(c, g?.label ?? t?.name ?? 'conflict') ? 'Your version was saved as a file. Nothing else changed: the Conflict is still open.' : noAccess, c.id)}>Download my version</button>
-          {c.gameId && <button className="secondary small" disabled={working || busy} onClick={() => { if (window.confirm('Use the cloud game on this device? Your version is downloaded first.')) void resolveGame(c); }}>Use the cloud game</button>}
+          {/* D-77: a game discarded for the team has no team copy to use; Download my version and Keep my game stay. */}
+          {c.gameId && snap.index?.get(c.gameId)?.lifecycle !== 'discarded' && <button className="secondary small" disabled={working || busy} onClick={() => { if (window.confirm('Use the cloud game on this device? Your version is downloaded first.')) void resolveGame(c); }}>Use the cloud game</button>}
           {c.gameId && hasRole(gameTeamRole(c.teamId), 'scorer') && <button className="secondary small" disabled={working || busy} onClick={() => void keepMyGame(c)}>Keep my game</button>}
           {c.case === 'C10' && c.gameId && g && hasRole(gameTeamRole(c.teamId), 'scorer') && (gameTeamRole(c.teamId) === 'owner' || g.scorer === 'this-device') && <button className="secondary small" disabled={working} onClick={() => { if (window.confirm('Re-send this device\'s plays to the cloud? Only plays after the point the cloud still has are sent.')) void run(async () => { const s = await engineGame(cloud, c.gameId!); return s ? (await engine!.resend(c.gameId!, s.state)) ?? 'Re-sent. The game is Cloud Saved.' : 'This game is no longer on this device.'; }, c.id); }}>Re-send from this device</button>}
           {!c.gameId && c.teamId && <button className="secondary small" disabled={working || !engine} onClick={() => void run(async () => await downloadConflict(c, t?.name ?? 'team') ? engine!.useCloudTeam(c.teamId!) : noAccess, c.id)}>Use the cloud team</button>}

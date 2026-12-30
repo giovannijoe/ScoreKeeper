@@ -142,6 +142,29 @@ export async function releaseGameCopy(gameId: string, expectedJson: string, allo
     tx.oncomplete = () => resolve(); tx.onabort = tx.onerror = () => reject(failure ?? tx.error ?? new Error('The copy was not replaced.'));
   });
 }
+/** D-77 (#47, WP-3b): sync removes this account's library copy of a game the team discarded. Only when the copy still equals the one
+ *  sync checked (`expectedJson`) and is bound to this account and team; never the game in the active slot. The team binding is kept,
+ *  so a Captain's restore later brings the copy back with the same role (scoring here or following). */
+export async function removeDiscardedCopy(gameId: string, expectedJson: string, binding: GameTeamBinding, allow = () => true): Promise<void> {
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('snapshots', 'readwrite'), store = tx.objectStore('snapshots'), active = store.get('active');
+    let failure: Error | undefined;
+    const stop = (message: string) => { failure = new LibraryRemoveError(message); tx.abort(); };
+    active.onsuccess = () => {
+      if (snapshotGameId(active.result as Stored | undefined) === gameId) { stop('This game is open on this device.'); return; }
+      const record = store.get(libraryKey(gameId)), bound = store.get(gameTeamKey(gameId));
+      bound.onsuccess = () => {
+        const current = bound.result as GameTeamBinding | undefined;
+        if (!record.result || (readLibraryRecord(record.result)?.json ?? '') !== expectedJson) { stop('The copy on this device changed. Nothing was removed.'); return; }
+        if (!current || !sameGameBinding(current, binding)) { stop('The account or team for this game changed. Nothing was removed.'); return; }
+        if (!allow()) { stop('The account or team access changed. Nothing was removed.'); return; }
+        store.delete(libraryKey(gameId));
+      };
+    };
+    tx.oncomplete = () => resolve(); tx.onabort = tx.onerror = () => reject(failure ?? tx.error ?? new Error('The copy was not removed.'));
+  });
+}
 export interface ArchiveEntry { checksum: string; schema: number; capturedAt: string; json: string; source: string }
 export class StaleStorageError extends Error {
   constructor() { super('Another tab saved a newer game. This session is read-only: export your unsaved backup, then reload.'); }

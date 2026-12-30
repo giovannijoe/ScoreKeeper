@@ -3,11 +3,8 @@
 import { hasRole } from './gateway.ts';
 import type { CloudGameRow, Role } from './gateway.ts';
 
-/** D-25: Captain, Co-Captain, or the person who holds the game's scoring may discard it for the whole team. */
-export function mayDiscardForTeam(role: Role | null | undefined, row: Pick<CloudGameRow, 'scorer_user_id' | 'discarded_at'> | null | undefined, userId: string | null | undefined): boolean {
-  if (!row || row.discarded_at || !hasRole(role, 'scorer')) return false;
-  return hasRole(role, 'co_captain') || (!!userId && row.scorer_user_id === userId);
-}
+/** D-25 discard rule: it lives in the permissions mirror (src/sync/permissions.ts, #84); re-exported for existing callers. */
+export { mayDiscardForTeam } from './permissions.ts';
 /** D-27: Captain or Co-Captain reopen a Final game. */
 export const mayReopen = (role: Role | null | undefined, row: Pick<CloudGameRow, 'status' | 'discarded_at'> | null | undefined): boolean =>
   !!row && row.status === 'complete' && !row.discarded_at && hasRole(role, 'co_captain');
