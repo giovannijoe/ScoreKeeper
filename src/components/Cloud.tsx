@@ -84,8 +84,8 @@ export function useCloud(config: CloudConfig | null, local: (userId: string, isC
 
 const PILL: Record<SyncStatus, string> = { 'not-saved': '● NOT SAVED', conflict: '▲ Conflict', syncing: '◌ Syncing', 'local-saved': '● Local Saved', 'cloud-saved': 'Cloud Saved' };
 export type SavePill = { text: string; className: string; cloudSaved?: boolean };
-/** #46: the status of a copy this device follows (downloaded from the team, scored elsewhere). */
-export const FOLLOWING_PILL = 'Following · Cloud Saved';
+/** #46: the status of a copy this device follows (downloaded from the team, scored elsewhere): current, or still downloading. */
+export const SYNCED_PILL = 'Synced', UPDATING_PILL = '◌ Updating';
 /** A Conflict's game, named from its own saved copy when this device no longer holds the game (D-77: a discarded game). */
 function conflictGameLabel(c: ConflictCopy): string | null {
   try {
@@ -96,12 +96,15 @@ function conflictGameLabel(c: ConflictCopy): string | null {
 
 /** The first status pill in cloud mode (signed in, game in a cloud team). Null: show the v0.8.1 text. */
 export function cloudPill(cloud: CloudApi | null, gameId: string | null, localEvents?: number): SavePill | null {
-  const g = gameId ? cloud?.snap?.games.find(x => x.gameId === gameId) : undefined;
-  if (!g) {
-    // #46 (WP-3b): a downloaded copy of the team's game says it is the team's (the game index), not "Saved on this device".
-    const entry = gameId ? cloud?.snap?.index?.get(gameId) : undefined;
-    return entry?.copy === 'following' && entry.lifecycle !== 'discarded' ? { text: FOLLOWING_PILL, cloudSaved: true, className: 'is-ok' } : null;
+  // #46 (WP-3b): a copy this device follows (live or Final) says it holds the team's plays, from the game index: "Synced", or
+  // "Updating" while the cloud has plays this copy has not downloaded yet. A following device sends nothing, so never "Cloud Saved".
+  const entry = gameId ? cloud?.snap?.index?.get(gameId) : undefined;
+  if (entry?.copy === 'following' && entry.lifecycle !== 'discarded') {
+    const behind = entry.acceptedVersion !== null && (localEvents ?? entry.localPlays ?? 0) < entry.acceptedVersion;
+    return behind ? { text: UPDATING_PILL, className: '' } : { text: SYNCED_PILL, cloudSaved: true, className: 'is-ok' };
   }
+  const g = gameId ? cloud?.snap?.games.find(x => x.gameId === gameId) : undefined;
+  if (!g) return null;
   // The status was worked out for a different number of plays (one was just saved or undone): never claim Cloud Saved for it yet.
   const status = g.status === 'cloud-saved' && localEvents !== undefined && g.localEvents !== null && g.localEvents !== localEvents ? 'local-saved' : g.status;
   return { text: PILL[status], cloudSaved: status === 'cloud-saved', className: status === 'cloud-saved' ? 'is-ok' : status === 'conflict' ? 'status-bad' : status === 'syncing' ? '' : 'is-warn' };

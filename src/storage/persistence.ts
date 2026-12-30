@@ -165,6 +165,29 @@ export async function removeDiscardedCopy(gameId: string, expectedJson: string, 
     tx.oncomplete = () => resolve(); tx.onabort = tx.onerror = () => reject(failure ?? tx.error ?? new Error('The copy was not removed.'));
   });
 }
+/** D-77 (#47, WP-3b): close the open game after the team discarded it. In one transaction: the active slot must still hold this game
+ *  at `expectedRevision` with exactly `expectedJson`, bound to this account and team; then the slot is emptied (its revision moves
+ *  up, never back) and the library copy is deleted. Anything else (another tab saved a play or opened another game) changes nothing
+ *  and throws. Returns the slot's new revision. */
+export async function closeDiscardedSlot(gameId: string, expectedRevision: number, expectedJson: string, binding: GameTeamBinding, allow = () => true): Promise<number> {
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('snapshots', 'readwrite'), store = tx.objectStore('snapshots');
+    const active = store.get('active'), bound = store.get(gameTeamKey(gameId));
+    let failure: Error | undefined;
+    const stop = (error: Error) => { failure = error; tx.abort(); };
+    bound.onsuccess = () => {
+      const slot = active.result as Stored | undefined, current = bound.result as GameTeamBinding | undefined;
+      if (snapshotGameId(slot) !== gameId || slot?.json !== expectedJson) { stop(new LibraryRemoveError('The open game changed. Nothing was removed.')); return; }
+      if (slot.revision !== expectedRevision) { stop(new StaleStorageError()); return; }
+      if (!current || !sameGameBinding(current, binding)) { stop(new LibraryRemoveError('The account or team for this game changed. Nothing was removed.')); return; }
+      if (!allow()) { stop(new LibraryRemoveError('The account or team access changed. Nothing was removed.')); return; }
+      store.put({ revision: expectedRevision + 1, json: null } satisfies Stored, 'active');
+      store.delete(libraryKey(gameId));
+    };
+    tx.oncomplete = () => resolve(expectedRevision + 1); tx.onabort = tx.onerror = () => reject(failure ?? tx.error ?? new Error('The game was not closed.'));
+  });
+}
 export interface ArchiveEntry { checksum: string; schema: number; capturedAt: string; json: string; source: string }
 export class StaleStorageError extends Error {
   constructor() { super('Another tab saved a newer game. This session is read-only: export your unsaved backup, then reload.'); }

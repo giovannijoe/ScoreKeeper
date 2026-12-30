@@ -1096,20 +1096,31 @@ test('D-77: after a team discard and one sync, every member device deletes its c
   assert.equal(teamId, w.cloud.games.get(id)!.team_id);
 });
 test('D-77: a restore brings the game back once on every device at its next sync, including the one that discarded it', async () => {
-  const { w, a, b, v, a2, id } = await discardWorld('d77b');
+  const { w, a, b, v, a2, teamId, id } = await discardWorld('d77b');
+  // A game with no plays yet, started on a: the cloud lists it at version 0 (#93: nobody downloads it).
+  const empty = `${id}-empty`; a.local.put(newGame(empty), teamId); await a.engine.assign(empty, teamId); await a.engine.syncNow();
+  assert.equal(w.cloud.games.get(empty)?.version, 0);
   // a2 (the Owner's other browser) removed its copy from this device on purpose: that preference is kept apart from the team's.
   await a2.engine.removeHere(id, async () => a2.local.drop(id));
-  // The Co-Captain discards for the team from b.
+  // The Co-Captain discards both for the team from b.
+  for (const d of [b, a2]) await d.engine.syncNow();
   assert.equal(await b.engine.discardForTeam(id), null);
+  assert.equal(await b.engine.discardForTeam(empty), null);
   await b.engine.removeDiscarded(id, async () => b.local.drop(id));
   assert.deepEqual(await b.ctx.store.hiddenGames(b.ctx.userId), new Set(), 'a team discard writes no device-removal mark');
   for (const d of [a, v, a2]) await d.engine.syncNow();
   assert.equal(a.local.game(id), undefined, 'the scorer\'s clean copy left too');
+  assert.equal(a.local.game(empty), undefined, 'so did the game with no plays');
   assert.equal(v.local.game(id), undefined);
-  assert.ok((await w.cloud.gateway(w.owner.id, 'x').undiscardGame(id)).ok, 'the Captain restores it');
+  // The Captain restores from the browser that had removed its copy on purpose (the app's restore, not the gateway).
+  assert.equal(await a2.engine.restoreGame(id), null);
+  assert.equal(await a2.engine.restoreGame(empty), null);
   for (const d of [a, b, v, a2]) await d.engine.syncNow();
   for (const d of [a, b, v]) assert.equal(d.local.game(id)?.events.length, 6, 'the game is back');
-  assert.equal(a2.local.game(id), undefined, 'a copy removed from this device on purpose stays removed');
+  assert.equal(a2.local.game(id), undefined, 'a copy removed from this device on purpose stays removed, even for the Captain who restored it');
+  assert.ok((await a2.ctx.store.hiddenGames(a2.ctx.userId)).has(id));
+  assert.equal(a.local.game(empty)?.events.length, 0, 'the game with no plays is back on the device that held it');
+  assert.equal(v.local.game(empty), undefined, 'and is still not downloaded where it never was (#93)');
   assert.equal(a.engine.snapshot().index?.get(id)?.copy, 'scoring-here', 'the scorer\'s copy comes back as its own');
   assert.equal(a.engine.snapshot().games.find(g => g.gameId === id)?.status, 'cloud-saved', 'nothing to upload again');
   for (const d of [a, b, v]) assert.equal(d.engine.snapshot().index?.get(id)?.lifecycle, 'live');
@@ -1180,4 +1191,19 @@ test('D-77: nothing is deleted without proof; a copy behind the cloud is clean o
   assert.equal(v.local.game(id), undefined, 'a verified prefix of the accepted history is clean');
   assert.equal((await v.ctx.store.listConflicts(v.ctx.userId)).length, 0);
   assert.equal(w.cloud.games.get(id)!.events.length, 8);
+});
+test('D-77 review: a lost upload answer before a team discard leaves no false Conflict and nothing to keep twice', async () => {
+  const { w, a, a2, id, s } = await discardWorld('d77g');
+  const more = scoreMore(s, 1); a.local.score(more);
+  const append = a.ctx.gateway.appendEvents.bind(a.ctx.gateway);
+  a.ctx.gateway.appendEvents = async (...args) => { await append(...args); throw new GatewayError('unreachable', 'The answer was lost'); };
+  await a.engine.syncNow();
+  assert.equal(w.cloud.games.get(id)!.events.length, 7, 'the server accepted the play; this device did not hear back');
+  a.ctx.gateway.appendEvents = append;
+  await a2.engine.syncNow();
+  assert.equal(await a2.engine.discardForTeam(id), null);
+  await a.engine.syncNow();
+  assert.deepEqual(await a.ctx.store.listConflicts(a.ctx.userId), [], 'every play is in the cloud, so there is nothing to recover');
+  assert.deepEqual(a.local.closes.closed, [{ id, kept: false }], 'the copy closed as a clean one');
+  assert.deepEqual([...w.cloud.games.keys()], [id], 'no second game was published');
 });

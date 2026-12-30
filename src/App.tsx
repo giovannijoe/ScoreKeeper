@@ -55,7 +55,7 @@ import { mergeProfiles, teamProfilesFrom } from './sync/teamProfiles.ts';
 import { AppHeader } from './components/AppHeader.tsx';
 import { RuleProfiles } from './components/RuleProfiles.tsx';
 import { AccountSync, accountPill, cloudPill, ROLE_LABEL, ScoringElsewhere, TEAM_STATUS_LABEL, useCloud, useScorerRole } from './components/Cloud.tsx';
-import { cachedRuleTemplates, cacheRuleTemplates, captureArchive, CorruptStorageError, discardGame, importLibrary, importTeams, listLibrary, readLibraryShelf, listProfiles, loadQuickPrefs, readGameCopy, releaseGameCopy, removeDiscardedCopy, saveQuickPrefs, loadGame, loadGlobals, saveGame, saveProfileVersion, saveTeam, StaleStorageError } from './storage/persistence.ts';
+import { cachedRuleTemplates, cacheRuleTemplates, captureArchive, CorruptStorageError, discardGame, importLibrary, importTeams, listLibrary, readLibraryShelf, listProfiles, loadQuickPrefs, closeDiscardedSlot, readGameCopy, releaseGameCopy, removeDiscardedCopy, saveQuickPrefs, loadGame, loadGlobals, saveGame, saveProfileVersion, saveTeam, StaleStorageError } from './storage/persistence.ts';
 import { LEGACY_DB, readLegacySlot, V04_DB } from './storage/legacySource.ts';
 import { mayReopen } from './sync/gameIntegrity.ts';
 import { canEditRoster, canScore } from './sync/gateway.ts';
@@ -629,8 +629,9 @@ export default function App() {
     const token = busyRef.current.acquire(); if (!token) return false;
     try {
       if (gameRef.current !== current || saves.current.pending || !isCurrentAccount()) return false;
-      const cleared = await discardGame(gameId, revision.current, () => isCurrentAccount() && gameRef.current === current);
-      if (cleared === null) return false;
+      // One transaction checks the slot (this game, this revision, these bytes, this team) and deletes it, so a play another tab
+      // saved meanwhile, or another game it opened, is never removed (WP-3b review).
+      const cleared = await closeDiscardedSlot(gameId, revision.current, expectedJson, binding, () => isCurrentAccount() && gameRef.current === current);
       revision.current = cleared; gameRef.current = null; setGame(null); setPending(null); setDialog(null); setSavedPlay(null); setBasics(null);
       channel.current?.postMessage({ revision: cleared });
       await refreshLibrary();
@@ -1467,7 +1468,7 @@ export default function App() {
         {tab === 'box-score' && <BoxScore state={game} />}
         {/* #84 (WP-3b): after the game ends, its box score offers the same Discard as Stats → Games and Game ⋯. */}
         {tab === 'box-score' && !activeGame && <DiscardGame offer={discardFor(game.config.id)} busy={disabled} onDiscard={() => void discard(game.config.id, gameLabel(game))} />}
-        {tab === 'stats' && <StatsScreen initialTab={showGames ? 'games' : 'season'} libraryNote={libraryNote} game={game} records={library} teams={teams} gameTeamIds={statsGameTeamIds} busy={disabled} onRemove={removeGame} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onDownloadCsv={downloadStatsCsv} />}
+        {tab === 'stats' && <StatsScreen initialTab={showGames ? 'games' : 'season'} libraryNote={libraryNote} game={game} records={library} teams={teams} gameTeamIds={statsGameTeamIds} busy={disabled} onRemove={removeGame} discardFor={discardFor} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onDownloadCsv={downloadStatsCsv} />}
         {tab === 'book' && <Scorebook state={game} disabled={scoringDisabled} run={run} />}
         {tab === 'score' && <ScoreDetails state={game} />}
         {/* v0.9.2: the scattered game labels (date, side, rules, statistics, ROE) are one quiet "Game info" line; the full rules are in Game ⋯ → Rules. */}

@@ -38,6 +38,8 @@ test.describe('v1.2.5 copy states and discard everywhere', () => {
       await expect(unfinished).toBeVisible({ timeout: 30_000 });
       await unfinished.getByRole('button', { name: 'Resume' }).click();
       await expect(a2.page.getByRole('status', { name: 'Scoring authority' })).toBeVisible({ timeout: 30_000 });
+      // #46: a live followed copy says it holds the team's plays (the scorer's phone keeps "Cloud Saved").
+      await expect(pill(a2.page)).toHaveText('Synced', { timeout: 30_000 });
       // The scorer ends the game; one sync brings the Final to the follower (WP-3a).
       await tap(a.page, 'Game ⋯');
       const ending = dialog(a.page);
@@ -50,7 +52,7 @@ test.describe('v1.2.5 copy states and discard everywhere', () => {
       await gameTab(a2.page, 'Score').click();
       await expect(a2.page.getByText('Final', { exact: true })).toBeVisible({ timeout: 30_000 });
       // #46: the downloaded copy says it is the team's.
-      await expect(pill(a2.page)).toHaveText('Following · Cloud Saved', { timeout: 30_000 });
+      await expect(pill(a2.page)).toHaveText('Synced', { timeout: 30_000 });
       // #84: Game ⋯, the post-game box score and Stats → Games offer the same enabled Discard to the Captain who follows.
       await tap(a2.page, 'Game ⋯');
       await expect(dialog(a2.page).getByRole('button', { name: 'Discard this game', exact: true })).toBeEnabled();

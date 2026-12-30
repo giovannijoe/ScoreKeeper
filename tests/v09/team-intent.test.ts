@@ -878,6 +878,32 @@ test('D-77: removing a discarded copy needs the checked bytes and this team\'s b
   assert.equal((await disk.gameTeamBinding(game.config.id))?.teamId, binding.teamId, 'its team binding stays for a restore');
   assert.equal((await disk.loadGame()).state?.config.id, 'd77-open');
 });
+test('D-77 review: closing a discarded open game never removes a play or a game another tab saved after the check', async () => {
+  setup();
+  const binding = { userId: 'u-d77', teamId: 'team-d77' };
+  const game = play(makeGame('d77-close'), 'K');
+  await disk.saveGame(game, 0, binding);
+  const checked = (await disk.readGameCopy(game.config.id))!.json;
+  // Another tab saves a play after sync checked the copy: the slot's revision and bytes moved on.
+  const newer = play(game, 'K'); await disk.saveGame(newer, 1, binding);
+  await assert.rejects(disk.closeDiscardedSlot(game.config.id, 1, checked, binding, allow), /changed/);
+  assert.deepEqual((await disk.loadGame()).state?.events, newer.events, 'the newer play is kept');
+  // Another tab then opens a different game: the discarded game is no longer active, and its newer library copy stays.
+  await disk.saveGame(makeGame('d77-elsewhere'), 2);
+  const shelved = (await disk.readGameCopy(game.config.id))!.json;
+  await assert.rejects(disk.closeDiscardedSlot(game.config.id, 3, shelved, binding, allow), /changed/);
+  assert.equal((await disk.readGameCopy(game.config.id))?.json, shelved, 'the library copy with the newer play stays');
+  assert.equal((await disk.loadGame()).state?.config.id, 'd77-elsewhere');
+  // The slot as checked closes: emptied with a higher revision, the library copy removed, the binding kept.
+  await disk.saveGame(newer, 3, binding);
+  const open = (await disk.readGameCopy(game.config.id))!.json;
+  await assert.rejects(disk.closeDiscardedSlot(game.config.id, 3, open, binding, allow), (e: unknown) => e instanceof disk.StaleStorageError);
+  await assert.rejects(disk.closeDiscardedSlot(game.config.id, 4, open, { ...binding, teamId: 'other-team' }, allow), /account or team/);
+  assert.equal(await disk.closeDiscardedSlot(game.config.id, 4, open, binding, allow), 5);
+  assert.deepEqual(await disk.loadGame(), { state: null, revision: 5 });
+  assert.equal((await disk.readGameCopy(game.config.id))?.json, '');
+  assert.equal((await disk.gameTeamBinding(game.config.id))?.teamId, binding.teamId);
+});
 test('D-77: a downloaded copy leaves the real library after a team discard and comes back with a restore; a device-only game stays', async () => {
   const w = setup(), a = w.device(w.owner.id), t = team('team-d77-sync'), game = play(makeGame('d77-shared'), 'K');
   assert.ok(await disk.writeScopedTeam(t, { kind: 'create', userId: w.owner.id, allow })); await a.engine.syncNow();

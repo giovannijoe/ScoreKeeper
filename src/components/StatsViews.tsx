@@ -24,7 +24,7 @@ interface Props {
   /** v0.8.1: Discard (asks first): deletes the game from this device, whichever game it is. */
   onRemove: (gameId: string, label: string) => Promise<boolean>; onDownload: (state: GameState) => void;
   /** #84 (WP-3b): what Discard offers for a game, the same answer as the post-game box score and Game ⋯ (src/sync/permissions.ts). */
-  discardFor?: (gameId: string) => GameDiscard;
+  discardFor: (gameId: string) => GameDiscard;
   /** v0.8.1: one backup file for every saved game, and importing one. */
   onExportAll?: () => void; onImportAll?: (file: File | undefined) => void;
   /** v0.8.1: downloads a CSV the Stats views built (the season stats). */
@@ -47,8 +47,8 @@ function GameRow({ g, onOpen }: { g: LibraryGame; onOpen: () => void }) {
 
 /** #84 (WP-3b): the one Discard control of a game's box score (Stats → Games and the box score after the game ends). Disabled only
  *  when neither discard is possible, and then it says why. */
-export function DiscardGame({ offer, busy, onDiscard, children }: { offer: GameDiscard | undefined; busy: boolean; onDiscard: () => void; children?: ReactNode }) {
-  const reasonId = useId(), reason = offer && !offer.team && !offer.device ? offer.reason : null;
+export function DiscardGame({ offer, busy, onDiscard, children }: { offer: GameDiscard; busy: boolean; onDiscard: () => void; children?: ReactNode }) {
+  const reasonId = useId(), reason = !offer.team && !offer.device ? offer.reason : null;
   return <>
     <div className="button-row">
       {children}
@@ -73,7 +73,7 @@ export function StatsScreen({ initialTab = 'season', game, records, teams, gameT
   // Resolve by id on every render. Losing access immediately removes the saved game from view.
   if (opened) return <>
     <BoxScore key={opened.summary.gameId} state={opened.state} onBack={() => setOpenId(null)} />
-    <DiscardGame offer={discardFor?.(opened.summary.gameId)} busy={busy} onDiscard={async () => {
+    <DiscardGame offer={discardFor(opened.summary.gameId)} busy={busy} onDiscard={async () => {
       const s = opened.summary;
       if (await onRemove(s.gameId, `${matchup(s)} (${dateText(s.date)})`)) setOpenId(null);
     }}><button className="secondary" onClick={() => onDownload(opened.state)}>Download JSON backup</button></DiscardGame>
