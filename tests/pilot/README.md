@@ -61,6 +61,14 @@ leaves that record and the active game unchanged, downloads no file and
 fetches no game config or plays. The Started card's known lifecycle
 limitation is outside that assertion.
 
+Check 10 (#110) runs on the regression plan only. The Scorer starts a
+game, records three plays, hands off scoring and closes the game by
+starting a second labelled game. The Captain claims the first game,
+adds two walks and ends it. The Scorer then syncs twice, reloads and
+syncs again. The check passes when the Scorer sends no
+`append_game_events` request for that game, shows no Conflict for it,
+and its library copy holds exactly the cloud's plays. On a build without
+the #110 fix it is expected to fail. The explicit-download variant is #112.
 The workflow writes check results and short game IDs to the run summary
 and saves masked screenshots for failed checks. It uses the QA mailbox
 only to read codes. Raw traces, browser storage, mailbox content and
@@ -85,9 +93,11 @@ them. Live mode runs preflight automatically.
 | Quick scoring and cloud save on another build | `regression` | `smoke` |
 | Patch affecting removal or discard | `regression` | `smoke,discard` |
 | Patch affecting permissions and draft privacy | `regression` | `smoke,access,setup` |
+| Patch affecting handoff or follower sync | `regression` | `smoke,conflict,handoff` |
 
 Groups are **smoke** (1), **prepared** (1, 2), **access** (3, 4),
-**setup** (5, 6), **conflict** (7) and **discard** (8, 9). Overlapping
+**setup** (5, 6), **conflict** (7), **discard** (8, 9) and **handoff** (10,
+regression plan only). Overlapping
 checks run once. Check 6 temporarily removes team membership and runs last.
 The regression plan's `all` runs the current catalog. Only the full original
 release plan on its pinned build can print the v1.2.3 pass phrase.

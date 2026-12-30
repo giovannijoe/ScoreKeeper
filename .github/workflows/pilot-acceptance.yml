@@ -14,7 +14,7 @@ on:
         required: true
         default: 'v1.2.3'
       checks:
-        description: 'Use all, numbers (8,9), or groups (smoke, prepared, access, setup, conflict, discard)'
+        description: 'Use all, numbers (8,9), or groups (smoke, prepared, access, setup, conflict, discard, handoff)'
         required: true
         default: all
       build:
