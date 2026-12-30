@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createGame } from '../../src/domain/engine.ts';
 import { backupJson, importBackup } from '../../src/domain/export.ts';
 import { libraryRecord } from '../../src/domain/library.ts';
-import { previousFinal, rollPreviousLineup, rotateLineup } from '../../src/domain/rollingLineup.ts';
+import { previousFinal, rollPreview, rollPreviousLineup, rotateLineup } from '../../src/domain/rollingLineup.ts';
 import type { GameState } from '../../src/domain/types.ts';
 import { AT, draftFor, exec, finishOurHalf, game, outs, play, quick } from '../v05/helpers.ts';
 import { installFakeIndexedDb } from './fakeIndexedDb.ts';
@@ -91,4 +91,11 @@ test('previous final respects team bindings, dates, reversed sync order and reop
   assert.equal(previousFinal(records, { ...team, name: 'Renamed' }, first.date, bindings)?.config.id, 'second');
   assert.equal(previousFinal([first], team, first.date, new Map())?.config.id, 'first');
   assert.equal(previousFinal(records, team, '2026-11-17', new Map()), null);
+});
+
+test('#76 preview: the source final order names who is carried, dropped and added before applying', () => {
+  const s = exec(game({ players: 4 }), { type: 'substitute', slotId: 's0', playerId: 'p4' });
+  const preview = rollPreview(end(s), ['p1', 'p4', 'p2', 'new']);
+  assert.deepEqual(preview, { order: ['p4', 'p1', 'p2', 'new'], carried: ['p4', 'p1', 'p2'], dropped: ['p3'], added: ['new'] });
+  assert.deepEqual(rollPreviousLineup(end(s), ['p1', 'p4', 'p2', 'new']), preview?.order);
 });

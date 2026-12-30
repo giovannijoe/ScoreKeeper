@@ -7,7 +7,7 @@ import { exec, fixture, play } from './fixtures.ts';
 import { dialog, gameTab, halfStat, openGame, statsRow, storedEventCount, storedGame, tap } from './support.ts';
 
 const slot = (page: Page, order: number) => dialog(page).getByRole('list', { name: 'Batting order' }).getByRole('listitem').nth(order - 1);
-const chooseAction = async (page: Page, order: number, name: 'Substitute player' | 'Mark unavailable' | 'Mark available') => {
+const chooseAction = async (page: Page, order: number, name: 'Substitute player' | 'Mark unavailable' | 'Mark available' | 'Move down one' | 'Move to bottom') => {
   const row = slot(page, order);
   await row.getByLabel(/^Actions for/).click();
   await row.getByRole('button', { name, exact: true }).click();
@@ -117,6 +117,35 @@ test.describe('Manage lineup', () => {
   });
 });
 
+test.describe('Late players (B-221)', () => {
+  test('a batter who has not batted moves down, a late arrival joins at the bottom, and batted slots cannot move', async ({ page }) => {
+    await openGame(page, play(play(fixture(), 'K'), 'K'));
+    await expect(nowBatter(page)).toContainText('Chris');
+    await openLineup(page);
+    const before = await storedEventCount(page);
+    await chooseAction(page, 3, 'Move to bottom');
+    await expect(slot(page, 3)).toContainText('3. Alex #13');
+    await expect(slot(page, 10)).toContainText('10. Chris #12');
+    await chooseAction(page, 3, 'Move down one');
+    await expect(slot(page, 3)).toContainText('3. Taylor #14');
+    await expect(slot(page, 4)).toContainText('4. Alex #13');
+    expect(await storedEventCount(page)).toBe(before + 2);
+    await slot(page, 1).getByLabel(/^Actions for/).click();
+    await expect(slot(page, 1).getByRole('button', { name: 'Move down one', exact: true })).toHaveCount(0);
+    await expect(slot(page, 1).getByRole('button', { name: 'Move to bottom', exact: true })).toHaveCount(0);
+    await slot(page, 1).getByLabel(/^Actions for/).click();
+    await tap(page, /^Bench \(2\)/);
+    await dialog(page).getByLabel('Actions for Pat').click();
+    await dialog(page).getByRole('list', { name: 'Bench' }).getByRole('button', { name: 'Add to bottom of order', exact: true }).click();
+    await tap(page, 'Add to lineup');
+    expect(await storedEventCount(page)).toBe(before + 3);
+    await tap(page, 'Batting order');
+    await expect(dialog(page).getByRole('list', { name: 'Batting order' }).getByRole('listitem')).toHaveCount(11);
+    await expect(slot(page, 11)).toContainText('11. Pat #20');
+    await closeDialog(page);
+    await expect(nowBatter(page)).toContainText('Taylor');
+  });
+});
 test.describe('Unavailable batters', () => {
   for (const returns of [true, false]) {
     test(`SNL explains both rulings and records a ${returns ? 'missed turn' : 'departure'} only when confirmed`, async ({ page }) => {
@@ -146,6 +175,23 @@ test.describe('Unavailable batters', () => {
     });
   }
 
+  test("#49: He's here · bat now marks the due slot available with no out", async ({ page }) => {
+    await openGame(page, fixture());
+    await openLineup(page);
+    await chooseAction(page, 1, 'Mark unavailable');
+    await dialog(page).getByLabel('Reason (optional)').fill('late');
+    await tap(page, 'Mark unavailable');
+    await closeDialog(page);
+    const due = page.getByRole('region', { name: 'Absent batter due' });
+    await expect(due).toContainText('Mike (slot 1) is due but unavailable');
+    await tap(page, "He's here · bat now");
+    await expect(page.getByRole('region', { name: 'Absent batter due' })).toHaveCount(0);
+    await expect(nowBatter(page)).toContainText('Mike');
+    expect(await halfStat(page, 0)).toBe('0/3');
+    expect((await statsRow(page, 'Mike')).PA).toBe('0');
+    await openLineup(page);
+    await expect(slot(page, 1).getByText('Active', { exact: true })).toBeVisible();
+  });
   test('marking the batter who is due unavailable adds no out and asks for the umpire ruling (policy unresolved)', async ({ page }) => {
     await openGame(page, fixture());
     await openLineup(page);

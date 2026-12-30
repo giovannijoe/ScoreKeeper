@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { isOurHalf } from '../domain/engine.ts';
-import { absenceTreatment, dueSlot, playerById, playerName, upcoming } from '../domain/lineup.ts';
+import { absenceTreatment, canAddLateArrival, canMoveDown, dueSlot, playerById, playerName, upcoming } from '../domain/lineup.ts';
 import type { Action, GameState, Player } from '../domain/types.ts';
 import { Dialog } from './Dialog.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { RowMenu } from './RosterParts.tsx';
 import { canOfferCourtesy } from './Scoring.tsx';
+import { newId } from '../newId.ts';
 
 type Props = {
   state: GameState;
@@ -19,7 +20,7 @@ type Props = {
   board: ReactNode;
   navigation: ReactNode;
 };
-type Edit = { kind: 'substitute' | 'absence'; slotId: string; replacement: string };
+type Edit = { kind: 'substitute' | 'absence' | 'add'; slotId: string; replacement: string };
 
 function SwapIcon() {
   return <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h18l-4-4m4 14H3l4 4M21 7l-4 4M3 17l4-4" /></svg>;
@@ -73,7 +74,8 @@ export function LineupManager({ state, disabled, readOnly, run, error, onClose, 
   const locked = disabled || v.status !== 'active';
   const replacement = edit?.replacement ?? '';
   const reentry = v.departed.includes(replacement);
-  const position = c.lineup.findIndex(s => s.slotId === edit?.slotId);
+  const order = v.order ?? c.lineup;
+  const position = order.findIndex(s => s.slotId === edit?.slotId);
   const begin = (kind: Edit['kind'], slotId = dueSlot(c, v).slotId, playerId = '') => {
     setNote('');
     setEdit({ kind, slotId, replacement: playerId });
@@ -93,7 +95,9 @@ export function LineupManager({ state, disabled, readOnly, run, error, onClose, 
     const text = note.trim();
     const ok = await run(edit.kind === 'substitute'
       ? { type: 'substitute', slotId: edit.slotId, playerId: replacement, ...(text ? { note: text } : {}) }
-      : { type: 'availability', slotId: edit.slotId, available: false, ...(text ? { reason: text } : {}) });
+      : edit.kind === 'add'
+        ? { type: 'lineupAdd', slotId: newId(), playerId: replacement, ...(text ? { note: text } : {}) }
+        : { type: 'availability', slotId: edit.slotId, available: false, ...(text ? { reason: text } : {}) });
     if (ok) { setEdit(null); setBench(false); }
   };
   return <Dialog screen title="Manage lineup" onClose={onClose}>
@@ -103,10 +107,15 @@ export function LineupManager({ state, disabled, readOnly, run, error, onClose, 
         {board}
         <div className="section-heading"><h2>Lineup</h2>{readOnly && <span className="badge amber">Read-only</span>}<button className="quiet" aria-label="Cancel and close" onClick={onClose}>✕</button></div>
         {edit ? <div className="live-edit panel" ref={editor} tabIndex={-1}>
-          {edit.kind === 'substitute' ? <>
+          {edit.kind === 'add' ? <>
+            <h3>Add {playerName(c, replacement)} to the bottom of the order?</h3>
+            {reentry && g.reentry !== 'allowed' && <p className="notice">{g.reentry === 'not-allowed' ? 'Re-entry is not allowed by this game’s rules.' : 'Re-entry legality is unconfirmed: record the umpire check below.'}</p>}
+            <label>Note / umpire check{reentry && g.reentry === 'unconfirmed' ? ' (required)' : ' (optional)'}<input value={note} maxLength={300} onChange={e => setNote(e.target.value)} /></label>
+            <p className="muted">The new slot bats after the current last slot. The starting order and earlier statistics stay as they are.</p>
+          </> : edit.kind === 'substitute' ? <>
             <h3>Substitute</h3>
             <label>Batting slot<select value={edit.slotId} onChange={e => setEdit({ ...edit, slotId: e.target.value })}>
-              {c.lineup.map(({ slotId }, i) => <option key={slotId} value={slotId}>{i + 1}. {playerName(c, v.membership[slotId])}</option>)}
+              {order.map(({ slotId }, i) => <option key={slotId} value={slotId}>{i + 1}. {playerName(c, v.membership[slotId])}</option>)}
             </select></label>
             <label>Replace with<select value={replacement} onChange={e => setEdit({ ...edit, replacement: e.target.value })}>
               <option value="">Choose a player…</option>
@@ -127,7 +136,7 @@ export function LineupManager({ state, disabled, readOnly, run, error, onClose, 
           <div className="button-row">
             <button className="secondary" onClick={() => setEdit(null)}>Cancel</button>
             <button className="primary" disabled={locked || (edit.kind === 'substitute' && !replacement)} onClick={() => void confirm()}>
-              {edit.kind === 'substitute' ? 'Confirm substitution' : 'Mark unavailable'}
+              {edit.kind === 'substitute' ? 'Confirm substitution' : edit.kind === 'add' ? 'Add to lineup' : 'Mark unavailable'}
             </button>
           </div>
         </div> : <>
@@ -142,12 +151,13 @@ export function LineupManager({ state, disabled, readOnly, run, error, onClose, 
           {candidates.map(p => <li key={p.id}>
             <Identity player={p} coed={g.coed.enabled} />
             <span className="badge">{onBase.has(p.id) ? 'On base' : v.departed.includes(p.id) ? 'Re-entry' : 'Bench'}</span>
-            {!edit && !onBase.has(p.id) && <RowMenu label={`Actions for ${p.name}`}>
-              <button disabled={locked} onClick={() => begin('substitute', undefined, p.id)}><SwapIcon />Substitute player</button>
+            {!edit && <RowMenu label={`Actions for ${p.name}`}>
+              {!onBase.has(p.id) && <button disabled={locked} onClick={() => begin('substitute', undefined, p.id)}><SwapIcon />Substitute player</button>}
+              {canAddLateArrival(c, v, p.id) && <button disabled={locked} onClick={() => { setNote(''); setEdit({ kind: 'add', slotId: '', replacement: p.id }); }}>Add to bottom of order</button>}
             </RowMenu>}
           </li>)}
         </ul> : <ol className="live-order" aria-label="Batting order">
-          {c.lineup.map(({ slotId }, i) => {
+          {order.map(({ slotId }, i) => {
             const pid = v.membership[slotId], p = playerById(c, pid)!;
             const available = v.availability[slotId]?.available !== false;
             const due = i === v.cursor && isOurHalf(c, v) && !v.stopReason;
@@ -162,6 +172,8 @@ export function LineupManager({ state, disabled, readOnly, run, error, onClose, 
                 {canSub && <button disabled={locked} onClick={() => begin('substitute', slotId)}><SwapIcon />Substitute player</button>}
                 {available ? <button disabled={locked} onClick={() => begin('absence', slotId)}><AvailabilityIcon />Mark unavailable</button>
                   : <button disabled={locked} onClick={() => void run({ type: 'availability', slotId, available: true })}><AvailabilityIcon restore />Mark available</button>}
+                {canMoveDown(c, v, slotId, i + 2) && <button disabled={locked} onClick={() => void run({ type: 'lineupMove', slotId, position: i + 2 })}>Move down one</button>}
+                {i + 2 < order.length && canMoveDown(c, v, slotId, order.length) && <button disabled={locked} onClick={() => void run({ type: 'lineupMove', slotId, position: order.length })}>Move to bottom</button>}
               </RowMenu>}
               {!available && reason && <span className="live-detail">{reason}</span>}
               {(!available || due) && onBase.has(pid) && <span className="live-detail">On base</span>}

@@ -279,6 +279,26 @@ export function runContract(env: ContractEnv): void {
     assert.equal(seen.state.view.stats.p0.R, 1, 'the run is credited to the player who reached'); assert.equal(seen.state.view.stats.p10.R, 0, 'not the courtesy runner');
     assert.deepEqual(seen.state.view.stats, s.view.stats, 'the teammate replays identical statistics');
   });
+  t('#45 lineup changes: a moved slot and a late arrival are stored, and a teammate replays the same batting order', async () => {
+    const owner = await env.newUser('owner'), mate = await env.newUser('viewer');
+    const { installed } = await syncStores();
+    const teamId = uniq('team'), ctxA = { gateway: owner.device('phone-a'), store: installed('a'), userId: owner.userId };
+    assert.ok((await ctxA.gateway.createTeam(teamId, 'Lineup')).ok);
+    const created = engineGame({ ...makeConfig(), id: uniq('game') });
+    if (!created.ok) throw Error(created.error.message);
+    let s = play(created.state, 'K');
+    s = exec(s, { type: 'lineupMove', slotId: 's1', position: 10 });
+    s = exec(s, { type: 'lineupAdd', slotId: 'late-p10', playerId: 'p10' });
+    s = play(s, 'K');
+    const up = await uploadGame(ctxA, teamId, s); assert.equal(up.kind, 'cloud-saved'); assert.equal(up.kind === 'cloud-saved' && up.version, 4);
+    const inv = await ctxA.gateway.createInvitation(teamId, mate.email, 'viewer'); assert.ok(inv.ok);
+    const ctxB = { gateway: mate.device('phone-b'), store: installed('b'), userId: mate.userId };
+    assert.ok((await ctxB.gateway.acceptInvitation(inv.code)).ok);
+    const seen = await downloadGame(ctxB, teamId, s.config.id);
+    assert.deepEqual(seen.state.view.order, s.view.order, 'the teammate replays the same in-game batting order');
+    assert.equal(seen.state.view.cursor, s.view.cursor, 'and the same batter is due');
+    assert.deepEqual(seen.state.view.stats, s.view.stats, 'the teammate replays identical statistics');
+  });
 
   t('v1.1 opponent-run correction (B-227): the holder corrects a Final game that stays Final; a teammate replays the corrected score and result', async () => {
     const owner = await env.newUser('owner'), mate = await env.newUser('viewer');

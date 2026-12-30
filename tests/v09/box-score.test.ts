@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { boxScore, seasonBatting } from '../../src/domain/boxScore.ts';
 import { NO_FILTER, seasonKey, seasonView, summarize } from '../../src/domain/library.ts';
+import { statsCsv } from '../../src/domain/export.ts';
 import { fixture, pendingRispGame, play, exec, quick, finishOurHalf } from '../browser/fixtures.ts';
 
 test('Box score totals and extra bases use credited hits, both home run types and actual strikeouts', () => {
@@ -13,9 +14,13 @@ test('Box score totals and extra bases use credited hits, both home run types an
   assert.equal(box.totals.HR, 2);
   assert.equal(box.totals.TB, 13);
   assert.deepEqual(box.highlights.map(h => [h.field, h.entries.map(e => [e.name, e.count])]), [
-    ['2B', [['Mike', 1]]], ['3B', [['Giovanni', 1]]], ['HR', [['Chris', 1], ['Alex', 1]]],
+    ['2B', [['Mike', 1]]], ['3B', [['Giovanni', 1]]], ['HR(F)', [['Chris', 1]]], ['HR(I)', [['Alex', 1]]],
     ['TB', [['Chris', 4], ['Alex', 4], ['Giovanni', 3], ['Mike', 2]]],
   ]);
+  const csv = statsCsv(game);
+  assert.ok(csv.ok);
+  const header = csv.csv.split(String.fromCharCode(10))[1].split(',');
+  assert.ok(header.includes('"PA"') && header.includes('"BB2"'), '#87: PA and BB2 stay in the detailed export');
 });
 
 test('Pending total bases are labelled, including a zero known subtotal', () => {
@@ -48,4 +53,25 @@ test('Season SO follows the selected games and player identity across games', ()
   const lines = (lastN: number | null) => seasonBatting(seasonView(games, key, { ...NO_FILTER, lastN })!);
   assert.equal(lines(null).find(l => l.name === 'Mike')?.SO, 2);
   assert.deepEqual(lines(1).map(l => [l.name, l.SO]), [['John', 1]]);
+});
+
+test('#54: the box score lists the batting order, marks substitutes and leaves unused bench players out', () => {
+  const game = fixture();
+  const lineupIds = game.config.lineup.map(s => s.playerId);
+  const bench = game.config.roster.find(p => !lineupIds.includes(p.id))!;
+  assert.deepEqual(boxScore(game).players.map(p => p.id), lineupIds);
+  assert.ok(!boxScore(game).players.some(p => p.id === bench.id), 'an unused bench player is not listed');
+  const slot = game.config.lineup[0];
+  const sub = exec(game, { type: 'substitute', slotId: slot.slotId, playerId: bench.id });
+  const subLine = boxScore(sub).players.find(p => p.id === bench.id);
+  assert.equal(subLine?.substitute, true, 'a substitute stays listed and is marked');
+  assert.ok(boxScore(sub).players.some(p => p.id === slot.playerId), 'the replaced player stays listed');
+});
+test('#54: a courtesy-only runner is not listed as a substitute in the game box score', () => {
+  const game = fixture({ gameplay: g => ({ ...g, courtesy: { policy: 'unlimited', sameBatterOnce: false } }) });
+  const first = play(game, '1B');
+  const runner = Object.values(first.view.bases)[0]!;
+  const courtesy = exec(first, { type: 'courtesyRunner', runnerId: runner.id, playerId: 'p10' });
+  const line = boxScore(courtesy).players.find(p => p.id === 'p10');
+  assert.equal(line, undefined, 'a courtesy runner is not a batting-line substitute (the season line keeps CR)');
 });

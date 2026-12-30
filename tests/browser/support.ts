@@ -75,9 +75,9 @@ export async function storedEventCount(page: Page): Promise<number> {
 export async function statsRow(page: Page, name: string): Promise<Record<string, string>> {
   await gameTab(page, 'Box Score').click();
   await page.getByRole('button', { name: 'More columns', exact: true }).click();
-  await page.getByText('Plate appearances, BB2 and HR breakdown', { exact: true }).click();
   const result: Record<string, string> = {};
-  for (const label of ['Game batting totals', 'Game batting breakdown']) {
+  // #87: PA, BB2 and the HR types are in the expanded totals; the separate breakdown disclosure is gone.
+  for (const label of ['Game batting totals']) {
     const table = page.getByRole('region', { name: label });
     const headers = await table.getByRole('columnheader').allInnerTexts();
     const cells = await table.getByRole('row', { name: new RegExp(`^${name}\\b`) }).getByRole('cell').allInnerTexts();

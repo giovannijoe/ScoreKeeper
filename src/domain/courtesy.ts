@@ -29,7 +29,7 @@ export function courtesyProblem(rules: unknown): string | null {
   const r = rules as Partial<CourtesyRules> | null;
   return r && typeof r === 'object' && COURTESY_POLICIES.includes(r.policy as CourtesyPolicy) && typeof r.sameBatterOnce === 'boolean' ? null : 'Courtesy-runner rule is invalid.';
 }
-type CourtesyView = Pick<ViewState, 'bases' | 'cursor' | 'membership' | 'availability' | 'autoOuts' | 'courtesy' | 'outsBy'>;
+type CourtesyView = Pick<ViewState, 'bases' | 'cursor' | 'membership' | 'availability' | 'autoOuts' | 'courtesy' | 'outsBy'> & Partial<Pick<ViewState, 'order'>>;
 /** The person on a base: the courtesy runner when there is one, else the player who reached. */
 export const runnerPerson = (r: Runner): string => r.runBy ?? r.playerId;
 /** "Chris (CR for Mike)" for a courtesy runner, else the player's name. */
@@ -70,7 +70,7 @@ export interface CourtesyCandidate { playerId: string; name: string; number: str
  *  Each carries the league-limit checks a choice would record (none under "Allowed, no limit"). */
 export function courtesyCandidates(config: GameConfig, view: CourtesyView, runnerId: string): CourtesyCandidate[] {
   const runner = Object.values(view.bases).find(r => r?.id === runnerId); if (!runner) return [];
-  const batting = config.lineup.map(s => view.membership[s.slotId]), inOrder = new Set(batting);
+  const batting = (view.order ?? config.lineup).map(s => view.membership[s.slotId]), inOrder = new Set(batting);
   const order = [...batting, ...config.roster.map(p => p.id).filter(id => !inOrder.has(id))];
   return order.filter(id => id !== runner.playerId && id !== runner.runBy && !courtesyBlock(config, view, id)).map(id => {
     const p = playerById(config, id)!;

@@ -100,6 +100,10 @@ export type ControlAction =
   | { type: 'opponentRunsCorrection'; inning: number; runs: number; note: string }
   | { type: 'endHalf'; reason: EndReason; note?: string }
   | { type: 'substitute'; slotId: string; playerId: string; note?: string }
+  /** B-221 (#45): move an unplayed slot down the in-game batting order (position is 1-based). */
+  | { type: 'lineupMove'; slotId: string; position: number }
+  /** B-221 (#45): a bench player joins as a new slot at the bottom before the lineup turns over. */
+  | { type: 'lineupAdd'; slotId: string; playerId: string; note?: string }
   /** v0.9.3 (SK-11): playerId runs for the runner on base (not a substitution). Only when the game's league rules allow courtesy runners. */
   | { type: 'courtesyRunner'; runnerId: string; playerId: string; note?: string }
   | { type: 'availability'; slotId: string; available: boolean; reason?: string }
@@ -142,6 +146,8 @@ export interface ViewState {
   inning: number; half: Half; status: 'active' | 'complete'; completionReason?: string;
   score: { us: number; opponent: number }; innings: readonly InningScore[];
   outs: number | null; bases: Readonly<Partial<Record<Base, Runner>>>;
+  /** B-221 (#45): the in-game batting order (slots may move or be added); config.lineup stays the frozen starting order. */
+  order: readonly LineupSlot[];
   cursor: number; membership: Readonly<Record<string, string>>; availability: Readonly<Record<string, { available: boolean; reason: string }>>;
   autoOuts: Readonly<Record<string, number>>; everInLineup: readonly string[]; departed: readonly string[];
   halfRuns: number; halfUnits: number; opponentMode: 'quick' | 'live'; quickScoreRecorded: boolean;
