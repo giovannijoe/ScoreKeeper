@@ -1073,6 +1073,18 @@ async function discardWorld(prefix: string) {
   for (const d of [b, v, a2]) assert.equal(d.local.game(id)?.events.length, 6, 'every member downloaded the game');
   return { w, a, b, v, a2, teamId, id, s };
 }
+test('#129: a team import sees a discard before this device updates its game index', async () => {
+  const { w, a, a2, teamId, id } = await discardWorld('discarded-import');
+  const fresh = `${id}-new`;
+  assert.equal(await a2.engine.discardForTeam(id), null);
+  assert.equal(a.engine.snapshot().index?.get(id)?.lifecycle, 'live', 'this device has not seen the discard yet');
+  assert.deepEqual(await a.engine.discardedImportIds(teamId, [id]), new Set([id]));
+  assert.deepEqual(await a.engine.discardedImportIds(teamId, [fresh, id]), new Set([id]));
+  assert.equal(a.engine.snapshot().index?.get(id)?.lifecycle, 'live', 'checking an import does not run sync');
+
+  w.cloud.offline = true;
+  assert.deepEqual(await a.engine.discardedImportIds(teamId, [id]), new Set(), 'with no cloud answer, the app can use its last known state');
+});
 test('D-77: after a team discard and one sync, every member device deletes its clean copy; device-only games stay', async () => {
   const { w, a, b, v, a2, teamId, id } = await discardWorld('d77a');
   const own = scoreMore(newGame('g-d77a-own'), 3); v.local.put(own);                         // a device-only game of the Viewer

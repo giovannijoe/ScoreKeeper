@@ -145,7 +145,7 @@ const CASE_TEXT: Record<string, string> = {
   C3: 'The cloud has plays this device does not have, scored after this device\'s last upload.',
   C4: 'Scoring was taken over by another device while this device was scoring offline.',
   C6: 'This device and the cloud have different plays after a common point.',
-  C7: 'The game was discarded for the team while this device had plays not yet uploaded.',
+  C7: 'The team discarded this game. This device kept a scorebook with changes the team hadn’t saved.',
   C10: 'The cloud was restored to an earlier point and is missing plays this device had already uploaded.',
   record: 'This team was changed on another device as well.',
 };
@@ -642,7 +642,7 @@ export function AccountSync({ cloud, teams, activeId, focusGame, busy, onBack, o
     if (!isCurrent()) return noAccess;
     if (cloudJson === null) return 'Your version was downloaded, but the cloud game could not be fetched, so nothing was changed.';
     if (onDownload(fileName({ label }, 'cloud-version'), cloudJson) === false) return 'The second download could not start, so nothing was changed.';
-    if (!window.confirm('Keep this device\u2019s game as a new cloud game?\n\nThe cloud game is not changed. It is discarded for the team when you are a Captain or Co-Captain; otherwise it stays until one of them discards it. Your device moves to the new game id, so the two files just downloaded are the record of both versions.')) return 'Both versions were downloaded. Nothing else changed.';
+    if (!window.confirm('Keep this device’s game as a new cloud game?\n\nThis publishes the scorebook saved on this device under a new game ID. If the earlier game is still listed and you are a Captain or Co-Captain, this also discards it for the team. Both scorebooks were downloaded.')) return 'Both versions were downloaded. Nothing else changed.';
     const r = await engine.keepMyGame(c.id, json, cloudJson, c.gameId === activeId || localId === activeId, onOpenGame);
     return typeof r === 'string' ? r : r.message;
   }, null);
@@ -676,6 +676,7 @@ export function AccountSync({ cloud, teams, activeId, focusGame, busy, onBack, o
       <p className="muted">Nothing was overwritten. Choose what to keep; you can download your version while you have team access.{visibleConflicts.some(c => !c.gameId && c.teamId) ? ` ${KEEP_HELP}` : ''}</p>
       <ul className="summary-list">{visibleConflicts.map(c => { const localId = conflictLocalGameId(c) ?? c.gameId; const g = visibleGames.find(x => x.gameId === localId) ?? visibleGames.find(x => x.gameId === c.gameId); const t = snap.teams.find(x => x.teamId === c.teamId); return <li key={c.id}>
         <strong>{c.gameId ? (g?.label ?? conflictGameLabel(c) ?? 'A game') : `Team ${t?.name ?? ''}`}</strong> · {CASE_TEXT[c.case] ?? c.case}
+        {c.case === 'C7' && hasRole(gameTeamRole(c.teamId), 'scorer') && ' Keep my game publishes this scorebook as a new team game.'}
         <div className="button-row">
           <button className="secondary small" onClick={() => void run(async () => await downloadConflict(c, g?.label ?? t?.name ?? 'conflict') ? 'Your version was saved as a file. Nothing else changed: the Conflict is still open.' : noAccess, c.id)}>Download my version</button>
           {/* D-77: a game discarded for the team has no team copy to use; Download my version and Keep my game stay. */}

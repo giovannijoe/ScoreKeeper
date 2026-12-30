@@ -1032,23 +1032,26 @@ export default function App() {
     const teamId = target && target !== 'device' ? target.teamId : null;
     const team = teamId ? importTargets().find(t => t.teamId === teamId) : undefined;
     if (teamId && (!team || !accountId)) { setError('This account cannot add games to that team. Ask a Captain for the Scorer role.'); return; }
-    const parsed = parseLibraryImport(await file.text(), importBackup, new Date().toISOString());
-    if (!parsed.ok) { setError(parsed.error); return; }
-    // D-77 (WP-3b): a game the team discarded is not added back from a file, to a team or to this device; a Captain restores it.
-    const games = parsed.games.filter(g => !teamDiscarded(g.state.config.id)), discarded = parsed.games.length - games.length;
     try {
+      const parsed = parseLibraryImport(await file.text(), importBackup, new Date().toISOString());
       if (!isCurrentAccount()) return;
+      if (!parsed.ok) { setError(parsed.error); return; }
+      const discardedInCloud = team ? await cloud?.engine?.discardedImportIds(team.teamId, parsed.games.map(g => g.state.config.id)) : undefined;
+      if (!isCurrentAccount()) return;
+      // D-77: the original ID stays discarded. Check the last known state too, including while offline.
+      const games = parsed.games.filter(({ state }) => !discardedInCloud?.has(state.config.id) && !teamDiscarded(state.config.id));
+      const discarded = parsed.games.length - games.length;
       const binding = team && accountId ? { userId: accountId, teamId: team.teamId } : undefined;
       const r = await importLibrary(binding ? games.map(g => ({ ...g, binding })) : games, await gameScope(), isCurrentAccount, { linkReadable: !!binding });
       await refreshLibrary(); setError('');
-      if (binding && r.linked) nudge();
+      if (binding && (r.linked || discardedInCloud?.size)) nudge();
       const missed = games.length - (r.linked ?? 0) - r.skippedActive;
       setInfo([`Imported ${r.added} new game${r.added === 1 ? '' : 's'}, updated ${r.updated}, ${r.unchanged} already here.`,
-        discarded ? `${discarded === 1 ? '1 game was' : `${discarded} games were`} discarded for the team, so not added back. A Captain can restore ${discarded === 1 ? 'it' : 'them'} under Access → Discarded games.` : '',
+        discarded ? `Skipped ${discarded} ${discarded === 1 ? 'game because the team discarded its ID' : 'games because the team discarded their IDs'}. A corrected scorebook needs a new game ID. A Captain can restore the ${discarded === 1 ? 'original' : 'originals'} under Access → Discarded games.` : '',
         team ? `${r.linked ?? 0} added to ${team.name}; they upload to the cloud when it can be reached.` : '',
         team && missed > 0 ? `${missed} already belong to another team or account and were left as they are.` : '',
         r.kept ? `${r.kept} kept as they are: this device has plays the file does not.` : '', r.skippedActive ? 'The game in progress was left as it is (use Restore to replace it).' : ''].filter(Boolean).join(' '));
-    } catch (e) { setError(e instanceof Error ? e.message : 'Games not imported.'); }
+    } catch (e) { if (isCurrentAccount()) setError(e instanceof Error ? e.message : 'Games not imported.'); }
   };
   const downloadGame = async (state: GameState) => {
     const id = state.config.id;

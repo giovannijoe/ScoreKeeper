@@ -1364,6 +1364,27 @@ export class SyncEngine {
   }
   /** When this device last read the team's games (null: never). */
   get lastChecked(): string | null { return this.snap.lastSyncAt; }
+  /** #129: an online team import checks the server before saving. If it is unreachable, the app uses its last known game index. */
+  async discardedImportIds(teamId: string, gameIds: readonly string[]): Promise<Set<string>> {
+    const discarded = new Set<string>();
+    if (!gameIds.length) return discarded;
+    this.assertAccount();
+    try {
+      if (gameIds.length === 1) {
+        const row = await this.ctx.gateway.gameDisposition(teamId, gameIds[0]);
+        if (row?.discarded_at) discarded.add(gameIds[0]);
+      } else {
+        const requested = new Set(gameIds);
+        for (const row of await this.ctx.gateway.listGames(teamId)) {
+          if (row.discarded_at && requested.has(row.id)) discarded.add(row.id);
+        }
+      }
+    } catch (e) {
+      if (!isGatewayError(e, 'unreachable')) throw e;
+    }
+    this.assertAccount();
+    return discarded;
+  }
   /** v0.9.4 (B-101): discard a game for the whole team (soft; the Captain can restore it). Null when done, else the reason in plain words. */
   async discardForTeam(gameId: string): Promise<string | null> {
     this.assertAccount();
