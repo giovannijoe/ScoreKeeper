@@ -350,9 +350,9 @@ for (const width of [360, 390]) {
       expect(await region.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
       await tap(page, 'More columns');
       if (scope === 'Game') {
-        await expect(headers).toHaveText([...compact, '2B', '3B', 'HR', 'SF', 'GIDP', 'TB']);
+        await expect(headers).toHaveText([...compact, 'PA', 'BB2', '2B', '3B', 'HR', 'HR(F)', 'HR(I)', 'SF', 'GIDP', 'TB']);
         await expect(region.getByRole('row', { name: /^TEAM/ }).getByRole('cell')).toHaveText(
-          ['3', '2', '2', '2', '0', '1', '0', '0', '1', '0', '0', '5']);
+          ['3', '2', '2', '2', '0', '1', '3', '0', '0', '0', '1', '0', '1', '0', '0', '5']);
         const summary = page.getByLabel('Batting summary');
         await expect(summary).toContainText('Giovanni 1');
         await expect(summary).toContainText('Giovanni 4, Mike 1');

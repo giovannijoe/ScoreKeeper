@@ -138,7 +138,7 @@ test.describe('Late players (B-221)', () => {
     await dialog(page).getByLabel('Actions for Pat').click();
     await dialog(page).getByRole('list', { name: 'Bench' }).getByRole('button', { name: 'Add to bottom of order', exact: true }).click();
     await tap(page, 'Add to lineup');
-    expect(await storedEventCount(page)).toBe(before + 3);
+    await expect.poll(() => storedEventCount(page)).toBe(before + 3);
     await tap(page, 'Batting order');
     await expect(dialog(page).getByRole('list', { name: 'Batting order' }).getByRole('listitem')).toHaveCount(11);
     await expect(slot(page, 11)).toContainText('11. Pat #20');
@@ -190,7 +190,7 @@ test.describe('Unavailable batters', () => {
     expect(await halfStat(page, 0)).toBe('0/3');
     expect((await statsRow(page, 'Mike')).PA).toBe('0');
     await openLineup(page);
-    await expect(slot(page, 1).getByText('Active', { exact: true })).toBeVisible();
+    await expect(slot(page, 1).getByText('At bat', { exact: true })).toBeVisible();
   });
   test('marking the batter who is due unavailable adds no out and asks for the umpire ruling (policy unresolved)', async ({ page }) => {
     await openGame(page, fixture());
