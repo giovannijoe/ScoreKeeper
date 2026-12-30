@@ -1,0 +1,78 @@
+{
+  "comment": "Issue plan for two v1.3.x items Giovanni asked for in chat on 2026-12-30: file reconciliation NEW-10 (Last 5 order and the season CSV's scope, D-98) and keep the word \"plan\" off screen (D-97). Applied by scripts/ops/gh-apply-issue-plan.mjs.",
+  "id": "v13-wording-last5-2026-12-30",
+  "repo": "giovannijoe/ScoreKeeper",
+  "owner": "giovannijoe",
+  "projectNumber": 1,
+  "source": "v1.3.x spec review, D-97 and D-98 (2026-12-30)",
+  "proposal": "docs/project/decisions.md",
+  "audit": "docs/audits/diamond-ledger-audit-reconciliation-2026-12-25.md",
+  "issues": [
+    {
+      "key": "N1",
+      "title": "Last 5 games follow game date and time, and the season CSV says which games it covers",
+      "labels": [
+        "type:design",
+        "area:stats",
+        "gate:needs-decision"
+      ],
+      "status": "Needs decision",
+      "priority": "P2",
+      "size": "S",
+      "decisions": [
+        "D-87",
+        "D-98"
+      ],
+      "schedule": "WP-4 in the v1.3.x spec, with #68",
+      "section": "WP-4, NEW-10",
+      "description": "Today a season's games are ordered newest date first, then by when each copy was last saved on this device (`sortGames` in `src/domain/library.ts:64`). Two games on one date, such as a doubleheader, can therefore swap places between devices, and Last 5 (`seasonView`, `library.ts:117`) can hold a different game on each device. D-98: Last 5 and the team's game order follow the game's date, newest first, then its time where the game has one. Time is optional: a scheduled game's time can be blank, and a quick game has none. The season CSV states which games it covers. This changes which games Last 5 counts, so it ships with WP-4 (#68) and `domain-rules.md` states the rule.",
+      "extra": [
+        [
+          "Question",
+          "How does a game without a time order against other games on the same date? Recommended: a game with a scheduled time orders by that time; a game without one orders by when its first play was recorded; a game with neither comes after those; the game ID breaks any remaining tie. Alternative: a game without a time orders after timed games on that date, by game ID."
+        ]
+      ],
+      "acceptance": [
+        "Two devices with the same team record list the same five games under Last 5, including a doubleheader on one date with and without times.",
+        "Games order newest date first, then by time where a game has one, then by the rule chosen for games without a time. The order never depends on when a copy was saved on a device.",
+        "The season CSV states the team, the season year, any filter applied (for example Last 5 games) and the number of games it covers.",
+        "Unit tests cover a doubleheader with and without times and the CSV scope; existing season CSV tests change only with this issue."
+      ],
+      "auditRefs": "WP-4, NEW-10",
+      "related": [
+        "#68"
+      ]
+    },
+    {
+      "key": "N2",
+      "title": "Say \"scheduled game\" on screen, never \"plan\"",
+      "labels": [
+        "type:wording",
+        "area:ui"
+      ],
+      "status": "Ready",
+      "priority": "P2",
+      "size": "S",
+      "decisions": [
+        "D-97"
+      ],
+      "schedule": "v1.3.x spec (Requirement 33), on any v1.3.x sub-branch",
+      "section": "Wording, D-97",
+      "description": "\"Plan\" is the internal name, in code and in the audits, for a scheduled team game: a game a Co-Captain or above schedules ahead with its opponent, date, optional time, side and lineup (`ScheduledPlan`, `scheduled_games`). On screen it is a scheduled game (\"Upcoming games\", \"Schedule Game\", \"Started\"). The word shows in two places today: Setup's \"Edit the plan\" button (`src/components/Setup.tsx:176`) and the message \"... Start it as an unscheduled game, or edit the plan.\" (`src/App.tsx:758`). D-97: user-facing text and accessible names never use \"plan\".",
+      "acceptance": [
+        "Setup's button reads \"Edit the scheduled game\", and the mismatch message ends \"or edit the scheduled game.\"",
+        "No user-visible text or accessible name on the Setup of a scheduled game uses the word \"plan\" (browser test).",
+        "Internal names in code, decisions and audits are unchanged."
+      ],
+      "related": [
+        "#94"
+      ]
+    }
+  ],
+  "comments": [
+    {
+      "issue": 68,
+      "body": "Note 2026-12-30, Kiro: reconciliation NEW-10 (WP-4) is filed as {{N1}}. D-98: Last 5 and the team's game order follow the game's date, newest first, then its time where it has one; how a game without a time orders on a shared date is open in {{N1}}. It ships with this issue."
+    }
+  ]
+}
