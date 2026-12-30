@@ -80,14 +80,14 @@ test('a late player marked unavailable can still move down, and the unavailable 
 });
 
 test('a slot that has had any turn cannot move: a plate appearance, a skip or an auto-out', () => {
-  rejects(play(game(), 'K'), { type: 'lineupMove', slotId: 's0', position: 5 });
+  rejects(play(game(), 'K'), { type: 'lineupMove', slotId: 's0', position: 2 });
   let skip = exec(policy('skip'), { type: 'availability', slotId: 's0', available: false });
   skip = exec(skip, { type: 'slotSkip', slotId: 's0' });
-  rejects(skip, { type: 'lineupMove', slotId: 's0', position: 5 });
+  rejects(skip, { type: 'lineupMove', slotId: 's0', position: 2 });
   let auto = exec(policy('auto-out', 'once'), { type: 'availability', slotId: 's0', available: false });
   auto = exec(auto, { type: 'absentOut', slotId: 's0' });
-  rejects(auto, { type: 'lineupMove', slotId: 's0', position: 5 });
-  assert.ok(accepted(auto, { type: 'lineupMove', slotId: 's1', position: 5 }), 'the next slot has not batted yet');
+  rejects(auto, { type: 'lineupMove', slotId: 's0', position: 2 });
+  assert.ok(accepted(auto, { type: 'lineupMove', slotId: 's1', position: 3 }), 'the next slot has not batted yet');
 });
 
 test('no slot can move once the lineup has turned over', () => {
@@ -101,6 +101,12 @@ test('no slot can move once the lineup has turned over', () => {
 test('invalid move targets are refused and change nothing', () => {
   const s = game();
   for (const position of [4, 2, 0, 11, 2.5, -1]) rejects(s, { type: 'lineupMove', slotId: 's3', position });
+  // Audit (PR #119): only one place down or the bottom (D-86); two down, or a missing position, never changes the order.
+  for (const position of [6, 7, 9]) rejects(s, { type: 'lineupMove', slotId: 's3', position });
+  rejects(s, { type: 'lineupMove', slotId: 's0', position: 3 });
+  rejects(s, { type: 'lineupMove', slotId: 's3' } as unknown as Action);
+  rejects(s, { type: 'lineupMove', slotId: 's3', position: null } as unknown as Action);
+  assert.deepEqual(move(s, 's3', 5).view.order.map(x => x.slotId).slice(3, 5), ['s4', 's3']);
   rejects(s, { type: 'lineupMove', slotId: 'nope', position: 10 });
   rejects(end(s), { type: 'lineupMove', slotId: 's3', position: 10 });
 });
@@ -208,6 +214,19 @@ test('a pending coed walk option expires only when the change alters the next el
   const moved = move(s, 's1', 10);
   assert.equal(moved.view.entitlement, undefined);
   assert.equal(moved.view.lastEntitlement?.status, 'expired');
+  // Audit (PR #119): a skip-mode absent slot between the walk and the woman who chooses. A later move or a late arrival leaves
+  // her the next eligible batter, so her choice stays.
+  const skipCoed = () => {
+    let x = game({ categories: ['M', 'M', 'F', 'M', 'F', 'M', 'F', 'M', 'F', 'F', 'F', 'M'],
+      gameplay: g => ({ ...g, absence: { policy: 'skip', repeat: 'each-turn', stat: 'pending' }, coed: { enabled: true, trigger: 'male-before-female', femaleOptionOuts: [0, 1, 2] } }) });
+    x = exec(x, { type: 'availability', slotId: 's1', available: false, reason: 'late' });
+    return play(x, 'BB');
+  };
+  const walked = skipCoed();
+  assert.equal(walked.view.entitlement?.playerId, 'p2', 'the walk looked through the absent slot');
+  assert.equal(move(walked, 's5', 10).view.entitlement?.status, 'pending', 'a later move keeps her choice');
+  assert.equal(add(walked, 'p10').view.entitlement?.status, 'pending', 'a late arrival keeps her choice');
+  assert.equal(move(walked, 's2', 4).view.entitlement, undefined, 'moving her own slot changes the next turn: the choice expires');
 });
 
 test('the next game rolls the final in-game order, including a moved slot and a late arrival', () => {

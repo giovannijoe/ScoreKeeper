@@ -1,6 +1,6 @@
 import type { GameConfig, LineupSlot, Player, PlayerStats, ViewState } from './types.ts';
 type LineupView = Pick<ViewState, 'cursor' | 'membership' | 'availability' | 'autoOuts'> &
-  Partial<Pick<ViewState, 'order' | 'status' | 'activity' | 'plateAppearances' | 'bases' | 'departed'>>;
+  Partial<Pick<ViewState, 'order' | 'status' | 'activity' | 'plateAppearances' | 'bases' | 'departed' | 'entitlement'>>;
 const orderOf = (config: GameConfig, view: LineupView): readonly LineupSlot[] => view.order ?? config.lineup;
 export const slotAt = (config: GameConfig, index: number, order: readonly LineupSlot[] = config.lineup): LineupSlot =>
   order[((index % order.length) + order.length) % order.length];
@@ -24,7 +24,8 @@ export function canMoveDown(config: GameConfig, view: LineupView, slotId: string
   const index = order.findIndex(s => s.slotId === slotId);
   if (index < 0 || view.status !== 'active' || lineupTurnedOver(view as ViewState)) return false;
   const to = position ?? order.length;
-  if (!Number.isSafeInteger(to) || to <= index + 1 || to > order.length) return false;
+  // D-86: one place down, or to the bottom; nothing else (audit: slot 1 to slot 3 was accepted).
+  if (!Number.isSafeInteger(to) || (to !== index + 2 && to !== order.length) || to <= index + 1) return false;
   return index >= view.cursor;
 }
 /** B-221 (#45): may this bench player join as a new bottom slot? Re-entry legality is checked by the engine (a note is required
@@ -65,6 +66,14 @@ export function nextEligibleTurn(config: GameConfig, view: LineupView, fromIndex
     if (absenceTreatment(config, view, slot.slotId) !== 'skip') return { index, slotId: slot.slotId, playerId: view.membership[slot.slotId], intervening: true };
   }
   return null;
+}
+/** B-221 (#45): a pending coed walk choice still belongs to the next eligible turn after a lineup change (the same rule
+ *  entitlementAfterBB2 uses: skip-mode absent slots are looked through). */
+export function entitlementStillDue(config: GameConfig, view: LineupView & Pick<ViewState, 'entitlement'>): boolean {
+  const e = view.entitlement;
+  if (!e || e.status !== 'pending') return true;
+  const next = nextEligibleTurn(config, view, view.cursor);
+  return !!next && !next.intervening && next.slotId === e.slotId && next.playerId === e.playerId;
 }
 /** v0.9.3 (F6): a batter's line in THIS game for the Now / On deck / In the hole strip, e.g. "2-for-3, 2 RBI".
  *  Hits for at-bats always; RBI and walks only when there are some. Before the first plate appearance: "First time up". */

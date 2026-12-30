@@ -70,6 +70,10 @@ export function rollPreview({ config, view }: GameState, batting: readonly strin
     added: [...remaining],
   };
 }
+/** #76: a preview names each player from today's roster, else from the source game's roster; never an internal id. */
+export function previewName(id: string, today: readonly { id: string; name: string }[], source: GameState): string {
+  return today.find(p => p.id === id)?.name ?? source.config.roster.find(p => p.id === id)?.name ?? 'Unknown player';
+}
 /** Replay already accounts for undo, skips and completed turns. An unfinished
  * appearance still owns the cursor. Never infer it from PA totals or stats. */
 export function rollPreviousLineup(state: GameState, batting: readonly string[]): string[] | null {

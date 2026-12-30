@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import type { Team } from '../domain/teams.ts';
 import type { GameState } from '../domain/types.ts';
-import { rollPreview } from '../domain/rollingLineup.ts';
+import { previewName, rollPreview } from '../domain/rollingLineup.ts';
 
 export const PreviousGame = createContext<((team: Team, date: string) => Promise<GameState | null>) | null>(null);
 
@@ -21,7 +21,7 @@ export function RollPreviousLineup({ team, date, ids, apply }: {
   }, [load, team, date]);
   const preview = source ? rollPreview(source, ids) : null;
   const order = preview?.order;
-  const name = (id: string) => team.players.find(p => p.id === id)?.name ?? id;
+  const name = (id: string) => source ? previewName(id, team.players, source) : id;
   const names = (list: readonly string[]) => list.length ? list.map(name).join(', ') : 'none';
   const note = failed ? 'Could not read the previous game on this device.'
     : source === undefined ? 'Checking saved games…'

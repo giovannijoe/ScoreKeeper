@@ -4,7 +4,7 @@ import type {
 } from './types.ts';
 import { awardDestinations, availableActions, capFor, defaultRbi, groundForceDP, HIT_BASES, isCaught, isOurHalf, requiredBatterKind, sacFlyEligible, sacFlyRuleOf, TIMING_KINDS, validatePlayRules } from './rules.ts';
 import { bbAward, entitlementAfterBB2 } from './coed.ts';
-import { absenceTreatment, allUnavailable, canAddLateArrival, canMoveDown, currentBatterId, dueSlot, isAvailable, lineupTurnedOver, playerName } from './lineup.ts';
+import { absenceTreatment, allUnavailable, canAddLateArrival, canMoveDown, currentBatterId, dueSlot, entitlementStillDue, isAvailable, lineupTurnedOver, playerName } from './lineup.ts';
 import { allowanceCount as allowanceCountFor, fenceGate, fenceHalf, fenceHeadroom } from './fence.ts';
 import { gameplayProblems, verifySnapshotHashes } from './profiles.ts';
 import { courtesyBlock, courtesyChecks, courtesyRulesOf, runnerLabel, runnerPerson } from './courtesy.ts';
@@ -478,10 +478,11 @@ function applyControl(config: GameConfig, view: MutableView, id: string, at: str
       assert(!lineupTurnedOver(view), 'The lineup has turned over; the batting order cannot change this game.');
       const index = view.order.findIndex(s => s.slotId === action.slotId);
       assert(index >= 0, 'Unknown lineup slot.');
-      assert(canMoveDown(config, view, action.slotId, action.position), 'Only a slot that has not had a turn can move down.');
+      assert(Number.isSafeInteger(action.position), 'Choose where the slot moves: one place down or to the bottom.');
+      assert(canMoveDown(config, view, action.slotId, action.position), 'Only a slot that has not had a turn can move, one place down or to the bottom.');
       const [slot] = view.order.splice(index, 1);
       view.order.splice(action.position - 1, 0, slot);
-      if (view.entitlement?.status === 'pending' && currentBatterId(config, view) !== view.entitlement.playerId) expireEntitlement(view, 'batting order changed');
+      if (!entitlementStillDue(config, view)) expireEntitlement(view, 'batting order changed');
       return unit('lineupMove', `Lineup: ${name(view.membership[action.slotId])} moves to slot ${action.position} in the batting order. No plate appearance or out.`, { playerIds: [view.membership[action.slotId]] });
     }
     case 'lineupAdd': {
@@ -496,7 +497,7 @@ function applyControl(config: GameConfig, view: MutableView, id: string, at: str
       view.order.push({ slotId: action.slotId, playerId: action.playerId });
       view.membership[action.slotId] = action.playerId;
       if (!view.everInLineup.includes(action.playerId)) view.everInLineup.push(action.playerId);
-      if (view.entitlement?.status === 'pending' && currentBatterId(config, view) !== view.entitlement.playerId) expireEntitlement(view, 'batting order changed');
+      if (!entitlementStillDue(config, view)) expireEntitlement(view, 'batting order changed');
       return unit('lineupAdd', `Lineup: ${name(action.playerId)} joins at the bottom of the batting order (slot ${view.order.length}). No plate appearance or out.${action.note ? ` Note: ${action.note}` : ''}`, { playerIds: [action.playerId] });
     }
     case 'substitute': {

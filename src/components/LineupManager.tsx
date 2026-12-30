@@ -151,7 +151,7 @@ export function LineupManager({ state, disabled, readOnly, run, error, onClose, 
           {candidates.map(p => <li key={p.id}>
             <Identity player={p} coed={g.coed.enabled} />
             <span className="badge">{onBase.has(p.id) ? 'On base' : v.departed.includes(p.id) ? 'Re-entry' : 'Bench'}</span>
-            {!edit && <RowMenu label={`Actions for ${p.name}`}>
+            {!edit && !onBase.has(p.id) && <RowMenu label={`Actions for ${p.name}`}>
               {!onBase.has(p.id) && <button disabled={locked} onClick={() => begin('substitute', undefined, p.id)}><SwapIcon />Substitute player</button>}
               {canAddLateArrival(c, v, p.id) && <button disabled={locked} onClick={() => { setNote(''); setEdit({ kind: 'add', slotId: '', replacement: p.id }); }}>Add to bottom of order</button>}
             </RowMenu>}
