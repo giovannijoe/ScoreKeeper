@@ -2,6 +2,10 @@ import { expect, test } from '@playwright/test';
 import { account, claim, countAppends, endGame, handOff, libraryPlayIds, play, saved, snapshot, sync } from '../pilot/app.ts';
 import { localCopy } from '../pilot/scenarios/discard.ts';
 import { lastTypes, moveSecondBatterDown } from '../pilot/scenarios/lineup.ts';
+import { expectDeviceOnly, keepOnThisDevice, sameNameGame, seasonTotals } from '../pilot/scenarios/season.ts';
+import { SEASON_GAMES, seasonGame } from './fixtures.ts';
+import { backupJson } from '../../src/domain/export.ts';
+import { libraryExportJson } from '../../src/domain/library.ts';
 import { switchAccountAndOpenSetup } from '../pilot/scenarios/setup.ts';
 import { SIM_URL, activeId, allow, cloudEvents, device, email, makeTeam, nextSeq, signIn, startFor, strikeout } from './cloud-support.ts';
 
@@ -130,5 +134,45 @@ test('pilot check 11 moves the due batter down and the cloud accepts the same pl
     await expect.poll(() => cloudEvents(page, id)).toBe(local.length);
   } finally {
     await context.close();
+  }
+});
+test('pilot check 12: both devices show the team season from its cloud record; a same-name device game never counts (WP-4, #123)', async ({ browser }) => {
+  test.setTimeout(150_000);
+  const owner = email('pilot-season'), team = `QA-Season-${nextSeq()}`, run = `${Date.now().toString(36)}-${nextSeq()}`;
+  const a = await device(browser), b = await device(browser);
+  try {
+    await allow(a.page, owner);
+    await signIn(a.page, owner);
+    await makeTeam(a.page, team);
+    await sync(a.page);
+    await saved(a.page);
+    // Two Final games join the team's cloud record (D-67 import from the team's Games).
+    const finals = SEASON_GAMES.slice(0, 2).map((spec, i) => seasonGame({ ...spec, id: `pilot-season-${i}-${run}` }));
+    await a.page.getByRole('navigation', { name: 'App views' }).getByRole('link', { name: 'HOME', exact: true }).click();
+    await a.page.getByRole('list', { name: 'My Teams', exact: true }).getByRole('button', { name: `Open ${team}` }).click();
+    await a.page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Games', exact: true }).click();
+    await a.page.getByLabel('Import games (JSON)').setInputFiles({ name: 'games.json', mimeType: 'application/json',
+      buffer: Buffer.from(libraryExportJson(finals.map(g => ({ gameId: g.config.id, savedAt: '2026-11-20T12:00:00.000Z', json: backupJson(g) })), '2026-11-20T12:00:00.000Z')) });
+    await expect(a.page.getByRole('status').filter({ hasText: /^Imported / })).toContainText(`2 added to ${team}`);
+    for (const g of finals) await expect.poll(() => cloudEvents(a.page, g.config.id), { timeout: 30_000 }).toBe(g.events.length);
+    await sync(a.page);
+    await signIn(b.page, owner);
+    await sync(b.page);
+    await saved(b.page);
+    const year = '2026';
+    const first = await seasonTotals(a.page, team, year);
+    expect(first.games).toBe(2);
+    await expect.poll(async () => (await seasonTotals(b.page, team, year)).games, { timeout: 30_000 }).toBe(2);
+    expect(await seasonTotals(b.page, team, year)).toEqual(first);
+    // A finished game named like the team, kept on this device only: a season grouped by team name would count it.
+    const dummy = sameNameGame(team, year, run);
+    await keepOnThisDevice(b.page, dummy);
+    await sync(b.page); await sync(a.page);
+    expect(await seasonTotals(b.page, team, year)).toEqual(first);
+    expect(await seasonTotals(a.page, team, year)).toEqual(first);
+    await expectDeviceOnly(b.page, team, year, dummy);
+    expect(await cloudEvents(b.page, dummy.config.id)).toBe(0);
+  } finally {
+    await Promise.all([a.context.close(), b.context.close()]);
   }
 });
