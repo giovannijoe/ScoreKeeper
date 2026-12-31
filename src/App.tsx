@@ -1496,6 +1496,7 @@ export default function App() {
   const openEarly = activeGame && !stopped && (ours || game?.view.opponentMode === 'live')
     ? () => { setEarlyNote(''); setDialog('early'); } : undefined;
   // D-91: the read-only Game page. It selects a source, reads it, and never writes the scoring slot.
+  // Resume (#141) is the one exception the page offers: like Home's Resume, it opens a game this device controls through openGame.
   const gamePageId = gamePage?.gameId ?? null;
   const gamePageIndex = gamePageId ? cloud?.snap?.index?.get(gamePageId) ?? null : null;
   const gamePageSlot = !!gamePageId && gameVisible && game?.config.id === gamePageId;
@@ -1649,7 +1650,7 @@ export default function App() {
               role={gamePageRole} lifecycle={gamePageLifecycle} holder={gamePageHolder} teamGame={gamePageTeamGame}
               reopened={reopenedCopy(gamePageIndex, gamePageState.view.status === 'complete')}
               busy={disabled} onBack={gamePageBack} onView={gamePageView} onSaveFile={() => openGameFile(gamePageState)}
-              onDownloadCsv={downloadCsv} onResume={() => { if (gamePageSlot) setTab('score'); }}
+              onDownloadCsv={downloadCsv} onResume={() => { if (gamePageSlot) setTab('score'); else if (gamePageId) void resumeGameId(gamePageId); }}
               onClaim={() => { if (gamePageId && gamePageTeamGame) void become('claim', gamePageId, gamePageState).catch(e => setError(e instanceof Error ? e.message : 'Not claimed.')); }}
               onTakeOver={() => { if (gamePageId && gamePageTeamGame) void become('take-over', gamePageId, gamePageState).catch(e => setError(e instanceof Error ? e.message : 'Not taken over.')); }}
               onReopen={() => { if (gamePageId) void cloud?.engine?.reopen(gamePageId).then(why => why ? setError(why) : setInfo('Reopened. A scorer can now claim it.')).catch(e => setError(e instanceof Error ? e.message : 'Not reopened.')); }}

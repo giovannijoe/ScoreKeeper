@@ -500,4 +500,37 @@ test.describe('v1.3.x Game page review fixes (#82)', () => {
       await expect(gamePage(page).getByRole('button', { name: 'Discard for the team' })).toHaveCount(0);
     } finally { await context.close(); }
   });
+  test('G19: Resume on the Game page opens a game this device controls that is not the open game (#141, Requirement 10.6)', async ({ browser }) => {
+    test.setTimeout(90_000);
+    const { page, context } = await device(browser);
+    const quickGame = async (opponent: string) => {
+      await goHome(page);
+      await tap(page, 'Start Quick Game');
+      await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
+      await page.getByLabel('Opponent').fill(opponent); await page.getByLabel('Game date').fill('2026-12-29');
+      await tap(page, 'Next · lineup →'); await tap(page, 'Next · confirm league rules →');
+      await page.getByRole('group', { name: 'ROE for this game' }).getByRole('button', { name: 'ROE OFF' }).click();
+      await tap(page, 'Start game →');
+      await expect(scoreRegion(page)).toBeVisible();
+      await strikeout(page);
+      return activeId(page);
+    };
+    try {
+      const address = email('g19');
+      await allow(page, address);
+      await signIn(page, address);
+      page.on('dialog', d => void d.accept());
+      // Two device-only games: the first moves to Stats → Games, still unfinished, when the second starts.
+      const first = await quickGame('First Owls');
+      const second = await quickGame('Second Owls');
+      expect(second).not.toBe(first);
+      await page.goto(gamePageHref(first));
+      const resume = gamePage(page).getByRole('button', { name: 'Resume', exact: true });
+      await expect(resume).toBeVisible();
+      // Red before: Resume acted only for the game in the slot, so nothing happened.
+      await resume.click();
+      await expect(scoreRegion(page)).toBeVisible({ timeout: 15_000 });
+      await expect.poll(() => activeId(page)).toBe(first);
+    } finally { await context.close(); }
+  });
 });
