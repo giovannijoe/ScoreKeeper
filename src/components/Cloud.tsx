@@ -168,6 +168,8 @@ export function useScorerRole(gateway: CloudGateway | null | undefined, teamId: 
 
 /** Who is scoring the open game, and what this user may do about it. Play buttons stay disabled unless this device holds it. */
 /** The take-over prompt in Score and on the Game page (one wording for one action). */
+/** The reopen prompt in Game info and on the Game page (D-104 (2)). */
+export const REOPEN_CONFIRM = 'Reopen this Final game for the team? A scorer can then claim it and record corrections. The reopening is recorded with your name.';
 export const TAKE_OVER_CONFIRM = 'Take over scoring on this device? Plays the other device has not uploaded yet will not be added automatically; they stay on that device as a conflict copy.';
 export function ScoringElsewhere({ game, role, isMe, scorerRole, busy, onBecome, onLoadNewer }: { game: GameSync; role: Role | null; isMe: boolean; scorerRole?: Role | null; busy: boolean; onBecome: (mode: 'claim' | 'take-over') => void; onLoadNewer: (() => void) | null }) {
   const final = game.row?.status === 'complete';   // v0.9.4 (B-106): a Final game is never claimed or taken over

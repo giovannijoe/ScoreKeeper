@@ -61,6 +61,8 @@ export interface TeamDashboardProps {
   planStart?: (team: Team, plan: ScheduledPlan) => PlanStart | null;
   /** v1.2.4 (#100): a started plan's game from the game index. */
   linkedGame?: (gameId: string) => Pick<GameIndexEntry, 'teamId' | 'lifecycle'> | null;
+  /** D-104: a game as the lists show it (a reopened team game is in progress). Season figures keep the copy's own summary. */
+  shownGame?: (summary: LibrarySummary) => LibrarySummary;
   onRetryLink?: (team: Team, plan: ScheduledPlan) => void;
   startProblem?: string | null;
 }
@@ -106,6 +108,7 @@ export function TeamDashboard({
   onRetryLink,
   startProblem,
   linkedGame,
+  shownGame = summary => summary,
 }: TeamDashboardProps) {
   const caps = teamCapabilities({ role, isOwner, deviceOnly });
   const badge = teamBadge({ role, isOwner, deviceOnly });
@@ -123,7 +126,7 @@ export function TeamDashboard({
     ?? String(new Date().getFullYear());
   const view = seasonView(teamGames, seasonKey(team.name, `${seasonYear}-01-01`));
   const kpis = view?.kpis;
-  const recent = sorted.filter(game => isFinalGame(game)).slice(0, 3);
+  const recent = sorted.filter(game => isFinalGame(shownGame(summaryOf(game)))).slice(0, 3);
   const action = primaryTeamAction({ team, games: teamGames, openGame, nextPlan }, caps, !startProblem || !!nextStart);
   const resumeTarget = openGame && !isFinalGame(openGame)
     ? openGame
@@ -149,7 +152,7 @@ export function TeamDashboard({
   const current = canEdit ? (edit?.draft ?? team) : team;
   const dirty = canEdit && edit !== null;
   const stale = canEdit && edit !== null && !sameSavedTeam(edit.baseline, team);
-  const gameSummaries = useMemo<LibrarySummary[]>(() => games.map(game => game.summary), [games]);
+  const gameSummaries = useMemo<LibrarySummary[]>(() => games.map(game => shownGame(game.summary)), [games, shownGame]);
 
   const keepDraft = (next: { draft: Team; baseline: Team; token: string | null }): string | null => {
     setErrors([]);

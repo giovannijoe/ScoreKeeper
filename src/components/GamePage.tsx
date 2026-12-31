@@ -7,7 +7,7 @@ import { hasRole } from '../sync/gateway.ts';
 import type { Role } from '../sync/gateway.ts';
 import type { GameActions, GameHolder, GameLifecycle } from '../sync/permissions.ts';
 import { BoxScore, dateText } from './BoxScore.tsx';
-import { TAKE_OVER_CONFIRM } from './Cloud.tsx';
+import { REOPEN_CONFIRM, TAKE_OVER_CONFIRM } from './Cloud.tsx';
 import { Scorebook } from './Panels.tsx';
 
 export interface GamePageProps {
@@ -18,6 +18,8 @@ export interface GamePageProps {
   lifecycle: GameLifecycle;
   holder: GameHolder;
   teamGame: boolean;
+  /** D-104: the plays are Final while the team has reopened the game. */
+  reopened?: boolean;
   busy?: boolean;
   onBack: () => void;
   onView: (view: GamePageView) => void;
@@ -53,7 +55,7 @@ export function GamePage(props: GamePageProps) {
       <button type="button" className="quiet small" onClick={props.onBack}>← Back</button>
     </div>
     <h1>{matchup(state.config)}</h1>
-    <p className="muted"><span className="badge">{state.view.status === 'complete' ? 'Final' : 'In progress'}</span> {dateText(state.config.date)}</p>
+    <p className="muted"><span className="badge">{props.reopened ? 'Reopened' : state.view.status === 'complete' ? 'Final' : 'In progress'}</span> {dateText(state.config.date)}</p>
     <div className="seg side-pill stats-tabs" role="group" aria-label="Game page views">
       {(['summary', 'plays', 'file'] as const).map(key => <button key={key} type="button" aria-pressed={view === key}
         onClick={() => props.onView(key)}>{key === 'summary' ? 'Summary' : key === 'plays' ? 'Play-by-play' : 'Game file'}</button>)}
@@ -79,7 +81,7 @@ export function GamePage(props: GamePageProps) {
         {actions.resume.allowed && <button type="button" className="primary" disabled={props.busy} onClick={props.onResume}>Resume</button>}
         {actions.claim.allowed && <button type="button" className="secondary" disabled={props.busy} onClick={props.onClaim}>Score this game</button>}
         {takeOverOffered && <button type="button" className="secondary" disabled={props.busy || disabled(actions.takeOver)} aria-describedby={describedBy(actions.takeOver)} onClick={() => { if (window.confirm(TAKE_OVER_CONFIRM)) props.onTakeOver?.(); }}>Take over scoring</button>}
-        {reopenOffered && <button type="button" className="secondary" disabled={props.busy || disabled(actions.reopen)} aria-describedby={describedBy(actions.reopen)} onClick={props.onReopen}>Reopen this game</button>}
+        {reopenOffered && <button type="button" className="secondary" disabled={props.busy || disabled(actions.reopen)} aria-describedby={describedBy(actions.reopen)} onClick={() => { if (window.confirm(REOPEN_CONFIRM)) props.onReopen?.(); }}>Reopen this game</button>}
         {teamGame && <button type="button" className="danger" disabled={props.busy || disabled(actions.discardTeam)} aria-describedby={describedBy(actions.discardTeam)} onClick={props.onDiscardTeam}>Discard for the team</button>}
         {!teamGame && actions.discardDevice.allowed && <button type="button" className="danger" disabled={props.busy} onClick={props.onDiscardDevice}>Discard from this device</button>}
         {teamGame && actions.removeDownload.allowed && <button type="button" className="secondary" onClick={props.onDiscardDevice}>Remove from this device</button>}

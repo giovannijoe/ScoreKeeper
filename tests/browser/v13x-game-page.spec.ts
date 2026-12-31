@@ -2,6 +2,7 @@
 // Red-first: written before the code, each test fails on feature/v1.3.x at 36e238e at its first new step, named in the
 // verification map of .kiro/specs/v1.3.x-team-game-navigation/requirements.md. Viewing must never write the scoring slot.
 import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { activeId, allow, device, email, LOCAL_URL, nextSeq, phone, signIn, startFor, strikeout } from './cloud-support.ts';
 import { backup, fixture, play, SEASON_GAMES, seasonGame } from './fixtures.ts';
@@ -265,12 +266,14 @@ test.describe('v1.3.x Game page for team games (signed in)', () => {
     } finally { await a.context.close(); }
   });
 
-  test('G14: after Reopen on the Game page, Take over opens the game in Score so the scorer can end it again (#82, D-27)', async ({ browser }) => {
+  test('G14: a reopened game shows in one place on every device, and Take over opens it in Score to end it again (#82, D-27, D-104)', async ({ browser }) => {
     const ownerEmail = email('g14-owner'), team = `G14 ${nextSeq()}`;
     const a = await device(browser), a2 = await device(browser);
+    const inList = (page: Page, name: string) => listItem(page.getByRole('list', { name, exact: true }), 'Reopen Owls');
     try {
       await syncedCloudTeam(a.page, ownerEmail, team);
-      await startFor(a.page, team, { opponent: 'Reopen Owls', date: '2026-12-29' });
+      await schedulePlan(a.page, team, 'Reopen Owls', '2026-12-29');
+      await startPreparedGame(a.page, team, 'Reopen Owls');
       const id = await activeId(a.page);
       await strikeout(a.page);
       await endGame(a.page);
@@ -278,12 +281,27 @@ test.describe('v1.3.x Game page for team games (signed in)', () => {
       await signIn(a2.page, ownerEmail);
       await syncNow(a2.page);
       await a2.page.goto(gamePageHref(id));
+      let asked = '';
+      a2.page.once('dialog', d => { asked = d.message(); void d.accept(); });
       await gamePage(a2.page).getByRole('button', { name: 'Reopen this game' }).click();
       const takeOver = gamePage(a2.page).getByRole('button', { name: 'Take over scoring' });
       await expect(takeOver).toBeEnabled({ timeout: 30_000 });
+      expect(asked).toMatch(/^Reopen this Final game for the team\?/);
+      // D-104: the plays still end the game, but the team reopened it, so it is listed in one place only.
+      await expect(gamePage(a2.page).getByText('Reopened', { exact: true })).toBeVisible();
+      await expect(gamePage(a2.page).getByText('Final', { exact: true })).toHaveCount(0);
+      await syncNow(a.page);
+      await goHome(a.page);
+      await expect(inList(a.page, 'In progress')).toBeVisible({ timeout: 30_000 });
+      await expect(inList(a.page, 'Recent scores')).toHaveCount(0);
+      await openTeamFromHome(a.page, team);
+      await teamSection(a.page, 'Games').click();
+      await expect(inList(a.page, 'Started scheduled games')).toBeVisible();
+      await expect(inList(a.page, 'Final games')).toHaveCount(0);
+      await a2.page.goto(gamePageHref(id));
       // Red before the fix: Take over moved scoring but left the person on the Game page.
       a2.page.once('dialog', d => void d.accept());
-      await takeOver.click();
+      await gamePage(a2.page).getByRole('button', { name: 'Take over scoring' }).click();
       await expect(scoreRegion(a2.page)).toBeVisible({ timeout: 30_000 });
       expect(await activeId(a2.page)).toBe(id);
       // The plays are still Final: undo the ending in the Scorebook, then end the game again.
@@ -295,6 +313,11 @@ test.describe('v1.3.x Game page for team games (signed in)', () => {
       await expect(gamePage(a2.page).getByText('Final', { exact: true })).toBeVisible();
       await expect(gamePage(a2.page).getByRole('button', { name: 'Reopen this game' })).toBeEnabled({ timeout: 30_000 });
       await expect(gamePage(a2.page).getByRole('button', { name: 'Take over scoring' })).toHaveCount(0);
+      await syncNow(a.page);
+      await openTeamFromHome(a.page, team);
+      await teamSection(a.page, 'Games').click();
+      await expect(inList(a.page, 'Started scheduled games')).toHaveCount(0, { timeout: 30_000 });
+      await expect(inList(a.page, 'Final games')).toBeVisible();
     } finally { await a.context.close(); await a2.context.close(); }
   });
 

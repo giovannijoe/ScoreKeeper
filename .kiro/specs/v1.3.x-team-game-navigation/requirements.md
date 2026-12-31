@@ -228,7 +228,8 @@ The Game_Page reuses today's labels: "Reopen this game", "Take over scoring", "S
 5. A Captain SHALL also get Take over on a live game, per the existing take-over rule, and Restore on a team-discarded game (D-25). [G5, G6, G9]
 6. WHEN Scoring_Here for that game, THE Game_Page SHALL offer Resume. [G5]
 7. A guest or device-only game SHALL get its device actions (Save game file, Discard from this device). [G7]
-8. "Take over scoring" SHALL ask the same confirmation as Score, and "Score this game" SHALL be offered to a Scorer when nobody scores a live team game. Either one SHALL then open the game in Score, so a reopened Final can be corrected and ended again (D-27; found in device acceptance, #82). [G14]
+8. "Take over scoring" SHALL ask the same confirmation as Score, and "Score this game" SHALL be offered to a Scorer when nobody scores a live team game. Either one SHALL then open the game in Score, so a reopened Final can be corrected and ended again (D-27; found in device acceptance, #82). Reopen SHALL ask the same confirmation as Game info (D-104). [G14]
+9. WHEN a team has reopened a Final game and the cloud holds every play this device has, Home, the team's Games and Recent results SHALL list it as in progress only, and the Game_Page badge SHALL read "Reopened", until the game is Final again (D-104). Stats → Games and the season follow D-79 with #68. [G14]
 
 ### Requirement 11: Followed live games
 

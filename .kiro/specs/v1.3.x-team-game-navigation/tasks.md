@@ -129,7 +129,8 @@
 - [x] B10. Device-acceptance fixes on the Game page (#82)
   - Take over scoring confirms as Score does, then opens the game in Score; "Score this game" claims a live game nobody scores (`gameActions.claim`). Test G14 failed on the old wiring at the step where Score opens.
   - The Summary, Play-by-play and Game file views use the Stats tab pill (`.seg.side-pill.stats-tabs`) so they fit on one row at 360px and 390px. Test G13.
-  - _Requirements: 10.8, 30.8_
+  - D-104: a reopened team game follows the cloud until it is Final again (`shownLifecycle`, `shownSummary`, `reopenedCopy` in `src/sync/gameIndex.ts`) on Home, the team's Games and Recent results and the Game page badge; Reopen on the Game page confirms. Tests `v13x-reopened-game.test.ts` and G14.
+  - _Requirements: 10.8, 10.9, 30.8_
 
 ## C. `v1.3.2` WP-4 team season (#68, #69, #121, #122, #123, #124, #132)
 
