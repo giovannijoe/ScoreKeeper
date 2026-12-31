@@ -34,10 +34,10 @@ test.describe('v1.2.5 copy states and discard everywhere', () => {
       await signIn(a2.page, ownerEmail);
       await tap(a2.page, 'Sync now');
       await goHome(a2.page);
-      const unfinished = a2.page.getByRole('list', { name: 'Unfinished games' }).getByRole('listitem').filter({ hasText: 'Discard Owls' });
-      await expect(unfinished).toBeVisible({ timeout: 30_000 });
-      await unfinished.getByRole('button', { name: 'Resume' }).click();
-      await expect(a2.page.getByRole('status', { name: 'Scoring authority' })).toBeVisible({ timeout: 30_000 });
+      const live = a2.page.getByRole('list', { name: 'Live in my teams' }).getByRole('listitem').filter({ hasText: 'Discard Owls' });
+      await expect(live).toBeVisible({ timeout: 30_000 });
+      await live.getByRole('button', { name: 'Follow' }).click();
+      await expect(a2.page.getByRole('region', { name: 'Game page' })).toBeVisible();
       // #46: a live followed copy says it holds the team's plays (the scorer's phone keeps "Cloud Saved").
       await expect(pill(a2.page)).toHaveText('Synced', { timeout: 30_000 });
       // The scorer ends the game; one sync brings the Final to the follower (WP-3a).
@@ -49,20 +49,19 @@ test.describe('v1.2.5 copy states and discard everywhere', () => {
       await expect(a.page.getByText('Final', { exact: true })).toBeVisible();
       await expect(pill(a.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
       await syncNow(a2.page); await back(a2.page);
-      await gameTab(a2.page, 'Score').click();
       await expect(a2.page.getByText('Final', { exact: true })).toBeVisible({ timeout: 30_000 });
       // #46: the downloaded copy says it is the team's.
       await expect(pill(a2.page)).toHaveText('Synced', { timeout: 30_000 });
-      // #84: Game ⋯, the post-game box score and Stats → Games offer the same enabled Discard to the Captain who follows.
-      await tap(a2.page, 'Game ⋯');
-      await expect(dialog(a2.page).getByRole('button', { name: 'Discard this game', exact: true })).toBeEnabled();
-      await dialog(a2.page).getByRole('button', { name: 'Cancel and close' }).click();
-      await gameTab(a2.page, 'Box Score').click();
-      await expect(a2.page.getByRole('button', { name: 'Discard game', exact: true })).toBeEnabled();
-      await openGameStats(a2.page);
+      // #84: Game ⋯, the post-game box score and the Game page offer the same enabled Discard to the Captain who follows.
+      await tap(a.page, 'Game ⋯');
+      await expect(dialog(a.page).getByRole('button', { name: 'Discard this game', exact: true })).toBeEnabled();
+      await dialog(a.page).getByRole('button', { name: 'Cancel and close' }).click();
+      await gameTab(a.page, 'Box Score').click();
+      await expect(a.page.getByRole('button', { name: 'Discard game', exact: true })).toBeEnabled();
+      await appNav(a2.page).getByRole('link', { name: 'STATS', exact: true }).click();
       await a2.page.getByRole('group', { name: 'Stats views' }).getByRole('button', { name: 'Games', exact: true }).click();
       await a2.page.getByRole('button', { name: /Discard Owls/ }).first().click();
-      const discard = a2.page.getByRole('button', { name: 'Discard game', exact: true });
+      const discard = a2.page.getByRole('region', { name: 'Game page' }).getByRole('button', { name: 'Discard for the team', exact: true });
       await expect(discard).toBeEnabled();
       // #46: the prompt offers the team-wide discard, not only this device.
       const prompts: string[] = [];

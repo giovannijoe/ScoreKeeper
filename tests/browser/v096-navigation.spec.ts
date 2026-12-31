@@ -223,8 +223,8 @@ test.describe('v0.9.6 navigation', () => {
 
       await page.locator('a.brand').click();
       await expect(page).toHaveURL(path('home'));
-      await expect(page.getByRole('list', { name: 'My Teams' })).toContainText(team);
-      await expect(page.getByRole('list', { name: 'Unfinished games' })).toContainText('Northside Owls');
+      await expect(page.getByRole('list', { name: 'My Teams', exact: true })).toContainText(team);
+      await expect(page.getByRole('list', { name: 'Scoring here' })).toContainText('Northside Owls');
 
       await offlineReady(page);
       await page.reload(); // first activation does not claim the existing client
@@ -235,8 +235,8 @@ test.describe('v0.9.6 navigation', () => {
       await expect(page).toHaveURL(path('home'));
       await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
       await expectAppNav(page, 'HOME');
-      await expect(page.getByRole('list', { name: 'My Teams' })).toContainText(team);
-      await expect(page.getByRole('list', { name: 'Unfinished games' })).toContainText('Northside Owls');
+      await expect(page.getByRole('list', { name: 'My Teams', exact: true })).toContainText(team);
+      await expect(page.getByRole('list', { name: 'Scoring here' })).toContainText('Northside Owls');
       await expect(page.getByRole('button', { name: 'Resume' })).toBeVisible();
     } finally {
       await context.close();

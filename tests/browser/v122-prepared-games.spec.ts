@@ -19,7 +19,7 @@ async function openTeam(page: Page, team: string, section: 'Games' | 'Roster' | 
   // App_Nav is not shown on Setup or in a game; the brand link goes Home from anywhere.
   await page.locator('a.brand').click();
   await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
-  await page.getByRole('list', { name: 'My Teams' }).getByRole('listitem').filter({ hasText: team }).getByRole('button', { name: `Open ${team}` }).click();
+  await page.getByRole('list', { name: 'My Teams', exact: true }).getByRole('listitem').filter({ hasText: team }).getByRole('button', { name: `Open ${team}` }).click();
   await expect(page.getByRole('heading', { name: team, exact: true })).toBeVisible();
   await page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: section, exact: true }).click();
 }

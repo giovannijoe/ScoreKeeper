@@ -148,9 +148,9 @@ test.describe('Copy that follows the real state', () => {
     await openGame(page, fixture());
     const about = page.locator('details.about');
     await about.locator('summary').click();
-    await expect(about).toContainText('Save game file (JSON)');
+    await expect(about).toContainText('Save game file');
     await tap(page, 'Game ⋯');
-    await expect(page.getByRole('button', { name: 'Save game file (JSON)' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Save game file' })).toBeVisible();
   });
   test('the status strip no longer carries the offline-shell message; About says what is true about saving and offline use', async ({ page }) => {
     await openSetup(page);

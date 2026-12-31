@@ -74,7 +74,7 @@ export async function syncedCloudTeam(page: Page, address: string, team: string)
 /** Opens the team from Home → My Teams (an entry path that exists today) and returns its team ID. */
 export async function openTeamFromHome(page: Page, team: string): Promise<string> {
   await goHome(page);
-  const item = page.getByRole('list', { name: 'My Teams' }).getByRole('listitem').filter({ hasText: team });
+  const item = page.getByRole('list', { name: 'My Teams', exact: true }).getByRole('listitem').filter({ hasText: team });
   await expect(item).toBeVisible({ timeout: 30_000 });
   await item.getByRole('button', { name: `Open ${team}` }).click();
   await expect(page.getByRole('heading', { name: team, exact: true })).toBeVisible();

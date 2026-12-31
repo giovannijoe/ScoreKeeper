@@ -86,7 +86,7 @@ test('cloud screens: Home, Team Overview, sign in, account and team access, unsy
   await strikeout(a.page); await expect(pill(a.page)).toHaveText('Cloud Saved');
   await a.page.locator('a.brand').click();
   await expect(a.page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
-  await expect(a.page.getByRole('list', { name: 'My Teams' })).toContainText(team);
+  await expect(a.page.getByRole('list', { name: 'My Teams', exact: true })).toContainText(team);
   await shot(a.page, 'home-dashboard');
   await tap(a.page, `Open ${team}`);
   await expect(a.page.getByRole('heading', { name: team, exact: true })).toBeVisible();

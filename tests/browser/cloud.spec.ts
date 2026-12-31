@@ -95,18 +95,27 @@ test.describe('Two devices', () => {
     await expect(pill(a.page)).toHaveText('Cloud Saved');
     // 4. The game survives closing the browser, signing out and reopening.
     await a.page.close(); a.page = await a.context.newPage(); await a.page.goto('./');
+    // D-93: a Final in the slot no longer takes the launch; Home lists the game under Recent finals.
+    await expect(a.page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+    const recent = a.page.getByRole('list', { name: 'Recent finals' }).getByRole('listitem').filter({ hasText: 'Northside Owls' });
+    await recent.getByRole('button', { name: 'View game' }).click();
     await expect(a.page.getByText('Final', { exact: true })).toBeVisible(); await expect(pill(a.page)).toHaveText('Cloud Saved');
     a.page.once('dialog', d => void d.accept());
     await openAccount(a.page); await tap(a.page, 'Sign out');
     await expect(a.page.getByRole('region', { name: 'Sign in' })).toBeVisible();
     await back(a.page);
-    await expect(a.page.getByRole('heading', { name: 'Scorebook belongs to another account' })).toBeVisible();
+    await expect(a.page.getByRole('heading', { name: 'Game not available' })).toBeVisible();
+    await expect(a.page.getByText("This game isn't available to this account.")).toBeVisible();
     await a.page.reload();
-    await expect(a.page.getByRole('heading', { name: 'Scorebook belongs to another account' })).toBeVisible();
-    await openAccount(a.page); await a.page.getByLabel('Email').fill(owner); await tap(a.page, 'Email me a code');
+    await expect(a.page.getByRole('heading', { name: 'Game not available' })).toBeVisible();
+    await a.page.goto('./#/account');
+    await a.page.getByLabel('Email').fill(owner); await tap(a.page, 'Email me a code');
     const returnedCode = (await (await a.page.request.get(`${SIM_URL}/__sim/otp?email=${encodeURIComponent(owner)}`)).json()).code as string;
     await a.page.getByLabel('6-digit code').fill(returnedCode); await tap(a.page, 'Sign in', { exact: true });
-    await back(a.page); await gameTab(a.page, 'Score').click();
+    await expect(a.page.getByText(`Signed in as ${owner}`)).toBeVisible();
+    await a.page.goto('./');
+    await expect(a.page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+    await a.page.getByRole('list', { name: 'Recent finals' }).getByRole('listitem').filter({ hasText: 'Northside Owls' }).getByRole('button', { name: 'View game' }).click();
     await expect(a.page.getByText('Final', { exact: true })).toBeVisible();
     // 5. An authorized teammate sees the game and its statistics.
     await openAccount(b.page); await tap(b.page, 'Sync now');
@@ -260,7 +269,7 @@ test.describe('Two devices', () => {
       await peer.goto('./'); await openGameStats(peer);
       await peer.getByLabel('Team and season').selectOption({ label: `${team} · 2026 (1 game)` });
       const gamesTab = peer.getByRole('group', { name: 'Stats views' }).getByRole('button', { name: 'Games', exact: true });
-      const sharedGame = peer.getByRole('heading', { name: /Northside Owls/ });
+      const sharedGame = peer.getByRole('heading', { name: /Northside Owls/, level: 1 });
       const localGame = peer.getByRole('button', { name: /Local Foxes/ });
       await gamesTab.click(); await tap(peer, /Northside Owls/);
       await expect(sharedGame).toBeVisible();
@@ -279,6 +288,7 @@ test.describe('Two devices', () => {
       await expect(sharedGame).toHaveCount(0, { timeout: 15_000 });
       await expect(peer.getByRole('button', { name: 'Download JSON backup' })).toHaveCount(0);
       // A confirmed access change can remount Stats; the peer stays on this page without a reload.
+      await peer.goto('./#/stats');
       await gamesTab.click();
       await expect(localGame).toBeVisible();
       await expect(peer.getByRole('button', { name: /Northside Owls/ })).toHaveCount(0);

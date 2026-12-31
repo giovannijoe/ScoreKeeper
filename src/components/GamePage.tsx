@@ -49,7 +49,7 @@ export function GamePage(props: GamePageProps) {
       <button type="button" className="quiet small" onClick={props.onBack}>← Back</button>
     </div>
     <h1>{matchup(state.config)}</h1>
-    <p className="muted">{dateText(state.config.date)} · {state.view.status === 'complete' ? 'Final' : 'In progress'}</p>
+    <p className="muted"><span className="badge">{state.view.status === 'complete' ? 'Final' : 'In progress'}</span> {dateText(state.config.date)}</p>
     <div className="seg side-pill" role="group" aria-label="Game page views">
       {(['summary', 'plays', 'file'] as const).map(key => <button key={key} type="button" aria-pressed={view === key}
         onClick={() => props.onView(key)}>{key === 'summary' ? 'Summary' : key === 'plays' ? 'Play-by-play' : 'Game file'}</button>)}

@@ -72,7 +72,7 @@ test.describe('v1.3.x Game page on this device (signed out)', () => {
     await freezeClock(page);
     await openWithLibrary(page, PAST, current());
     await tap(page, 'Game ⋯');
-    // Red today: Game ⋯ offers "Save game file (JSON)" and saves diamond-ledger-v0.5-backup.json.
+    // On v1.3.x before the fix, Game ⋯ offered "Save game file (JSON)" and saved diamond-ledger-v0.5-backup.json.
     const own = dialog(page).getByRole('button', { name: 'Save game file', exact: true });
     await expect(own).toBeVisible();
     const [ownFile] = await Promise.all([page.waitForEvent('download'), own.click()]);
@@ -94,6 +94,8 @@ test.describe('v1.3.x Game page on this device (signed out)', () => {
       await fresh.goto('./');
       await expect(fresh.getByRole('heading', { name: '1 · Game' })).toBeVisible();
       await fresh.locator('input[type=file]').setInputFiles({ name: file.suggestedFilename(), mimeType: 'application/json', buffer: Buffer.from(json) });
+      await expect(fresh.getByText('● Saved on this device')).toBeVisible();
+      await expect(fresh.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
       await expect.poll(() => storedActiveId(fresh)).toBe('season-3');
       expect((await storedGame(fresh)).events).toEqual(PAST[2].events);
     } finally { await context.close(); }
@@ -119,10 +121,17 @@ test.describe('v1.3.x Game page for team games (signed in)', () => {
       await schedulePlan(a.page, team, 'Entry Owls', '2026-12-29');
       await startPreparedGame(a.page, team, 'Entry Owls');
       const id = await activeId(a.page);
+      // The Started card opens the live game's Game page; the game stays open for scoring.
+      await openTeamFromHome(a.page, team);
+      await teamSection(a.page, 'Games').click();
+      await listItem(a.page.getByRole('list', { name: 'Started scheduled games' }), 'Entry Owls').getByRole('button', { name: 'Open game' }).click();
+      await expect(a.page).toHaveURL(gamePageUrl(id));
+      await expect(gamePage(a.page).getByRole('heading', { name: /Entry Owls/, level: 1 })).toBeVisible();
+      await a.page.goto('./'); // D-93: this device is scoring, so the bare launch returns to Score.
+      await expect(a.page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
       await strikeout(a.page);
       await endGame(a.page);
       await goHome(a.page);
-      // Red today: Home's "Recent scores" cannot be tapped (IA-05).
       const recentGame = listItem(a.page.getByRole('list', { name: 'Recent finals' }), 'Entry Owls').getByRole('button', { name: 'View game' });
       await expect(recentGame).toBeVisible();
       await recentGame.click();
@@ -133,16 +142,13 @@ test.describe('v1.3.x Game page for team games (signed in)', () => {
       await teamSection(a.page, 'Games').click();
       await listItem(a.page.getByRole('list', { name: 'Final games' }), 'Entry Owls').getByRole('button', { name: 'View game' }).click();
       await expect(a.page).toHaveURL(gamePageUrl(id));
-      expect(await gamePage(a.page).innerText()).toBe(seen);
-      await openTeamFromHome(a.page, team);
-      await teamSection(a.page, 'Games').click();
-      await listItem(a.page.getByRole('list', { name: 'Started scheduled games' }), 'Entry Owls').getByRole('button', { name: 'Open game' }).click();
-      await expect(a.page).toHaveURL(gamePageUrl(id));
+      await expect(gamePage(a.page).getByRole('heading', { name: /Entry Owls/, level: 1 })).toBeVisible();
       expect(await gamePage(a.page).innerText()).toBe(seen);
       await appLink(a.page, 'STATS').click();
       await statsView(a.page, 'Games').click();
       await a.page.getByRole('button', { name: /Entry Owls/ }).first().click();
       await expect(a.page).toHaveURL(gamePageUrl(id));
+      await expect(gamePage(a.page).getByRole('heading', { name: /Entry Owls/, level: 1 })).toBeVisible();
       expect(await gamePage(a.page).innerText()).toBe(seen);
     } finally { await a.context.close(); }
   });
