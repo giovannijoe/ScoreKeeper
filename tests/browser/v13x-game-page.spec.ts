@@ -28,7 +28,7 @@ test.describe('v1.3.x Game page on this device (signed out)', () => {
     await tap(page, /^vs Harbour Hawks/);
     // Red today: Stats → Games opens its own inline box score at #/game/stats.
     await expect(page).toHaveURL(gamePageUrl('season-3', 'summary'));
-    await expect(gamePage(page).getByRole('heading', { name: 'vs Harbour Hawks' })).toBeVisible();
+    await expect(gamePage(page).getByRole('heading', { name: 'vs Harbour Hawks', exact: true })).toBeVisible();
     await expect(gamePageView(page, 'Summary')).toHaveAttribute('aria-pressed', 'true');
     await expect(gamePage(page).locator('table.line-score')).toBeVisible();
     await expect(gameNav(page)).toBeVisible();
@@ -127,7 +127,7 @@ test.describe('v1.3.x Game page for team games (signed in)', () => {
       await expect(recentGame).toBeVisible();
       await recentGame.click();
       await expect(a.page).toHaveURL(gamePageUrl(id));
-      await expect(gamePage(a.page).getByRole('heading', { name: /Entry Owls/ })).toBeVisible();
+      await expect(gamePage(a.page).getByRole('heading', { name: /Entry Owls/, level: 1 })).toBeVisible();
       const seen = await gamePage(a.page).innerText();
       await openTeamFromHome(a.page, team);
       await teamSection(a.page, 'Games').click();
