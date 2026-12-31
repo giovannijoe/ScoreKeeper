@@ -1382,7 +1382,9 @@ export default function App() {
   const gamePageIndex = gamePageId ? cloud?.snap?.index?.get(gamePageId) ?? null : null;
   const gamePageSlot = !!gamePageId && gameVisible && game?.config.id === gamePageId;
   const gamePageLibraryRow = gamePageId ? (library ?? []).find(row => row.gameId === gamePageId) ?? null : null;
-  const gamePageTeamId = gamePageIndex?.teamId ?? (gamePageId ? savedGameTeamIds[gamePageId] ?? null : null);
+  // The game's own team: the sync index, this device's binding for the copy (slot or library), or Home's bindings.
+  const gamePageTeamId = gamePageIndex?.teamId
+    ?? (gamePageId ? statsGameTeamIds.get(gamePageId) ?? savedGameTeamIds[gamePageId] ?? null : null);
   const gamePageTeamGame = !!gamePageTeamId;
   let gamePageReadable = gamePageSlot || !!gamePageLibraryRow;
   if (!gamePageReadable && gamePageTeamId) {
