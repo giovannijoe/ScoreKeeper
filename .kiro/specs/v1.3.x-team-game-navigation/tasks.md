@@ -203,6 +203,11 @@
   - In `docs/ux/design-system.md`, update the Stats and Team Dashboard paragraphs.
   - _Requirements: 1.6, 30.8_
 
+- [ ] C10. The season and lists follow the team's cloud record on every device (D-105)
+  - Write first: `v13x-team-season.test.ts` cases for counted games this device does not hold and the `fetch` list; a `sync-engine.test.ts` case where a removed Final is fetched into the sync cache, stays out of the library and replays offline through `seasonStates`; a `v13x-team-season.spec.ts` case where a Final removed from this device still counts and lists, shows no "N of M" line, and a Captain discards it for the team from Stats.
+  - `teamSeasonGames` counts every Final cloud game of the team; the engine fetches the `fetch` games each sync; Stats, the team dashboard and the season CSV use those copies; the coverage line is removed.
+  - _Requirements: 1.1, 1.3, 3.1, D-105_
+
 ## D. `v1.3.3` WP-7 team screen, Home and return to scoring (#70, #72, #85, #71, #131)
 
 - [ ] D1. Create the `v1.3.3` sub-branch with its red-first tests

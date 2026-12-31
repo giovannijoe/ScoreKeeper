@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { gameIndex } from '../../src/sync/gameIndex.ts';
 import type { GameIndexInput, LocalCopy } from '../../src/sync/gameIndex.ts';
 import type { CloudGameRow } from '../../src/sync/gateway.ts';
-import { countsForSeason, coverageNote, statsChoices, teamSeasonGames, teamSeasonYears } from '../../src/sync/teamSeason.ts';
+import { acceptedHere, countsForSeason, statsChoices, teamSeasonGames, teamSeasonYears } from '../../src/sync/teamSeason.ts';
 
 const T = 'team-qa', OTHER = 'team-other';
 const row = (id: string, over: Partial<CloudGameRow> = {}): CloudGameRow => ({
@@ -18,7 +18,7 @@ const index = (rows: CloudGameRow[], local: LocalCopy[], extra: Partial<GameInde
 const dates = (map: Record<string, string>) => (gameId: string) => map[gameId] ?? null;
 const DATE = dates({ f1: '2026-06-01', f2: '2026-06-08', f3: '2026-06-15', old: '2025-08-01', live: '2026-06-20', gone: '2026-06-22', reopened: '2026-06-25', behind: '2026-06-26', unproven: '2026-06-27', dev: '2026-06-02', theirs: '2026-06-03' });
 
-test('D-79: the season counts only Final, not discarded games of the team whose complete log is accepted and on this device', () => {
+test('D-79, D-105: the season counts every Final, not discarded game of the team’s cloud record, whatever this device holds', () => {
   const ix = index([
     row('f1'), row('f2'), row('f3'), row('old'),
     row('live', { status: 'active', result: null }),
@@ -30,34 +30,33 @@ test('D-79: the season counts only Final, not discarded games of the team whose 
   ], [
     copy('f1'), copy('f2'), copy('old'), copy('live', { final: false, plays: 10 }), copy('gone'),
     copy('reopened'), // the copy's plays still end the game; the row says the team reopened it (D-104)
-    copy('behind'), // 10 of the 12 accepted plays: not proven until the next download
+    copy('behind'), // 10 of the 12 accepted plays
     copy('unproven', { unsent: null }),
     copy('dev', { team: undefined, deviceTeamId: 'device-team' }),
     copy('theirs', { team: { teamId: OTHER, uploads: false } }),
   ]);
   const season = teamSeasonGames(ix, T, '2026', DATE);
-  assert.deepEqual(season.counted, ['f1', 'f2']);
-  assert.equal(season.listed, 5, 'f1, f2, f3 (not here), behind and unproven are the Final games of the record in 2026');
-  assert.equal(season.missing, 1, 'f3 is listed but not on this device');
-  assert.deepEqual(teamSeasonGames(ix, T, '2025', DATE).counted, ['old']);
+  assert.deepEqual(season.counted, ['behind', 'f1', 'f2', 'f3', 'unproven'], 'f3 is not on this device and still counts (D-105)');
+  // The accepted log of these is not this device's copy, so the engine fetches it into its sync cache.
+  assert.deepEqual(season.fetch, [{ gameId: 'behind', version: 12 }, { gameId: 'f3', version: 10 }, { gameId: 'unproven', version: 10 }]);
+  assert.deepEqual(teamSeasonGames(ix, T, '2025', DATE), { counted: ['old'], fetch: [] });
   assert.deepEqual(teamSeasonGames(ix, OTHER, '2026', DATE).counted, ['theirs']);
-  assert.deepEqual(teamSeasonGames(ix, 'device-team', '2026', DATE), { counted: [], listed: 0, missing: 0 }, 'a device team has no season');
+  assert.deepEqual(teamSeasonGames(ix, 'device-team', '2026', DATE), { counted: [], fetch: [] }, 'a device team has no season');
   assert.deepEqual(teamSeasonYears(ix, T, DATE), ['2026', '2025']);
-  assert.equal(coverageNote(season), '2 of 5 games are on this device.');
-  assert.equal(coverageNote({ counted: ['a'], listed: 1 }), null);
 });
 
-test('D-79: plays the team has not accepted, a Conflict or an unsent tail keep a game out of the season until they are accepted', () => {
+test('D-79, D-105: the season counts the team’s accepted log; a copy with unsent plays or a Conflict is replaced by the accepted copy', () => {
   const rows = [row('f1'), row('f2')];
   const unsent = index(rows, [copy('f1', { plays: 11, unsent: 1, team: { teamId: T, uploads: true } }), copy('f2')]);
-  assert.deepEqual(teamSeasonGames(unsent, T, '2026', DATE).counted, ['f2'], 'unsent plays show on the game, never in the season');
+  assert.deepEqual(teamSeasonGames(unsent, T, '2026', DATE), { counted: ['f1', 'f2'], fetch: [{ gameId: 'f1', version: 10 }] },
+    'unsent plays show on the game; the season counts the 10 accepted plays');
   const conflict = index(rows, [copy('f1'), copy('f2')], { conflicts: new Set(['f2']) });
   const entry = conflict.get('f2')!;
   assert.equal(entry.copy, 'needs-review');
-  assert.equal(countsForSeason(entry), true, 'the accepted log is what counts: a Conflict copy with no unsent play equals the record');
-  // Once accepted (the next sync), the same game counts.
-  const accepted = index([row('f1', { version: 11 }), row('f2')], [copy('f1', { plays: 11 }), copy('f2')]);
-  assert.deepEqual(teamSeasonGames(accepted, T, '2026', DATE).counted, ['f1', 'f2']);
+  assert.equal(countsForSeason(entry), true, 'a Final game of the record counts');
+  assert.equal(acceptedHere(entry), true, 'a Conflict copy with every accepted play and none unsent is the accepted log');
+  // A live row never counts, wherever its plays are (D-79).
+  assert.equal(countsForSeason(index([row('l', { status: 'active' })], []).get('l')!), false);
 });
 
 test('D-87 (1): two devices with the same team record count the same games, even when one holds a same-name device game', () => {
@@ -75,10 +74,10 @@ test('#122: offline, the season is what the last sync recorded (the cached rows)
   // The engine builds the index from the team cache while offline. The same rows give the same season.
   const cached = [row('f1'), row('f2')];
   const offline = index(cached, [copy('f1'), copy('f2'), copy('f3', { team: { teamId: T, uploads: true }, unsent: 10 })]);
-  assert.deepEqual(teamSeasonGames(offline, T, '2026', DATE).counted, ['f1', 'f2'], 'a game scored offline is not in the season yet');
+  assert.deepEqual(teamSeasonGames(offline, T, '2026', DATE).counted, ['f1', 'f2'], 'a game scored offline is not in the season yet (no row)');
   const online = index([...cached, row('f3', { scorer_user_id: 'u1', scorer_device_id: 'd1' })], [copy('f1'), copy('f2'), copy('f3', { team: { teamId: T, uploads: true } })]);
   assert.deepEqual(teamSeasonGames(online, T, '2026', DATE).counted, ['f1', 'f2', 'f3']);
-  assert.deepEqual(teamSeasonGames(null, T, '2026', DATE), { counted: [], listed: 0, missing: 0 }, 'no index yet: nothing counted');
+  assert.deepEqual(teamSeasonGames(null, T, '2026', DATE), { counted: [], fetch: [] }, 'no index yet: nothing counted');
 });
 
 test('D-87 (2): Stats offers a season only for cloud teams; device and guest games are grouped by name and year without one', () => {
@@ -107,10 +106,9 @@ test('D-87 (2): Stats offers a season only for cloud teams; device and guest gam
   assert.deepEqual(guest.map(c => c.gameIds), [['dummy', 'f1'], ['f2'], ['theirs'], ['dev']], 'by name and year, as before D-87');
 });
 
-test('D-87: a cloud team with Final games none of which are on this device still has a season entry, with its coverage', () => {
+test('D-105: a cloud team whose Final games are none of them on this device still has its season: all are fetched', () => {
   const ix = index([row('f1'), row('f2')], []);
   const [choice] = statsChoices({ games: [], index: ix, cloudTeams: [{ teamId: T, name: 'QA Team' }], cloudTeamOf: () => null, dateOf: DATE });
   assert.ok(choice.kind === 'cloud');
-  assert.deepEqual([choice.season.counted, choice.season.listed, choice.season.missing, choice.gameIds], [[], 2, 2, []]);
-  assert.equal(coverageNote(choice.season), '0 of 2 games are on this device.');
+  assert.deepEqual([choice.season.counted, choice.season.fetch.map(f => f.gameId), choice.gameIds], [['f1', 'f2'], ['f1', 'f2'], []]);
 });

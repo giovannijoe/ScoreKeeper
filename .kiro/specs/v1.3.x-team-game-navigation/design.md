@@ -45,7 +45,7 @@ WP-6 also merges the in-progress lists into one "In progress" card and names "Sc
 | Domain | `src/domain/rollingLineup.ts` | Source by team ID with the D-99 order, never a name match or event time (WP-4) |
 | Sync | `src/sync/permissions.ts` | `gameActions(input)` and the `restoreGames` capability. Takes over `mayReopen` (`gameIntegrity.ts:9`) and the take-over rule now inline in `Cloud.tsx:172-175` |
 | Sync | `src/sync/gamePage.ts` (new, pure) | `gamePageSource` chooses where a Game page reads its game from |
-| Sync | `src/sync/teamSeason.ts` (new, pure) | `teamSeasonGames`: the game IDs a cloud team's season counts, and its coverage (WP-4) |
+| Sync | `src/sync/teamSeason.ts` (new, pure) | `teamSeasonGames`: the game IDs a cloud team's season counts, and those this device must fetch (WP-4, D-105) |
 | Sync | `src/sync/engine.ts` | `peekGame(gameId, options)`: a read-only fetch with no cache or library write. `teamFetchedAt(teamId)` for the offline label |
 | Sync | `src/sync/gameParity.ts` | Removed (WP-4, #124) |
 | Components | `GamePage.tsx` (new) | The Game page (WP-6) |
@@ -144,15 +144,11 @@ The three views:
 
 ## Team record and season (WP-4, Requirements 1 to 5)
 
-**Counted games (D-87, D-79).** `teamSeasonGames(index, teamId, year, dateOf)` returns `{ counted, listed, missing }`.
-- A listed game counts when all of these hold:
-  - `lifecycle === 'final'`;
-  - `acceptedVersion !== null`;
-  - the local copy's plays equal `acceptedVersion`;
-  - `unsent === 0`.
-  - These fields come from `GameIndexEntry`, `gameIndex.ts:39-53`.
-- A game with unproven plays (`unsent === null`) or plays the Server lacks does not count until proven.
-- `missing` counts listed Finals whose plays are not on the device, so the season shows "N of M games are on this device" (reconciliation WP-4 coverage).
+**Counted games (D-87, D-79, amended by D-105).** `teamSeasonGames(index, teamId, year, dateOf)` returns `{ counted, fetch }`.
+- Every listed game of the team counts when `lifecycle === 'final'` and `acceptedVersion !== null` (from `GameIndexEntry`, `gameIndex.ts`), whatever this device holds. A reopened game is live again (D-104) and leaves the season until Final.
+- `fetch` lists the counted games whose accepted log is not this device's copy (no copy, a removed copy, a behind or unproven copy, or unsent plays). During each sync the engine downloads and verifies those games into its sync cache (`downloadGame`, the game cache, never the library), and `engine.seasonStates` replays them from the cache, also offline. A device's removal choice keeps the library copy away; it never changes the season (D-105 (3)).
+- No coverage line is shown (D-105 (2)). Stats → Games and the team's lists include these cached games, so a Captain can open each one's Game page and discard it for the team (D-105 (4)).
+- Superseded: the first version counted only games whose local plays equalled `acceptedVersion` with `unsent === 0`, and showed "N of M games are on this device".
 
 **Season view.**
 - `seasonView(all, scope, filter)` takes `scope = { teamId, teamName, year, gameIds, timeOf }` in place of the name key (`library.ts:113-117`).

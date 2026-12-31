@@ -1305,3 +1305,27 @@ test('WP-4 (D-87, #122): a teammate counts the team’s accepted Final game, nev
   for (const d of [a, b]) assert.deepEqual(teamSeasonGames(d.engine.snapshot().index, 't-season', year, dateOf).counted, ['g-season']);
   assert.equal(await b.engine.teamFetchedAt('t-season'), NOW, 'the time of the last team read (the offline label)');
 });
+test('D-105: a Final team game removed from this device is fetched into the sync cache for the season, stays out of the library and replays offline', async () => {
+  const { teamSeasonGames } = await import('../../src/sync/teamSeason.ts');
+  const w = world(); const a = w.device(w.owner, 'a'), v = w.device(w.viewer, 'v');
+  await a.engine.shareTeam(team('t-105')); await invite(w, a, 't-105', w.viewer, 'viewer');
+  const final = exec(scoreMore(newGame('g-105'), 5), { type: 'endGame', reason: 'umpire', treatment: 'actual', note: 'Rain' });
+  a.local.score(final); await a.engine.assign('g-105', 't-105'); await a.engine.syncNow();
+  await v.engine.syncNow(); assert.ok(v.local.game('g-105'));
+  // The viewer removes it from this device (the old "Discard from this device"), and the cache is cleared to prove the fetch.
+  await v.engine.forget('g-105'); v.local.drop('g-105');
+  await v.ctx.store.putGameCache(v.ctx.userId, { ...(await v.ctx.store.getGameCache(v.ctx.userId, 'g-105'))!, events: [], hashes: [] });
+  await v.engine.syncNow();
+  assert.equal(v.local.game('g-105'), undefined, 'the library copy stays removed (D-105 (3): removal only frees storage)');
+  const year = final.config.date.slice(0, 4), dateOf = () => final.config.date;
+  const season = teamSeasonGames(v.engine.snapshot().index, 't-105', year, dateOf);
+  assert.deepEqual(season.counted, ['g-105'], 'the team record still counts it');
+  assert.deepEqual(season.fetch, [{ gameId: 'g-105', version: final.events.length }]);
+  w.cloud.offline = true;
+  const copies = await v.engine.seasonStates(season.fetch);
+  assert.deepEqual(copies.get('g-105')?.events.map(e => e.id), final.events.map(e => e.id), 'the accepted plays, read from the cache offline');
+  assert.equal(copies.get('g-105')?.view.status, 'complete');
+  // A copy the cache does not hold at that version is not returned (never a partial game).
+  assert.equal((await v.engine.seasonStates([{ gameId: 'g-105', version: final.events.length + 1 }])).size, 0);
+  w.cloud.offline = false;
+});

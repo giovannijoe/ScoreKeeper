@@ -205,3 +205,33 @@ test.describe('WP-4 offline season, labels and Add to team', () => {
     }
   });
 });
+test.describe('D-105 the season and lists follow the team record on every device', () => {
+  test('a Final removed from this device still counts and lists, with no "N of M" line; a Captain discards it for the team from Stats', async ({ browser }) => {
+    test.setTimeout(180_000);
+    const owner = email('d105'), team = `D105 ${nextSeq()}`, games = finals(run());
+    const a = await device(browser), b = await device(browser);
+    try {
+      await teamWithGames(a.page, owner, team, games);
+      await signIn(b.page, owner);
+      await syncNow(b.page); await saved(b.page);
+      await expect.poll(async () => (await seasonTotals(b.page, team, YEAR)).games, { timeout: 30_000 }).toBe(2);
+      // Remove the first game from this device only.
+      b.page.on('dialog', d => void d.accept());
+      await b.page.goto(`./#/games/${encodeURIComponent(games[0].config.id)}/summary`);
+      await b.page.getByRole('region', { name: 'Game page' }).getByRole('button', { name: 'Remove from this device' }).click();
+      await syncNow(b.page); await saved(b.page);
+      expect((await seasonTotals(b.page, team, YEAR)).games, 'removing a copy never changes the team season').toBe(2);
+      await expect(b.page.getByText(/games? (is|are) on this device/u)).toHaveCount(0);
+      await statsView(b.page, 'Games').click();
+      const row = b.page.locator('.game-list .game-row').filter({ hasText: games[0].config.opponent });
+      await expect(row).toHaveCount(1);
+      // The Captain opens it from Stats and discards it for the team: every device's season drops it.
+      await row.click();
+      await b.page.getByRole('region', { name: 'Game page' }).getByRole('button', { name: 'Discard for the team' }).click();
+      await expect.poll(async () => { await syncNow(b.page); return (await seasonTotals(b.page, team, YEAR)).games; }, { timeout: 30_000 }).toBe(1);
+      await expect.poll(async () => { await syncNow(a.page); return (await seasonTotals(a.page, team, YEAR)).games; }, { timeout: 30_000 }).toBe(1);
+    } finally {
+      await Promise.all([a.context.close(), b.context.close()]);
+    }
+  });
+});
