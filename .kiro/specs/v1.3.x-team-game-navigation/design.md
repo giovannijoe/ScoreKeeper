@@ -88,11 +88,12 @@ WP-7 then completes Home: the section order, "Scoring here", "Next up", "Join a 
 
 **Where it reads the game.** `gamePageSource(gameId, facts)` returns the first of these that applies:
 1. `slot`: the Scoring_Slot holds this game ID. The page renders that state and never writes it.
-2. `library`: a copy is in this device's library. The page reads it with `readGameCopy` (`persistence.ts:104`) and replays it with `importBackup`.
-3. `cloud`: the Game_Index lists it and the device is online. The page uses `engine.peekGame(gameId, { allowDiscarded })`, which calls `gateway.gameConfig` and `gameEvents` and verifies the hash chain the way `downloadGame` (`operations.ts:126-154`) does.
+2. `cloud`: the Game_Index lists the game and the network is available. The page uses `engine.peekGame(gameId, { allowDiscarded })`, which calls `gateway.gameConfig` and `gameEvents` and verifies the hash chain the way `downloadGame` (`operations.ts:126-154`) does.
    - It returns the state in memory and never calls `putGameCache` or any library write. A device's removal choice therefore stands (Requirement 13.1).
+   - Reading the cloud first keeps a followed copy current after sync. If the network path fails, the page falls back to the library copy.
    - `allowDiscarded` is set only for a Captain (Requirement 14).
-4. `listed`: the game is listed but the device is offline. The page shows the date from the Game_Index row and the opponent from the team's scheduled game when it was started from one. **Review point:** a listed game that was not started from a scheduled game has no stored opponent on the device, so it shows the date only. Requirement 13.2 asks for the opponent too.
+3. `library`: a copy is in this device's library and the game is not listed, or the device is offline. The page reads it with `readGameCopy` (`persistence.ts:104`) and replays it with `importBackup`.
+4. `listed`: the game is listed, the device is offline, and there is no copy. The page shows the date from the Game_Index row and the opponent from the team's scheduled game when it was started from one. **Review point:** a listed game that was not started from a scheduled game has no stored opponent on the device, so it shows the date only. Requirement 13.2 asks for the opponent too.
 5. `unavailable`: the account cannot read the game. The page shows "This game isn’t available to this account." and no field of the game, using the same read check as `mayReadGame` and `canReadScopedGameTeam` (Requirement 16).
 
 **What it shows.** `GamePage.tsx` is a `region` named "Game page" containing:
