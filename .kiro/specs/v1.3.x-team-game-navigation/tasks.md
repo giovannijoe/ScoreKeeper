@@ -198,7 +198,7 @@
 
 - [ ] D1. Create the `v1.3.3` sub-branch with its red-first tests
   - Create `v1.3.3` after `v1.3.1` merges (and after `v1.3.2`, if it has landed), and raise About to `v1.3.3`.
-  - Add `v13x-team-screen.spec.ts` (S1 to S8, G9) and `v13x-return-to-scoring.spec.ts` (R1 to R6). Confirm each is red.
+  - Add `v13x-team-screen.spec.ts` (S1 to S8, G9) and `v13x-return-to-scoring.spec.ts` (R1 to R6). Copy them from `origin/spec/v1.3-navigation` (tip `6cdfe2b`; do not merge that branch's draft spec docs), check them against the approved requirements (including D-103 and D-104), and confirm each is red. Keep that branch until the copy is committed on `v1.3.3`.
   - _Requirements: 32.1_
 
 - [ ] D2. Back from the team screen returns to where it was opened
