@@ -43,7 +43,8 @@ async function statsLibrary(page: Page, view: 'Season' | 'Games') {
   for (const g of [...SEASON_GAMES.slice(1).map(seasonGame), play(play(withBases(fixture(), 0b001), 'HRI'), 'K')]) await restoreDuringGame(page, g);
   await openGameStats(page);
   await page.getByRole('group', { name: 'Stats views' }).getByRole('button', { name: view, exact: true }).click();
-  await expect(page.locator(view === 'Season' ? '.season-card' : '.game-list')).toBeVisible();
+  // D-87 (v1.3.2): signed out there is no season, so the Season view shows its sentence instead of the season card.
+  await expect(view === 'Season' ? page.getByRole('region', { name: 'Season' }).getByText('Season statistics are for cloud teams.') : page.locator('.game-list')).toBeVisible();
 }
 const SCREENS: Screen[] = [
   { name: 'setup', build: () => null, shot: 'full', large: true },
