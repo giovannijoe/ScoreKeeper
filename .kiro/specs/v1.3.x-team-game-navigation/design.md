@@ -109,6 +109,7 @@ The three views:
 **Actions.**
 - `gameActions(input)` in `permissions.ts` returns each action with `{ allowed, reason }`:
   - Resume
+  - Score this game (claim, when nobody scores a live team game)
   - Take over scoring
   - Reopen this game
   - Discard for the team

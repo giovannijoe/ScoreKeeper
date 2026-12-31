@@ -56,6 +56,31 @@ test('take-over needs a Scorer: a Captain, or the same person on another device'
   assert.equal(allowed(gameActions({ ...base, role: 'owner', lifecycle: 'final' }), 'takeOver'), false);
 });
 
+test('claim (Score this game) needs a Scorer and a live team game nobody scores, as ScoringElsewhere and claim_scoring do', () => {
+  const nobody = { ...base, holder: 'nobody' as const, row: { ...base.row, scorer_user_id: null } };
+  for (const role of ['scorer', 'co_captain', 'owner'] as const) assert.equal(allowed(gameActions({ ...nobody, role }), 'claim'), true, role);
+  assert.equal(allowed(gameActions({ ...nobody, role: 'viewer' }), 'claim'), false);
+  assert.equal(gameActions({ ...nobody, role: 'viewer' }).claim.reason, 'Only a team member who may score can do this.');
+  // Held by another device, by this device, unknown, Final, discarded or device-only: no claim, each with its reason.
+  for (const input of [
+    { ...nobody, holder: 'other-device' as const },
+    { ...nobody, holder: 'this-device' as const, copy: 'scoring-here' as const },
+    { ...nobody, holder: 'unknown' as const },
+    { ...nobody, lifecycle: 'final' as const },
+    { ...nobody, lifecycle: 'discarded' as const, row: { ...nobody.row, discarded_at: '2026-12-30T00:00:00Z' } },
+    { ...nobody, teamGame: false, role: null, row: null, copy: 'device-only' as const },
+  ]) {
+    const a = gameActions({ ...input, role: input.role ?? null });
+    assert.equal(a.claim.allowed, false, JSON.stringify(input));
+    assert.ok(a.claim.reason, `claim has a reason for ${JSON.stringify(input)}`);
+  }
+  // Take over and claim never apply to the same game at once.
+  for (const holder of ['nobody', 'other-device', 'this-device', 'unknown'] as const) {
+    const a = gameActions({ ...base, role: 'owner', holder });
+    assert.ok(!(a.claim.allowed && a.takeOver.allowed), holder);
+  }
+});
+
 test('Resume is only for a game this device scores, and Save game file for a readable game', () => {
   assert.equal(allowed(gameActions({ ...base, copy: 'scoring-here', holder: 'this-device' }), 'resume'), true);
   assert.equal(allowed(gameActions({ ...base, copy: 'following' }), 'resume'), false);

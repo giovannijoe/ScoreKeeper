@@ -217,7 +217,7 @@ Source: IA audit section 3.3; D-91.
 
 Source: D-91 (1); D-25, D-27; domain-rules "Take-over"; `authorization.md`.
 
-The Game_Page reuses today's labels: "Reopen this game", "Take over scoring", "Restore" and "Resume". Its team-wide discard is labelled "Discard for the team".
+The Game_Page reuses today's labels: "Reopen this game", "Take over scoring", "Score this game", "Restore" and "Resume". Its team-wide discard is labelled "Discard for the team".
 
 #### Acceptance Criteria
 
@@ -228,6 +228,7 @@ The Game_Page reuses today's labels: "Reopen this game", "Take over scoring", "R
 5. A Captain SHALL also get Take over on a live game, per the existing take-over rule, and Restore on a team-discarded game (D-25). [G5, G6, G9]
 6. WHEN Scoring_Here for that game, THE Game_Page SHALL offer Resume. [G5]
 7. A guest or device-only game SHALL get its device actions (Save game file, Discard from this device). [G7]
+8. "Take over scoring" SHALL ask the same confirmation as Score, and "Score this game" SHALL be offered to a Scorer when nobody scores a live team game. Either one SHALL then open the game in Score, so a reopened Final can be corrected and ended again (D-27; found in device acceptance, #82). [G14]
 
 ### Requirement 11: Followed live games
 

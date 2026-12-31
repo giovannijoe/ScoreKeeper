@@ -68,6 +68,22 @@ test.describe('v1.3.x Game page on this device (signed out)', () => {
     await expect(gamePage(page).getByText(/cloud|sign in/i)).toHaveCount(0);
   });
 
+  test('G13: the Game page views fit on one row at 360 and 390 pixels, with full-size touch targets (#82, D-96)', async ({ page }) => {
+    await freezeClock(page);
+    await openWithLibrary(page, PAST.slice(0, 2), PAST[2]);
+    for (const width of [360, 390]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto(gamePageHref('season-2', 'summary'));
+      const views = ['Summary', 'Play-by-play', 'Game file'] as const;
+      const boxes = await Promise.all(views.map(async name => (await gamePageView(page, name).boundingBox())!));
+      for (const [i, box] of boxes.entries()) {
+        expect(box.y, `${views[i]} at ${width}px`).toBe(boxes[0].y);
+        expect(box.height, `${views[i]} at ${width}px`).toBeGreaterThanOrEqual(44);
+        expect(box.x + box.width, `${views[i]} at ${width}px`).toBeLessThanOrEqual(width);
+      }
+    }
+  });
+
   test('G10: "Save game file" has one label and one file name in Game ⋯ and on the Game page, and restores the same game (Requirement 15)', async ({ page, browser }) => {
     await freezeClock(page);
     await openWithLibrary(page, PAST, current());
@@ -247,6 +263,39 @@ test.describe('v1.3.x Game page for team games (signed in)', () => {
         await expect(playByPlay(a.page).getByRole('listitem')).not.toHaveCount(0);
       });
     } finally { await a.context.close(); }
+  });
+
+  test('G14: after Reopen on the Game page, Take over opens the game in Score so the scorer can end it again (#82, D-27)', async ({ browser }) => {
+    const ownerEmail = email('g14-owner'), team = `G14 ${nextSeq()}`;
+    const a = await device(browser), a2 = await device(browser);
+    try {
+      await syncedCloudTeam(a.page, ownerEmail, team);
+      await startFor(a.page, team, { opponent: 'Reopen Owls', date: '2026-12-29' });
+      const id = await activeId(a.page);
+      await strikeout(a.page);
+      await endGame(a.page);
+      // The same Captain (role `owner`) reopens it on a second device; the first device still holds scoring.
+      await signIn(a2.page, ownerEmail);
+      await syncNow(a2.page);
+      await a2.page.goto(gamePageHref(id));
+      await gamePage(a2.page).getByRole('button', { name: 'Reopen this game' }).click();
+      const takeOver = gamePage(a2.page).getByRole('button', { name: 'Take over scoring' });
+      await expect(takeOver).toBeEnabled({ timeout: 30_000 });
+      // Red before the fix: Take over moved scoring but left the person on the Game page.
+      a2.page.once('dialog', d => void d.accept());
+      await takeOver.click();
+      await expect(scoreRegion(a2.page)).toBeVisible({ timeout: 30_000 });
+      expect(await activeId(a2.page)).toBe(id);
+      // The plays are still Final: undo the ending in the Scorebook, then end the game again.
+      await gameTab(a2.page, 'Scorebook').click();
+      await a2.page.getByRole('button', { name: /^Undo: / }).click();
+      await gameTab(a2.page, 'Score').click();
+      await endGame(a2.page);
+      await a2.page.goto(gamePageHref(id));
+      await expect(gamePage(a2.page).getByText('Final', { exact: true })).toBeVisible();
+      await expect(gamePage(a2.page).getByRole('button', { name: 'Reopen this game' })).toBeEnabled({ timeout: 30_000 });
+      await expect(gamePage(a2.page).getByRole('button', { name: 'Take over scoring' })).toHaveCount(0);
+    } finally { await a.context.close(); await a2.context.close(); }
   });
 
   test('G11: a Game page link opens for a member, falls back to the team\'s Games, and shows nothing to another account (Requirements 9, 16)', async ({ browser }) => {

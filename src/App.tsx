@@ -1325,9 +1325,10 @@ export default function App() {
     if (!sameSavedTeam(draft.baseline, team)) setInfo('The team’s roster changed since this setup began. Check today’s lineup before you start.');
     setBasics(pinToPlan(draft.basics, team, plan)); setSetupMounted(true);
   }, [setupReady, setupTeamUnavailable, setupShown, route, accountId, checkedSetupAccount, basics]); // eslint-disable-line react-hooks/exhaustive-deps
-  const become = async (mode: 'claim' | 'take-over') => {
-    if (!game || !cloud?.engine) return;
-    const r = await cloud.engine.becomeScorer(game.config.id, mode);
+  /** Claim or take over scoring, then open the game in Score: from Score's read-only notice, or for `gameId` from the Game page. */
+  const become = async (mode: 'claim' | 'take-over', gameId = game?.config.id) => {
+    if (!gameId || !cloud?.engine) return;
+    const r = await cloud.engine.becomeScorer(gameId, mode);
     if ('reason' in r) { setError(r.reason); return; }
     setError(''); if (await openGame(r.state, r.source, { replaceOwnPlays: true })) setInfo(r.c10 ? 'This device is the scorer. The cloud is missing plays this device had uploaded: see More → Account & sync.' : 'This device is now the scorer.');
   };
@@ -1512,7 +1513,8 @@ export default function App() {
               role={gamePageRole} lifecycle={gamePageLifecycle} holder={gamePageHolder} teamGame={gamePageTeamGame}
               busy={disabled} onBack={gamePageBack} onView={gamePageView} onSaveFile={() => openGameFile(gamePageState)}
               onDownloadCsv={downloadCsv} onResume={() => { if (gamePageSlot) setTab('score'); }}
-              onTakeOver={() => { if (gamePageTeamId) void cloud?.engine?.becomeScorer(gamePageId!, 'take-over').then(r => 'reason' in r ? setError(r.reason) : setInfo('Scoring is now on this device.')).catch(e => setError(e instanceof Error ? e.message : 'Not taken over.')); }}
+              onClaim={() => { if (gamePageId && gamePageTeamGame) void become('claim', gamePageId).catch(e => setError(e instanceof Error ? e.message : 'Not claimed.')); }}
+              onTakeOver={() => { if (gamePageId && gamePageTeamGame) void become('take-over', gamePageId).catch(e => setError(e instanceof Error ? e.message : 'Not taken over.')); }}
               onReopen={() => { if (gamePageId) void cloud?.engine?.reopen(gamePageId).then(why => why ? setError(why) : setInfo('Reopened. A scorer can now claim it.')).catch(e => setError(e instanceof Error ? e.message : 'Not reopened.')); }}
               onDiscardTeam={() => { if (gamePageState) void discard(gamePageState.config.id, matchup(gamePageState.config)).then(ok => { if (ok && route === 'game-page') gamePageBack(); }); }}
               onDiscardDevice={() => { if (gamePageState) void discard(gamePageState.config.id, matchup(gamePageState.config)).then(ok => { if (ok && route === 'game-page') gamePageBack(); }); }}

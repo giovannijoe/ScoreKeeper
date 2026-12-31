@@ -110,7 +110,7 @@ export function gameDiscard({ role, row, userId, unsent, awaitingLink, conflict,
   return { team: online && mayDiscardForTeam(role, row, userId), device: true, reason: null };
 }
 
-export type GameActionId = 'resume' | 'takeOver' | 'reopen' | 'discardTeam' | 'discardDevice' | 'removeDownload' | 'restore' | 'saveFile' | 'addToTeam';
+export type GameActionId = 'resume' | 'claim' | 'takeOver' | 'reopen' | 'discardTeam' | 'discardDevice' | 'removeDownload' | 'restore' | 'saveFile' | 'addToTeam';
 export type GameLifecycle = 'live' | 'final' | 'discarded';
 export type GameCopyState = 'not-here' | 'scoring-here' | 'following' | 'device-only' | 'needs-review' | 'unknown';
 export type GameHolder = 'this-device' | 'other-device' | 'nobody' | 'unknown';
@@ -136,6 +136,9 @@ export const GAME_ACTION_REASON = {
   onlyTakeOver: 'Only a Captain, or the person scoring on another device, can take over.',
   takeOverFinal: 'A Final game cannot be taken over.',
   takeOverNobody: 'No other device is scoring this game.',
+  claimFinal: 'This game is Final. A Captain or Co-Captain reopens it first.',
+  claimHeld: 'Another device is scoring this game.',
+  claimUnknown: 'Sync first to see who is scoring this game.',
   onlyRestore: 'Only a Captain can restore a game for the team.',
   saveFile: 'Restore this game to save its file.',
   addToTeam: 'This game already belongs to a team.',
@@ -159,6 +162,16 @@ export function gameActions(input: GameActionsInput): GameActions {
     resume: action(
       !discarded && lifecycle === 'live' && scoringHere,
       discarded ? GAME_ACTION_REASON.discarded : copy === 'following' || copy === 'not-here' ? GAME_ACTION_REASON.notHere : 'Resume is only for a game this device is scoring.',
+    ),
+    // The Server allows a claim when nobody scores a live game (claim_scoring); the same rule as Score's ScoringElsewhere.
+    claim: action(
+      teamGame && !discarded && lifecycle === 'live' && holder === 'nobody' && hasRole(role, 'scorer'),
+      discarded ? GAME_ACTION_REASON.discarded
+        : lifecycle !== 'live' ? GAME_ACTION_REASON.claimFinal
+        : !teamGame || holder === 'this-device' ? GAME_ACTION_REASON.scoringHere
+        : holder === 'other-device' ? GAME_ACTION_REASON.claimHeld
+        : holder !== 'nobody' ? GAME_ACTION_REASON.claimUnknown
+        : GAME_ACTION_REASON.onlyScorer,
     ),
     takeOver: action(
       takeOverAllowed,
