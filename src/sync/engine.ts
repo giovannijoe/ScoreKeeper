@@ -603,9 +603,16 @@ export class SyncEngine {
     this.assertAccount();
     this.rows = rows;
     this.rowsPulled = true;
+    // D-105: a Final game of the team counts in its season on every device. When this device does not keep its accepted plays in the
+    // library (removed here, or a copy with a different tail), they are fetched into the sync cache only, never the library.
+    const seasonOnly: CloudGameRow[] = [];
     for (const row of rows.values()) {
-      if (row.discarded_at || hidden.has(row.id)) continue;
+      if (row.discarded_at) continue;
       const have = active?.config.id === row.id ? active : library.get(row.id);
+      if (hidden.has(row.id) || (have && have.events.length > row.version)) {
+        if (row.status === 'complete' && row.version > 0) seasonOnly.push(row);
+        if (hidden.has(row.id)) continue;
+      }
       // A game with no accepted plays is not downloaded (#93), except where this account held it before a team discard removed it
       // (D-77): its team binding stays, so a restore brings it back here too.
       if (row.version === 0 && (have || !await this.heldBefore(row))) continue;
@@ -626,9 +633,17 @@ export class SyncEngine {
       const visible = fresh.filter(g => !hiddenNow.has(g.config.id) && !this.rows.get(g.config.id)?.discarded_at);
       if (visible.length) await this.o.local.importGames(visible, provenance);
     });
+    for (const row of seasonOnly) await this.cacheForSeason(row);
     const removed = await this.applyTeamDiscards();
     if (teamsChanged) this.o.onLocalChange?.('teams');
     if (fresh.length || followed || removed) this.o.onLocalChange?.('games');
+  }
+  /** D-105: keep the team's accepted log of a Final game in the sync cache (verified like every download), for the season only. */
+  private async cacheForSeason(row: CloudGameRow): Promise<void> {
+    const c = await this.ctx.store.getGameCache(this.ctx.userId, row.id);
+    if (c?.teamId === row.team_id && c.events.length === row.version && c.hashes[row.version] === row.head_hash) return;
+    try { await downloadGame(this.ctx, row.team_id, row.id, row); }
+    catch (e) { if (isGatewayError(e, 'unreachable') || isGatewayError(e, 'signed-out')) throw e; /* counted again once it verifies */ }
   }
   /** D-77 (#47, WP-3b): once the team list is read, a game the team discarded leaves this device, so it leaves the library, Stats,
    *  Home and team lists. Only this account's copies bound to that team are touched: device-only, unbound and other teams' copies
@@ -952,6 +967,18 @@ export class SyncEngine {
   /** v0.9.6: true only for the team's accountable Owner (also its Captain). */
   isOwner(teamId: string): boolean { return this.roles.get(teamId)?.isOwner === true; }
   gameRow(gameId: string): CloudGameRow | null { return this.rows.get(gameId) ?? null; }
+  /** D-105: the team's accepted copy of each Final game, from the sync cache (no network, so it works offline). A game is returned only
+   *  when the cache holds exactly `version` plays of a team this account still reads and they replay to a Final game. Reads only. */
+  async seasonStates(want: readonly { gameId: string; version: number }[]): Promise<Map<string, GameState>> {
+    const out = new Map<string, GameState>();
+    for (const { gameId, version } of want) {
+      const c = await this.ctx.store.getGameCache(this.ctx.userId, gameId);
+      if (!c || c.events.length !== version || !this.localRosterRoles.roles.has(c.teamId)) continue;
+      const r = replay(c.config, c.events);
+      if (r.ok && r.state.view.status === 'complete') out.set(gameId, r.state);
+    }
+    return out;
+  }
   /** #122 (D-87 (3)): when this device last read the team's record from the cloud (its cached team), for the offline season label.
    *  Reads only; null when the team is not cached for this account. */
   async teamFetchedAt(teamId: string): Promise<string | null> {

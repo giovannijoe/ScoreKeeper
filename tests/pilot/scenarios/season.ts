@@ -35,7 +35,7 @@ export async function openTeamSeason(page: Page, team: string, year: string) {
 export async function seasonTotals(page: Page, team: string, year: string): Promise<SeasonTotals> {
   await openTeamSeason(page, team, year);
   const card = page.getByRole('region', { name: 'Season summary' });
-  const empty = page.getByText('No Final games of this team are on this device yet.');
+  const empty = page.getByText('No Final games of this team yet.');
   await expect(card.or(empty)).toBeVisible();
   if (await empty.isVisible()) return { games: 0, record: '', line: '' };
   const kpi = (label: string) => card.locator('dl > div', { has: page.locator('dt', { hasText: label }) }).locator('dd');

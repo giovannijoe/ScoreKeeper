@@ -151,7 +151,7 @@
   - _Requirements: 1.1 to 1.8, 2.1 to 2.3, 3.1, 3.2, 4.1 to 4.4, 32.1_
 
 - [x] C2. Count the team's games from its cloud record, in D-99 order
-  - Done. `teamSeason.ts` (`teamSeasonGames`, `statsChoices`), `orderGames` and `scheduledTimes`; `seasonView` takes a scope; the name-key figure tests use `tests/v09/seasonScope.ts`.
+  - Done. `teamSeason.ts` (`teamSeasonGames`, `statsChoices`; counting amended by C10, D-105), `orderGames` and `scheduledTimes`; `seasonView` takes a scope; the name-key figure tests use `tests/v09/seasonScope.ts`.
   - Add `src/sync/teamSeason.ts` (`teamSeasonGames`, returning counted, listed and missing).
   - In `src/domain/library.ts`: `orderGames` (date, then the optional scheduled-game time, then game ID, never a timestamp), and the `seasonView` and `seasonCsv` scopes.
   - Replace `recentFirst` (`teamActions.ts:85-89`) and the date-only sort in `Teams.tsx:361`.
@@ -203,7 +203,8 @@
   - In `docs/ux/design-system.md`, update the Stats and Team Dashboard paragraphs.
   - _Requirements: 1.6, 30.8_
 
-- [ ] C10. The season and lists follow the team's cloud record on every device (D-105)
+- [x] C10. The season and lists follow the team's cloud record on every device (D-105)
+  - Done. The three new tests failed on `b78766f` and pass; `seasonFetches`, the sync-cache fetch, `engine.seasonStates` and `withAcceptedCopies`; the coverage line is gone.
   - Write first: `v13x-team-season.test.ts` cases for counted games this device does not hold and the `fetch` list; a `sync-engine.test.ts` case where a removed Final is fetched into the sync cache, stays out of the library and replays offline through `seasonStates`; a `v13x-team-season.spec.ts` case where a Final removed from this device still counts and lists, shows no "N of M" line, and a Captain discards it for the team from Stats.
   - `teamSeasonGames` counts every Final cloud game of the team; the engine fetches the `fetch` games each sync; Stats, the team dashboard and the season CSV use those copies; the coverage line is removed.
   - _Requirements: 1.1, 1.3, 3.1, D-105_

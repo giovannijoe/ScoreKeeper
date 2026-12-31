@@ -325,6 +325,20 @@ export function libraryGames(records: readonly Pick<LibraryRecord, 'gameId' | 'j
   if (current) list.push({ summary: summarize(current), state: current, current: true, savedAt: '9999', roster: rosterFor(current.config.id, records?.find(r => r.gameId === current.config.id)?.deviceTeamId) });
   return { games: orderGames(list), unreadable: bad };
 }
+/** D-105: the team's accepted copy of a game (from the sync cache) stands in for this device's copy, or is added when this device has
+ *  none, so every device counts and lists the same team record. A copy keeps the open game's `current` mark and its roster identity. */
+export function withAcceptedCopies(games: readonly LibraryGame[], copies: ReadonlyMap<string, GameState>,
+  rosterSource?: { teams: readonly Team[]; teamOf: (gameId: string) => string | null }): LibraryGame[] {
+  if (!copies.size) return [...games];
+  const rosters = new Map(rosterSource?.teams.map(team => [team.teamId, rosterForStats(team)]));
+  const byId = new Map(games.map(g => [g.summary.gameId, g]));
+  for (const [id, state] of copies) {
+    if (state.config.id !== id) continue;
+    const was = byId.get(id), teamId = rosterSource?.teamOf(id);
+    byId.set(id, { summary: summarize(state), state, current: was?.current ?? false, savedAt: was?.savedAt ?? '', roster: was?.roster ?? (teamId ? rosters.get(teamId) : undefined) });
+  }
+  return orderGames([...byId.values()]);
+}
 /** Season batting as a spreadsheet: one row per season player, the team record above it. The first row states the team, the season
  *  year, the games filter ("All games" or "Last 5 games") and how many games the file covers (#132). */
 export function seasonCsv(view: SeasonView): string {

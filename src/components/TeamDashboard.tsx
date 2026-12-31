@@ -17,7 +17,6 @@ import type { DraftContext } from '../storage/rosterDrafts.ts';
 import { TeamGames, TeamLineups } from './Teams.tsx';
 import type { GameIndexEntry } from '../sync/gameIndex.ts';
 import { TeamAccess } from './Cloud.tsx';
-import { coverageNote } from '../sync/teamSeason.ts';
 import type { TeamSeasonGames } from '../sync/teamSeason.ts';
 import { DEVICE_TEAM_SENTENCE } from './StatsViews.tsx';
 
@@ -140,7 +139,7 @@ export function TeamDashboard({
   const season = deviceOnly ? null : seasonFor(seasonYear);
   const view = season ? seasonView(games, { teamId: team.teamId, teamName: team.name, year: seasonYear, gameIds: season.counted, timeOf }) : null;
   const kpis = view?.kpis;
-  const seasonNote = season && [asOf, coverageNote(season)].filter(Boolean).join('. ');
+  const seasonNote = season && asOf;
   const recent = sorted.filter(game => isFinalGame(shownGame(summaryOf(game)))).slice(0, 3);
   const action = primaryTeamAction({ team, games: teamGames, openGame, nextPlan }, caps, !startProblem || !!nextStart);
   const resumeTarget = openGame && !isFinalGame(openGame)

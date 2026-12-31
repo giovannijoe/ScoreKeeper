@@ -6,33 +6,38 @@ import type { GameIndex, GameIndexEntry } from './gameIndex.ts';
 /** The date each game was played (YYYY-MM-DD): this device's copy, or the cloud row when the copy is not here. Null when unknown. */
 export type DateOf = (gameId: string) => string | null;
 export interface TeamSeasonGames {
-  /** Final games of the team's cloud record whose complete log the Server accepted and this device holds: the season counts these. */
+  /** D-79, D-105: every Final, not discarded game of the team's cloud record in that year, whatever this device holds. */
   counted: string[];
-  /** Final, not discarded games of the team's cloud record in that year (counted or not). */
-  listed: number;
-  /** Listed Final games whose plays are not on this device (removed here, or not downloaded yet). */
-  missing: number;
+  /** The counted games whose accepted log is not this device's copy (none here, removed here, behind, unproven or with unsent plays):
+   *  the engine fetches these into its sync cache each sync, and `engine.seasonStates` replays them, also offline. */
+  fetch: { gameId: string; version: number }[];
 }
 
-/** A listed game of the team: a cloud row (`acceptedVersion` is set) of this team, not discarded. */
+/** A listed game of the team: a cloud row (`acceptedVersion` is set) of this team. */
 const listedFor = (entry: GameIndexEntry, teamId: string): boolean => entry.teamId === teamId && entry.acceptedVersion !== null;
-/** D-79: counted only when the row is Final and this device's copy holds exactly the plays the team accepted, with none unsent. A
- *  reopened game (D-104) is live again, and a copy whose history is unproven (`unsent === null`) or behind does not count until the
- *  next sync proves it. */
-export const countsForSeason = (entry: GameIndexEntry): boolean =>
-  entry.lifecycle === 'final' && entry.acceptedVersion !== null && entry.localPlays === entry.acceptedVersion && entry.unsent === 0;
+/** D-79: a game counts when the team's row is Final and not discarded. A reopened game (D-104) is live again until Final. */
+export const countsForSeason = (entry: GameIndexEntry): boolean => entry.lifecycle === 'final' && entry.acceptedVersion !== null;
+/** This device's copy holds exactly the plays the team accepted, with none unsent: the season can use it as it is. */
+export const acceptedHere = (entry: GameIndexEntry): boolean =>
+  entry.acceptedVersion !== null && entry.localPlays === entry.acceptedVersion && entry.unsent === 0;
 
-/** D-87 (1): the season of one cloud team for one calendar year. */
+/** D-87 (1), D-105: the season of one cloud team for one calendar year. */
 export function teamSeasonGames(index: GameIndex | null | undefined, teamId: string, year: string, dateOf: DateOf): TeamSeasonGames {
-  const out: TeamSeasonGames = { counted: [], listed: 0, missing: 0 };
+  const out: TeamSeasonGames = { counted: [], fetch: [] };
   for (const entry of index?.values() ?? []) {
-    if (!listedFor(entry, teamId) || entry.lifecycle !== 'final' || dateOf(entry.gameId)?.slice(0, 4) !== year) continue;
-    out.listed++;
-    if (countsForSeason(entry)) out.counted.push(entry.gameId);
-    else if (entry.localPlays === null) out.missing++;
+    if (!listedFor(entry, teamId) || !countsForSeason(entry) || dateOf(entry.gameId)?.slice(0, 4) !== year) continue;
+    out.counted.push(entry.gameId);
+    if (!acceptedHere(entry)) out.fetch.push({ gameId: entry.gameId, version: entry.acceptedVersion! });
   }
   out.counted.sort();
+  out.fetch.sort((x, y) => x.gameId.localeCompare(y.gameId));
   return out;
+}
+/** D-105: every counted game of every team in the index that this device must fetch (all years). */
+export function seasonFetches(index: GameIndex | null | undefined): { gameId: string; version: number }[] {
+  const out: { gameId: string; version: number }[] = [];
+  for (const entry of index?.values() ?? []) if (countsForSeason(entry) && !acceptedHere(entry)) out.push({ gameId: entry.gameId, version: entry.acceptedVersion! });
+  return out.sort((x, y) => x.gameId.localeCompare(y.gameId));
 }
 
 /** The calendar years of a cloud team's record, newest first (any listed game, live or Final). */
@@ -87,10 +92,4 @@ export function statsChoices(input: StatsChoicesInput): StatsChoice[] {
   cloud.sort((a, b) => b.year.localeCompare(a.year) || a.teamName.localeCompare(b.teamName) || a.key.localeCompare(b.key));
   return [...cloud, ...[...device].map(([key, g]): StatsChoice => ({ kind: 'device', key: `device:${key}`, teamName: g.teamName, year: g.year,
     gameIds: g.games.map(x => x.gameId) }))];
-}
-
-/** "3 of 4 games are on this device." when some listed Final games are not counted here; null when every one is. */
-export function coverageNote(season: Pick<TeamSeasonGames, 'counted' | 'listed'>): string | null {
-  const n = season.counted.length, m = season.listed;
-  return n < m ? `${n} of ${m} game${m === 1 ? ' is' : 's are'} on this device.` : null;
 }

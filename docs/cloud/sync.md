@@ -170,9 +170,11 @@ game binding. A restore brings a live game back to Started.
 Removing or repointing a started plan stays in #48 (WP-9).
 
 A cloud team's season (WP-4, D-87) is its cloud record by team ID
-(`src/sync/teamSeason.ts`): the Final, not discarded games whose complete log the
-Server accepted and this device holds. Offline it is the record of the last sync,
-labelled with that time. The WP-3a parity report was removed with it (#124).
+(`src/sync/teamSeason.ts`): every Final, not discarded game with its accepted log,
+on every device (D-105). Each sync fetches the accepted log of any such game this
+device does not keep as it is (removed here, or a copy with a different tail) into
+the sync cache, never the library; `engine.seasonStates` replays it, also offline.
+Offline the season is the record of the last sync, labelled with that time. The WP-3a parity report was removed with it (#124).
 ## Team creation and upgrade (v0.9.1)
 
 - Creating a team signed in saves the roster and a create intent to IndexedDB in the same transaction. Sync retries with the same account, stable team/player IDs and original create name, then uses normal row-version checks for edits. `Teams & rosters` and `Account & sync` distinguish device-only, pending, offline, cloud-saved, blocked and conflict states. A conflicting copy is kept for explicit recovery. Requests already sent before sign-out may finish under the old account; the next account cannot resume them.

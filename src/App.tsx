@@ -38,9 +38,9 @@ import { LegacyView, Scorebook } from './components/Panels.tsx';
 import { BoxScore } from './components/BoxScore.tsx';
 import { asOfText, DiscardGame, StatsScreen } from './components/StatsViews.tsx';
 import type { StatsSeasons } from './components/StatsViews.tsx';
-import { teamSeasonGames } from './sync/teamSeason.ts';
+import { seasonFetches, teamSeasonGames } from './sync/teamSeason.ts';
 import { GamePage } from './components/GamePage.tsx';
-import { isContinuation, libraryExportJson, libraryGames, matchup, parseLibraryImport, scheduledTimes, seasonCsv, seasonView, summarize } from './domain/library.ts';
+import { isContinuation, libraryExportJson, libraryGames, matchup, parseLibraryImport, scheduledTimes, seasonCsv, seasonView, summarize, withAcceptedCopies } from './domain/library.ts';
 import type { LibraryGame, LibraryRecord, LibrarySummary } from './domain/library.ts';
 import { SaveController } from './storage/saveController.ts';
 import { OperationLock } from './storage/operationLock.ts';
@@ -501,10 +501,22 @@ export default function App() {
     if (!accountId || cloud?.snap?.phase !== 'offline') return null;
     return (teamFetched?.userId === accountId ? teamFetched.times.get(teamId) : undefined) ?? cloud.snap.lastSyncAt ?? null;
   };
+  /** D-105: the team's accepted copies of Final games this device does not keep as they are, read from the sync cache (offline too). */
+  const [seasonCopies, setSeasonCopies] = useState<{ userId: string; copies: ReadonlyMap<string, GameState> } | null>(null);
+  const seasonFetchKey = accountId ? JSON.stringify(seasonFetches(cloud?.snap?.index)) : '[]';
+  useEffect(() => {
+    const engine = cloud?.engine, want = JSON.parse(seasonFetchKey) as { gameId: string; version: number }[];
+    if (!accountId || !engine || !want.length) { setSeasonCopies(null); return; }
+    let cancelled = false;
+    void engine.seasonStates(want).then(copies => { if (!cancelled && isCurrentAccount(accountId)) setSeasonCopies({ userId: accountId, copies }); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [accountId, cloud?.engine, seasonFetchKey, cloud?.snap?.lastSyncAt]);
+  const acceptedCopies = useMemo<ReadonlyMap<string, GameState>>(() => seasonCopies?.userId === accountId ? seasonCopies.copies : new Map(), [seasonCopies, accountId]);
+  const dashboardSeasonGames = useMemo(() => withAcceptedCopies(dashboardGames, acceptedCopies, { teams, teamOf: gameTeamOf }), [dashboardGames, acceptedCopies, teams]);
   const statsSeasons: StatsSeasons = {
     signedIn: !!accountId, index: accountId ? cloud?.snap?.index : null,
     cloudTeams: accountId ? teams.filter(t => !!teamCopy(t.teamId)).map(t => ({ teamId: t.teamId, name: t.name })) : [],
-    cloudTeamOf, dateOf: gameDate, timeOf, asOf: seasonAsOf,
+    cloudTeamOf, dateOf: gameDate, timeOf, asOf: seasonAsOf, copies: acceptedCopies,
   };
   const dashboardOpenGame: DeviceGame | null = route === 'team' && dashboardTeam && readableGame
     && gameTeamOf(readableGame.config.id) === dashboardTeam.teamId
@@ -1165,7 +1177,7 @@ export default function App() {
       if (!canReadGame(scope, game.config.id, binding) || !isCurrentAccess()) return;
       const { rows, bindings } = await readLibraryShelf(scope);
       if (binding) bindings.set(game.config.id, binding.teamId);
-      const { games } = libraryGames(rows, game, importBackup, { teams, gameTeamIds: bindings });
+      const games = withAcceptedCopies(libraryGames(rows, game, importBackup, { teams, gameTeamIds: bindings }).games, acceptedCopies, { teams, teamOf: gameTeamOf });
       const year = game.config.date.slice(0, 4), team = teams.find(t => t.teamId === exportSeasonTeam);
       const counted = teamSeasonGames(cloud?.snap?.index, exportSeasonTeam, year, gameDate).counted;
       const view = seasonView(games, { teamId: exportSeasonTeam, teamName: team?.name ?? game.config.teamName, year, gameIds: counted, timeOf });
@@ -1498,7 +1510,8 @@ export default function App() {
             const parsed = importBackup(gamePageLibraryRow.json);
             if (parsed.ok) show(parsed.state); else fail('listed');
           } catch { fail('listed'); }
-        } else if (r.reason === 'offline') fail('listed');
+        } else if (r.reason === 'offline' && acceptedCopies.has(gamePageId)) show(acceptedCopies.get(gamePageId)!);
+        else if (r.reason === 'offline') fail('listed');
         else fail('unavailable');
       }).catch(() => {
         if (gamePageLibraryRow) {
@@ -1508,9 +1521,10 @@ export default function App() {
           } catch { fail('listed'); }
         } else fail('unavailable');
       });
-    } else fail(gamePageSourceKind === 'listed' ? 'listed' : 'unavailable');
+    } else if (gamePageSourceKind === 'listed' && acceptedCopies.has(gamePageId)) show(acceptedCopies.get(gamePageId)!); // D-105, offline
+    else fail(gamePageSourceKind === 'listed' ? 'listed' : 'unavailable');
     return () => { live = false; };
-  }, [gamePageId, gamePageSourceKind, gamePageReadable, accountId, membership, gamePageLibraryRow?.json, gamePageTeamId, gamePageIndex?.lifecycle, gamePageIndex?.acceptedVersion, cloud?.engine, game, gamePageOnline]);
+  }, [gamePageId, gamePageSourceKind, gamePageReadable, accountId, membership, gamePageLibraryRow?.json, gamePageTeamId, gamePageIndex?.lifecycle, gamePageIndex?.acceptedVersion, cloud?.engine, game, gamePageOnline, acceptedCopies]);
   const gamePageState = gamePageLoaded?.id === gamePageId ? gamePageLoaded.state : null;
   const gamePageRole = gamePageTeamGame ? cloud?.engine?.role(gamePageTeamId!) ?? membership?.roles.get(gamePageTeamId!) ?? null : null;
   const gamePageRow = gamePageId ? cloud?.engine?.gameRow(gamePageId) ?? cloud?.snap?.games.find(g => g.gameId === gamePageId)?.row ?? null : null;
@@ -1614,7 +1628,7 @@ export default function App() {
               isOwner={dashboardEntry.isOwner}
               deviceOnly={dashboardEntry.deviceOnly}
               startProblem={teamStartProblem(dashboardTeam)}
-              games={dashboardGames}
+              games={dashboardSeasonGames}
               teamOf={gameTeamOf}
               seasonFor={dashboardEntry.deviceOnly ? () => null : year => teamSeasonGames(cloud?.snap?.index, dashboardTeam.teamId, year, gameDate)}
               timeOf={timeOf}

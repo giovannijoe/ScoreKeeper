@@ -216,17 +216,21 @@ test.describe('D-105 the season and lists follow the team record on every device
       await syncNow(b.page); await saved(b.page);
       await expect.poll(async () => (await seasonTotals(b.page, team, YEAR)).games, { timeout: 30_000 }).toBe(2);
       // Remove the first game from this device only.
-      b.page.on('dialog', d => void d.accept());
+      // Cancel the whole-team discard; then confirm the removal from this device only.
+      b.page.on('dialog', d => void (/for the whole team\?/u.test(d.message()) && !teamWide ? d.dismiss() : d.accept()));
+      let teamWide = false;
       await b.page.goto(`./#/games/${encodeURIComponent(games[0].config.id)}/summary`);
       await b.page.getByRole('region', { name: 'Game page' }).getByRole('button', { name: 'Remove from this device' }).click();
       await syncNow(b.page); await saved(b.page);
-      expect((await seasonTotals(b.page, team, YEAR)).games, 'removing a copy never changes the team season').toBe(2);
+      // The accepted copy is read from the sync cache in the background (D-105), so the season settles back to the team record.
+      await expect.poll(async () => (await seasonTotals(b.page, team, YEAR)).games, { message: 'removing a copy never changes the team season', timeout: 30_000 }).toBe(2);
       await expect(b.page.getByText(/games? (is|are) on this device/u)).toHaveCount(0);
       await statsView(b.page, 'Games').click();
       const row = b.page.locator('.game-list .game-row').filter({ hasText: games[0].config.opponent });
       await expect(row).toHaveCount(1);
       // The Captain opens it from Stats and discards it for the team: every device's season drops it.
       await row.click();
+      teamWide = true;
       await b.page.getByRole('region', { name: 'Game page' }).getByRole('button', { name: 'Discard for the team' }).click();
       await expect.poll(async () => { await syncNow(b.page); return (await seasonTotals(b.page, team, YEAR)).games; }, { timeout: 30_000 }).toBe(1);
       await expect.poll(async () => { await syncNow(a.page); return (await seasonTotals(a.page, team, YEAR)).games; }, { timeout: 30_000 }).toBe(1);

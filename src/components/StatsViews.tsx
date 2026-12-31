@@ -1,7 +1,7 @@
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { importBackup } from '../domain/export.ts';
-import { filterGames, opponentsOf, opponentViews, formatLeader, formatRate, leaderMetrics, leaders, libraryGames, matchup, NO_FILTER, seasonCsv, seasonView } from '../domain/library.ts';
+import { filterGames, opponentsOf, opponentViews, formatLeader, formatRate, leaderMetrics, leaders, libraryGames, matchup, NO_FILTER, seasonCsv, seasonView, withAcceptedCopies } from '../domain/library.ts';
 import { seasonStatsLabel } from '../domain/statLabels.ts';
 import type { GamesFilter, LeaderMetric, LibraryGame, LibraryRecord, SeasonFilter, SeasonScope, SeasonView, TimeOf } from '../domain/library.ts';
 import type { Team } from '../domain/teams.ts';
@@ -15,7 +15,7 @@ import { Dialog } from './Dialog.tsx';
 import { DEFAULT_CLUTCH_SORT, DEFAULT_CLUTCH_THRESHOLDS } from '../domain/clutch.ts';
 import type { ClutchSort, ClutchThresholds } from '../domain/clutch.ts';
 import type { GameDiscard } from '../sync/permissions.ts';
-import { coverageNote, statsChoices } from '../sync/teamSeason.ts';
+import { statsChoices } from '../sync/teamSeason.ts';
 import type { DateOf, StatsChoice } from '../sync/teamSeason.ts';
 import type { GameIndex } from '../sync/gameIndex.ts';
 
@@ -32,7 +32,10 @@ export interface StatsSeasons {
   timeOf: TimeOf;
   /** #122: while offline, when this device last read the team's record; null online. */
   asOf: (teamId: string) => string | null;
+  /** D-105: the team's accepted copies of Final games this device does not keep as they are (`engine.seasonStates`). */
+  copies?: ReadonlyMap<string, GameState>;
 }
+const NO_COPIES: ReadonlyMap<string, GameState> = new Map();
 const SIGNED_OUT: StatsSeasons = { signedIn: false, cloudTeams: [], cloudTeamOf: () => null, dateOf: () => null, timeOf: () => undefined, asOf: () => null };
 /** D-87 (2), #121: why season statistics are not offered, signed out and for a team saved on this device only. */
 export const NO_SEASON_SENTENCE = 'Season statistics are for cloud teams. Sign in and add this team to the cloud to see them.';
@@ -100,7 +103,11 @@ export function StatsScreen({ initialTab, seasons: source = SIGNED_OUT, game, re
   const [tab, setTab] = useState<StatsTab | null>(initialTab ?? null);
   const [openId, setOpenId] = useState<string | null>(null);
   /** Replay each saved game once. The game in the active slot always comes from memory, so it is never behind the screen. */
-  const { games, unreadable } = useMemo(() => libraryGames(records, game, importBackup, { teams, gameTeamIds }), [records, game, teams, gameTeamIds]);
+  const local = useMemo(() => libraryGames(records, game, importBackup, { teams, gameTeamIds }), [records, game, teams, gameTeamIds]);
+  const teamOf = useRef(source.cloudTeamOf); teamOf.current = source.cloudTeamOf;
+  // D-105: the team record's games, as accepted, on every device (also those removed from this one).
+  const games = useMemo(() => withAcceptedCopies(local.games, source.copies ?? NO_COPIES, { teams, teamOf: id => teamOf.current(id) }), [local, source.copies, teams]);
+  const unreadable = local.unreadable;
   // D-87: cloud teams' seasons by team ID, then this device's other games by name and year (no season statistics for those).
   const list = useMemo(() => {
     const dates = new Map(games.map(g => [g.summary.gameId, g.summary.date]));
@@ -136,7 +143,7 @@ export function StatsScreen({ initialTab, seasons: source = SIGNED_OUT, game, re
     {records === null && <section className="panel"><p className="muted">Opening your game library…</p></section>}
     {unreadable > 0 && <p className="notice">{unreadable} saved game{unreadable === 1 ? '' : 's'} could not be read and {unreadable === 1 ? 'is' : 'are'} left out. Nothing was changed.</p>}
     {shownTab === 'season' && records !== null && (scope && choice?.kind === 'cloud'
-      ? <Season games={games} scope={scope} coverage={coverageNote(choice.season)} asOf={asOf ? asOfText(asOf) : null} onDownloadCsv={onDownloadCsv} />
+      ? <Season games={games} scope={scope} asOf={asOf ? asOfText(asOf) : null} onDownloadCsv={onDownloadCsv} />
       : <section className="panel" aria-label="Season"><h2>Season</h2><p className="muted">{choice || !source.signedIn ? noSeasonSentence(source.signedIn) : 'No saved games yet. Every game you score is kept here.'}</p></section>)}
     {shownTab === 'games' && records !== null && <>
       {choice && choice.kind !== 'cloud' && <p className="muted">{noSeasonSentence(source.signedIn)}</p>}
@@ -165,7 +172,7 @@ function PlayerBatting({ player, view, onClose }: { player: BattingLine; view: S
   </Dialog>;
 }
 
-function Season({ games, scope, coverage, asOf, onDownloadCsv }: { games: LibraryGame[]; scope: SeasonScope; coverage: string | null; asOf: string | null; onDownloadCsv?: (name: string, csv: string) => void }) {
+function Season({ games, scope, asOf, onDownloadCsv }: { games: LibraryGame[]; scope: SeasonScope; asOf: string | null; onDownloadCsv?: (name: string, csv: string) => void }) {
   const [filter, setFilter] = useState<SeasonFilter>(NO_FILTER);
   const [metric, setMetric] = useState<LeaderMetric>('OBP');
   const [category, setCategory] = useState<'batting' | 'clutch'>('batting');
@@ -175,8 +182,8 @@ function Season({ games, scope, coverage, asOf, onDownloadCsv }: { games: Librar
   const [clutchSort, setClutchSort] = useState<ClutchSort>(DEFAULT_CLUTCH_SORT);
   const view = useMemo(() => seasonView(games, scope, filter), [games, scope, filter]);
   const rows = useMemo(() => view ? seasonBatting(view).map(battingLine) : [], [view]);
-  const notes = (asOf || coverage) && <p className="muted season-coverage" role="status">{[asOf, coverage].filter(Boolean).join('. ')}</p>;
-  if (!view) return <section className="panel" aria-label="Season"><h2>Season</h2>{notes}<p className="muted">No Final games of this team are on this device yet.</p></section>;
+  const notes = asOf && <p className="muted season-coverage" role="status">{asOf}</p>;
+  if (!view) return <section className="panel" aria-label="Season"><h2>Season</h2>{notes}<p className="muted">No Final games of this team yet.</p></section>;
   const shownMetric = leaderMetrics(view).includes(metric) ? metric : 'OBP';
   const k = view.kpis, top = leaders(view.players, shownMetric);
   const max = Math.max(...top.map(t => t.value), 0);
