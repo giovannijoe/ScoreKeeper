@@ -270,8 +270,8 @@
 
 Each sub-branch releases in this order. The exact approval phrases are in `release-process.md`.
 
-- [ ] R-v1.3.1. Release the `v1.3.1` sub-branch
-  - Progress: PR #135 open; visual differences approved and baselines committed (`bf54fc8`); acceptance fixes deployed to development (`10c87bd`, CI run 52997731221 green, deploy run 52999510609). Waiting on device acceptance, then "Merge v1.3.1".
+- [x] R-v1.3.1. Release the `v1.3.1` sub-branch
+  - Done. PR #135 merged to `feature/v1.3.x` as `bd31abb` ("Merge v1.3.1"); CI run 52997731221 on `10c87bd` green. Post handoffs on #82 and #55.
   - Open the PR to `feature/v1.3.x`, run `ci.yml` by hand, then `scripts/ops/ci-status.sh`.
   - For any visual differences: `visual-gallery.sh`, then "Approve v1.3.1 visual differences", then `release-baselines.sh`.
   - Run `deploy-dev.sh`, then device acceptance (reconciliation checks 7 and 13).
