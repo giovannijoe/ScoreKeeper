@@ -95,9 +95,9 @@ test.describe('Two devices', () => {
     await expect(pill(a.page)).toHaveText('Cloud Saved');
     // 4. The game survives closing the browser, signing out and reopening.
     await a.page.close(); a.page = await a.context.newPage(); await a.page.goto('./');
-    // D-93: a Final in the slot no longer takes the launch; Home lists the game under Recent finals.
+    // D-93: a Final in the slot no longer takes the launch; Home lists the game under Recent scores.
     await expect(a.page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
-    const recent = a.page.getByRole('list', { name: 'Recent finals' }).getByRole('listitem').filter({ hasText: 'Northside Owls' });
+    const recent = a.page.getByRole('list', { name: 'Recent scores' }).getByRole('listitem').filter({ hasText: 'Northside Owls' });
     await recent.getByRole('button', { name: 'View game' }).click();
     await expect(a.page.getByText('Final', { exact: true })).toBeVisible(); await expect(pill(a.page)).toHaveText('Cloud Saved');
     a.page.once('dialog', d => void d.accept());
@@ -115,7 +115,7 @@ test.describe('Two devices', () => {
     await expect(a.page.getByText(`Signed in as ${owner}`)).toBeVisible();
     await a.page.goto('./');
     await expect(a.page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
-    await a.page.getByRole('list', { name: 'Recent finals' }).getByRole('listitem').filter({ hasText: 'Northside Owls' }).getByRole('button', { name: 'View game' }).click();
+    await a.page.getByRole('list', { name: 'Recent scores' }).getByRole('listitem').filter({ hasText: 'Northside Owls' }).getByRole('button', { name: 'View game' }).click();
     await expect(a.page.getByText('Final', { exact: true })).toBeVisible();
     // 5. An authorized teammate sees the game and its statistics.
     await openAccount(b.page); await tap(b.page, 'Sync now');

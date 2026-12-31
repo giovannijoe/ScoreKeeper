@@ -26,8 +26,8 @@ export interface HomeProps {
   onOpenTeam?: (teamId: string) => void;
   /** D-91: opens the read-only Game page. */
   onOpenGame?: (gameId: string) => void;
-  /** D-93/D-95: the game this device scores. Only it gets Resume. */
-  scoringGameId?: string | null;
+  /** D-103: whether this device controls the game (it scores it, or the game exists only on this device). Only those get Resume. */
+  canResumeGame?: (gameId: string) => boolean;
 }
 
 const resultLabel = (result: 'W' | 'L' | 'T' | 'live'): string =>
@@ -37,11 +37,9 @@ const resultLabel = (result: 'W' | 'L' | 'T' | 'live'): string =>
  * Requirement 17 (B-206): the signed-in landing screen. All four lists come from the
  * pure homeSections selector; App supplies local data, so this never waits on the cloud.
  */
-export function Home({ profiles = [], onOpenSchedule, planStart, teams = [], games = [], gameTeamIds = {}, busy = false, onQuickGame, onResume, onOpenTeam, onOpenGame, scoringGameId = null }: HomeProps) {
+export function Home({ profiles = [], onOpenSchedule, planStart, teams = [], games = [], gameTeamIds = {}, busy = false, onQuickGame, onResume, onOpenTeam, onOpenGame, canResumeGame = () => false }: HomeProps) {
   const sections = homeSections({ teams, games });
-  const canResume = (game: DeviceGame): boolean => summaryOf(game).gameId === scoringGameId;
-  const scoring = sections.unfinished.filter(canResume);
-  const live = sections.unfinished.filter(game => !canResume(game) && !!gameTeamIds[summaryOf(game).gameId]);
+  const canResume = (game: DeviceGame): boolean => canResumeGame(summaryOf(game).gameId);
   const gameLabel = (game: DeviceGame): string => {
     const s = summaryOf(game);
     return `${s.teamName ? `${s.teamName} · ` : ''}${matchup(s)}`;
@@ -53,10 +51,10 @@ export function Home({ profiles = [], onOpenSchedule, planStart, teams = [], gam
       <button type="button" className="primary" onClick={onQuickGame}>Start Quick Game</button>
     </section>
 
-    <section className="home-upcoming" aria-labelledby="home-upcoming-heading">
-      <div className="section-heading"><h2 id="home-upcoming-heading">Next up</h2></div>
-      {sections.empty.upcoming ? <p className="muted">No upcoming games.</p>
-        : <ul className="plan-list" aria-label="Next up">{sections.upcoming.map(({ teamId, teamName, plan }) =>
+    <section className="panel home-upcoming" aria-labelledby="home-upcoming-heading">
+      <div className="section-heading"><h2 id="home-upcoming-heading">Scheduled games</h2></div>
+      {sections.empty.upcoming ? <p className="muted">No scheduled games.</p>
+        : <ul className="plan-list" aria-label="Scheduled games">{sections.upcoming.map(({ teamId, teamName, plan }) =>
           <li key={`${teamId}:${plan.id}`}>
             <ScheduledGame teamName={teamName} plan={plan} profiles={profiles} start={planStart?.({ teamId }, plan)}>
               {onOpenSchedule && <button type="button" className="secondary small" onClick={() => onOpenSchedule(teamId)}>View schedule</button>}
@@ -64,10 +62,10 @@ export function Home({ profiles = [], onOpenSchedule, planStart, teams = [], gam
           </li>)}</ul>}
     </section>
 
-    <section className="panel" aria-labelledby="home-scoring-heading">
-      <div className="section-heading"><h2 id="home-scoring-heading">Scoring here</h2></div>
-      {scoring.length === 0 ? <p className="muted">No game is being scored on this device.</p>
-        : <ul className="home-list" aria-label="Scoring here">{scoring.map(game => {
+    <section className="panel" aria-labelledby="home-progress-heading">
+      <div className="section-heading"><h2 id="home-progress-heading">In progress</h2></div>
+      {sections.empty.unfinished ? <p className="muted">No games in progress.</p>
+        : <ul className="home-list" aria-label="In progress">{sections.unfinished.map(game => {
           const s = summaryOf(game);
           return <li key={s.gameId}>
             <div className="home-game-text">
@@ -75,31 +73,16 @@ export function Home({ profiles = [], onOpenSchedule, planStart, teams = [], gam
               <span className="muted">{s.date} · {s.detail}</span>
             </div>
             <span className="home-game-score">{s.us}–{s.them}</span>
-            <button type="button" className="secondary small" disabled={busy} onClick={() => onResume(game)}>Resume</button>
+            {canResume(game)
+              ? <button type="button" className="secondary small" disabled={busy} onClick={() => onResume(game)}>Resume</button>
+              : onOpenGame && gameTeamIds[s.gameId] && <button type="button" className="secondary small" onClick={() => onOpenGame(s.gameId)}>Follow</button>}
           </li>;
         })}</ul>}
     </section>
-
-    <section className="panel" aria-labelledby="home-live-heading">
-      <div className="section-heading"><h2 id="home-live-heading">Live in my teams</h2></div>
-      {live.length === 0 ? <p className="muted">No live games in your teams.</p>
-        : <ul className="home-list" aria-label="Live in my teams">{live.map(game => {
-          const s = summaryOf(game);
-          return <li key={s.gameId}>
-            <div className="home-game-text">
-              <strong>{gameLabel(game)}</strong>
-              <span className="muted">{s.date} · {s.detail}</span>
-            </div>
-            <span className="home-game-score">{s.us}–{s.them}</span>
-            {onOpenGame && <button type="button" className="secondary small" onClick={() => onOpenGame(s.gameId)}>Follow</button>}
-          </li>;
-        })}</ul>}
-    </section>
-
     <section className="panel" aria-labelledby="home-recent-heading">
-      <div className="section-heading"><h2 id="home-recent-heading">Recent finals</h2></div>
+      <div className="section-heading"><h2 id="home-recent-heading">Recent scores</h2></div>
       {sections.empty.recent ? <p className="muted">No Final games yet.</p>
-        : <ul className="home-list" aria-label="Recent finals">{sections.recent.map(game => {
+        : <ul className="home-list" aria-label="Recent scores">{sections.recent.map(game => {
           const s = summaryOf(game);
           return <li key={s.gameId}>
             <div className="home-game-text">

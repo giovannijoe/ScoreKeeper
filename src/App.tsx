@@ -1469,6 +1469,14 @@ export default function App() {
   const openGameFile = (state: GameState) => {
     void withGameRead(state, () => download(gameFileName(state), backupJson(state), 'application/json'));
   };
+  /** D-103: Resume only for a game this device controls: the one it scores, a team game it still holds, or a game that exists only
+   *  on this device. A teammate's game, or one nobody holds, opens its Game page. */
+  const homeCanResume = (gameId: string): boolean => {
+    if (game?.config.id === gameId) return scoringHere;
+    const entry = cloud?.snap?.index?.get(gameId);
+    if (entry) return entry.copy === 'scoring-here' || entry.copy === 'device-only';
+    return !homeGameTeamIds[gameId];
+  };
   const header = <AppHeader
       onHome={() => { setLegacyView(null); go('home'); }}
       onControls={gameVisible && gameRoute && !accountOpen && tab !== 'stats' ? () => { setEndPreset(undefined); setDialog(controlsOpen ? null : 'controls'); } : undefined}
@@ -1553,7 +1561,7 @@ export default function App() {
         {restrictedGame && <><p>Sign in with an account that can verify access. The plays remain saved on this device.</p>{gameRoute && accountEntry}
           <button className="secondary full" onClick={openQuickSetup}>Set up a new game</button></>}
       </section>
-      : route === 'home' && accountId ? <Home profiles={profiles} planStart={planStartFor} onOpenSchedule={teamId => openTeamSection(teamId, 'games')} teams={homeTeams} games={homeGames} gameTeamIds={homeGameTeamIds} busy={disabled || !!saves.current.pending || saveStatus === 'failed'} onQuickGame={openQuickSetup} onResume={deviceGame => void resumeHomeGame(deviceGame)} onOpenTeam={teamId => openTeamSection(teamId, 'overview')} onOpenGame={openGamePage} scoringGameId={scoringHere ? game?.config.id ?? null : null} />
+      : route === 'home' && accountId ? <Home profiles={profiles} planStart={planStartFor} onOpenSchedule={teamId => openTeamSection(teamId, 'games')} teams={homeTeams} games={homeGames} gameTeamIds={homeGameTeamIds} busy={disabled || !!saves.current.pending || saveStatus === 'failed'} onQuickGame={openQuickSetup} onResume={deviceGame => void resumeHomeGame(deviceGame)} onOpenTeam={teamId => openTeamSection(teamId, 'overview')} onOpenGame={openGamePage} canResumeGame={homeCanResume} />
       : route === 'confirm' && visibleBasics?.scheduledPlanId && !scheduledProfile
         ? <section className="panel"><h2>Scheduled rules are unavailable</h2><p>Sync this device to load the version selected for this game.</p><button className="secondary" onClick={() => go('teams')}>Back to Teams</button></section>
       : route === 'confirm' && visibleBasics ? <ConfirmGame basics={visibleBasics} profiles={currentTemplates} globals={globals} busy={disabled}

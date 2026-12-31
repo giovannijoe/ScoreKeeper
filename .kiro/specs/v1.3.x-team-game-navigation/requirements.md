@@ -67,6 +67,7 @@ Each test names its requirement. WP-4 tests, unit tests and property tests are w
 | D-95 | The Return to scoring bar, Home sections, the team's main action order, and the Account and Home links |
 | D-96 | Every layout change follows `.kiro/steering/design-system.md` and `docs/ux/design-system.md` |
 | D-97 | Screen text and accessible names never use the word "plan"; it is a "scheduled game" |
+| D-103 | Home cards: In progress (Resume only for a game this device controls), Scheduled games, Recent scores |
 | D-98, D-99 | Last 5 and the team's game order follow the date played, newest first; only the optional scheduled-game time breaks a tie; recorded timestamps are never used |
 | D-100 | #69: the "On this device only" label and the confirmed "Add this game to <team>" |
 | D-25, D-27, D-40, D-61, D-77 | Unchanged unless the rows above say otherwise |
@@ -74,6 +75,7 @@ Each test names its requirement. WP-4 tests, unit tests and property tests are w
 ### Open points for review before approval
 
 Settled on 2026-12-30:
+- Home section names follow D-103 (In progress, Scheduled games, Recent scores), replacing the D-95 (2) names.
 - The accessible names the tests use are accepted as written (design-system section 10). Renaming one later changes the tests in the same commit.
 - NEW-10 is filed as #132. Games without a time follow D-99, and recorded timestamps are never used.
 - #69 is approved (D-100).
@@ -183,8 +185,8 @@ Source: #82; D-91 (1); IA-05.
 #### Acceptance Criteria
 
 1. Each of these SHALL open the same Game_Page address for the same game:
-   - Home Recent finals ("View game")
-   - Home Live in my teams ("Follow")
+   - Home Recent scores ("View game")
+   - Home In progress ("Follow", for a game this device does not control)
    - the team's Games, Final ("View game") and Live ("Follow")
    - Stats → Games
    - the Started card
@@ -400,13 +402,13 @@ Source: #72; D-95 (1); IA-08; D-96.
 
 ### Requirement 27: Home sections
 
-Source: #70; D-95 (2); IA-06.
+Source: #70; D-95 (2), D-103; IA-06.
 
 #### Acceptance Criteria
 
-1. Signed-in Home SHALL show these sections in order, each a heading with a list of the same name where it lists items: Scoring here, Live in my teams, Next up, Recent finals, My teams, Join a team, Quick game. [R3, R5]
-2. "Scoring here" SHALL be the only section with Resume. [R3]
-3. A game another device scores SHALL appear in "Live in my teams" with "Follow". [R3]
+1. Signed-in Home SHALL show these sections in order, each a card with a heading and a list of the same name where it lists items: In progress, Scheduled games, Recent scores, My teams, Join a team, Quick game (D-103). [R3, R5]
+2. "In progress" SHALL be the only section with Resume, and Resume SHALL appear only beside a game this device controls: the game it scores, a team game it still holds, or a game that exists only on this device (D-103). [R3]
+3. A game another device scores SHALL appear in "In progress" with "Follow", which opens its Game_Page. [R3]
 4. A scheduled game whose date has passed SHALL show "Not started · <date>", listed after today's and future scheduled games. It SHALL stay startable by a Scorer or above, and SHALL never be removed automatically. [R5]
 
 ### Requirement 28: The team's main action

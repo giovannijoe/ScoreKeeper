@@ -442,7 +442,7 @@ test.describe('v1.2.4 one record per game', () => {
       await signIn(a2.page, ownerEmail);
       await tap(a2.page, 'Sync now');
       await goHome(a2.page);
-      const live = a2.page.getByRole('list', { name: 'Live in my teams' }).getByRole('listitem').filter({ hasText: 'Follow Owls' });
+      const live = a2.page.getByRole('list', { name: 'In progress' }).getByRole('listitem').filter({ hasText: 'Follow Owls' });
       await expect(live).toBeVisible({ timeout: 30_000 });
       await live.getByRole('button', { name: 'Follow' }).click();
       await expect(a2.page.getByRole('region', { name: 'Game page' })).toBeVisible();
@@ -460,8 +460,8 @@ test.describe('v1.2.4 one record per game', () => {
       await back(a2.page);
       await expect(a2.page.getByText('Final', { exact: true })).toBeVisible({ timeout: 30_000 });
       await goHome(a2.page);
-      await expect(a2.page.getByText('No live games in your teams.')).toBeVisible();
-      await expect(a2.page.getByRole('list', { name: 'Recent finals' })).toContainText('Follow Owls');
+      await expect(a2.page.getByText('No games in progress.')).toBeVisible();
+      await expect(a2.page.getByRole('list', { name: 'Recent scores' })).toContainText('Follow Owls');
     } finally {
       await a.context.close(); await a2.context.close();
     }

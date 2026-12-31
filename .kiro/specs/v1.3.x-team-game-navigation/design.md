@@ -24,13 +24,13 @@ Statistics stay derived from plays. Library writes stay in `src/storage/persiste
 | `v1.3.3` (WP-7) | One team screen, Discarded games in Games, Return to scoring, Home sections, main action, Account links | 14, 18 to 29 | S1 to S8, G9 (`v13x-team-screen.spec.ts`), R1 to R6 (`v13x-return-to-scoring.spec.ts`) | `v1.3.1` merged (the Game page) |
 
 WP-6 owns every entry point that opens the Game page, so its tests can pass on `v1.3.1` without WP-7. Those entry points are:
-- Home "Live in my teams" and "Recent finals"
+- Home "In progress" (Follow) and "Recent scores" (View game) (D-103)
 - the team's Games "Live" and "Final games"
 - the Started card
 - Stats → Games
 - "View Game Summary"
 
-WP-7 then completes Home: the section order, "Scoring here", "Next up", "Join a team" and "Quick game".
+WP-6 also merges the in-progress lists into one "In progress" card and names "Scheduled games" and "Recent scores" (D-103). WP-7 then completes Home: the section order, past-dated scheduled games, "Join a team" and "Quick game".
 
 ## Architecture
 
@@ -125,7 +125,7 @@ The three views:
 - Stats → Games rows (`StatsViews.tsx:42`, `:61-80`). The inline box score, "← All games" and "Download JSON backup" leave Stats; Discard moves to the page.
 - "View Game Summary" (`TeamDashboard.tsx:249-251`, `App.tsx:1418`).
 - The Started card's "Open game" (`Teams.tsx:401-404`) for a game this device does not score. A game this device scores keeps Resume.
-- Home "Recent finals" ("View game") and "Live in my teams" ("Follow"). Both are built from the Game_Index in `homeSections`; "Live in my teams" means the holder is another device.
+- Home "Recent scores" ("View game") and "In progress" ("Follow" for a game this device does not control, D-103). Both are built from the Game_Index in `homeSections`; "Live in my teams" means the holder is another device.
 - The team's Games:
   - "Live" ("Follow") and "Final games" ("View game") replace the plain "Saved games" list (`Teams.tsx:405-407`).
   - "On this device only" lists device games; its labels arrive in WP-4.
@@ -245,10 +245,9 @@ The three views:
 **Home.**
 - `homeSections` (`teamActions.ts:121-151`) takes the Game_Index and `today`, and returns `scoringHere`, `live`, `nextUp`, `recentFinals` and `myTeams`.
 - `Home.tsx` renders, in order:
-  - Scoring here (Resume)
-  - Live in my teams (Follow)
-  - Next up (`ScheduledGame`, with "Not started · <date>" for a past date)
-  - Recent finals (View game)
+  - In progress (Resume only for a game this device controls, otherwise Follow; D-103)
+  - Scheduled games (`ScheduledGame`, with "Not started · <date>" for a past date)
+  - Recent scores (View game)
   - My teams
   - Join a team (`JoinTeam`)
   - Quick game (the existing Start Quick Game button)
@@ -286,7 +285,7 @@ The three views:
 |---|---|---|---|
 | Game page (new) | New screen | Viewer to Owner; slot, library, cloud, listed, unavailable; live, Final, discarded (Captain) | none (no baseline yet) |
 | Stats → Games | Rows open the Game page; Open a game file; no season for guests (WP-4) | Guest, signed in | `stats-season` (guest season removed, `v1.3.2`) |
-| Home (signed in) | Sections, Return_Bar | Scoring here, following, none | `home-dashboard` (`cloud-visual.spec.ts:90`) |
+| Home (signed in) | Cards (D-103), Return_Bar | Scoring here, following, none | `home-dashboard` (`cloud-visual.spec.ts:90`) |
 | Team screen | Back, hidden-Access line, no Quick links, Live/Final/Discarded in Games, KPIs from the team season | Owner, Captain, Co-Captain, Scorer, Viewer, Device_Team | `team-overview` (`cloud-visual.spec.ts:94`) |
 | Account | Rule profiles, team files, Return_Bar | Signed in, in a game | `cloud-account-unsynced` (`:107`), `cloud-conflict` (`:128`) |
 | Game ⋯, Setup | "Save game file", "Edit the scheduled game" | Scorer and above | none captured |

@@ -99,7 +99,7 @@
     - "View Game Summary";
     - the Started card, for a game this device does not score;
     - the team's Games "Live" (Follow) and "Final games" (View game), which replace "Saved games";
-    - Home "Live in my teams" (Follow) and "Recent finals" (View game), built from the Game_Index.
+    - Home "In progress" (Resume or Follow, D-103) and "Recent scores" (View game), built from the Game_Index.
   - Resume appears only for a game this device scores.
   - The page reads its game again after each sync that changes the game's version.
   - Update `discardForTeam` in `v13x-support.ts` to use the Game page, keeping its assertions.
@@ -239,7 +239,7 @@
   - R1 (both tests) and R2 turn green.
   - _Requirements: 26.1 to 26.5, 30.1 to 30.7_
 
-- [ ] D8. Home sections, including Next up and Join a team
+- [ ] D8. Home sections, including Scheduled games and Join a team (D-103)
   - Rewrite `homeSections` to use the Game_Index and today's date. Change `upcomingPlans(team, today)` so past-dated scheduled games come last, marked "Not started · <date>".
   - Extract `JoinTeam.tsx` and use it on Account and Home.
   - Update `team-actions.test.ts` and `v096-properties.test.ts`.

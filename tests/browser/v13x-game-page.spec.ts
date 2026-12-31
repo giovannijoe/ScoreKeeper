@@ -132,7 +132,7 @@ test.describe('v1.3.x Game page for team games (signed in)', () => {
       await strikeout(a.page);
       await endGame(a.page);
       await goHome(a.page);
-      const recentGame = listItem(a.page.getByRole('list', { name: 'Recent finals' }), 'Entry Owls').getByRole('button', { name: 'View game' });
+      const recentGame = listItem(a.page.getByRole('list', { name: 'Recent scores' }), 'Entry Owls').getByRole('button', { name: 'View game' });
       await expect(recentGame).toBeVisible();
       await recentGame.click();
       await expect(a.page).toHaveURL(gamePageUrl(id));
@@ -203,8 +203,8 @@ test.describe('v1.3.x Game page for team games (signed in)', () => {
       await signIn(a2.page, ownerEmail);
       await syncNow(a2.page);
       await goHome(a2.page);
-      // Red today: the game is under "Unfinished games" with Resume (IA-06).
-      const live = a2.page.getByRole('list', { name: 'Live in my teams' });
+      // Before WP-6 a teammate's game showed Resume (IA-06); now it opens the Game page (D-103).
+      const live = a2.page.getByRole('list', { name: 'In progress' });
       await expect(listItem(live, 'Live Owls')).toBeVisible({ timeout: 30_000 });
       await expect(a2.page.getByRole('button', { name: 'Resume', exact: true })).toHaveCount(0);
       await listItem(live, 'Live Owls').getByRole('button', { name: 'Follow' }).click();
@@ -238,7 +238,7 @@ test.describe('v1.3.x Game page for team games (signed in)', () => {
       await expectNoDialog(a.page, async () => {
         await goHome(a.page);
         // Red today: Home's "Recent scores" cannot be tapped, and there is no Game page.
-        const recentGame = listItem(a.page.getByRole('list', { name: 'Recent finals' }), 'Offline Owls').getByRole('button', { name: 'View game' });
+        const recentGame = listItem(a.page.getByRole('list', { name: 'Recent scores' }), 'Offline Owls').getByRole('button', { name: 'View game' });
         await expect(recentGame).toBeVisible();
         await recentGame.click();
         await expect(a.page).toHaveURL(gamePageUrl(id));

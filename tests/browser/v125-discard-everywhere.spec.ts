@@ -34,7 +34,7 @@ test.describe('v1.2.5 copy states and discard everywhere', () => {
       await signIn(a2.page, ownerEmail);
       await tap(a2.page, 'Sync now');
       await goHome(a2.page);
-      const live = a2.page.getByRole('list', { name: 'Live in my teams' }).getByRole('listitem').filter({ hasText: 'Discard Owls' });
+      const live = a2.page.getByRole('list', { name: 'In progress' }).getByRole('listitem').filter({ hasText: 'Discard Owls' });
       await expect(live).toBeVisible({ timeout: 30_000 });
       await live.getByRole('button', { name: 'Follow' }).click();
       await expect(a2.page.getByRole('region', { name: 'Game page' })).toBeVisible();
