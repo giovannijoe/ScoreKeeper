@@ -1329,3 +1329,25 @@ test('D-105: a Final team game removed from this device is fetched into the sync
   assert.equal((await v.engine.seasonStates([{ gameId: 'g-105', version: final.events.length + 1 }])).size, 0);
   w.cloud.offline = false;
 });
+test('#68 review: a Final copy with as many plays as the team accepted but another history is kept here, and the accepted log is cached for the season', async () => {
+  const { seasonGameIds, teamSeasonGames } = await import('../../src/sync/teamSeason.ts');
+  const w = world(); const a = w.device(w.owner, 'a'), v = w.device(w.viewer, 'v');
+  await a.engine.shareTeam(team('t-same')); await invite(w, a, 't-same', w.viewer, 'viewer');
+  const end = (s: GameState) => exec(s, { type: 'endGame', reason: 'umpire', treatment: 'actual', note: 'Rain' });
+  const final = end(scoreMore(newGame('g-same'), 5));
+  a.local.score(final); await a.engine.assign('g-same', 't-same'); await a.engine.syncNow();
+  await v.engine.syncNow(); assert.ok(v.local.game('g-same'));
+  // This device's copy becomes another history of the same length (other plays under the same game ID), and the cache is cleared.
+  const other = end(scoreMore(newGame('g-same'), 5));
+  assert.equal(other.events.length, final.events.length);
+  v.local.put(other, 't-same');
+  await v.ctx.store.putGameCache(v.ctx.userId, { ...(await v.ctx.store.getGameCache(v.ctx.userId, 'g-same'))!, events: [], hashes: [] });
+  await v.engine.syncNow();
+  assert.deepEqual(v.local.game('g-same')?.events.map(e => e.id), other.events.map(e => e.id), 'this device keeps its own copy as it is');
+  const season = teamSeasonGames(v.engine.snapshot().index, 't-same', final.config.date.slice(0, 4), () => final.config.date);
+  assert.deepEqual(season.fetch, [{ gameId: 'g-same', version: final.events.length }], 'the copy is not the accepted log');
+  assert.deepEqual(seasonGameIds(season, new Map()), [], 'this device\'s copy never stands in for the team\'s log');
+  const copies = await v.engine.seasonStates(season.fetch);
+  assert.deepEqual(copies.get('g-same')?.events.map(e => e.id), final.events.map(e => e.id), 'the accepted plays, cached during the sync');
+  assert.deepEqual(seasonGameIds(season, copies), ['g-same']);
+});

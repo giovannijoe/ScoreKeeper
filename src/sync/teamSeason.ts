@@ -33,6 +33,14 @@ export function teamSeasonGames(index: GameIndex | null | undefined, teamId: str
   out.fetch.sort((x, y) => x.gameId.localeCompare(y.gameId));
   return out;
 }
+/** D-105: the counted games the season view may read here. A game this device holds exactly as accepted uses its own copy; any other
+ *  counted game needs the accepted copy from the sync cache (`held`). This device's copy of such a game (another history of the same
+ *  length, a behind copy, or one with unsent plays) never stands in for the team's accepted log, so it is left out until the
+ *  accepted copy is cached (#68 review). */
+export function seasonGameIds(season: TeamSeasonGames, held: { has(gameId: string): boolean }): string[] {
+  const fetch = new Set(season.fetch.map(f => f.gameId));
+  return season.counted.filter(id => !fetch.has(id) || held.has(id));
+}
 /** D-105: every counted game of every team in the index that this device must fetch (all years). */
 export function seasonFetches(index: GameIndex | null | undefined): { gameId: string; version: number }[] {
   const out: { gameId: string; version: number }[] = [];

@@ -164,6 +164,8 @@ export class SyncEngine {
   private rowsPulled = false;
   /** Library replays are immutable. Reuse their hashes across refreshes while the replay is in memory. */
   private indexHashes = new WeakMap<GameState, string[]>();
+  /** The rows the last game index listed (readable teams only); see `listedRow`. */
+  private listedRows: ReadonlyMap<string, CloudGameRow> = new Map();
   private roleRequest: Promise<void> | null = null;
   private localRosterRoles: RosterRoleSnapshot = this.snap.membership;
 
@@ -609,7 +611,9 @@ export class SyncEngine {
     for (const row of rows.values()) {
       if (row.discarded_at) continue;
       const have = active?.config.id === row.id ? active : library.get(row.id);
-      if (hidden.has(row.id) || (have && have.events.length > row.version)) {
+      // A copy with as many plays as the team accepted is the accepted log only when its chain ends at the row's head: another
+      // history of the same length is kept as it is here, and the season reads the accepted copy from the cache (#68 review).
+      if (hidden.has(row.id) || (have && (have.events.length > row.version || (have.events.length === row.version && !this.endsAtHead(have, row))))) {
         if (row.status === 'complete' && row.version > 0) seasonOnly.push(row);
         if (hidden.has(row.id)) continue;
       }
@@ -637,6 +641,15 @@ export class SyncEngine {
     const removed = await this.applyTeamDiscards();
     if (teamsChanged) this.o.onLocalChange?.('teams');
     if (fresh.length || followed || removed) this.o.onLocalChange?.('games');
+  }
+  /** True when this copy's hash chain at the row's version is the row's head (the same accepted plays). Unprovable copies are false. */
+  private endsAtHead(state: GameState, row: CloudGameRow): boolean {
+    let local = this.indexHashes.get(state);
+    if (!local) {
+      try { local = chainHashes(state.config, state.events); } catch { return false; }
+      this.indexHashes.set(state, local);
+    }
+    return local[row.version] === row.head_hash;
   }
   /** D-105: keep the team's accepted log of a Final game in the sync cache (verified like every download), for the season only. */
   private async cacheForSeason(row: CloudGameRow): Promise<void> {
@@ -831,6 +844,7 @@ export class SyncEngine {
     }
     rows = rows.filter(r => canRead(r.team_id));
     const byRow = new Map(rows.map(r => [r.id, r]));
+    this.listedRows = byRow;
     const bound = await this.o.local.gameTeams?.() ?? new Map<string, { teamId: string; kind: 'cloud' | 'device' }>();
     const active = await this.o.local.activeGame();
     const states = new Map<string, GameState>();
@@ -967,6 +981,9 @@ export class SyncEngine {
   /** v0.9.6: true only for the team's accountable Owner (also its Captain). */
   isOwner(teamId: string): boolean { return this.roles.get(teamId)?.isOwner === true; }
   gameRow(gameId: string): CloudGameRow | null { return this.rows.get(gameId) ?? null; }
+  /** The team record's row the game index lists for this game: the last pull, or the cached team record before one (offline after a
+   *  restart). Only rows of teams this account reads. For a listed game's date and opponent (#82, #68 review). Reads only. */
+  listedRow(gameId: string): CloudGameRow | null { return this.listedRows.get(gameId) ?? null; }
   /** D-105: the team's accepted copy of each Final game, from the sync cache (no network, so it works offline). A game is returned only
    *  when the cache holds exactly `version` plays of a team this account still reads and they replay to a Final game. Reads only. */
   async seasonStates(want: readonly { gameId: string; version: number }[]): Promise<Map<string, GameState>> {

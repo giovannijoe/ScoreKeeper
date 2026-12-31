@@ -138,3 +138,25 @@ test('#76 preview: the source final order names who is carried, dropped and adde
   assert.equal(previewName('p1', today, end(s)), 'Ben');
   assert.notEqual(previewName('p3', today, end(s)), 'p3');
 });
+test('#68 review: the team record decides the source: an accepted copy stands in, a removed Final is still one, a reopened game is not', () => {
+  const finalGame = (id: string, date: string) => {
+    const created = createGame({ ...game().config, id, date });
+    assert.ok(created.ok);
+    return end(play(created.state, 'K'));
+  };
+  const older = finalGame('older', '2026-11-10'), latest = finalGame('latest', '2026-11-17');
+  const records = [libraryRecord(older, backupJson(older), AT), libraryRecord(latest, backupJson(latest), AT)];
+  const bindings = new Map([['older', 'ours'], ['latest', 'ours']]);
+  const team = { teamId: 'ours', name: 'Us', scheduledGames: [] };
+  // The latest Final was removed from this device; its accepted copy is in the sync cache (D-105).
+  assert.equal(previousFinal(records.slice(0, 1), team, '2026-11-18', bindings)?.config.id, 'older', 'the library alone suggests an older game');
+  assert.equal(previousFinal(records.slice(0, 1), team, '2026-11-18', bindings, { copies: new Map([['latest', latest]]) })?.config.id, 'latest');
+  // The accepted copy stands in for this device's copy of the same game.
+  const accepted = finalGame('latest', '2026-11-17');
+  assert.deepEqual(previousFinal(records, team, '2026-11-18', bindings, { copies: new Map([['latest', accepted]]) })?.events.map(e => e.id), accepted.events.map(e => e.id));
+  // A game the team has reopened is live in the record, so it is not the source even though this device's copy is Final (D-104).
+  assert.equal(previousFinal(records, team, '2026-11-18', bindings, { lifecycleOf: id => id === 'latest' ? 'live' : 'final' })?.config.id, 'older');
+  assert.equal(previousFinal(records, team, '2026-11-18', bindings, { lifecycleOf: id => id === 'latest' ? 'discarded' : null })?.config.id, 'older');
+  // A copy dated after the new game, or not Final, is never the source.
+  assert.equal(previousFinal([], team, '2026-11-16', bindings, { copies: new Map([['latest', latest]]) }), null);
+});

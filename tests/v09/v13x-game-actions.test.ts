@@ -1,7 +1,9 @@
 // v1.3.1 WP-6 (Requirement 10): every Game page action comes from the capability mirror.
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { gameActions, gameDiscard } from '../../src/sync/permissions.ts';
+import { addToTeamTarget, GAME_ACTION_REASON, gameActions, gameDiscard } from '../../src/sync/permissions.ts';
+import { gamePageCloudTeam } from '../../src/sync/gamePage.ts';
+import { gameIndex } from '../../src/sync/gameIndex.ts';
 import { mayReopen } from '../../src/sync/gameIntegrity.ts';
 
 const base = {
@@ -121,4 +123,41 @@ test('D-100 (#69): Add this game to <team> is for a device-only game whose name 
   assert.equal(allowed(gameActions({ ...base, copy: 'following', role: 'owner', addTarget: { role: 'owner' } }), 'addToTeam'), false);
   assert.equal(allowed(gameActions({ ...device, lifecycle: 'discarded', addTarget: { role: 'owner' } }), 'addToTeam'), false);
   assert.equal(allowed(gameActions({ ...device, copy: 'unknown', addTarget: { role: 'owner' } }), 'addToTeam'), false);
+});
+
+test('#69 review: Add to team checks the role before it picks a team, so a Viewer match never hides a Scorer match', () => {
+  const viewerTeam = { teamId: 't-view', name: 'Mavericks' }, scorerTeam = { teamId: 't-score', name: ' mavericks ' };
+  const target = addToTeamTarget('Mavericks', [{ team: viewerTeam, role: 'viewer' }, { team: scorerTeam, role: 'scorer' }]);
+  assert.equal(target?.team.teamId, 't-score', 'the team this account may score for, whatever the order');
+  assert.equal(target?.several, undefined);
+  // Only a Viewer match: it is returned, so the action says why it is unavailable.
+  const viewerOnly = addToTeamTarget('Mavericks', [{ team: viewerTeam, role: 'viewer' }]);
+  assert.equal(viewerOnly?.team.teamId, 't-view');
+  const device = { ...base, teamGame: false, copy: 'device-only' as const, holder: 'this-device' as const, row: null, role: null };
+  assert.equal(gameActions({ ...device, addTarget: viewerOnly }).addToTeam.reason, GAME_ACTION_REASON.onlyScorer);
+  // Two teams of that name this account may score for: neither is chosen, and the action says so.
+  const both = addToTeamTarget('Mavericks', [{ team: scorerTeam, role: 'scorer' }, { team: { teamId: 't-cap', name: 'Mavericks' }, role: 'owner' }]);
+  assert.equal(both?.several, true);
+  assert.equal(allowed(gameActions({ ...device, addTarget: both }), 'addToTeam'), false);
+  assert.equal(gameActions({ ...device, addTarget: both }).addToTeam.reason, GAME_ACTION_REASON.addToTeamSeveral);
+  assert.equal(addToTeamTarget('Owls', [{ team: scorerTeam, role: 'scorer' }]), null);
+});
+test('#82 review: a saved game of a device team is no cloud team\'s game on the Game page, so it keeps its device actions', () => {
+  // The index keeps the device team chosen at Start as the entry's team (src/sync/gameIndex.ts).
+  const index = gameIndex({ rows: [], local: [{ gameId: 'g-dev', plays: 6, final: true, open: false, unsent: 0, deviceTeamId: 'device-team' }],
+    conflicts: new Set(), plans: [], device: { userId: 'u1', deviceId: 'd1' } });
+  const entry = index.get('g-dev')!;
+  assert.equal(entry.teamId, 'device-team');
+  assert.equal(entry.copy, 'device-only');
+  assert.equal(gamePageCloudTeam(entry, undefined), null, 'before the fix any team ID made it a team game');
+  const actions = gameActions({ role: null, row: null, userId: 'u1', online: true, lifecycle: 'final', copy: entry.copy, holder: entry.holder,
+    teamGame: !!gamePageCloudTeam(entry, undefined), addTarget: { role: 'scorer' } });
+  assert.equal(allowed(actions, 'discardDevice'), true, 'Discard from this device');
+  assert.equal(allowed(actions, 'addToTeam'), true, 'Add this game to <team>');
+  assert.equal(allowed(actions, 'discardTeam'), false);
+  // A cloud team's game stays one: by its row, or by this device's cloud binding before the team accepted any play.
+  assert.equal(gamePageCloudTeam({ teamId: 't1', copy: 'following' }, undefined), 't1');
+  assert.equal(gamePageCloudTeam({ teamId: 't1', copy: 'scoring-here' }, undefined), 't1');
+  assert.equal(gamePageCloudTeam(null, 't1'), 't1');
+  assert.equal(gamePageCloudTeam(null, undefined), null);
 });

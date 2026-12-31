@@ -53,6 +53,9 @@ export interface TeamDashboardProps {
   onViewSummary?: (game: DeviceGame) => void;
   /** D-91: opens a game's read-only Game page. */
   onOpenGame?: (gameId: string) => void;
+  /** #82 review: the team's live cloud games this device holds no copy of, and whether this device controls a game (Resume). */
+  listedLive?: readonly LibrarySummary[];
+  canResumeGame?: (gameId: string) => boolean;
   /** Existing App save path for roster, saved-lineup and scheduling edits. */
   onSaveTeam?: (team: Team, isNew: boolean, expected: Team | null) => Promise<boolean>;
   /** Account scope for the same device-only roster drafts the Teams editor uses. */
@@ -119,6 +122,8 @@ export function TeamDashboard({
   startProblem,
   linkedGame,
   shownGame = summary => summary,
+  listedLive = [],
+  canResumeGame,
 }: TeamDashboardProps) {
   const caps = teamCapabilities({ role, isOwner, deviceOnly });
   const badge = teamBadge({ role, isOwner, deviceOnly });
@@ -305,7 +310,8 @@ export function TeamDashboard({
       planStart={planStart ? plan => planStart(current, plan) : undefined}
       onRetryLink={onRetryLink ? plan => onRetryLink(current, plan) : undefined}
       otherChanges={canEdit && edit ? draftChanges(edit.baseline, edit.draft) : []}
-      linkedGame={linkedGame} onOpenGame={onOpenGame} />
+      linkedGame={linkedGame} onOpenGame={onOpenGame} listedLive={listedLive} canResumeGame={canResumeGame}
+      onResumeGame={onResume ? gameId => { const g = teamGames.find(x => summaryOf(x).gameId === gameId); if (g) onResume(g); } : undefined} />
     {caps.score && onImportGames && <div className="library-file"><h3>Import games</h3>
       <p className="muted">{deviceOnly ? `Games in the file are added to ${current.name} on this device.` : `Games in the file are added to ${current.name} and upload to the cloud for every member.`}</p>
       <div className="button-row"><label className="secondary file-picker">Import games (JSON)<input type="file" accept="application/json,.json" disabled={busy}

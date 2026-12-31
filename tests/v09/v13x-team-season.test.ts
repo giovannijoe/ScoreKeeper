@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { gameIndex } from '../../src/sync/gameIndex.ts';
 import type { GameIndexInput, LocalCopy } from '../../src/sync/gameIndex.ts';
 import type { CloudGameRow } from '../../src/sync/gateway.ts';
-import { acceptedHere, countsForSeason, statsChoices, teamSeasonGames, teamSeasonYears } from '../../src/sync/teamSeason.ts';
+import { acceptedHere, countsForSeason, seasonGameIds, statsChoices, teamSeasonGames, teamSeasonYears } from '../../src/sync/teamSeason.ts';
 
 const T = 'team-qa', OTHER = 'team-other';
 const row = (id: string, over: Partial<CloudGameRow> = {}): CloudGameRow => ({
@@ -111,4 +111,16 @@ test('D-105: a cloud team whose Final games are none of them on this device stil
   const [choice] = statsChoices({ games: [], index: ix, cloudTeams: [{ teamId: T, name: 'QA Team' }], cloudTeamOf: () => null, dateOf: DATE });
   assert.ok(choice.kind === 'cloud');
   assert.deepEqual([choice.season.counted, choice.season.fetch.map(f => f.gameId), choice.gameIds], [['f1', 'f2'], ['f1', 'f2'], []]);
+});
+
+test('#68 review: the season reads a counted game only from a copy that is the accepted log, never from another history here', () => {
+  const rows = [row('f1'), row('f2'), row('f3')];
+  // f1 is held exactly as accepted; f2 has as many plays but another history, which the engine cannot prove to be the team's
+  // (`indexHistory` leaves its unsent plays unknown); f3 was removed from this device.
+  const ix = index(rows, [copy('f1'), copy('f2', { unsent: null }), copy('dev', { team: undefined })]);
+  const season = teamSeasonGames(ix, T, '2026', DATE);
+  assert.deepEqual(season.counted, ['f1', 'f2', 'f3']);
+  assert.deepEqual(season.fetch.map(f => f.gameId), ['f2', 'f3']);
+  assert.deepEqual(seasonGameIds(season, new Map()), ['f1'], 'until the accepted copies are cached, only f1 is read here');
+  assert.deepEqual(seasonGameIds(season, new Map([['f2', {}], ['f3', {}]])), ['f1', 'f2', 'f3'], 'then every counted game, as accepted');
 });

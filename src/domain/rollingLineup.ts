@@ -12,15 +12,29 @@ export function rotateLineup<T>(order: readonly T[], first: number): T[] {
 /** WP-4 (D-87, D-99): the team's most recent Final game on or before `date`, by team ID: the game's cloud team binding, else the device
  *  team chosen at Start. A same-name game of another team, or of no team, is never the source. Games follow the D-99 order (date, then
  *  the time of the scheduled game it was started from, then game ID); recorded event, save and import times are never read. */
+export interface PreviousFinalOptions {
+  /** D-105: this team's accepted copies of its Final games (the sync cache). Each stands in for this device's copy of the game, and a
+   *  Final removed from this device is still a source (#68 review). */
+  copies?: ReadonlyMap<string, GameState>;
+  /** D-104: the game's lifecycle as the team record shows it ('live' while reopened, 'discarded'), or null when the record does not
+   *  know the game (a device team's game). A game the record does not show as Final is never the source. */
+  lifecycleOf?: (gameId: string) => 'live' | 'final' | 'discarded' | null;
+}
+type Candidate = { gameId: string; date: string; record: LibraryRecord } | { gameId: string; date: string; copy: GameState };
 export function previousFinal(records: readonly LibraryRecord[], team: Pick<Team, 'teamId' | 'name' | 'scheduledGames'>,
-  date: string, bindings: ReadonlyMap<string, string>): GameState | null {
-  const candidates = orderGames(records.filter(r => r.status === 'complete' && r.date <= date
-    && (bindings.get(r.gameId) ?? r.deviceTeamId) === team.teamId), scheduledTimes([team]));
-  for (const record of candidates) {
-    const result = importBackup(record.json);
+  date: string, bindings: ReadonlyMap<string, string>, { copies, lifecycleOf }: PreviousFinalOptions = {}): GameState | null {
+  const fromRecords: Candidate[] = records.filter(r => r.status === 'complete' && r.date <= date && !copies?.has(r.gameId)
+    && (bindings.get(r.gameId) ?? r.deviceTeamId) === team.teamId).map(record => ({ gameId: record.gameId, date: record.date, record }));
+  const fromCopies: Candidate[] = [...copies ?? []].filter(([id, s]) => s.config.id === id && s.config.date <= date && s.view.status === 'complete')
+    .map(([gameId, copy]) => ({ gameId, date: copy.config.date, copy }));
+  for (const candidate of orderGames([...fromRecords, ...fromCopies], scheduledTimes([team]))) {
+    const shown = lifecycleOf?.(candidate.gameId) ?? null;
+    if (shown !== null && shown !== 'final') continue;
+    if ('copy' in candidate) return candidate.copy;
+    const result = importBackup(candidate.record.json);
     if (!result.ok) throw new Error(result.error.message);
     const state = result.state;
-    if (state.view.status === 'complete' && state.config.id === record.gameId) return state;
+    if (state.view.status === 'complete' && state.config.id === candidate.gameId) return state;
   }
   return null;
 }

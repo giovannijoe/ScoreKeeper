@@ -2,9 +2,9 @@
 // Requirements 1 to 4 in .kiro/specs/v1.3.x-team-game-navigation/requirements.md. Each test names the criteria it covers.
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { allow, appLink, cloudEvents, device, email, nextSeq, signIn } from './cloud-support.ts';
+import { allow, appLink, CLOUD_URL, cloudEvents, device, email, nextSeq, phone, signIn } from './cloud-support.ts';
 import { SEASON_GAMES, seasonGame } from './fixtures.ts';
-import { openWithLibrary, freezeClock, openGameStats } from './support.ts';
+import { openWithLibrary, freezeClock, offlineReady, openGameStats } from './support.ts';
 import { openTeamFromHome, statsView, syncNow, teamWithGames } from './v13x-support.ts';
 import { keepOnThisDevice, openDeviceGames, sameNameGame, seasonTotals } from '../pilot/scenarios/season.ts';
 import { saved } from '../pilot/app.ts';
@@ -234,6 +234,37 @@ test.describe('D-105 the season and lists follow the team record on every device
       await b.page.getByRole('region', { name: 'Game page' }).getByRole('button', { name: 'Discard for the team' }).click();
       await expect.poll(async () => { await syncNow(b.page); return (await seasonTotals(b.page, team, YEAR)).games; }, { timeout: 30_000 }).toBe(1);
       await expect.poll(async () => { await syncNow(a.page); return (await seasonTotals(a.page, team, YEAR)).games; }, { timeout: 30_000 }).toBe(1);
+    } finally {
+      await Promise.all([a.context.close(), b.context.close()]);
+    }
+  });
+  test('#68 review: offline after a restart, the team dashboard and Stats count the same season, with a Final removed from this device', async ({ browser }) => {
+    test.setTimeout(180_000);
+    const owner = email('d105-restart'), team = `D105 Restart ${nextSeq()}`, games = finals(run());
+    // This device allows the production service worker, so the app restarts offline (as in v096-navigation.spec.ts).
+    const a = await device(browser), bContext = await browser.newContext({ ...phone, serviceWorkers: 'allow', baseURL: CLOUD_URL });
+    const b = { context: bContext, page: await bContext.newPage() };
+    try {
+      await teamWithGames(a.page, owner, team, games);
+      await signIn(b.page, owner);
+      await syncNow(b.page); await saved(b.page);
+      // Remove the copy from this device only (an older build asked about the whole team first).
+      b.page.on('dialog', d => void (/for the whole team\?/u.test(d.message()) ? d.dismiss() : d.accept()));
+      await b.page.goto(`./#/games/${encodeURIComponent(games[0].config.id)}/summary`);
+      await b.page.getByRole('region', { name: 'Game page' }).getByRole('button', { name: 'Remove from this device' }).click();
+      await syncNow(b.page); await saved(b.page);
+      await expect.poll(async () => (await seasonTotals(b.page, team, YEAR)).games, { timeout: 30_000 }).toBe(2);
+      // Restart offline: the engine has not pulled the team record, so dates come from this device's cached copies.
+      await offlineReady(b.page);
+      await b.page.reload();
+      await b.page.waitForFunction(() => !!navigator.serviceWorker.controller);
+      await b.context.setOffline(true);
+      await b.page.reload();
+      await expect.poll(async () => (await seasonTotals(b.page, team, YEAR)).games, { timeout: 30_000 }).toBe(2);
+      // Red before: the dashboard's date lookup missed the cached copy, so its record left the removed game out.
+      await openTeamFromHome(b.page, team);
+      await expect(dashboardKpi(b.page, 'Record (W–L–T)')).toHaveText('2–0–0');
+      await b.context.setOffline(false);
     } finally {
       await Promise.all([a.context.close(), b.context.close()]);
     }

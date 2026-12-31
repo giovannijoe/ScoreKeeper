@@ -331,12 +331,16 @@ function LineupEditor({ team, spec, named, initialName, title, disabled, onSave,
 }
 
 /** v0.9.5 (SK-10): the Games section holds prepared games, their own lineups and the games already saved on this device. */
-export function TeamGames({ team, games, teamOf = () => null, timeOf, onOpenStats, profiles = [], templates = [], onChange, onCommit, canEdit = false, canStart = false, startProblem, onStartPlan, planStart, onRetryLink, otherChanges = [], linkedGame, onOpenGame }: {
+export function TeamGames({ team, games, teamOf = () => null, timeOf, onOpenStats, profiles = [], templates = [], onChange, onCommit, canEdit = false, canStart = false, startProblem, onStartPlan, planStart, onRetryLink, otherChanges = [], linkedGame, onOpenGame, listedLive = [], canResumeGame, onResumeGame }: {
   team: Team; games: readonly LibrarySummary[]; onOpenStats?: () => void; profiles?: LeagueProfile[]; templates?: LeagueProfile[];
   /** WP-4 (D-87): the team a game belongs to, by ID. */ teamOf?: (gameId: string) => string | null; timeOf?: TimeOf;
   onChange?: (team: Team) => void; canEdit?: boolean; canStart?: boolean; onStartPlan?: (plan: ScheduledPlan) => void;
   /** D-91: opens a game's read-only Game page. */
   onOpenGame?: (gameId: string) => void;
+  /** #82 review (Requirements 7.1, 13.3): the team's live cloud games this device holds no copy of, from the team record. */
+  listedLive?: readonly LibrarySummary[];
+  /** D-103: Resume only for a live game this device controls; any other live game shows Follow (the Game page). */
+  canResumeGame?: (gameId: string) => boolean; onResumeGame?: (gameId: string) => void;
   startProblem?: string | null;
   /** v1.2.2 (#94): a game already started from the plan on this device; such a plan is not offered for a second start. */
   planStart?: (plan: ScheduledPlan) => PlanStart | null; onRetryLink?: (plan: ScheduledPlan) => void;
@@ -367,6 +371,11 @@ export function TeamGames({ team, games, teamOf = () => null, timeOf, onOpenStat
   const linkedFinalIds = new Set(linkedPlans.filter(p => startedGame(p)?.lifecycle === 'final').map(p => p.startedGameId));
   // WP-4 (D-87, D-99): the team's games by team ID, in the D-99 order; a same-name game of no team or another team is not listed.
   const mine = orderGames(games.filter(g => (g.status === 'complete' && linkedFinalIds.has(g.gameId)) || teamOf(g.gameId) === team.teamId), timeOf);
+  // #82 review (Requirement 7.1): every live game of the team that no scheduled-game card shows, with Follow, including an unscheduled
+  // game and one removed from this device (Requirement 13.3).
+  const planGameIds = new Set((team.scheduledGames ?? []).filter(p => !p.deletedAt).flatMap(p => [p.startedGameId, p.pendingStartGameId]).filter((id): id is string => !!id));
+  const liveGames = orderGames([...mine.filter(g => g.status !== 'complete'), ...listedLive.filter(g => !mine.some(m => m.gameId === g.gameId))]
+    .filter(g => !planGameIds.has(g.gameId)), timeOf);
   const text = { W: 'Win', L: 'Loss', T: 'Tie', live: 'In progress' } as const;
   const newPlan = (): ScheduledPlan => {
     const r = resolveLineup(team, team.defaultLineup);
@@ -412,6 +421,10 @@ export function TeamGames({ team, games, teamOf = () => null, timeOf, onOpenStat
           ? <button type="button" className="secondary" onClick={() => onOpenGame(p.startedGameId!)}>Open game</button>
           : canStart && onStartPlan && <button type="button" className="secondary" onClick={() => onStartPlan(p)}>Open game</button>}
       </ScheduledGame></li>)}</ul></>}
+    {liveGames.length > 0 && <><h3>Live games</h3><ul className="summary-list" aria-label="Live games">{liveGames.map(g => <li key={g.gameId}><strong>{g.side === 'home' ? 'vs' : '@'} {g.opponent}</strong><span className="muted"> · {g.date} · {text.live} {g.us}–{g.them}</span>
+      {canResumeGame?.(g.gameId) && onResumeGame
+        ? <button type="button" className="secondary small" onClick={() => onResumeGame(g.gameId)}>Resume</button>
+        : onOpenGame && <button type="button" className="secondary small" onClick={() => onOpenGame(g.gameId)}>Follow</button>}</li>)}</ul></>}
     <h3>Final games</h3>
     {mine.filter(g => g.status === 'complete').length === 0 ? <p className="muted">No saved games for this team on this device yet.</p>
       : <ul className="summary-list" aria-label="Final games">{mine.filter(g => g.status === 'complete').map(g => <li key={g.gameId}><strong>{g.side === 'home' ? 'vs' : '@'} {g.opponent}</strong><span className="muted"> · {g.date} · {text[g.result]} {g.us}–{g.them}</span>

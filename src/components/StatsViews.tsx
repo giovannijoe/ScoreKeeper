@@ -15,7 +15,7 @@ import { Dialog } from './Dialog.tsx';
 import { DEFAULT_CLUTCH_SORT, DEFAULT_CLUTCH_THRESHOLDS } from '../domain/clutch.ts';
 import type { ClutchSort, ClutchThresholds } from '../domain/clutch.ts';
 import type { GameDiscard } from '../sync/permissions.ts';
-import { statsChoices } from '../sync/teamSeason.ts';
+import { seasonGameIds, statsChoices } from '../sync/teamSeason.ts';
 import type { DateOf, StatsChoice } from '../sync/teamSeason.ts';
 import type { GameIndex } from '../sync/gameIndex.ts';
 
@@ -133,7 +133,7 @@ export function StatsScreen({ initialTab, seasons: source = SIGNED_OUT, game, re
     }}><button className="secondary" onClick={() => onDownload(opened.state)}>Download JSON backup</button></DiscardGame>
   </>;
   const scope: SeasonScope | null = choice?.kind === 'cloud'
-    ? { teamId: choice.teamId, teamName: choice.teamName, year: choice.year, gameIds: choice.season.counted, timeOf: source.timeOf } : null;
+    ? { teamId: choice.teamId, teamName: choice.teamName, year: choice.year, gameIds: seasonGameIds(choice.season, source.copies ?? NO_COPIES), timeOf: source.timeOf } : null;
   const asOf = choice?.kind === 'cloud' ? source.asOf(choice.teamId) : null;
   return <div className="stats-screen">
     {game ? <div className="section-heading"><h2>Stats</h2></div> : <h2 className="sr-only">Season stats and past games</h2>}

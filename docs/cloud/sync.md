@@ -172,8 +172,15 @@ Removing or repointing a started plan stays in #48 (WP-9).
 A cloud team's season (WP-4, D-87) is its cloud record by team ID
 (`src/sync/teamSeason.ts`): every Final, not discarded game with its accepted log,
 on every device (D-105). Each sync fetches the accepted log of any such game this
-device does not keep as it is (removed here, or a copy with a different tail) into
+device does not keep as it is (removed here, a copy with a different tail, or a
+copy of the same length whose hash chain does not end at the row's head) into
 the sync cache, never the library; `engine.seasonStates` replays it, also offline.
+The season reads a counted game only from a copy that is the accepted log
+(`seasonGameIds`): this device's own copy of another history never stands in.
+Stats, the team dashboard and the season CSV share one date lookup, which also
+reads the cached accepted copy and the cached team record offline, and Roll
+Previous Lineup takes its source from the same accepted copies, skipping a game
+the record shows as reopened or discarded (#68 review).
 Offline the season is the record of the last sync, labelled with that time. The WP-3a parity report was removed with it (#124).
 ## Team creation and upgrade (v0.9.1)
 
