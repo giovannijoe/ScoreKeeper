@@ -1,6 +1,6 @@
 # Pilot feedback 2026-12-20: proposed GitHub issue update
 
-Status: approved by Giovanni and applied on 2026-12-24 as issues #68 to #88, with the corrections in section 5. The issues are now the source of truth; sections 1 to 4 record the proposal as approved.
+Status: approved by Giovanni and applied on 2026-12-24 as issues #68 to #88, with the corrections in section 5. The issues are now the source of truth; sections 1 to 4 record the proposal as approved. Section 6 records where each item stood on 2026-12-31.
 
 Source: "Diamond Ledger | Pilot feedback" (two league games on 2026-12-20 and the follow-up review), compared with
 `giovannijoe/ScoreKeeper` issues #29 to #65 and the "Diamond Ledger" Project (#1) as read on 2026-12-23, and with
@@ -276,3 +276,97 @@ Corrections made while applying:
 - Comment on #55: its second criterion (export notes name the restorable file) was already in #55's proposal and is
   marked as such. The comment on #54 states that it chooses "leave unused bench players out" over the muted Bench line.
 - Extra cross-links: N3 with N4, N5 and N18; N7 with N8; N13 with N14; N18 with N19; the comment on #44 also names N7.
+
+## 6. Status on 2026-12-31
+
+Compared with GitHub Issues and the Project's Status field as read on 2026-12-31, and with the development site.
+
+- **Development site.** `deploy/development` is at `10c87bd` (deploy run 52999510609). It holds all of `main` (v1.2.0, merge
+  commit `ef8a5d2`, with sub-releases v1.2.1 to v1.2.7) plus v1.3.1 (WP-6, merged into `feature/v1.3.x` as `bd31abb`).
+  `feature/v1.3.x` differs from it only in documentation.
+- **Wave plan.** The "Wave plan" column says whether
+  `docs/audits/diamond-ledger-audit-reconciliation-2026-12-25.md` assigned the issue to a work package (section 5) and wave
+  (section 5.1), or left it outside the waves (sections 5 and 6).
+- "On development" means the code is deployed there. It does not mean a real-device pilot check has passed.
+
+### 6.1 Item by item
+
+| Pilot feedback item | Issues | Wave plan | Status |
+|---|---|---|---|
+| Local and cloud teams look alike | [#68], [#69] | Yes: WP-4, wave 4 | **Planned, not developed.** v1.3.2 (spec tasks C1 to C9), milestone `v1.3.x`, Project In progress. Decided in D-87, D-99 and D-100. Supporting issues [#121], [#122], [#123], [#124] and [#132] |
+| Team dashboard hidden behind Edit | [#70] | Yes: WP-5a (route), wave 1; WP-7, wave 5 | **Partly addressed.** Account → League Admin → Open team opens the dashboard (v1.2.6, on development). Tapping the team name to open one team screen everywhere is planned for v1.3.3 (D-94), not developed |
+| Team dashboard differs by route | [#70] | As above | As above |
+| Home and Teams overlap; duplicate Quick links | [#71]; Home's purpose in [#70] | Yes: WP-7, wave 5 | **Planned, not developed.** v1.3.3 tasks D5 (remove Quick links) and D8 (Home sections, D-95 and D-103) |
+| Teams loses the live game's context | [#72] | Yes: WP-5a (Account Back), wave 1; WP-7, wave 5 | **Partly addressed.** Account's Back returns to where it was opened (v1.2.6, on development). In-game Teams opening the game's team and the Return to scoring bar are planned for v1.3.3 (tasks D6, D7; D-95), not developed |
+| Roster closes after about 30 seconds | [#73] | No: independent item, reproduce first | **Outstanding.** Triage, no milestone; not reproduced by either audit |
+| Invitation code awkward on a phone | [#74], [#75]; related [#44] | #74: WP-5a, wave 1. #75 and #44: WP-5b, wave 2 | **Partly addressed.** Pasted whitespace is ignored (#74, v1.2.6, on development). An invitation link or shorter code (#75) needs Giovanni's choice (PD-7). Pending invitations (#44) is Ready. Neither has a milestone |
+| Roll Previous Lineup produced an unexpected order | [#76]; split [#127] | #76 preview: WP-8a, wave 1. Source by team ID: WP-4, wave 4. Carry-forward rule: WP-8c, wave 5 | **Partly addressed.** The preview names the source game and the players carried, dropped and added (v1.2.7, on development; #76 closed). Choosing the source game by team ID is planned for v1.3.2 (task C4). Which final occupants and call-ups carry forward moved to #127: Deferred, needs a decision (PD-10) |
+| Saved lineups include absent players | [#77]; box score [#54] | #77: WP-8c, wave 5. #54: WP-8a, wave 1 | **Partly addressed.** Unused bench players are left out of the box score (#54, v1.2.7, on development). Saved lineups without a bench (#77) changes a persisted format; Needs decision, no milestone |
+| ROE still appears under League rules | [#78] | No: independent item, confirm the screen first | **Outstanding.** Triage, no milestone. [#136], filed 2026-12-31, concerns the same League rules step of Game Setup (run cap and final inning) |
+| iPhone keyboard felt intrusive | [#79] | No: unaffected by the reconciliation | **Outstanding.** Needs evidence |
+| Advanced runner screen takes too much scrolling | [#80] | No: independent item, evidence first | **Outstanding.** Triage, no milestone |
+| Bases loaded: review the whole play at a glance | [#81] | No: independent item, after #80 | **Outstanding.** Needs decision; blocked by #80 |
+| A late batter could not be moved down | [#45] | Yes: WP-8a, wave 1 | **Addressed.** v1.2.7 (D-86, additive migration `20261230000100`), on development; closed |
+| Undo could not fix an older play | [#49], [#50] | #49: WP-8a, wave 1. #50: WP-8c, wave 5 | **Partly addressed.** "He's here, bat now" prevents the auto-out (#49, v1.2.7, on development). Correcting an existing auto-out (#50, option A recommended) needs Giovanni's decision and a D- entry |
+| A local game needs an obvious JSON export | [#55] | Yes: WP-6, wave 4 | **Addressed on development.** One "Save game file" label and one file name on every path (D-92, v1.3.1). Awaiting release: on `feature/v1.3.x`, not yet on `main` |
+| Finding the play-by-play was difficult | [#82] | Yes: WP-6, wave 4 | **Addressed on development.** Read-only Game page from Home, the team's Games and Stats (D-91, D-93, D-104; v1.3.1). Awaiting release, as #55 |
+| Old test games reappeared after clearing Chrome data | [#83]; related [#128] | No: retained for evidence | **Outstanding.** Triage. A removal from one device still lives only in that device's storage, and whether it should follow the account is undecided. Safari storage eviction is [#128] (NEW-17, an independent item), Ready |
+| Discard changes depending on the route | [#84], [#46] | Yes: WP-3b, wave 3 | **Addressed.** One Discard capability with a stated reason on every path (v1.2.5), on development; both closed |
+| Discarded games buried under Access | [#85], [#86] | #85: WP-7, wave 5. #86: WP-9, wave 5 | **Planned, not developed** for #85: the Discarded list moves to the team's Games in v1.3.3 (task D4, D-94). **Outstanding** for #86: whether discarded games are ever purged needs a decision (PD-12) |
+| Condensed box score includes unnecessary rows | [#54], [#87] | Yes: WP-8a, wave 1 | **Addressed.** v1.2.7, on development; both closed |
+| A calendar year may split a winter season | [#88] | No: deferred until after WP-4 | **Outstanding.** Needs decision, no milestone |
+
+### 6.2 Summary
+
+**Addressed on the development site:** [#45], [#46], [#49], [#54], [#74], [#76] (preview), [#84] and [#87], released in
+v1.2.0; [#55] and [#82] in v1.3.1, awaiting the v1.3.x release to `main`; and the first parts of [#70] (League Admin
+route) and [#72] (Account Back).
+
+**Planned in v1.3.x, not developed:**
+- v1.3.2, WP-4: [#68] and [#69], with [#121] to [#124] and [#132], and #76's source game by team ID.
+- v1.3.3, WP-7: the rest of [#70] and [#72], [#71] and [#85].
+
+**Outstanding for architectural planning or a decision** (no milestone):
+- In the wave plan, waiting on a product decision: WP-5b [#44] and [#75] (PD-7); WP-8c [#50], [#77] and [#127]
+  (PD-10; the call-up issues [#56] and [#58] in WP-8b share it); WP-9 [#86] (PD-12).
+- Deferred by the plan: [#88], after WP-4.
+- Outside the waves, needing evidence or a reproduction first: [#73], [#78], [#79], [#80], [#81] and [#83] (with [#128]).
+
+[#44]: https://github.com/giovannijoe/ScoreKeeper/issues/44
+[#45]: https://github.com/giovannijoe/ScoreKeeper/issues/45
+[#46]: https://github.com/giovannijoe/ScoreKeeper/issues/46
+[#49]: https://github.com/giovannijoe/ScoreKeeper/issues/49
+[#50]: https://github.com/giovannijoe/ScoreKeeper/issues/50
+[#54]: https://github.com/giovannijoe/ScoreKeeper/issues/54
+[#55]: https://github.com/giovannijoe/ScoreKeeper/issues/55
+[#56]: https://github.com/giovannijoe/ScoreKeeper/issues/56
+[#58]: https://github.com/giovannijoe/ScoreKeeper/issues/58
+[#68]: https://github.com/giovannijoe/ScoreKeeper/issues/68
+[#69]: https://github.com/giovannijoe/ScoreKeeper/issues/69
+[#70]: https://github.com/giovannijoe/ScoreKeeper/issues/70
+[#71]: https://github.com/giovannijoe/ScoreKeeper/issues/71
+[#72]: https://github.com/giovannijoe/ScoreKeeper/issues/72
+[#73]: https://github.com/giovannijoe/ScoreKeeper/issues/73
+[#74]: https://github.com/giovannijoe/ScoreKeeper/issues/74
+[#75]: https://github.com/giovannijoe/ScoreKeeper/issues/75
+[#76]: https://github.com/giovannijoe/ScoreKeeper/issues/76
+[#77]: https://github.com/giovannijoe/ScoreKeeper/issues/77
+[#78]: https://github.com/giovannijoe/ScoreKeeper/issues/78
+[#79]: https://github.com/giovannijoe/ScoreKeeper/issues/79
+[#80]: https://github.com/giovannijoe/ScoreKeeper/issues/80
+[#81]: https://github.com/giovannijoe/ScoreKeeper/issues/81
+[#82]: https://github.com/giovannijoe/ScoreKeeper/issues/82
+[#83]: https://github.com/giovannijoe/ScoreKeeper/issues/83
+[#84]: https://github.com/giovannijoe/ScoreKeeper/issues/84
+[#85]: https://github.com/giovannijoe/ScoreKeeper/issues/85
+[#86]: https://github.com/giovannijoe/ScoreKeeper/issues/86
+[#87]: https://github.com/giovannijoe/ScoreKeeper/issues/87
+[#88]: https://github.com/giovannijoe/ScoreKeeper/issues/88
+[#121]: https://github.com/giovannijoe/ScoreKeeper/issues/121
+[#122]: https://github.com/giovannijoe/ScoreKeeper/issues/122
+[#123]: https://github.com/giovannijoe/ScoreKeeper/issues/123
+[#124]: https://github.com/giovannijoe/ScoreKeeper/issues/124
+[#127]: https://github.com/giovannijoe/ScoreKeeper/issues/127
+[#128]: https://github.com/giovannijoe/ScoreKeeper/issues/128
+[#132]: https://github.com/giovannijoe/ScoreKeeper/issues/132
+[#136]: https://github.com/giovannijoe/ScoreKeeper/issues/136
