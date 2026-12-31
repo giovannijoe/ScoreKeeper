@@ -163,3 +163,30 @@ test('importDecision and parseLibraryImport guard the library', () => {
   const single = parseLibraryImport(backupJson(other('z')), importBackup, NOW);
   assert.ok(single.ok && single.games.length === 1, 'a single game backup is accepted too');
 });
+test('D-100 (#69): Add this game to <team> links one unlinked game this account can read, the open game too, and nothing else', async () => {
+  const scope = { userId: 'u1', legacyKnown: new Set(['add-foreign']), canReadTeam: (t: string) => t === 'iht' };
+  const binding = { userId: 'u1', teamId: 'iht' };
+  const library = play(other('add-library'), '1B'), open = play(other('add-open'), 'K');
+  const foreign = play(other('add-foreign'), 'BB'), elsewhere = play(other('add-elsewhere'), '1B');
+  await p.importLibrary([library, foreign].map(s => ({ state: s, json: backupJson(s), savedAt: NOW })));
+  await p.importLibrary([{ state: elsewhere, json: backupJson(elsewhere), savedAt: NOW, binding: { userId: 'u1', teamId: 'xyz' } }]);
+  await p.saveGame(open, (await p.loadGame()).revision);
+  const before = new Map((await p.listLibrary()).map(r => [r.gameId, r.json]));
+  const slotBefore = structuredClone(db.stores.get('snapshots')!.get('active'));
+  assert.equal(await p.linkGameToTeam('add-library', binding, scope), true);
+  assert.equal(await p.linkGameToTeam('add-open', binding, scope), true, 'the open game is linked without writing its slot');
+  assert.equal(await p.linkGameToTeam('add-library', binding, scope), false, 'already in this team: nothing to do');
+  const links = await p.gameTeamAssignments('u1');
+  assert.equal(links.get('add-library'), 'iht'); assert.equal(links.get('add-open'), 'iht');
+  await assert.rejects(p.linkGameToTeam('add-elsewhere', binding, scope), /already linked to another account or team/u);
+  await assert.rejects(p.linkGameToTeam('add-foreign', binding, scope), /cannot add this game/u, "another account's copy is never claimed");
+  await assert.rejects(p.linkGameToTeam('add-missing', binding, scope), /not on this device/u);
+  const late = play(other('add-late'), 'K');
+  await p.importLibrary([{ state: late, json: backupJson(late), savedAt: NOW }]);
+  await assert.rejects(p.linkGameToTeam('add-late', binding, scope, () => false), /access changed/u);
+  assert.equal(links.has('add-foreign') || (await p.gameTeamAssignments('u1')).has('add-late'), false);
+  assert.equal((await p.gameTeamAssignments('u1')).get('add-elsewhere'), 'xyz', 'a game in another team is never moved');
+  // The plays and the slot are untouched: the game uploads at the next sync.
+  for (const [id, json] of before) assert.equal((await p.listLibrary()).find(r => r.gameId === id)?.json, json, id);
+  assert.deepEqual(db.stores.get('snapshots')!.get('active'), slotBefore);
+});

@@ -416,6 +416,36 @@ export async function importLibrary(games: readonly (ParsedLibraryGame & { bindi
     tx.oncomplete = () => resolve(result); tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('Games not imported.'));
   });
 }
+/** D-100 (#69): "Add this game to <team>", after the person confirmed it. Links one game this device holds (a library copy or the open
+ *  game) that has no team link and that this account can read to the team, with the same rule as `importLibrary`'s relink. Nothing
+ *  else is written: the plays, the library record and the slot stay as they are, and the game uploads at the next sync. A game linked
+ *  to another account or team, one this account cannot read, or one that is not on this device is refused. Resolves true when the game
+ *  was linked now, false when it already had this exact link. */
+export async function linkGameToTeam(gameId: string, binding: GameTeamBinding, access: GameReadScope, allow = () => true): Promise<boolean> {
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('snapshots', 'readwrite'), store = tx.objectStore('snapshots');
+    let failure: Error | undefined, linked = false;
+    const stop = (message: string) => { failure = new Error(message); tx.abort(); };
+    const existing = store.get(gameTeamKey(gameId));
+    existing.onsuccess = () => {
+      const old = existing.result as GameTeamBinding | undefined;
+      if (old) { if (!sameGameBinding(old, binding)) stop('This game is already linked to another account or team.'); return; }
+      if (!canReadGame(access, gameId, undefined)) { stop('This account cannot add this game to a team.'); return; }
+      const copy = store.get(libraryKey(gameId));
+      copy.onsuccess = () => {
+        const active = store.get('active');
+        active.onsuccess = () => {
+          if (!copy.result && snapshotGameId(active.result as Stored | undefined) !== gameId) { stop('This game is not on this device.'); return; }
+          if (!allow()) { stop('The account or team access changed. Nothing was added.'); return; }
+          store.put(storedGameBinding(gameId, binding), gameTeamKey(gameId));
+          linked = true;
+        };
+      };
+    };
+    tx.oncomplete = () => resolve(linked); tx.onabort = tx.onerror = () => reject(failure ?? tx.error ?? new Error('Game not added to the team.'));
+  });
+}
 /** v0.9.0 "Use the cloud game": replaces one library copy with the cloud's version the user chose (their own version was downloaded
  *  first). The game in the active slot is never written here: the app replaces it through its normal save, after asking. */
 export async function replaceLibraryGame(state: GameState, binding?: GameTeamBinding, allow = () => true, expectedJson?: string): Promise<void> {

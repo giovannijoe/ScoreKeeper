@@ -59,18 +59,42 @@ export function readLibraryRecord(raw: unknown): LibraryRecord | null {
 
 /** A game the Stats views can use: its replayed state and whether it is the game in the active slot. */
 export interface LibraryGame { summary: LibrarySummary; state: GameState; current: boolean; savedAt: string; roster?: { teamId: string; players: ReadonlyMap<string, Player & Pick<RosterPlayer, 'rosterStatus'>> } }
-/** Newest first: by game date, then by when it was last saved. */
-export function sortGames(games: readonly LibraryGame[]): LibraryGame[] {
-  return [...games].sort((a, b) => b.summary.date.localeCompare(a.summary.date) || b.savedAt.localeCompare(a.savedAt) || a.summary.gameId.localeCompare(b.summary.gameId));
+/** D-99: the optional time of the scheduled game a game was started from ('' or undefined when it has none). */
+export type TimeOf = (gameId: string) => string | undefined;
+const NO_TIME: TimeOf = () => undefined;
+/** D-99: each game's time, from the scheduled games it was started from (`startedGameId`, or `pendingStartGameId` until linked). */
+export function scheduledTimes(teams: readonly Pick<Team, 'scheduledGames'>[]): TimeOf {
+  const times = new Map<string, string>();
+  for (const team of teams) for (const plan of team.scheduledGames ?? []) {
+    if (plan.deletedAt || !plan.time) continue;
+    for (const id of [plan.startedGameId, plan.pendingStartGameId]) if (id && !times.has(id)) times.set(id, plan.time);
+  }
+  return gameId => times.get(gameId);
+}
+type Ordered = LibraryGame | Pick<LibrarySummary, 'gameId' | 'date'>;
+const orderFields = (g: Ordered): Pick<LibrarySummary, 'gameId' | 'date'> => 'summary' in g ? g.summary : g;
+/** D-98, D-99: newest date played first. On one date, the optional scheduled-game time breaks the tie (later first), a game without
+ *  a time comes after the timed games, and the game ID orders what still ties. No recorded timestamp (play, save, upload or import
+ *  time) is ever read, so every device orders the same games the same way. */
+export function orderGames<T extends Ordered>(games: readonly T[], timeOf: TimeOf = NO_TIME): T[] {
+  return [...games].sort((x, y) => {
+    const a = orderFields(x), b = orderFields(y);
+    if (a.date !== b.date) return b.date.localeCompare(a.date);
+    const ta = timeOf(a.gameId) || '', tb = timeOf(b.gameId) || '';
+    if (ta !== tb) return !ta ? 1 : !tb ? -1 : tb.localeCompare(ta);
+    return a.gameId.localeCompare(b.gameId);
+  });
 }
 
 const norm = (s: string) => s.trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
-/** A season is one of our team names in one calendar year (from the game date). */
+/** One group of games in one calendar year (from the game date). A cloud team's season is keyed by its team ID (`SeasonScope`).
+ *  `seasons` and `seasonKey` group this device's games by team name and year; Stats → Games uses them for games that belong to no
+ *  cloud team. Since D-87 no season statistics are computed for those groups. */
 export interface Season { key: string; teamName: string; year: string; games: number }
 export const seasonKey = (teamName: string, date: string): string => `${norm(teamName)}|${date.slice(0, 4)}`;
 export function seasons(games: readonly LibraryGame[]): Season[] {
   const map = new Map<string, Season>();
-  for (const g of sortGames(games)) {
+  for (const g of orderGames(games)) {
     const key = seasonKey(g.summary.teamName, g.summary.date), found = map.get(key);
     if (found) found.games++; else map.set(key, { key, teamName: g.summary.teamName.trim(), year: g.summary.date.slice(0, 4), games: 1 });
   }
@@ -86,8 +110,12 @@ export interface SeasonLine {
   CR: number;
 }
 export interface SeasonKpis { games: number; finished: number; wins: number; losses: number; ties: number; live: number; runsFor: number; runsAgainst: number; runsPerGame: number | null; teamAVG: RateValue; teamOBP: RateValue; teamOPS: RateValue }
+/** D-87: the games one cloud team's season counts, by team ID and calendar year (`teamSeasonGames` in src/sync/teamSeason.ts). */
+export interface SeasonScope { teamId: string; teamName: string; year: string; gameIds: Iterable<string>; timeOf?: TimeOf }
 export interface SeasonView {
-  season: Season; games: LibraryGame[]; kpis: SeasonKpis; label: 'strict' | 'custom' | 'mixed'; pendingGames: number;
+  season: Season; scope: SeasonScope; games: LibraryGame[];
+  /** The games filter applied (Last 5 games), which the season CSV states (#132). Null for every game of the season. */
+  lastN: number | null; kpis: SeasonKpis; label: 'strict' | 'custom' | 'mixed'; pendingGames: number;
   players: SeasonLine[]; allPlayers: number; hasCoed: boolean;
   /** v0.9.4 (B-103): any game in the view allows courtesy runners. The CR column and leader measure show only then. */
   hasCourtesy: boolean;
@@ -110,10 +138,12 @@ export function seasonPlayer(game: LibraryGame | undefined, player: Player) {
     : { key: personKey(player.name, player.number), name: player.name, number: player.number };
 }
 
-export function seasonView(all: readonly LibraryGame[], key: string, filter: SeasonFilter = NO_FILTER): SeasonView | null {
-  const season = seasons(all).find(s => s.key === key);
-  if (!season) return null;
-  let games = sortGames(all.filter(g => seasonKey(g.summary.teamName, g.summary.date) === key));
+/** D-87: season statistics for exactly the games in `scope` (a cloud team's counted games), in D-99 order. Null when none is here. */
+export function seasonView(all: readonly LibraryGame[], scope: SeasonScope, filter: SeasonFilter = NO_FILTER): SeasonView | null {
+  const ids = new Set(scope.gameIds);
+  let games = orderGames(all.filter(g => ids.has(g.summary.gameId)), scope.timeOf);
+  if (!games.length) return null;
+  const season: Season = { key: `${scope.teamId}|${scope.year}`, teamName: scope.teamName.trim(), year: scope.year, games: games.length };
   if (filter.lastN !== null) games = games.slice(0, filter.lastN);
   const lines = new Map<string, SeasonLine>();
   const kpis: SeasonKpis = { games: games.length, finished: 0, wins: 0, losses: 0, ties: 0, live: 0, runsFor: 0, runsAgainst: 0, runsPerGame: null, teamAVG: 0, teamOBP: 0, teamOPS: 0 };
@@ -163,20 +193,20 @@ export function seasonView(all: readonly LibraryGame[], key: string, filter: Sea
     .filter(l => !filter.women || l.category === 'F')
     .filter(l => !filter.excludeCallUps || !l.callUp)
     .sort((a, b) => a.name.localeCompare(b.name) || a.number.localeCompare(b.number));
-  return { season, games, kpis, label: labels.size > 1 ? 'mixed' : labels.has('custom') ? 'custom' : 'strict', pendingGames, players, allPlayers: lines.size, hasCoed, hasCourtesy };
+  return { season, scope, games, lastN: filter.lastN, kpis, label: labels.size > 1 ? 'mixed' : labels.has('custom') ? 'custom' : 'strict', pendingGames, players, allPlayers: lines.size, hasCoed, hasCourtesy };
 }
 
 /** Reuse official season aggregation for each opponent within the selected game window. */
-export function opponentViews(view: Pick<SeasonView, 'season' | 'games'>): { key: string; opponent: string; view: SeasonView }[] {
+export function opponentViews(view: Pick<SeasonView, 'scope' | 'games'>): { key: string; opponent: string; view: SeasonView }[] {
   const groups = new Map<string, LibraryGame[]>();
-  for (const game of sortGames(view.games)) {
+  for (const game of orderGames(view.games, view.scope.timeOf)) {
     const key = norm(game.summary.opponent), group = groups.get(key);
     if (group) group.push(game); else groups.set(key, [game]);
   }
   return [...groups].map(([key, games]) => ({
     key,
     opponent: games[0].summary.opponent.trim() || 'Unknown opponent',
-    view: seasonView(games, view.season.key)!,
+    view: seasonView(games, { ...view.scope, gameIds: games.map(g => g.summary.gameId) })!,
   })).sort((a, b) => a.opponent.localeCompare(b.opponent, 'en', { sensitivity: 'base' }));
 }
 
@@ -201,9 +231,9 @@ export function formatRate(value: RateValue): string {
 export type GamesFilter = 'all' | 'W' | 'L' | 'live';
 /** v0.9.2 (SK-13): narrow the list without typing an exact spelling: one opponent (picked from the list), and/or games from and to a date (inclusive, YYYY-MM-DD). */
 export interface GamesRange { opponent?: string; from?: string; to?: string }
-export function filterGames(games: readonly LibraryGame[], search: string, filter: GamesFilter, range: GamesRange = {}): LibraryGame[] {
+export function filterGames(games: readonly LibraryGame[], search: string, filter: GamesFilter, range: GamesRange = {}, timeOf?: TimeOf): LibraryGame[] {
   const q = norm(search), opponent = range.opponent ? norm(range.opponent) : '';
-  return sortGames(games).filter(g => (filter === 'all' || g.summary.result === filter)
+  return orderGames(games, timeOf).filter(g => (filter === 'all' || g.summary.result === filter)
     && (!q || norm(g.summary.opponent).includes(q) || norm(g.summary.teamName).includes(q) || g.summary.date.includes(q))
     && (!opponent || norm(g.summary.opponent) === opponent)
     && (!range.from || g.summary.date >= range.from) && (!range.to || g.summary.date <= range.to));
@@ -211,7 +241,7 @@ export function filterGames(games: readonly LibraryGame[], search: string, filte
 /** Every opponent that appears in the games, once each (spelling and capitalization differences count as the same opponent), A to Z. */
 export function opponentsOf(games: readonly LibraryGame[]): string[] {
   const seen = new Map<string, string>();
-  for (const g of sortGames(games)) { const key = norm(g.summary.opponent); if (key && !seen.has(key)) seen.set(key, g.summary.opponent.trim()); }
+  for (const g of orderGames(games)) { const key = norm(g.summary.opponent); if (key && !seen.has(key)) seen.set(key, g.summary.opponent.trim()); }
   return [...seen.values()].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }));
 }
 /** True when `next` continues `previous`: the same events in the same order, possibly followed by more (the event log is append-only;
@@ -293,13 +323,14 @@ export function libraryGames(records: readonly Pick<LibraryRecord, 'gameId' | 'j
     if (replayed.ok) list.push({ summary: summarize(replayed.state), state: replayed.state, current: false, savedAt: r.savedAt, roster: rosterFor(replayed.state.config.id, r.gameId === replayed.state.config.id ? r.deviceTeamId : undefined) }); else bad++;
   }
   if (current) list.push({ summary: summarize(current), state: current, current: true, savedAt: '9999', roster: rosterFor(current.config.id, records?.find(r => r.gameId === current.config.id)?.deviceTeamId) });
-  return { games: sortGames(list), unreadable: bad };
+  return { games: orderGames(list), unreadable: bad };
 }
-/** Season batting as a spreadsheet: one row per season player, the team record above it. */
+/** Season batting as a spreadsheet: one row per season player, the team record above it. The first row states the team, the season
+ *  year, the games filter ("All games" or "Last 5 games") and how many games the file covers (#132). */
 export function seasonCsv(view: SeasonView): string {
   const k = view.kpis, rate = (v: RateValue) => formatRate(v);
   const rows: (string | number)[][] = [
-    ['SEASON STATISTICS', view.season.teamName, view.season.year],
+    ['SEASON STATISTICS', view.season.teamName, view.season.year, view.lastN === null ? 'All games' : `Last ${view.lastN} games`, `${view.games.length} game${view.games.length === 1 ? '' : 's'}`],
     ['Games', k.games, 'Record', `${k.wins}-${k.losses}${k.ties ? `-${k.ties}` : ''}`, 'Statistics', seasonStatsLabel(view.label, true)],
     ...(view.pendingGames ? [['Incomplete', `${view.pendingGames} game${view.pendingGames === 1 ? '' : 's'} with pending credit (marked …)`]] : []),
     [],

@@ -50,8 +50,9 @@ function Roster({ batting, title, players, onChange, note, coed, across, badge, 
       </li>; })}</ol>
     <button type="button" className="secondary" onClick={() => onChange([...players, { id: uid(), name: '', number: '' }])}>+ Add {title === 'Batting order' ? 'batter' : 'bench player'}</button></section>;
 }
-export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManageTeams, onManageRules, onSaveTeam, canEditTeam, quick, profiles = [], scheduledProfile, globals, onQuickStart, step: routeStep, onStep, onEditPlan, onUnschedule, onDraftChange, startProblem }: {
+export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManageTeams, onManageRules, onSaveTeam, canEditTeam, deviceOnlyTeam, quick, profiles = [], scheduledProfile, globals, onQuickStart, step: routeStep, onStep, onEditPlan, onUnschedule, onDraftChange, startProblem }: {
   busy: boolean; onNext: (basics: Basics) => void; legacyBanner?: ReactNode; initial?: Basics | null; teams?: Team[]; onManageTeams?: () => void; /** v0.9.2: opens the Rule profiles screen. */ onManageRules?: () => void; onSaveTeam?: (team: Team, isNew: false, expected: Team) => Promise<boolean>; canEditTeam?: (team: Team) => boolean;
+  /** D-100: signed in, a team saved on this device only reads "On this device only" in Playing for. */ deviceOnlyTeam?: (team: Team) => boolean;
   step?: 'game' | 'lineup'; onStep?: (step: 'game' | 'lineup', back?: boolean) => void;
   quick?: QuickPrefs | null; profiles?: LeagueProfile[]; scheduledProfile?: LeagueProfile; globals?: GlobalDefaults; onQuickStart?: (config: GameConfig, basics: Basics) => void;
   /** v1.2.2 (#94): opens the prepared game's plan; offered only to Co-Captain or above (src/sync/permissions.ts). */ onEditPlan?: () => void;
@@ -178,7 +179,7 @@ export function Setup({ busy, onNext, legacyBanner, initial, teams = [], onManag
     </div></div>;
   // v0.8.1: "Your team" is the first field of the Game page, so playing for another team (another league) is one choice, not a long scroll.
   const yourTeam = <div className="your-team">
-    {teams.length > 0 && <label>Playing for<select value={savedTeam} disabled={pinned} onChange={e => loadTeam(e.target.value)}><option value="">Enter a team by hand</option>{teams.map(t => <option key={t.teamId} value={t.teamId}>{t.name} · {activePlayers(t).length} active</option>)}</select></label>}
+    {teams.length > 0 && <label>Playing for<select value={savedTeam} disabled={pinned} onChange={e => loadTeam(e.target.value)}><option value="">Enter a team by hand</option>{teams.map(t => <option key={t.teamId} value={t.teamId}>{t.name} · {activePlayers(t).length} active{deviceOnlyTeam?.(t) ? ' · On this device only' : ''}</option>)}</select></label>}
     {onManageTeams && <button type="button" className="secondary small" onClick={onManageTeams}>Manage teams &amp; rosters</button>}
     {onManageRules && <button type="button" className="secondary small" onClick={onManageRules}>Rule profiles</button>}</div>;
   const leagueField = scheduledProfile ? <p>Scheduled rules: {scheduledProfile.name} · v{scheduledProfile.version}</p>

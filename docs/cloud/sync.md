@@ -169,11 +169,10 @@ stays under Saved games after a team rename. Device-only plans use their local
 game binding. A restore brings a live game back to Started.
 Removing or repointing a started plan stays in #48 (WP-9).
 
-The parity report (`src/sync/gameParity.ts`) compares, per team and year, the
-game IDs today's name-and-year views include with the IDs the team would include
-by team ID, with a reason for each difference. It is read-only evidence for #68;
-no screen counts from it. `node --experimental-strip-types
-tests/v09/game-parity-report.ts` prints it for the test fixtures.
+A cloud team's season (WP-4, D-87) is its cloud record by team ID
+(`src/sync/teamSeason.ts`): the Final, not discarded games whose complete log the
+Server accepted and this device holds. Offline it is the record of the last sync,
+labelled with that time. The WP-3a parity report was removed with it (#124).
 ## Team creation and upgrade (v0.9.1)
 
 - Creating a team signed in saves the roster and a create intent to IndexedDB in the same transaction. Sync retries with the same account, stable team/player IDs and original create name, then uses normal row-version checks for edits. `Teams & rosters` and `Account & sync` distinguish device-only, pending, offline, cloud-saved, blocked and conflict states. A conflicting copy is kept for explicit recovery. Requests already sent before sign-out may finish under the old account; the next account cannot resume them.

@@ -952,6 +952,11 @@ export class SyncEngine {
   /** v0.9.6: true only for the team's accountable Owner (also its Captain). */
   isOwner(teamId: string): boolean { return this.roles.get(teamId)?.isOwner === true; }
   gameRow(gameId: string): CloudGameRow | null { return this.rows.get(gameId) ?? null; }
+  /** #122 (D-87 (3)): when this device last read the team's record from the cloud (its cached team), for the offline season label.
+   *  Reads only; null when the team is not cached for this account. */
+  async teamFetchedAt(teamId: string): Promise<string | null> {
+    return (await this.ctx.store.getTeamCache(this.ctx.userId, teamId))?.fetchedAt ?? null;
+  }
 
   // ---- Commands (each is an explicit user action) ----
   /** "Playing for" a cloud team: the new game belongs to that team and uploads from now on. */

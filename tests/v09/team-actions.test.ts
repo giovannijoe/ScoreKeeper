@@ -143,7 +143,7 @@ test('homeSections: My Teams keeps input order and labels Owner, Captain and Dev
   ];
   const sections = homeSections({ teams: entries });
   assert.deepEqual(sections.myTeams.map(t => t.team.teamId), ['t-owner', 't-captain', 't-co', 't-scorer', 't-viewer', 't-device', 't-none']);
-  assert.deepEqual(sections.myTeams.map(t => t.badge), ['Owner', 'Captain', 'Co-Captain', 'Scorer', 'Viewer', 'On this device', null]);
+  assert.deepEqual(sections.myTeams.map(t => t.badge), ['Owner', 'Captain', 'Co-Captain', 'Scorer', 'Viewer', 'On this device only', null]); // D-100
   assert.deepEqual(sections.myTeams.map(t => t.role), ['owner', 'owner', 'co_captain', 'scorer', 'viewer', null, null]);
   assert.equal(sections.empty.myTeams, false);
 });
@@ -152,7 +152,7 @@ test('teamBadge: Owner wins over role, then Device_Team, then Team_Role', () => 
   assert.equal(teamBadge({ role: 'owner', isOwner: true }), 'Owner');
   assert.equal(teamBadge({ role: 'viewer', isOwner: true }), 'Owner');
   assert.equal(teamBadge({ role: 'owner' }), 'Captain');
-  assert.equal(teamBadge({ deviceOnly: true, role: 'owner' }), 'On this device');
+  assert.equal(teamBadge({ deviceOnly: true, role: 'owner' }), 'On this device only'); // D-100
   assert.equal(teamBadge({}), null);
 });
 

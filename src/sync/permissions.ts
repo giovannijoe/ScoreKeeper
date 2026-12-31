@@ -123,6 +123,9 @@ export interface GameActionsInput extends GameDiscardInput {
   holder: GameHolder;
   /** False for a guest/device-only game. */
   teamGame: boolean;
+  /** D-100 (#69): the cloud team a device-only game would be added to (a team of this account whose name matches the game's), with
+   *  the account's Team_Role there. Absent or null when no cloud team matches. */
+  addTarget?: { role: Role | null } | null;
 }
 
 export const GAME_ACTION_REASON = {
@@ -142,6 +145,7 @@ export const GAME_ACTION_REASON = {
   onlyRestore: 'Only a Captain can restore a game for the team.',
   saveFile: 'Restore this game to save its file.',
   addToTeam: 'This game already belongs to a team.',
+  addToTeamNone: 'No cloud team of this account has this game’s team name.',
   removed: 'This device has no copy of this game to remove.',
 } as const;
 
@@ -210,9 +214,12 @@ export function gameActions(input: GameActionsInput): GameActions {
       !discarded ? 'This game is not discarded.' : GAME_ACTION_REASON.onlyRestore,
     ),
     saveFile: action(!discarded, discarded ? GAME_ACTION_REASON.saveFile : null),
+    // D-67, D-100: a device-only game joins a cloud team only where the account is Scorer or above (the Server checks it again on
+    // upload). Nothing is added without the confirmation the screen asks first.
     addToTeam: action(
-      !teamGame && copy === 'device-only' && hasRole(role, 'scorer'),
-      teamGame ? GAME_ACTION_REASON.addToTeam : GAME_ACTION_REASON.onlyScorer,
+      !teamGame && !discarded && copy === 'device-only' && hasRole(input.addTarget?.role ?? null, 'scorer'),
+      teamGame ? GAME_ACTION_REASON.addToTeam : discarded ? GAME_ACTION_REASON.discarded
+        : !input.addTarget ? GAME_ACTION_REASON.addToTeamNone : GAME_ACTION_REASON.onlyScorer,
     ),
   };
 }

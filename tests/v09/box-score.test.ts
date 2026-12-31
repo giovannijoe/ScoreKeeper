@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { boxScore, seasonBatting } from '../../src/domain/boxScore.ts';
-import { NO_FILTER, seasonKey, seasonView, summarize } from '../../src/domain/library.ts';
+import { NO_FILTER, seasonKey, summarize } from '../../src/domain/library.ts';
+import { nameSeason } from './seasonScope.ts';
 import { statsCsv } from '../../src/domain/export.ts';
 import { fixture, pendingRispGame, play, exec, quick, finishOurHalf } from '../browser/fixtures.ts';
 
@@ -50,7 +51,7 @@ test('Season SO follows the selected games and player identity across games', ()
     return { summary: summarize(state), state, current: false, savedAt: state.config.date };
   });
   const key = seasonKey(games[0].state.config.teamName, '2026-11-01');
-  const lines = (lastN: number | null) => seasonBatting(seasonView(games, key, { ...NO_FILTER, lastN })!);
+  const lines = (lastN: number | null) => seasonBatting(nameSeason(games, key, { ...NO_FILTER, lastN })!);
   assert.equal(lines(null).find(l => l.name === 'Mike')?.SO, 2);
   assert.deepEqual(lines(1).map(l => [l.name, l.SO]), [['John', 1]]);
 });

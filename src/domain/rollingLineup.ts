@@ -1,6 +1,7 @@
 import { importBackup } from './export.ts';
 import { isAvailable, occupant } from './lineup.ts';
 import type { GameState } from './types.ts';
+import { orderGames, scheduledTimes } from './library.ts';
 import type { LibraryRecord } from './library.ts';
 import type { Team } from './teams.ts';
 
@@ -8,30 +9,20 @@ export function rotateLineup<T>(order: readonly T[], first: number): T[] {
   return [...order.slice(first), ...order.slice(0, first)];
 }
 
-/** Use the recorded event time for doubleheaders. Offline downloads can arrive out of order.
- * A known team binding takes precedence over the name used for device games. */
-export function previousFinal(records: readonly LibraryRecord[], team: Pick<Team, 'teamId' | 'name'>,
+/** WP-4 (D-87, D-99): the team's most recent Final game on or before `date`, by team ID: the game's cloud team binding, else the device
+ *  team chosen at Start. A same-name game of another team, or of no team, is never the source. Games follow the D-99 order (date, then
+ *  the time of the scheduled game it was started from, then game ID); recorded event, save and import times are never read. */
+export function previousFinal(records: readonly LibraryRecord[], team: Pick<Team, 'teamId' | 'name' | 'scheduledGames'>,
   date: string, bindings: ReadonlyMap<string, string>): GameState | null {
-  const candidates = records.filter(r => {
-    if (r.status !== 'complete' || r.date > date) return false;
-    const owner = bindings.get(r.gameId);
-    return owner ? owner === team.teamId : r.teamName.trim().toLowerCase() === team.name.trim().toLowerCase();
-  }).sort((a, b) => b.date.localeCompare(a.date) || a.gameId.localeCompare(b.gameId));
-  let previous: GameState | null = null;
-  let latest = -Infinity;
+  const candidates = orderGames(records.filter(r => r.status === 'complete' && r.date <= date
+    && (bindings.get(r.gameId) ?? r.deviceTeamId) === team.teamId), scheduledTimes([team]));
   for (const record of candidates) {
-    if (record.date !== candidates[0].date) break;
     const result = importBackup(record.json);
     if (!result.ok) throw new Error(result.error.message);
     const state = result.state;
-    if (state.view.status !== 'complete' || state.config.id !== record.gameId) continue;
-    const at = Date.parse(state.events.at(-1)?.at ?? record.savedAt);
-    if (!previous || at > latest) {
-      previous = state;
-      latest = at;
-    }
+    if (state.view.status === 'complete' && state.config.id === record.gameId) return state;
   }
-  return previous;
+  return null;
 }
 
 export interface RollPreview {

@@ -34,6 +34,9 @@ export interface GamePageProps {
   onDiscardTeam?: () => void;
   onDiscardDevice?: () => void;
   onRestore?: () => void;
+  /** D-100 (#69): the cloud team a device-only game can be added to, and the action (it asks first). */
+  addTeamName?: string | null;
+  onAddToTeam?: () => void;
 }
 
 /** D-91: one read-only page per game ID. It never writes the scoring slot. */
@@ -85,6 +88,7 @@ export function GamePage(props: GamePageProps) {
         {teamGame && <button type="button" className="danger" disabled={props.busy || disabled(actions.discardTeam)} aria-describedby={describedBy(actions.discardTeam)} onClick={props.onDiscardTeam}>Discard for the team</button>}
         {!teamGame && actions.discardDevice.allowed && <button type="button" className="danger" disabled={props.busy} onClick={props.onDiscardDevice}>Discard from this device</button>}
         {teamGame && actions.removeDownload.allowed && <button type="button" className="secondary" onClick={props.onDiscardDevice}>Remove from this device</button>}
+        {actions.addToTeam.allowed && props.addTeamName && props.onAddToTeam && <button type="button" className="secondary" disabled={props.busy} onClick={props.onAddToTeam}>Add this game to {props.addTeamName}</button>}
       </div>
       {reason(actions.discardTeam)}
       {takeOverOffered && reason(actions.takeOver)}

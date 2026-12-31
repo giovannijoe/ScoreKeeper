@@ -1283,3 +1283,25 @@ test('WP-6: peekGame is unavailable for an account without the team', async () =
   await v.engine.syncNow();
   assert.deepEqual(await v.engine.peekGame('g-peek-v'), { ok: false, reason: 'unavailable' });
 });
+test('WP-4 (D-87, #122): a teammate counts the team’s accepted Final game, never a same-name device game; teamFetchedAt is the last read', async () => {
+  const { teamSeasonGames } = await import('../../src/sync/teamSeason.ts');
+  const w = world(); const a = w.device(w.owner, 'a'), b = w.device(w.mate, 'b');
+  await a.local.saveTeam(team('t-season'));
+  assert.equal(await a.engine.shareTeam(team('t-season')), null);
+  await a.engine.syncNow();
+  await invite(w, a, 't-season', w.mate, 'viewer');
+  assert.equal(await b.engine.teamFetchedAt('t-season'), null, 'not read yet on this device');
+  const final = exec(scoreMore(newGame('g-season'), 6), { type: 'endGame', reason: 'umpire', treatment: 'actual', note: 'Rain' });
+  assert.equal(final.view.status, 'complete');
+  a.local.score(final); await a.engine.assign('g-season', 't-season');
+  await a.engine.syncNow(); await b.engine.syncNow();
+  // A same-name game on the teammate's device that belongs to no team.
+  const named = createGame({ ...makeConfig(), id: 'g-dummy', teamName: 'Mavericks' });
+  assert.ok(named.ok);
+  b.local.score(exec(scoreMore(named.state, 4), { type: 'endGame', reason: 'umpire', treatment: 'actual', note: 'Rain' }));
+  await b.engine.syncNow();
+  const dateOf = (id: string) => (id === 'g-season' ? final : null)?.config.date ?? b.local.game(id)?.config.date ?? null;
+  const year = final.config.date.slice(0, 4);
+  for (const d of [a, b]) assert.deepEqual(teamSeasonGames(d.engine.snapshot().index, 't-season', year, dateOf).counted, ['g-season']);
+  assert.equal(await b.engine.teamFetchedAt('t-season'), NOW, 'the time of the last team read (the offline label)');
+});

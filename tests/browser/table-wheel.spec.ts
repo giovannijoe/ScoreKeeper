@@ -4,7 +4,9 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { fixture, play, SEASON_GAMES, seasonGame } from './fixtures.ts';
-import { gameTab, openGame, openGameStats, restoreDuringGame } from './support.ts';
+import { gameTab, openGame } from './support.ts';
+import { device, email, nextSeq } from './cloud-support.ts';
+import { openCloudSeason, teamWithGames } from './v13x-support.ts';
 import { withBases } from '../v05/helpers.ts';
 
 /** Wheel down with the pointer over the first batting table; the page itself must move. */
@@ -30,10 +32,16 @@ test('the wheel scrolls the page over the Box Score batting table', async ({ pag
   await wheelOverTable(page);
 });
 
-test('the wheel scrolls the page over the Season batting table', async ({ page }) => {
-  await openGame(page, seasonGame(SEASON_GAMES[0]));
-  for (const g of [...SEASON_GAMES.slice(1).map(seasonGame), play(play(withBases(fixture(), 0b001), 'HRI'), 'K')]) await restoreDuringGame(page, g);
-  await openGameStats(page);
-  await page.getByRole('group', { name: 'Stats views' }).getByRole('button', { name: 'Season', exact: true }).click();
-  await wheelOverTable(page);
+// D-87: season statistics are a cloud team's, so the Season table is shown for a signed-in team whose record holds the games.
+test('the wheel scrolls the page over the Season batting table', async ({ browser }) => {
+  test.setTimeout(150_000);
+  const run = `${Date.now().toString(36)}-${nextSeq()}`;
+  const { page, context } = await device(browser);
+  try {
+    await teamWithGames(page, email('wheel'), 'Sunday Sluggers', SEASON_GAMES.map(spec => seasonGame({ ...spec, id: `${spec.id}-wheel-${run}` })));
+    await openCloudSeason(page, 'Sunday Sluggers');
+    await wheelOverTable(page);
+  } finally {
+    await context.close();
+  }
 });

@@ -103,3 +103,22 @@ test('mayReopen stays exported from gameIntegrity for existing callers', () => {
   assert.equal(mayReopen('co_captain', { status: 'complete', discarded_at: null }), true);
   assert.equal(mayReopen('scorer', { status: 'complete', discarded_at: null }), false);
 });
+test('D-100 (#69): Add this game to <team> is for a device-only game whose name matches a cloud team the account can score for', () => {
+  const device = { ...base, teamGame: false, role: null, row: null, copy: 'device-only' as const, holder: 'this-device' as const };
+  for (const role of ['scorer', 'co_captain', 'owner'] as const) {
+    for (const lifecycle of ['live', 'final'] as const) assert.equal(allowed(gameActions({ ...device, lifecycle, addTarget: { role } }), 'addToTeam'), true, `${role} ${lifecycle}`);
+  }
+  const viewer = gameActions({ ...device, addTarget: { role: 'viewer' } });
+  assert.equal(viewer.addToTeam.allowed, false);
+  assert.equal(viewer.addToTeam.reason, 'Only a team member who may score can do this.');
+  for (const addTarget of [undefined, null]) {
+    const none = gameActions({ ...device, addTarget });
+    assert.equal(none.addToTeam.allowed, false);
+    assert.equal(none.addToTeam.reason, 'No cloud team of this account has this game’s team name.');
+  }
+  // A team's game, a teammate's downloaded copy, or a discarded game is never added again.
+  assert.equal(gameActions({ ...base, role: 'owner', addTarget: { role: 'owner' } }).addToTeam.reason, 'This game already belongs to a team.');
+  assert.equal(allowed(gameActions({ ...base, copy: 'following', role: 'owner', addTarget: { role: 'owner' } }), 'addToTeam'), false);
+  assert.equal(allowed(gameActions({ ...device, lifecycle: 'discarded', addTarget: { role: 'owner' } }), 'addToTeam'), false);
+  assert.equal(allowed(gameActions({ ...device, copy: 'unknown', addTarget: { role: 'owner' } }), 'addToTeam'), false);
+});

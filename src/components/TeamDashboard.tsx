@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import { seasonKey, seasonView, sortGames } from '../domain/library.ts';
-import type { LibraryGame, LibrarySummary } from '../domain/library.ts';
+import { orderGames, seasonView } from '../domain/library.ts';
+import type { LibraryGame, LibrarySummary, TimeOf } from '../domain/library.ts';
 import { isFinalGame, primaryTeamAction, summaryOf, teamBadge } from '../domain/teamActions.ts';
 import type { DeviceGame } from '../domain/teamActions.ts';
 import { cleanTeam, draftChanges, teamProblems, upcomingPlans } from '../domain/teams.ts';
@@ -17,6 +17,9 @@ import type { DraftContext } from '../storage/rosterDrafts.ts';
 import { TeamGames, TeamLineups } from './Teams.tsx';
 import type { GameIndexEntry } from '../sync/gameIndex.ts';
 import { TeamAccess } from './Cloud.tsx';
+import { coverageNote } from '../sync/teamSeason.ts';
+import type { TeamSeasonGames } from '../sync/teamSeason.ts';
+import { DEVICE_TEAM_SENTENCE } from './StatsViews.tsx';
 
 export interface TeamDashboardProps {
   team: Team;
@@ -28,8 +31,16 @@ export interface TeamDashboardProps {
   isOwner?: boolean;
   /** A Device_Team: local only, no membership and no Access section. */
   deviceOnly?: boolean;
-  /** Every game on this device, replayed for the season functions (this team is selected here). */
+  /** Every game on this device, replayed for the season functions (this team's are selected here by team ID). */
   games?: readonly LibraryGame[];
+  /** WP-4 (D-87): the team a game belongs to (its cloud team binding, the device team chosen at Start, or the game index). */
+  teamOf?: (gameId: string) => string | null;
+  /** D-87 (1): the games this cloud team's season counts in a year. Null for a Device_Team, which has no season (#121). */
+  seasonFor?: (year: string) => TeamSeasonGames | null;
+  /** D-99: the time of the scheduled game each game was started from. */
+  timeOf?: TimeOf;
+  /** #122: "As of <time>, last sync" while offline; null online. */
+  asOf?: string | null;
   /** The game open on this device, when it belongs to this team. */
   openGame?: DeviceGame | null;
   busy?: boolean;
@@ -61,7 +72,7 @@ export interface TeamDashboardProps {
   planStart?: (team: Team, plan: ScheduledPlan) => PlanStart | null;
   /** v1.2.4 (#100): a started plan's game from the game index. */
   linkedGame?: (gameId: string) => Pick<GameIndexEntry, 'teamId' | 'lifecycle'> | null;
-  /** D-104: a game as the lists show it (a reopened team game is in progress). Season figures keep the copy's own summary. */
+  /** D-104: a game as the lists show it (a reopened team game is in progress). The season counts by the team record (`seasonFor`). */
   shownGame?: (summary: LibrarySummary) => LibrarySummary;
   onRetryLink?: (team: Team, plan: ScheduledPlan) => void;
   startProblem?: string | null;
@@ -69,10 +80,6 @@ export interface TeamDashboardProps {
 
 const resultLabel = (result: 'W' | 'L' | 'T' | 'live'): string =>
   result === 'W' ? 'Win' : result === 'L' ? 'Loss' : result === 'T' ? 'Tie' : 'In progress';
-
-/** Same team-name rule the library seasons use, so a team and its saved games line up. */
-const sameTeam = (teamName: string, team: Team): boolean =>
-  seasonKey(teamName, '0000') === seasonKey(team.name, '0000');
 
 /**
  * Requirement 18/19 (B-206): the Team_Dashboard. Overview, Roster, Games and Access
@@ -86,6 +93,10 @@ export function TeamDashboard({
   isOwner = false,
   deviceOnly = false,
   games = [],
+  teamOf = () => null,
+  seasonFor = () => null,
+  timeOf,
+  asOf = null,
   openGame = null,
   busy = false,
   onSectionChange,
@@ -112,20 +123,24 @@ export function TeamDashboard({
 }: TeamDashboardProps) {
   const caps = teamCapabilities({ role, isOwner, deviceOnly });
   const badge = teamBadge({ role, isOwner, deviceOnly });
+  // WP-4 (D-87): the team's games by team ID; a same-name game of another team, or of no team, is never one of them.
   const teamGames = useMemo(
-    () => games.filter(game => sameTeam(summaryOf(game).teamName, team)),
-    [games, team],
+    () => games.filter(game => teamOf(summaryOf(game).gameId) === team.teamId),
+    [games, team.teamId, teamOf],
   );
-  const sorted = useMemo(() => sortGames(teamGames), [teamGames]);
+  const sorted = useMemo(() => orderGames(teamGames, timeOf), [teamGames, timeOf]);
   const nextPlan = upcomingPlans(team)[0] ?? null;
   const nextStart = nextPlan ? planStart?.(team, nextPlan) ?? null : null;
-  // The season is the year of the team's game dates (library seasonKey). With no games
-  // yet, the next scheduled game's year is the useful season; then the current year.
+  // The season is the calendar year of the team's latest game. With no games yet, the next
+  // scheduled game's year is the useful season; then the current year.
   const seasonYear = sorted[0]?.summary.date.slice(0, 4)
     ?? nextPlan?.date.slice(0, 4)
     ?? String(new Date().getFullYear());
-  const view = seasonView(teamGames, seasonKey(team.name, `${seasonYear}-01-01`));
+  // D-87: a cloud team's figures are its season (Final games the Server accepted); a Device_Team has none.
+  const season = deviceOnly ? null : seasonFor(seasonYear);
+  const view = season ? seasonView(games, { teamId: team.teamId, teamName: team.name, year: seasonYear, gameIds: season.counted, timeOf }) : null;
   const kpis = view?.kpis;
+  const seasonNote = season && [asOf, coverageNote(season)].filter(Boolean).join('. ');
   const recent = sorted.filter(game => isFinalGame(shownGame(summaryOf(game)))).slice(0, 3);
   const action = primaryTeamAction({ team, games: teamGames, openGame, nextPlan }, caps, !startProblem || !!nextStart);
   const resumeTarget = openGame && !isFinalGame(openGame)
@@ -282,7 +297,7 @@ export function TeamDashboard({
   </section>;
 
   const gamesSection = <section className="team-content" aria-label="Games">
-    <TeamGames team={current} games={gameSummaries} onOpenStats={onOpenStats} profiles={profiles} templates={templates} startProblem={startProblem}
+    <TeamGames team={current} games={gameSummaries} teamOf={teamOf} timeOf={timeOf} onOpenStats={onOpenStats} profiles={profiles} templates={templates} startProblem={startProblem}
       onChange={canEdit && caps.schedule ? replaceDraft : undefined}
       onCommit={canEdit && caps.schedule ? commit : undefined}
       canEdit={canEdit && caps.schedule}
@@ -327,11 +342,14 @@ export function TeamDashboard({
     <section className="panel" aria-labelledby={heading}>
       {identity}
       {sectionNav}
-      <dl className="info-list">
-        <div><dt>Record (W–L–T)</dt><dd>{kpis?.wins ?? 0}–{kpis?.losses ?? 0}–{kpis?.ties ?? 0}</dd></div>
-        <div><dt>Runs for</dt><dd>{kpis?.runsFor ?? 0}</dd></div>
-        <div><dt>Runs against</dt><dd>{kpis?.runsAgainst ?? 0}</dd></div>
-      </dl>
+      {deviceOnly ? <p className="muted">{DEVICE_TEAM_SENTENCE}</p> : <>
+        <dl className="info-list">
+          <div><dt>Record (W–L–T)</dt><dd>{kpis?.wins ?? 0}–{kpis?.losses ?? 0}–{kpis?.ties ?? 0}</dd></div>
+          <div><dt>Runs for</dt><dd>{kpis?.runsFor ?? 0}</dd></div>
+          <div><dt>Runs against</dt><dd>{kpis?.runsAgainst ?? 0}</dd></div>
+        </dl>
+        {seasonNote && <p className="muted season-coverage" role="status">{seasonNote}</p>}
+      </>}
       {/* Requirement 20.4: the Primary_Action stays in the first panel, above the fold. */}
       {primary && <div className="button-row">{primary}</div>}
     </section>

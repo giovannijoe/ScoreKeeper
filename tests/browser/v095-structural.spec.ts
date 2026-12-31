@@ -3,8 +3,9 @@ import { expect, test } from '@playwright/test';
 import { at200Percent, atNormalText, expectStructural } from './structural.ts';
 import { openSetup, importTeams, SLUGGERS } from './setup-helpers.ts';
 import { openGame, openGameStats, tap } from './support.ts';
-import { fixture, play } from './fixtures.ts';
-import { allow, back, device, email, makeAppAdmin, openAccount, signIn } from './cloud-support.ts';
+import { fixture, play, SEASON_GAMES, seasonGame } from './fixtures.ts';
+import { allow, back, device, email, makeAppAdmin, nextSeq, openAccount, signIn } from './cloud-support.ts';
+import { openCloudSeason, teamWithGames } from './v13x-support.ts';
 
 const widths = [360, 390, 820] as const;
 async function checkWidths(page: import('@playwright/test').Page, label: string, ready: () => Promise<void>) {
@@ -50,15 +51,18 @@ test.describe('v0.9.5 structural checks', () => {
     expect(menu!.x + menu!.width).toBeLessThanOrEqual(821);
   });
 
-  test('Season leads with OBP and OPS', async ({ page }) => {
-    await openGame(page, play(fixture(), 'K'));
-    await openGameStats(page);
-    await page.getByRole('button', { name: 'Season', exact: true }).click();
+  test('Season leads with OBP and OPS', async ({ browser }) => {
+    // D-87: season statistics are a cloud team's, so the Season view is checked on a signed-in team whose record holds a Final game.
+    test.setTimeout(150_000);
+    const { page, context } = await device(browser);
+    await teamWithGames(page, email('structural-season'), 'Sunday Sluggers', [seasonGame({ ...SEASON_GAMES[0], id: `structural-${Date.now().toString(36)}-${nextSeq()}` })]);
+    await openCloudSeason(page, 'Sunday Sluggers');
     await checkWidths(page, 'season stats', async () => {
       await expect(page.getByText('Team OPS')).toBeVisible();
       await expect(page.getByRole('columnheader', { name: 'OPS', exact: true })).toBeVisible();
       await expect(page.getByRole('button', { name: 'OBP', exact: true })).toHaveAttribute('aria-pressed', 'true');
     });
+    await context.close();
   });
 
   test('League Admin request and App Admin screens', async ({ browser }) => {

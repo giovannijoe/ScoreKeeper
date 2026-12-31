@@ -1,10 +1,9 @@
-// #99 and #100 (WP-3a): the game index selector (src/sync/gameIndex.ts) and the parity report (src/sync/gameParity.ts).
+// #99 and #100 (WP-3a): the game index selector (src/sync/gameIndex.ts). The WP-3a parity report was removed in WP-4 (#124).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { gameIndex, showsAsStarted } from '../../src/sync/gameIndex.ts';
 import type { GameIndexInput, LocalCopy } from '../../src/sync/gameIndex.ts';
-import { formatParityReport, parityReport } from '../../src/sync/gameParity.ts';
-import { CLOUD, DEVICE, PARITY_FIXTURE, RENAMED, row } from './gameParityFixtures.ts';
+import { CLOUD, DEVICE, INDEX_COPY_IDS, INDEX_ROWS, row } from './gameIndexFixtures.ts';
 
 const ME = { userId: 'u-me', deviceId: 'd-me' };
 const copy = (gameId: string, over: Partial<LocalCopy> = {}): LocalCopy => ({ gameId, plays: 30, final: true, open: false, unsent: 0, ...over });
@@ -70,8 +69,8 @@ test('#99: plan links come from started plans and pending starts', () => {
   assert.equal(ix.get('g-a')?.planId, 'plan-a'); assert.equal(ix.get('g-b')?.planId, 'plan-b');
 });
 test('#99: the index is one entry per game ID, and the same input gives the same index', () => {
-  const input: GameIndexInput = { rows: PARITY_FIXTURE.rows, local: PARITY_FIXTURE.games.map(g => copy(g.gameId)), conflicts: new Set(), plans: [], device: ME };
-  const ids = new Set([...PARITY_FIXTURE.rows.map(r => r.id), ...PARITY_FIXTURE.games.map(g => g.gameId)]);
+  const input: GameIndexInput = { rows: INDEX_ROWS, local: INDEX_COPY_IDS.map(id => copy(id)), conflicts: new Set(), plans: [], device: ME };
+  const ids = new Set([...INDEX_ROWS.map(r => r.id), ...INDEX_COPY_IDS]);
   assert.equal(gameIndex(input).size, ids.size);
   assert.deepEqual([...gameIndex(input)], [...gameIndex(input)]);
 });
@@ -83,48 +82,4 @@ test('#100: a started plan follows its game: live stays, Final and discarded lea
   const discarded = index({ rows: [row('g-p', CLOUD, { status: 'active', discarded_at: '2026-06-15T10:00:00Z' })] }).get('g-p');
   const restored = index({ rows: [row('g-p', CLOUD, { status: 'active', discarded_at: null })] }).get('g-p');
   assert.equal(showsAsStarted(discarded), false); assert.equal(showsAsStarted(restored), true);
-});
-// Parity: today's name-and-year views against the team's own list, on fixtures with legacy names, imports, renames and doubleheaders.
-const at = (teamId: string, year: string) => parityReport(PARITY_FIXTURE).find(r => r.teamId === teamId && r.year === year)!;
-const reasons = (r: ReturnType<typeof at>) => Object.fromEntries(r.differences.map(d => [d.gameId, `${d.side}:${d.reason}`]));
-test('#99 parity: a cloud team, this season', () => {
-  const r = at(CLOUD, '2026');
-  assert.deepEqual(r.byName, ['dev-own-0000', 'dev-qck-0000', 'mav-dh1-0000', 'mav-dh2-0000', 'mav-dis-0000', 'mav-uns-0000', 'oth-sam-0000']);
-  assert.deepEqual(r.byTeamId, ['mav-dh1-0000', 'mav-dh2-0000', 'mav-emp-0000', 'mav-hid-0000', 'mav-imp-0000']);
-  assert.deepEqual(reasons(r), {
-    'dev-own-0000': 'name-only:other-team-same-name', 'dev-qck-0000': 'name-only:unbound-same-name',
-    'mav-dis-0000': 'name-only:discarded-for-team', 'mav-uns-0000': 'name-only:not-in-team-list', 'oth-sam-0000': 'name-only:other-team-same-name',
-    'mav-emp-0000': 'team-only:no-accepted-plays', 'mav-hid-0000': 'team-only:not-on-this-device', 'mav-imp-0000': 'team-only:different-name',
-  });
-});
-test('#99 parity: doubleheaders stay two games in both rules; an earlier season matches', () => {
-  const r = at(CLOUD, '2026');
-  for (const id of ['mav-dh1-0000', 'mav-dh2-0000']) { assert.ok(r.byName.includes(id)); assert.ok(r.byTeamId.includes(id)); }
-  const old = at(CLOUD, '2025');
-  assert.deepEqual(old.byName, ['mav-old-0000']); assert.deepEqual(old.byTeamId, ['mav-old-0000']); assert.deepEqual(old.differences, []);
-});
-test('#99 parity: a renamed team loses its games under the old name today', () => {
-  const r = at(RENAMED, '2026');
-  assert.deepEqual(r.byName, ['rac-new-0000']); assert.deepEqual(r.byTeamId, ['rac-new-0000', 'rac-pre-0000']);
-  assert.deepEqual(reasons(r), { 'rac-pre-0000': 'team-only:different-name' });
-});
-test('#99 parity: a namesake device team counts the cloud team\'s games today and only its own by team ID', () => {
-  const r = at(DEVICE, '2026');
-  assert.deepEqual(r.byTeamId, ['dev-own-0000']);
-  assert.equal(r.byName.length, 7);
-  assert.deepEqual(reasons(r), {
-    'dev-qck-0000': 'name-only:unbound-same-name', 'mav-dh1-0000': 'name-only:other-team-same-name', 'mav-dh2-0000': 'name-only:other-team-same-name',
-    'mav-dis-0000': 'name-only:other-team-same-name', 'mav-uns-0000': 'name-only:other-team-same-name', 'oth-sam-0000': 'name-only:other-team-same-name',
-  });
-  assert.deepEqual(reasons(at(DEVICE, '2025')), { 'mav-old-0000': 'name-only:other-team-same-name' });
-});
-test('#99 parity: every difference has a reason, and the Markdown report shortens game IDs', () => {
-  const rows = parityReport(PARITY_FIXTURE);
-  for (const r of rows) {
-    const both = new Set(r.byName.filter(id => r.byTeamId.includes(id)));
-    assert.equal(r.differences.length, r.byName.length + r.byTeamId.length - 2 * both.size, `${r.name} ${r.year}`);
-  }
-  const text = formatParityReport(rows);
-  assert.match(text, /\| Mavericks \| cloud \| 2026 \| 7 \| 5 \| 2 \|/u);
-  assert.match(text, /`mav-imp-`/u); assert.doesNotMatch(text, /mav-imp-0000/u);
 });
