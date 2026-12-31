@@ -32,9 +32,9 @@
 
 - [x] A2. Say "scheduled game" on screen, never "plan" (#133, D-97)
   - Done. W1 and the six prepared-game tests passed; committed on `feature/v1.3.x` (`8343ed0`).
-  - [ ] A2.1 Add `tests/browser/v13x-wording.spec.ts` (W1) and confirm it fails at "Edit the scheduled game".
+  - [x] A2.1 Add `tests/browser/v13x-wording.spec.ts` (W1) and confirm it fails at "Edit the scheduled game".
     - _Requirements: 33.1_
-  - [ ] A2.2 Reword `Setup.tsx:176` to "Edit the scheduled game", and make the message at `App.tsx:758` end "…or edit the scheduled game.". In the same commit, change `v122-prepared-games.spec.ts:118` to the new label. W1 turns green.
+  - [x] A2.2 Reword `Setup.tsx:176` to "Edit the scheduled game", and make the message at `App.tsx:758` end "…or edit the scheduled game.". In the same commit, change `v122-prepared-games.spec.ts:118` to the new label. W1 turns green.
     - _Requirements: 33.1, 33.2, 31.2_
 
 ## B. `v1.3.1` WP-6 Game page (#82, #55)
@@ -47,12 +47,12 @@
 
 - [x] B2. Game page address, origin and launch rule in the route model
   - Done. Route tests 13/13 pass (`c74fb73`).
-  - [ ] B2.1 Write `tests/v09/v13x-game-route.test.ts` first:
+  - [x] B2.1 Write `tests/v09/v13x-game-route.test.ts` first:
     - `gamePageFromHash` handles views `summary`, `plays` and `file`, a missing or unknown view (gives `summary`), an encoded ID and malformed encoding;
     - `navFor` chooses Game_Nav for a `game/*` origin and App_Nav otherwise;
     - `resolveAppRoute` sends a bare launch to Score only when `scoringHere` is set.
     - _Requirements: 6.1, 9.1, 17.1, 17.2_
-  - [ ] B2.2 Implement it:
+  - [x] B2.2 Implement it:
     - in `src/appRoute.ts`: the `game-page` route key, `gamePageHref`, `gamePageFromHash`, an origin-aware `navFor`, and `scoringHere` in `resolveAppRoute`;
     - in `src/useAppRoute.ts`: `diamondLedgerFromHash`, `goHref` and `replaceHref`;
     - in `App.tsx`: the hash normaliser at `:481-484` skips `game-page`.
@@ -62,22 +62,22 @@
 
 - [x] B3. One game-action mirror in `src/sync/permissions.ts`
   - Done. Action-mirror tests pass, including the permission property tests (`386a768`).
-  - [ ] B3.1 Write `tests/v09/v13x-game-actions.test.ts`: a table of every role (Viewer to Owner, plus Device_Team), copy state and lifecycle, listing each action and its reason. Extend `tests/v09/properties-permissions.test.ts` so the mirror is checked against the fake cloud.
+  - [x] B3.1 Write `tests/v09/v13x-game-actions.test.ts`: a table of every role (Viewer to Owner, plus Device_Team), copy state and lifecycle, listing each action and its reason. Extend `tests/v09/properties-permissions.test.ts` so the mirror is checked against the fake cloud.
     - _Requirements: 10.1 to 10.7_
-  - [ ] B3.2 Implement `gameActions(input)`. Move `mayReopen` there from `src/sync/gameIntegrity.ts`, re-exporting it from the old file. Make the take-over checks in `Cloud.tsx:172-175` and `:685` read the mirror. `tests/v09/permissions.test.ts` stays green.
+  - [x] B3.2 Implement `gameActions(input)`. Move `mayReopen` there from `src/sync/gameIntegrity.ts`, re-exporting it from the old file. Make the take-over checks in `Cloud.tsx:172-175` and `:685` read the mirror. `tests/v09/permissions.test.ts` stays green.
     - _Requirements: 10.1 to 10.7_
 
 - [x] B4. Read a game for viewing without writing anything
   - Done. `peekGame` and the G4 property test pass (`8ddf05f`).
-  - [ ] B4.1 Write `tests/v09/v13x-game-page.test.ts` for `gamePageSource`: the order slot, library, cloud, listed, unavailable. Add `peekGame` cases to `tests/v09/sync-engine.test.ts`:
+  - [x] B4.1 Write `tests/v09/v13x-game-page.test.ts` for `gamePageSource`: the order slot, library, cloud, listed, unavailable. Add `peekGame` cases to `tests/v09/sync-engine.test.ts`:
     - no game-cache, library or slot write;
     - a removed download stays removed;
     - a refused read;
     - offline.
     - _Requirements: 8.1, 13.1, 13.2, 13.3, 16.2_
-  - [ ] B4.2 Write the G4 property test in `tests/v09/v13x-game-page-properties.test.ts`: any fast-check sequence of open, view change and Back across entry points leaves the slot's events, revision and stored state unchanged.
+  - [x] B4.2 Write the G4 property test in `tests/v09/v13x-game-page-properties.test.ts`: any fast-check sequence of open, view change and Back across entry points leaves the slot's events, revision and stored state unchanged.
     - _Requirements: 8.1, 8.3_
-  - [ ] B4.3 Implement `src/sync/gamePage.ts` (`gamePageSource`) and `engine.peekGame(gameId, options)`. `peekGame` verifies the hash chain the way `downloadGame` does and returns the state in memory only.
+  - [x] B4.3 Implement `src/sync/gamePage.ts` (`gamePageSource`) and `engine.peekGame(gameId, options)`. `peekGame` verifies the hash chain the way `downloadGame` does and returns the state in memory only.
     - _Requirements: 8.1, 13.1, 13.2, 13.4, 16.2_
 
 - [x] B5. Build the Game page screen
@@ -116,9 +116,9 @@
 
 - [x] B8. One game file label and name
   - Done. Unit and G10 pass (`fb65a46`).
-  - [ ] B8.1 Write `tests/v09/v13x-game-file.test.ts` for `gameFileName`, with spaces, punctuation and accents in the opponent.
+  - [x] B8.1 Write `tests/v09/v13x-game-file.test.ts` for `gameFileName`, with spaces, punctuation and accents in the opponent.
     - _Requirements: 15.2_
-  - [ ] B8.2 Implement `gameFileName` in `src/domain/export.ts` and use it wherever a game's JSON is downloaded (it replaces `BACKUP_NAME`). Label the action "Save game file" in Game ⋯, on the Game page and in the About help.
+  - [x] B8.2 Implement `gameFileName` in `src/domain/export.ts` and use it wherever a game's JSON is downloaded (it replaces `BACKUP_NAME`). Label the action "Save game file" in Game ⋯, on the Game page and in the About help.
     - With D-92, update `v092-teams-games.spec.ts:151,153`, `export-restore.spec.ts`, `quick-setup.spec.ts:178`, `discard-backup.spec.ts:77` and `tests/browser/README.md`.
     - G10 turns green.
     - _Requirements: 15.1, 15.2, 15.3, 31.2_
@@ -271,6 +271,7 @@
 Each sub-branch releases in this order. The exact approval phrases are in `release-process.md`.
 
 - [ ] R-v1.3.1. Release the `v1.3.1` sub-branch
+  - Progress: PR #135 open; visual differences approved and baselines committed (`bf54fc8`); acceptance fixes deployed to development (`10c87bd`, CI run 52997731221 green, deploy run 52999510609). Waiting on device acceptance, then "Merge v1.3.1".
   - Open the PR to `feature/v1.3.x`, run `ci.yml` by hand, then `scripts/ops/ci-status.sh`.
   - For any visual differences: `visual-gallery.sh`, then "Approve v1.3.1 visual differences", then `release-baselines.sh`.
   - Run `deploy-dev.sh`, then device acceptance (reconciliation checks 7 and 13).
