@@ -1239,3 +1239,47 @@ test('#93: a started game with no accepted plays, held by another device, can be
   assert.equal(r.state.events.length, 0);
   assert.equal(w.cloud.games.get('g-93')?.scorer_user_id, w.owner.id, 'the Captain now holds scoring');
 });
+
+test('WP-6: peekGame reads a listed team game without writing the cache or the library', async () => {
+  const w = world();
+  const a = w.device(w.owner, 'a'), b = w.device(w.owner, 'b');
+  await a.engine.shareTeam(team('t-peek'));
+  let s = scoreMore(newGame('g-peek'), 6);
+  a.local.score(s); await a.engine.assign('g-peek', 't-peek'); await a.engine.syncNow();
+  await b.engine.syncNow();
+  const before = b.local.game('g-peek');
+  let writes = 0;
+  const put = b.ctx.store.putGameCache.bind(b.ctx.store);
+  b.ctx.store.putGameCache = async (...args: Parameters<typeof put>) => { writes++; return put(...args); };
+  const read = await b.engine.peekGame('g-peek');
+  assert.ok(read.ok, read.ok ? '' : read.reason);
+  assert.deepEqual(read.ok ? read.state.events.map(e => e.id) : [], s.events.map(e => e.id));
+  assert.equal(writes, 0, 'no game cache write');
+  assert.deepEqual(b.local.game('g-peek'), before, 'no library or active-slot write');
+});
+
+test('WP-6: peekGame refuses a discarded game unless a Captain previews it, and reports offline', async () => {
+  const w = world();
+  const a = w.device(w.owner, 'a'), b = w.device(w.owner, 'b');
+  await a.engine.shareTeam(team('t-peek-d'));
+  const s = scoreMore(newGame('g-peek-d'), 4);
+  a.local.score(s); await a.engine.assign('g-peek-d', 't-peek-d'); await a.engine.syncNow();
+  await b.engine.syncNow();
+  assert.equal(await a.engine.discardForTeam('g-peek-d'), null);
+  await b.engine.syncNow();
+  assert.deepEqual(await b.engine.peekGame('g-peek-d'), { ok: false, reason: 'discarded' });
+  const preview = await b.engine.peekGame('g-peek-d', { allowDiscarded: true });
+  assert.ok(preview.ok, preview.ok ? '' : preview.reason);
+  w.cloud.offline = true;
+  assert.deepEqual(await b.engine.peekGame('g-peek-d', { allowDiscarded: true }), { ok: false, reason: 'offline' });
+});
+
+test('WP-6: peekGame is unavailable for an account without the team', async () => {
+  const w = world();
+  const a = w.device(w.owner, 'a'), v = w.device(w.viewer, 'v');
+  await a.engine.shareTeam(team('t-peek-v'));
+  const s = scoreMore(newGame('g-peek-v'), 2);
+  a.local.score(s); await a.engine.assign('g-peek-v', 't-peek-v'); await a.engine.syncNow();
+  await v.engine.syncNow();
+  assert.deepEqual(await v.engine.peekGame('g-peek-v'), { ok: false, reason: 'unavailable' });
+});
