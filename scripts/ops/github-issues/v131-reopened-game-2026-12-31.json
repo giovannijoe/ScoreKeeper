@@ -1,0 +1,55 @@
+{
+  "comment": "Issue plan for a bug Giovanni found in v1.3.1 device acceptance on 2026-12-31: after Reopen, a team game shows under the team's Started card and under Final games at once. Applied by scripts/ops/gh-apply-issue-plan.mjs.",
+  "id": "v131-reopened-game-2026-12-31",
+  "repo": "giovannijoe/ScoreKeeper",
+  "owner": "giovannijoe",
+  "projectNumber": 1,
+  "source": "v1.3.1 device acceptance (2026-12-31)",
+  "proposal": "docs/project/decisions.md",
+  "audit": "docs/audits/diamond-ledger-audit-reconciliation-2026-12-25.md",
+  "issues": [
+    {
+      "key": "N1",
+      "title": "A reopened team game shows as both Started and Final",
+      "labels": [
+        "type:bug",
+        "area:sync",
+        "area:ui",
+        "gate:needs-decision"
+      ],
+      "status": "Needs decision",
+      "priority": "P1",
+      "size": "S",
+      "decisions": [
+        "D-27",
+        "D-79",
+        "D-84"
+      ],
+      "schedule": "v1.3.1, before its merge",
+      "section": "WP-6 device acceptance",
+      "description": "Reopen (D-27) only changes the cloud row's status to active (`reopen_game`, `engine.reopen`). The plays still end with the game's ending, so every copy's own status stays complete until the scorer's next accepted change locks the row again. Screens read these two facts from different places. The team's Games section puts a scheduled game under Started from the game index, which follows the cloud row (`showsAsStarted`, `src/sync/gameIndex.ts`), and lists Final games from this device's library copies (`TeamGames`, `src/components/Teams.tsx`). Home's In progress and Recent scores, and Stats → Games, also use the library copy; the Game page badge uses the plays while its actions use the cloud row, so it shows Final next to Take over scoring. The same game therefore appears in two states at once, against D-84's one entity, one state.",
+      "extra": [
+        [
+          "Question",
+          "Where does a reopened game appear until it is Final again? Recommended (A): everywhere follows the cloud, as D-79 already does for the season. It appears under In progress on Home and Started on the team's Games, not under Recent scores or Final games, and the Game page badge reads \"Reopened\". Alternative (B): it stays under Final everywhere with a \"Reopened\" badge, and Started no longer shows it."
+        ]
+      ],
+      "acceptance": [
+        "A reopened team game appears in exactly one place on Home, on the team's Games and in Stats → Games, on every device that has synced.",
+        "The Game page badge and its actions agree on the game's state.",
+        "After the scorer's next accepted change the game shows as Final everywhere, within one sync."
+      ],
+      "auditRefs": "WP-6",
+      "related": [
+        "#82",
+        "#100"
+      ]
+    }
+  ],
+  "comments": [
+    {
+      "issue": 82,
+      "body": "Note 2026-12-31, Kiro: device acceptance found that a reopened team game shows as both Started and Final. Filed as {{N1}} with a question for Giovanni; it is fixed on `v1.3.1` before the merge once he answers."
+    }
+  ]
+}
