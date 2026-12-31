@@ -24,13 +24,13 @@ Statistics stay derived from plays. Library writes stay in `src/storage/persiste
 | `v1.3.3` (WP-7) | One team screen, Discarded games in Games, Return to scoring, Home sections, main action, Account links | 14, 18 to 29 | S1 to S8, G9 (`v13x-team-screen.spec.ts`), R1 to R6 (`v13x-return-to-scoring.spec.ts`) | `v1.3.1` merged (the Game page) |
 
 WP-6 owns every entry point that opens the Game page, so its tests can pass on `v1.3.1` without WP-7. Those entry points are:
-- Home "Live in my teams" and "Recent finals"
+- Home "In progress" (Follow) and "Recent scores" (View game) (D-103)
 - the team's Games "Live" and "Final games"
 - the Started card
 - Stats → Games
 - "View Game Summary"
 
-WP-7 then completes Home: the section order, "Scoring here", "Next up", "Join a team" and "Quick game".
+WP-6 also merges the in-progress lists into one "In progress" card and names "Scheduled games" and "Recent scores" (D-103). WP-7 then completes Home: the section order, past-dated scheduled games, "Join a team" and "Quick game".
 
 ## Architecture
 
@@ -88,11 +88,12 @@ WP-7 then completes Home: the section order, "Scoring here", "Next up", "Join a 
 
 **Where it reads the game.** `gamePageSource(gameId, facts)` returns the first of these that applies:
 1. `slot`: the Scoring_Slot holds this game ID. The page renders that state and never writes it.
-2. `library`: a copy is in this device's library. The page reads it with `readGameCopy` (`persistence.ts:104`) and replays it with `importBackup`.
-3. `cloud`: the Game_Index lists it and the device is online. The page uses `engine.peekGame(gameId, { allowDiscarded })`, which calls `gateway.gameConfig` and `gameEvents` and verifies the hash chain the way `downloadGame` (`operations.ts:126-154`) does.
+2. `cloud`: the Game_Index lists the game and the network is available. The page uses `engine.peekGame(gameId, { allowDiscarded })`, which calls `gateway.gameConfig` and `gameEvents` and verifies the hash chain the way `downloadGame` (`operations.ts:126-154`) does.
    - It returns the state in memory and never calls `putGameCache` or any library write. A device's removal choice therefore stands (Requirement 13.1).
+   - Reading the cloud first keeps a followed copy current after sync. If the network path fails, the page falls back to the library copy.
    - `allowDiscarded` is set only for a Captain (Requirement 14).
-4. `listed`: the game is listed but the device is offline. The page shows the date from the Game_Index row and the opponent from the team's scheduled game when it was started from one. **Review point:** a listed game that was not started from a scheduled game has no stored opponent on the device, so it shows the date only. Requirement 13.2 asks for the opponent too.
+3. `library`: a copy is in this device's library and the game is not listed, or the device is offline. The page reads it with `readGameCopy` (`persistence.ts:104`) and replays it with `importBackup`.
+4. `listed`: the game is listed, the device is offline, and there is no copy. The page shows the date from the Game_Index row and the opponent from the team's scheduled game when it was started from one. **Review point:** a listed game that was not started from a scheduled game has no stored opponent on the device, so it shows the date only. Requirement 13.2 asks for the opponent too.
 5. `unavailable`: the account cannot read the game. The page shows "This game isn’t available to this account." and no field of the game, using the same read check as `mayReadGame` and `canReadScopedGameTeam` (Requirement 16).
 
 **What it shows.** `GamePage.tsx` is a `region` named "Game page" containing:
@@ -108,6 +109,7 @@ The three views:
 **Actions.**
 - `gameActions(input)` in `permissions.ts` returns each action with `{ allowed, reason }`:
   - Resume
+  - Score this game (claim, when nobody scores a live team game)
   - Take over scoring
   - Reopen this game
   - Discard for the team
@@ -124,7 +126,7 @@ The three views:
 - Stats → Games rows (`StatsViews.tsx:42`, `:61-80`). The inline box score, "← All games" and "Download JSON backup" leave Stats; Discard moves to the page.
 - "View Game Summary" (`TeamDashboard.tsx:249-251`, `App.tsx:1418`).
 - The Started card's "Open game" (`Teams.tsx:401-404`) for a game this device does not score. A game this device scores keeps Resume.
-- Home "Recent finals" ("View game") and "Live in my teams" ("Follow"). Both are built from the Game_Index in `homeSections`; "Live in my teams" means the holder is another device.
+- Home "Recent scores" ("View game") and "In progress" ("Follow" for a game this device does not control, D-103). Both are built from the Game_Index in `homeSections`; "Live in my teams" means the holder is another device.
 - The team's Games:
   - "Live" ("Follow") and "Final games" ("View game") replace the plain "Saved games" list (`Teams.tsx:405-407`).
   - "On this device only" lists device games; its labels arrive in WP-4.
@@ -244,10 +246,9 @@ The three views:
 **Home.**
 - `homeSections` (`teamActions.ts:121-151`) takes the Game_Index and `today`, and returns `scoringHere`, `live`, `nextUp`, `recentFinals` and `myTeams`.
 - `Home.tsx` renders, in order:
-  - Scoring here (Resume)
-  - Live in my teams (Follow)
-  - Next up (`ScheduledGame`, with "Not started · <date>" for a past date)
-  - Recent finals (View game)
+  - In progress (Resume only for a game this device controls, otherwise Follow; D-103)
+  - Scheduled games (`ScheduledGame`, with "Not started · <date>" for a past date)
+  - Recent scores (View game)
   - My teams
   - Join a team (`JoinTeam`)
   - Quick game (the existing Start Quick Game button)
@@ -285,7 +286,7 @@ The three views:
 |---|---|---|---|
 | Game page (new) | New screen | Viewer to Owner; slot, library, cloud, listed, unavailable; live, Final, discarded (Captain) | none (no baseline yet) |
 | Stats → Games | Rows open the Game page; Open a game file; no season for guests (WP-4) | Guest, signed in | `stats-season` (guest season removed, `v1.3.2`) |
-| Home (signed in) | Sections, Return_Bar | Scoring here, following, none | `home-dashboard` (`cloud-visual.spec.ts:90`) |
+| Home (signed in) | Cards (D-103), Return_Bar | Scoring here, following, none | `home-dashboard` (`cloud-visual.spec.ts:90`) |
 | Team screen | Back, hidden-Access line, no Quick links, Live/Final/Discarded in Games, KPIs from the team season | Owner, Captain, Co-Captain, Scorer, Viewer, Device_Team | `team-overview` (`cloud-visual.spec.ts:94`) |
 | Account | Rule profiles, team files, Return_Bar | Signed in, in a game | `cloud-account-unsynced` (`:107`), `cloud-conflict` (`:128`) |
 | Game ⋯, Setup | "Save game file", "Edit the scheduled game" | Scorer and above | none captured |

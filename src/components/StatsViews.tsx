@@ -31,6 +31,10 @@ interface Props {
   onDownloadCsv?: (name: string, csv: string) => void;
   /** v0.9.2: the storage sentence for the games list, worked out from the real sync state (never "this browser only" for a cloud game). */
   libraryNote?: string;
+  /** D-91: Stats → Games opens the read-only Game page instead of its inline box score. */
+  onOpenGame?: (gameId: string) => void;
+  /** The app stores the Season/Games choice in history state so Back returns to it. */
+  onTabChange?: (tab: StatsTab) => void;
 }
 const RESULT_MARK = { W: 'W', L: 'L', T: 'T', live: '•' } as const;
 function ResultMark({ result }: { result: LibraryGame['summary']['result'] }) {
@@ -58,7 +62,7 @@ export function DiscardGame({ offer, busy, onDiscard, children }: { offer: GameD
   </>;
 }
 
-export function StatsScreen({ initialTab = 'season', game, records, teams, gameTeamIds, busy, onRemove, onDownload, discardFor, onExportAll, onImportAll, onDownloadCsv, libraryNote }: Props) {
+export function StatsScreen({ initialTab = 'season', game, records, teams, gameTeamIds, busy, onRemove, onDownload, discardFor, onExportAll, onImportAll, onDownloadCsv, libraryNote, onOpenGame, onTabChange }: Props) {
   const [tab, setTab] = useState<StatsTab>(initialTab);
   const [openId, setOpenId] = useState<string | null>(null);
   /** Replay each saved game once. The game in the active slot always comes from memory, so it is never behind the screen. */
@@ -70,6 +74,7 @@ export function StatsScreen({ initialTab = 'season', game, records, teams, gameT
   const season = picked && list.some(x => x.key === picked) ? picked : fallback;
   const opened = openId ? games.find(g => g.summary.gameId === openId) ?? null : null;
   const views: [StatsTab, string][] = [['season', 'Season'], ['games', 'Games']];
+  const changeTab = (key: StatsTab) => { setTab(key); setOpenId(null); onTabChange?.(key); };
   // Resolve by id on every render. Losing access immediately removes the saved game from view.
   if (opened) return <>
     <BoxScore key={opened.summary.gameId} state={opened.state} onBack={() => setOpenId(null)} />
@@ -82,11 +87,11 @@ export function StatsScreen({ initialTab = 'season', game, records, teams, gameT
     {game ? <div className="section-heading"><h2>Stats</h2></div> : <h2 className="sr-only">Season stats and past games</h2>}
     {records !== null && list.length === 1 && <p className="season-name">{list[0].teamName} · {list[0].year}</p>}
     {records !== null && list.length > 1 && <label className="season-pick"><span className="sr-only">Team and season</span><select value={season} onChange={e => { setPicked(e.target.value); setOpenId(null); }}>{list.map(x => <option key={x.key} value={x.key}>{x.teamName} · {x.year} ({x.games} game{x.games === 1 ? '' : 's'})</option>)}</select></label>}
-    <div className="seg side-pill stats-tabs" role="group" aria-label="Stats views">{views.map(([key, label]) => <button key={key} aria-pressed={tab === key} onClick={() => { setTab(key); setOpenId(null); }}>{label}</button>)}</div>
+    <div className="seg side-pill stats-tabs" role="group" aria-label="Stats views">{views.map(([key, label]) => <button key={key} aria-pressed={tab === key} onClick={() => changeTab(key)}>{label}</button>)}</div>
     {records === null && <section className="panel"><p className="muted">Opening your game library…</p></section>}
     {unreadable > 0 && <p className="notice">{unreadable} saved game{unreadable === 1 ? '' : 's'} could not be read and {unreadable === 1 ? 'is' : 'are'} left out. Nothing was changed.</p>}
     {tab === 'season' && records !== null && <Season games={games} seasonKey={season} onDownloadCsv={onDownloadCsv} />}
-    {tab === 'games' && records !== null && <Games games={games.filter(g => seasonKey(g.summary.teamName, g.summary.date) === season || list.length < 2)} busy={busy} onOpen={setOpenId} onExportAll={onExportAll} onImportAll={onImportAll} libraryNote={libraryNote} />}
+    {tab === 'games' && records !== null && <Games games={games.filter(g => seasonKey(g.summary.teamName, g.summary.date) === season || list.length < 2)} busy={busy} onOpen={onOpenGame ?? setOpenId} onExportAll={onExportAll} onImportAll={onImportAll} libraryNote={libraryNote} />}
   </div>;
 }
 

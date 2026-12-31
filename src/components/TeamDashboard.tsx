@@ -41,6 +41,8 @@ export interface TeamDashboardProps {
   onPrepareLineup?: (team: Team, plan: ScheduledPlan) => void;
   onScheduleGame?: (team: Team) => void;
   onViewSummary?: (game: DeviceGame) => void;
+  /** D-91: opens a game's read-only Game page. */
+  onOpenGame?: (gameId: string) => void;
   /** Existing App save path for roster, saved-lineup and scheduling edits. */
   onSaveTeam?: (team: Team, isNew: boolean, expected: Team | null) => Promise<boolean>;
   /** Account scope for the same device-only roster drafts the Teams editor uses. */
@@ -59,6 +61,8 @@ export interface TeamDashboardProps {
   planStart?: (team: Team, plan: ScheduledPlan) => PlanStart | null;
   /** v1.2.4 (#100): a started plan's game from the game index. */
   linkedGame?: (gameId: string) => Pick<GameIndexEntry, 'teamId' | 'lifecycle'> | null;
+  /** D-104: a game as the lists show it (a reopened team game is in progress). Season figures keep the copy's own summary. */
+  shownGame?: (summary: LibrarySummary) => LibrarySummary;
   onRetryLink?: (team: Team, plan: ScheduledPlan) => void;
   startProblem?: string | null;
 }
@@ -90,6 +94,7 @@ export function TeamDashboard({
   onPrepareLineup,
   onScheduleGame,
   onViewSummary,
+  onOpenGame,
   onSaveTeam,
   draftContext = null,
   profiles = [],
@@ -103,6 +108,7 @@ export function TeamDashboard({
   onRetryLink,
   startProblem,
   linkedGame,
+  shownGame = summary => summary,
 }: TeamDashboardProps) {
   const caps = teamCapabilities({ role, isOwner, deviceOnly });
   const badge = teamBadge({ role, isOwner, deviceOnly });
@@ -120,7 +126,7 @@ export function TeamDashboard({
     ?? String(new Date().getFullYear());
   const view = seasonView(teamGames, seasonKey(team.name, `${seasonYear}-01-01`));
   const kpis = view?.kpis;
-  const recent = sorted.filter(game => isFinalGame(game)).slice(0, 3);
+  const recent = sorted.filter(game => isFinalGame(shownGame(summaryOf(game)))).slice(0, 3);
   const action = primaryTeamAction({ team, games: teamGames, openGame, nextPlan }, caps, !startProblem || !!nextStart);
   const resumeTarget = openGame && !isFinalGame(openGame)
     ? openGame
@@ -146,7 +152,7 @@ export function TeamDashboard({
   const current = canEdit ? (edit?.draft ?? team) : team;
   const dirty = canEdit && edit !== null;
   const stale = canEdit && edit !== null && !sameSavedTeam(edit.baseline, team);
-  const gameSummaries = useMemo<LibrarySummary[]>(() => games.map(game => game.summary), [games]);
+  const gameSummaries = useMemo<LibrarySummary[]>(() => games.map(game => shownGame(game.summary)), [games, shownGame]);
 
   const keepDraft = (next: { draft: Team; baseline: Team; token: string | null }): string | null => {
     setErrors([]);
@@ -285,7 +291,7 @@ export function TeamDashboard({
       planStart={planStart ? plan => planStart(current, plan) : undefined}
       onRetryLink={onRetryLink ? plan => onRetryLink(current, plan) : undefined}
       otherChanges={canEdit && edit ? draftChanges(edit.baseline, edit.draft) : []}
-      linkedGame={linkedGame} />
+      linkedGame={linkedGame} onOpenGame={onOpenGame} />
     {caps.score && onImportGames && <div className="library-file"><h3>Import games</h3>
       <p className="muted">{deviceOnly ? `Games in the file are added to ${current.name} on this device.` : `Games in the file are added to ${current.name} and upload to the cloud for every member.`}</p>
       <div className="button-row"><label className="secondary file-picker">Import games (JSON)<input type="file" accept="application/json,.json" disabled={busy}

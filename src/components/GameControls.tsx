@@ -110,7 +110,7 @@ export function GameControls({ state, disabled, readOnly, run, now, initialEnd, 
             </button>}
           </div>
           <div className="control-files">
-            <button className="quiet small" onClick={onSave}>Save game file (JSON)</button>
+            <button className="quiet small" onClick={onSave}>Save game file</button>
             <button className="quiet small" disabled={discard.disabled} aria-describedby={discard.reason ? discardReasonId : undefined} onClick={onDiscard}>Discard this game</button>
           </div>
           {discard.reason && <p id={discardReasonId} className="muted">{discard.reason}</p>}

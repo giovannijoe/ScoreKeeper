@@ -88,6 +88,12 @@ export function inningsCsv(state: GameState): string {
   return csv(rows);
 }
 /** Raw append-only backup: schema, resolved snapshots, original events (including undone originals and undo records). */
+/** D-92: one file name for a game's file, wherever it is saved. */
+export const gameFileName = (state: Pick<GameState, 'config'>): string => {
+  const opponent = state.config.opponent.replace(/[^A-Za-z0-9]+/gu, '-').replace(/^-|-$/gu, '') || 'game';
+  return `diamond-ledger-${state.config.date}-${opponent}.json`;
+};
+
 export function backupJson(state: GameState): string {
   return JSON.stringify({ schemaVersion: 4, engine: 'diamond-v4', exportVersion: EXPORT_VERSION, config: state.config, events: state.events }, null, 2);
 }

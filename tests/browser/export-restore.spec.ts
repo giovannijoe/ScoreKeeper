@@ -14,10 +14,10 @@ const toMore = async (page: Page) => {
 };
 async function download(page: Page, button: string): Promise<{ name: string; text: string }> {
   // v0.8.1: the game file is saved from the Game menu; the CSVs are under More → Export (Provisional and Activity under More formats).
-  if (button === 'Save game file (JSON)') { await tap(page, 'Game ⋯'); }
+  if (button === 'Save game file') { await tap(page, 'Game ⋯'); }
   else { await toMore(page); if (['Provisional stats CSV', 'Activity CSV'].includes(button)) { const more = page.getByText('More formats'); if (!(await page.getByRole('button', { name: button, exact: true }).isVisible())) await more.click(); } }
   const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: button, exact: true }).click()]);
-  if (button === 'Save game file (JSON)') await page.getByRole('dialog').getByRole('button', { name: 'Cancel and close' }).click();
+  if (button === 'Save game file') await page.getByRole('dialog').getByRole('button', { name: 'Cancel and close' }).click();
   return { name: d.suggestedFilename(), text: readFileSync(await d.path(), 'utf8') };
 }
 const restoreInput = (page: Page) => ({ setInputFiles: async (f: Parameters<ReturnType<Page['locator']>['setInputFiles']>[0]) => { await toMore(page); await page.locator('input[type=file]').setInputFiles(f); } });
@@ -27,8 +27,8 @@ test.describe('Export', () => {
   test('every CSV and the game file download with the exact content the engine computes for this game', async ({ page }) => {
     const state = exec(play(play(play(fixture({ innings: 3 }), 'K'), '1B'), 'HRI'), { type: 'endHalf', reason: 'early', note: 'agreed' });
     await openGame(page, state);
-    const json = await download(page, 'Save game file (JSON)');
-    expect(json.name).toBe('diamond-ledger-v0.5-backup.json');
+    const json = await download(page, 'Save game file');
+    expect(json.name).toBe('diamond-ledger-2026-11-18-Northside-Owls.json');
     expect(json.text, 'the backup is byte-identical to the history that was loaded').toBe(backup(state));
     expect(JSON.parse(json.text)).toMatchObject({ schemaVersion: 4, engine: 'diamond-v4' });
 
@@ -77,7 +77,7 @@ test.describe('Export', () => {
     const pbp = await download(page, 'Play-by-play CSV');
     expect(pbp.text).toContain('"UNDONE"');
     expect(pbp.text).toContain('"UNDO"');
-    const json = JSON.parse((await download(page, 'Save game file (JSON)')).text);
+    const json = JSON.parse((await download(page, 'Save game file')).text);
     expect(json.events).toHaveLength(2);
   });
 });
@@ -85,7 +85,7 @@ test.describe('Export', () => {
 test.describe('Restore', () => {
   test('a backup made in the browser restores the same game after "Set up a new game" (round trip)', async ({ page }) => {
     await openGame(page, play(play(fixture(), '1B'), 'K'));
-    const backupFile = await download(page, 'Save game file (JSON)');
+    const backupFile = await download(page, 'Save game file');
     page.once('dialog', d => { expect(d.message()).toContain('Set up a new game?'); void d.accept(); });
     await gameTab(page, 'More').click(); await tap(page, 'Set up a new game');
     await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
@@ -96,7 +96,7 @@ test.describe('Restore', () => {
     expect(await storedEventCount(page)).toBe(2);
     await page.reload();
     await expect(page.locator('.base-1 strong')).toHaveText('Mike');
-    expect((await download(page, 'Save game file (JSON)')).text, 'restore then export is lossless').toBe(backupFile.text);
+    expect((await download(page, 'Save game file')).text, 'restore then export is lossless').toBe(backupFile.text);
   });
 
   test('restoring over an active game asks first; declining changes nothing, accepting replaces it', async ({ page }) => {

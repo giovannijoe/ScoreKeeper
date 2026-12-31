@@ -14,7 +14,7 @@ async function cloudTeam(page: Page, team: string) {
 async function openDashboardGames(page: Page, team: string) {
   await appLink(page, 'HOME').click();
   await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
-  await page.getByRole('list', { name: 'My Teams' }).getByRole('listitem').filter({ hasText: team }).getByRole('button', { name: `Open ${team}` }).click();
+  await page.getByRole('list', { name: 'My Teams', exact: true }).getByRole('listitem').filter({ hasText: team }).getByRole('button', { name: `Open ${team}` }).click();
   await expect(page.getByRole('heading', { name: team, exact: true })).toBeVisible();
   await page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Games', exact: true }).click();
 }

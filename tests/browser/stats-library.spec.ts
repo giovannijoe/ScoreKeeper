@@ -172,16 +172,18 @@ test.describe('v0.8.0 Stats views', () => {
     await library(page); await view(page, 'Games').click();
     const before = await storedGame(page);
     await tap(page, /^vs Harbour Hawks/);
-    await expect(page.getByRole('heading', { name: 'vs Harbour Hawks' })).toBeVisible();
-    await expect(page.locator('.game-detail-line')).toContainText('Loss 2–6');
-    await expect(page.locator('table.line-score tbody tr').nth(0)).toContainText('Harbour Hawks');
-    await expect(page.getByRole('heading', { name: 'Box Score' })).toBeVisible();
-    const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download JSON backup' }).click()]);
+    const gamePage = page.getByRole('region', { name: 'Game page' });
+    await expect(page).toHaveURL(/#\/games\/season-3\/summary$/);
+    await expect(gamePage.getByRole('heading', { name: 'vs Harbour Hawks', exact: true })).toBeVisible();
+    await expect(gamePage.locator('table.line-score tbody tr').nth(0)).toContainText('Harbour Hawks');
+    await expect(gamePage.getByRole('heading', { name: 'Box Score' })).toBeVisible();
+    await gamePage.getByRole('button', { name: 'Game file', exact: true }).click();
+    const [d] = await Promise.all([page.waitForEvent('download'), gamePage.getByRole('button', { name: 'Save game file' }).click()]);
     expect(d.suggestedFilename()).toBe('diamond-ledger-2026-11-12-Harbour-Hawks.json');
     expect(readFileSync(await d.path(), 'utf8')).toBe(backup(PAST[2]));
-    await expect(page.getByRole('button', { name: 'Record' })).toHaveCount(0); // nothing to score here
+    await expect(gamePage.getByRole('button', { name: 'Record' })).toHaveCount(0); // nothing to score here
     await expect(page.getByRole('button', { name: 'Game ⋯' })).toHaveCount(0);
-    await tap(page, '← All games');
+    await gamePage.getByRole('button', { name: '← Back', exact: true }).click();
     await expect(view(page, 'Games')).toHaveAttribute('aria-pressed', 'true');
     await gameTab(page, 'Box Score').click();
     await expect(page.getByRole('heading', { name: /Northside Owls/ })).toBeVisible();
@@ -192,19 +194,20 @@ test.describe('v0.8.0 Stats views', () => {
   test('Discard game asks first; declining keeps it, accepting removes it for good (v0.8.1: renamed from Remove from library)', async ({ page }) => {
     await library(page); await view(page, 'Games').click();
     await tap(page, /^vs Riverside Rally/);
+    await expect(page).toHaveURL(/#\/games\/season-1\/summary$/);
     page.once('dialog', d => { expect(d.message()).toContain('Discard vs Riverside Rally'); void d.dismiss(); });
-    await tap(page, 'Discard game');
-    await expect(page.getByRole('heading', { name: 'vs Riverside Rally' })).toBeVisible();
+    await tap(page, 'Discard from this device');
+    await expect(page.getByRole('heading', { name: 'vs Riverside Rally', exact: true })).toBeVisible();
     expect(await idbLibrary(page)).toContain('game:season-1');
     page.once('dialog', d => { void d.accept(); });
-    await tap(page, 'Discard game');
+    await tap(page, 'Discard from this device');
     await expect(page.locator('.game-list .game-row')).toHaveCount(3);
     expect(await idbLibrary(page)).not.toContain('game:season-1');
     await page.reload(); await openGameStats(page); await view(page, 'Games').click();
     await expect(page.locator('.game-list .game-row')).toHaveCount(3);
     await tap(page, /^@ Northside Owls/);
     page.once('dialog', d => { expect(d.message()).toContain('not counted in your stats'); void d.dismiss(); }); // v0.8.1: the current game can be discarded too
-    await tap(page, 'Discard game');
+    await tap(page, 'Discard from this device');
     expect(await idbLibrary(page)).toContain(`game:${current().config.id}`);
     await gameTab(page, 'Box Score').click();
     await expect(gameTab(page, 'Box Score')).toHaveAttribute('aria-pressed', 'true');
@@ -231,8 +234,11 @@ test.describe('v0.8.0 library from Setup', () => {
     await expect(page.getByRole('group', { name: 'Stats views' }).getByRole('button')).toHaveText(['Season', 'Games']);
     await expect(page.getByRole('region', { name: 'Season summary' })).toContainText('Sunday Sluggers · 2026 season');
     await view(page, 'Games').click(); await tap(page, /^@ Northside Owls/);
-    await expect(page.getByRole('button', { name: 'Discard game' })).toBeVisible(); // v0.8.1: the game left in the slot can be discarded too
+    const gamePage = page.getByRole('region', { name: 'Game page' });
+    await expect(gamePage.getByRole('button', { name: 'Discard from this device' })).toBeVisible(); // v0.8.1: the game left in the slot can be discarded too
     await expect(page.getByRole('button', { name: '← Back to setup' })).toHaveCount(0);
+    await gamePage.getByRole('button', { name: '← Back', exact: true }).click();
+    await expect(view(page, 'Games')).toHaveAttribute('aria-pressed', 'true');
     await page.goBack();
     await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
   });

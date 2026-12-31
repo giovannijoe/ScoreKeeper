@@ -19,7 +19,7 @@ import { replay } from '../domain/engine.ts';
 import { chainHashes, configHash, sha256Hex } from './canonical.ts';
 import { compareLogs, deriveUnsynced, syncStatus } from './model.ts';
 import type { RecordKey, RecordSync, SyncStatus } from './model.ts';
-import { adoptCloudTeam, becomeScorer, downloadGame, hasUnsentTeamEdits, pullTeams, pushProfile, pushTeam, resendAfterRollback, uploadGame } from './operations.ts';
+import { adoptCloudTeam, becomeScorer, downloadGame, hasUnsentTeamEdits, readVerifiedGame, pullTeams, pushProfile, pushTeam, resendAfterRollback, uploadGame } from './operations.ts';
 import { conflictVersionJson, historyOfBackup, keepsHistory } from './history.ts';
 import { withDeviceGameDisposition } from './cloud.ts';
 import type { SyncContext, UploadResult } from './operations.ts';
@@ -119,6 +119,8 @@ export interface EngineOptions {
 /** v1.2.1 (#48): the team's latest copy of a game for a list's Open action, or why it is not offered. */
 export type LatestGame = { ok: true; state: GameState; source: GameTeamBinding }
   | { ok: false; reason: 'unavailable' | 'discarded' | 'hidden' | 'offline' | 'changed' | 'not-installed' };
+export type PeekGame = { ok: true; state: GameState; source: GameTeamBinding }
+  | { ok: false; reason: 'unavailable' | 'discarded' | 'offline' | 'changed' };
 export const RETRY_MIN_MS = 2_000, RETRY_MAX_MS = 300_000, POLL_MS = 30_000;
 export const retryDelay = (failures: number, random: () => number): number => {
   const base = Math.min(RETRY_MAX_MS, RETRY_MIN_MS * 2 ** Math.max(0, failures - 1));
@@ -1344,6 +1346,28 @@ export class SyncEngine {
         }
         return { ok: true, state, source };
       });
+    } catch (error) {
+      if (isGatewayError(error, 'unreachable')) return { ok: false, reason: 'offline' };
+      if (isGatewayError(error, 'forbidden') || isGatewayError(error, 'signed-out')) return { ok: false, reason: 'unavailable' };
+      throw error;
+    }
+  }
+  /** D-91: reads a listed team game for the read-only Game page. Writes neither the game cache nor the library, so a device's
+   *  remove-download choice stands. `allowDiscarded` is only for a Captain's preview before restore. */
+  async peekGame(gameId: string, { allowDiscarded = false }: { allowDiscarded?: boolean } = {}): Promise<PeekGame> {
+    const row = this.rows.get(gameId);
+    if (!row || !this.roles.has(row.team_id)) return { ok: false, reason: 'unavailable' };
+    const { team_id: teamId, gateway, userId } = { ...this.ctx, team_id: row.team_id } as const;
+    try {
+      const head = await gateway.gameDisposition(teamId, gameId);
+      if (!head) return { ok: false, reason: 'unavailable' };
+      if (head.discarded_at && !allowDiscarded) return { ok: false, reason: 'discarded' };
+      const state = await readVerifiedGame(this.ctx, gameId);
+      const current = await gateway.gameDisposition(teamId, gameId);
+      if (!current) return { ok: false, reason: 'unavailable' };
+      if (current.discarded_at && !allowDiscarded) return { ok: false, reason: 'discarded' };
+      if (current.version !== state.events.length) return { ok: false, reason: 'changed' };
+      return { ok: true, state, source: { userId, teamId, upload: false } };
     } catch (error) {
       if (isGatewayError(error, 'unreachable')) return { ok: false, reason: 'offline' };
       if (isGatewayError(error, 'forbidden') || isGatewayError(error, 'signed-out')) return { ok: false, reason: 'unavailable' };

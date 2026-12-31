@@ -227,8 +227,12 @@ for (const viewport of VIEWPORTS) {
       const games = await expectTouchable(page, 'main');
       expect(games.filter(h => h.label.startsWith('button.game-row')).length).toBe(4);
       await tap(page, /^vs Harbour Hawks/);
+      await expect(page.getByRole('heading', { name: 'vs Harbour Hawks', exact: true })).toBeVisible();
       const detail = await expectTouchable(page, 'main');
-      for (const name of ['← All games', 'Download JSON backup', 'Discard game']) expect(detail.some(h => h.label.includes(name)), name).toBe(true);
+      for (const name of ['← Back', 'Discard from this device']) expect(detail.some(h => h.label.includes(name)), name).toBe(true);
+      await tap(page, 'Game file', { exact: true });
+      const file = await expectTouchable(page, 'main');
+      expect(file.some(h => h.label.includes('Save game file')), 'Save game file').toBe(true);
     });
   });
 }
@@ -282,7 +286,7 @@ for (const viewport of NEW_SCREEN_VIEWPORTS) {
         const page = d.page;
         await appLink(page, 'HOME').click();
         await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
-        await expect(page.getByRole('list', { name: 'My Teams' })).toContainText(team);
+        await expect(page.getByRole('list', { name: 'My Teams', exact: true })).toContainText(team);
         await expect(appLink(page, 'HOME')).toHaveAttribute('aria-current', 'page');
         await page.evaluate(() => window.scrollTo(0, 0));
         await expectStructural(page, `Home ${viewport.width}x${viewport.height}`);

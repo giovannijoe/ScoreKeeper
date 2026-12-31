@@ -154,6 +154,23 @@ async function fetchVerified(ctx: SyncContext, teamId: string, gameId: string, c
   return { state: replayed.state, cached: next };
 }
 
+/** D-91: reads and verifies a cloud game for read-only viewing without writing the game cache (a removed download stays removed). */
+export async function readVerifiedGame(ctx: SyncContext, gameId: string): Promise<GameState> {
+  const config = await ctx.gateway.gameConfig(gameId);
+  if (!config) throw new GatewayError('forbidden', 'This game is not available to you.');
+  if (config.id !== gameId) throw new CloudIntegrityError(`Cloud game ${gameId} has a mismatched scorebook ID.`);
+  const rows = await ctx.gateway.gameEvents(gameId, 0);
+  const hashes = [configHash(config)];
+  for (const [i, r] of rows.entries()) {
+    if (r.seq !== i + 1 || payloadHash({ id: r.event_id, at: r.at, action: r.action }) !== r.payload_hash) throw new CloudIntegrityError(`Cloud game ${gameId} failed verification at play ${r.seq}.`);
+    const next = nextChainHash(hashes[hashes.length - 1], r.payload_hash);
+    if (next !== r.chain_hash) throw new CloudIntegrityError(`Cloud game ${gameId} failed verification at play ${r.seq}.`);
+    hashes.push(next);
+  }
+  const replayed = replay(config, asEvents(rows));
+  if (!replayed.ok) throw new CloudIntegrityError(`Cloud game ${gameId} does not replay: ${replayed.error.message}`);
+  return replayed.state;
+}
 /** Claims a released game, or takes over scoring (owner, or the same user on another device).
  *  The acknowledgement records the new epoch. It moves forward to the cloud head only when the cloud still holds exactly what this
  *  device confirmed (checked by hash); the caller then loads the newer plays. If this device had confirmed MORE than the cloud holds,

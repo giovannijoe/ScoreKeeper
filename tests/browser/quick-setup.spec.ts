@@ -175,7 +175,7 @@ test.describe('Quick setup · returning user', () => {
     await tap(page, /^1B/);
     const saved = await storedGame(page);
     await tap(page, 'Game ⋯'); // v0.8.1: Save game file is in the Game menu
-    const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Save game file (JSON)', exact: true }).click()]);
+    const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Save game file', exact: true }).click()]);
     const restored = importBackup(readFileSync((await d.path())!, 'utf8'));
     expect(restored.ok).toBe(true);
     if (restored.ok) { expect(restored.state.config).toEqual(saved.config); expect(restored.state.view.score).toEqual(saved.view.score); }

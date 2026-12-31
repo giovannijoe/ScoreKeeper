@@ -25,30 +25,34 @@
 
 ## A. `feature/v1.3.x`, direct commits
 
-- [ ] A1. Commit the approved spec and the shared test helpers to `feature/v1.3.x`
+- [x] A1. Commit the approved spec and the shared test helpers to `feature/v1.3.x`
+  - Done. Approved spec and helpers committed on `feature/v1.3.x` (`d601d85`).
   - Commit `requirements.md`, `design.md` and `tasks.md`, and `tests/browser/v13x-support.ts` (no spec file uses it yet, so nothing turns red).
   - _Requirements: 32.1_
 
-- [ ] A2. Say "scheduled game" on screen, never "plan" (#133, D-97)
-  - [ ] A2.1 Add `tests/browser/v13x-wording.spec.ts` (W1) and confirm it fails at "Edit the scheduled game".
+- [x] A2. Say "scheduled game" on screen, never "plan" (#133, D-97)
+  - Done. W1 and the six prepared-game tests passed; committed on `feature/v1.3.x` (`8343ed0`).
+  - [x] A2.1 Add `tests/browser/v13x-wording.spec.ts` (W1) and confirm it fails at "Edit the scheduled game".
     - _Requirements: 33.1_
-  - [ ] A2.2 Reword `Setup.tsx:176` to "Edit the scheduled game", and make the message at `App.tsx:758` end "…or edit the scheduled game.". In the same commit, change `v122-prepared-games.spec.ts:118` to the new label. W1 turns green.
+  - [x] A2.2 Reword `Setup.tsx:176` to "Edit the scheduled game", and make the message at `App.tsx:758` end "…or edit the scheduled game.". In the same commit, change `v122-prepared-games.spec.ts:118` to the new label. W1 turns green.
     - _Requirements: 33.1, 33.2, 31.2_
 
 ## B. `v1.3.1` WP-6 Game page (#82, #55)
 
-- [ ] B1. Create the `v1.3.1` sub-branch with its red-first tests
+- [x] B1. Create the `v1.3.1` sub-branch with its red-first tests
+  - Done. Branch and red-first tests; About reports `v1.3.1` (`d28836b`).
   - Create `v1.3.1` from `origin/feature/v1.3.x` and raise About to `v1.3.1`.
   - Add `v13x-game-page.spec.ts` (G1 to G8, G10 to G12). Run it and confirm each test is red at its first new step.
   - _Requirements: 32.1_
 
-- [ ] B2. Game page address, origin and launch rule in the route model
-  - [ ] B2.1 Write `tests/v09/v13x-game-route.test.ts` first:
+- [x] B2. Game page address, origin and launch rule in the route model
+  - Done. Route tests 13/13 pass (`c74fb73`).
+  - [x] B2.1 Write `tests/v09/v13x-game-route.test.ts` first:
     - `gamePageFromHash` handles views `summary`, `plays` and `file`, a missing or unknown view (gives `summary`), an encoded ID and malformed encoding;
     - `navFor` chooses Game_Nav for a `game/*` origin and App_Nav otherwise;
     - `resolveAppRoute` sends a bare launch to Score only when `scoringHere` is set.
     - _Requirements: 6.1, 9.1, 17.1, 17.2_
-  - [ ] B2.2 Implement it:
+  - [x] B2.2 Implement it:
     - in `src/appRoute.ts`: the `game-page` route key, `gamePageHref`, `gamePageFromHash`, an origin-aware `navFor`, and `scoringHere` in `resolveAppRoute`;
     - in `src/useAppRoute.ts`: `diamondLedgerFromHash`, `goHref` and `replaceHref`;
     - in `App.tsx`: the hash normaliser at `:481-484` skips `game-page`.
@@ -56,25 +60,28 @@
     In the same commit, update `tests/v09/navigation.test.ts:10`, `:33` and `tests/v09/v096-properties.test.ts:417-426` for D-93.
     - _Requirements: 6.1, 9.1, 9.2, 17.1, 31.2_
 
-- [ ] B3. One game-action mirror in `src/sync/permissions.ts`
-  - [ ] B3.1 Write `tests/v09/v13x-game-actions.test.ts`: a table of every role (Viewer to Owner, plus Device_Team), copy state and lifecycle, listing each action and its reason. Extend `tests/v09/properties-permissions.test.ts` so the mirror is checked against the fake cloud.
+- [x] B3. One game-action mirror in `src/sync/permissions.ts`
+  - Done. Action-mirror tests pass, including the permission property tests (`386a768`).
+  - [x] B3.1 Write `tests/v09/v13x-game-actions.test.ts`: a table of every role (Viewer to Owner, plus Device_Team), copy state and lifecycle, listing each action and its reason. Extend `tests/v09/properties-permissions.test.ts` so the mirror is checked against the fake cloud.
     - _Requirements: 10.1 to 10.7_
-  - [ ] B3.2 Implement `gameActions(input)`. Move `mayReopen` there from `src/sync/gameIntegrity.ts`, re-exporting it from the old file. Make the take-over checks in `Cloud.tsx:172-175` and `:685` read the mirror. `tests/v09/permissions.test.ts` stays green.
+  - [x] B3.2 Implement `gameActions(input)`. Move `mayReopen` there from `src/sync/gameIntegrity.ts`, re-exporting it from the old file. Make the take-over checks in `Cloud.tsx:172-175` and `:685` read the mirror. `tests/v09/permissions.test.ts` stays green.
     - _Requirements: 10.1 to 10.7_
 
-- [ ] B4. Read a game for viewing without writing anything
-  - [ ] B4.1 Write `tests/v09/v13x-game-page.test.ts` for `gamePageSource`: the order slot, library, cloud, listed, unavailable. Add `peekGame` cases to `tests/v09/sync-engine.test.ts`:
+- [x] B4. Read a game for viewing without writing anything
+  - Done. `peekGame` and the G4 property test pass (`8ddf05f`).
+  - [x] B4.1 Write `tests/v09/v13x-game-page.test.ts` for `gamePageSource`: the order slot, library, cloud, listed, unavailable. Add `peekGame` cases to `tests/v09/sync-engine.test.ts`:
     - no game-cache, library or slot write;
     - a removed download stays removed;
     - a refused read;
     - offline.
     - _Requirements: 8.1, 13.1, 13.2, 13.3, 16.2_
-  - [ ] B4.2 Write the G4 property test in `tests/v09/v13x-game-page-properties.test.ts`: any fast-check sequence of open, view change and Back across entry points leaves the slot's events, revision and stored state unchanged.
+  - [x] B4.2 Write the G4 property test in `tests/v09/v13x-game-page-properties.test.ts`: any fast-check sequence of open, view change and Back across entry points leaves the slot's events, revision and stored state unchanged.
     - _Requirements: 8.1, 8.3_
-  - [ ] B4.3 Implement `src/sync/gamePage.ts` (`gamePageSource`) and `engine.peekGame(gameId, options)`. `peekGame` verifies the hash chain the way `downloadGame` does and returns the state in memory only.
+  - [x] B4.3 Implement `src/sync/gamePage.ts` (`gamePageSource`) and `engine.peekGame(gameId, options)`. `peekGame` verifies the hash chain the way `downloadGame` does and returns the state in memory only.
     - _Requirements: 8.1, 13.1, 13.2, 13.4, 16.2_
 
-- [ ] B5. Build the Game page screen
+- [x] B5. Build the Game page screen
+  - Done. G1, G7 and G11 pass (`9274382`).
   - Add `src/components/GamePage.tsx`:
     - the "Game page" region, the matchup heading, and the "Game page views" group;
     - Summary uses `BoxScore`;
@@ -85,13 +92,14 @@
   - G1, G7 and G11 turn green.
   - _Requirements: 6.2, 6.3, 6.4, 9.1, 9.2, 9.3, 12.1, 13.2, 16.1, 16.2, 30.1 to 30.7_
 
-- [ ] B6. Point every entry at the Game page, and follow live games there
+- [x] B6. Point every entry at the Game page, and follow live games there
+  - Done. G2, G3/G5, G6 and G8 pass; 146 affected browser tests pass (`fb65a46`).
   - Repoint each entry to `gamePageHref(id)`:
     - Stats → Games rows (removing the inline box score);
     - "View Game Summary";
     - the Started card, for a game this device does not score;
     - the team's Games "Live" (Follow) and "Final games" (View game), which replace "Saved games";
-    - Home "Live in my teams" (Follow) and "Recent finals" (View game), built from the Game_Index.
+    - Home "In progress" (Resume or Follow, D-103) and "Recent scores" (View game), built from the Game_Index.
   - Resume appears only for a game this device scores.
   - The page reads its game again after each sync that changes the game's version.
   - Update `discardForTeam` in `v13x-support.ts` to use the Game page, keeping its assertions.
@@ -99,22 +107,30 @@
   - G2, G3/G5, G6 and G8 turn green.
   - _Requirements: 7.1, 7.2, 8.2, 11.1, 11.2, 11.3, 31.2, 31.3_
 
-- [ ] B7. Bare launch goes to Score only while this device is scoring
+- [x] B7. Bare launch goes to Score only while this device is scoring
+  - Done. Both G12 tests pass (`fb65a46`).
   - Compute `scoringHere` in `App.tsx` from the `notScorer` facts and the game status, and pass it to `resolveAppRoute`.
   - With D-93, update `v096-navigation.spec.ts:81`.
   - Both G12 tests turn green.
   - _Requirements: 17.1, 17.2, 12.2, 31.2_
 
-- [ ] B8. One game file label and name
-  - [ ] B8.1 Write `tests/v09/v13x-game-file.test.ts` for `gameFileName`, with spaces, punctuation and accents in the opponent.
+- [x] B8. One game file label and name
+  - Done. Unit and G10 pass (`fb65a46`).
+  - [x] B8.1 Write `tests/v09/v13x-game-file.test.ts` for `gameFileName`, with spaces, punctuation and accents in the opponent.
     - _Requirements: 15.2_
-  - [ ] B8.2 Implement `gameFileName` in `src/domain/export.ts` and use it wherever a game's JSON is downloaded (it replaces `BACKUP_NAME`). Label the action "Save game file" in Game ⋯, on the Game page and in the About help.
+  - [x] B8.2 Implement `gameFileName` in `src/domain/export.ts` and use it wherever a game's JSON is downloaded (it replaces `BACKUP_NAME`). Label the action "Save game file" in Game ⋯, on the Game page and in the About help.
     - With D-92, update `v092-teams-games.spec.ts:151,153`, `export-restore.spec.ts`, `quick-setup.spec.ts:178`, `discard-backup.spec.ts:77` and `tests/browser/README.md`.
     - G10 turns green.
     - _Requirements: 15.1, 15.2, 15.3, 31.2_
 
-- [ ] B9. Update `docs/ux/design-system.md` for the Game page: a new Game page entry, Navigation contexts, the Stats paragraph, and the game file under Game navigation.
+- [x] B9. Update `docs/ux/design-system.md` for the Game page: a new Game page entry, Navigation contexts, the Stats paragraph, and the game file under Game navigation.
+  - Done. Design system updated with the Game page, navigation, Home and game file.
   - _Requirements: 30.8_
+- [x] B10. Device-acceptance fixes on the Game page (#82)
+  - Take over scoring confirms as Score does, then opens the game in Score; "Score this game" claims a live game nobody scores (`gameActions.claim`). Test G14 failed on the old wiring at the step where Score opens.
+  - The Summary, Play-by-play and Game file views use the Stats tab pill (`.seg.side-pill.stats-tabs`) so they fit on one row at 360px and 390px. Test G13.
+  - D-104: a reopened team game follows the cloud until it is Final again (`shownLifecycle`, `shownSummary`, `reopenedCopy` in `src/sync/gameIndex.ts`) on Home, the team's Games and Recent results and the Game page badge; Reopen on the Game page confirms. Tests `v13x-reopened-game.test.ts` and G14.
+  - _Requirements: 10.8, 10.9, 30.8_
 
 ## C. `v1.3.2` WP-4 team season (#68, #69, #121, #122, #123, #124, #132)
 
@@ -228,7 +244,7 @@
   - R1 (both tests) and R2 turn green.
   - _Requirements: 26.1 to 26.5, 30.1 to 30.7_
 
-- [ ] D8. Home sections, including Next up and Join a team
+- [ ] D8. Home sections, including Scheduled games and Join a team (D-103)
   - Rewrite `homeSections` to use the Game_Index and today's date. Change `upcomingPlans(team, today)` so past-dated scheduled games come last, marked "Not started · <date>".
   - Extract `JoinTeam.tsx` and use it on Account and Home.
   - Update `team-actions.test.ts` and `v096-properties.test.ts`.
@@ -255,6 +271,7 @@
 Each sub-branch releases in this order. The exact approval phrases are in `release-process.md`.
 
 - [ ] R-v1.3.1. Release the `v1.3.1` sub-branch
+  - Progress: PR #135 open; visual differences approved and baselines committed (`bf54fc8`); acceptance fixes deployed to development (`10c87bd`, CI run 52997731221 green, deploy run 52999510609). Waiting on device acceptance, then "Merge v1.3.1".
   - Open the PR to `feature/v1.3.x`, run `ci.yml` by hand, then `scripts/ops/ci-status.sh`.
   - For any visual differences: `visual-gallery.sh`, then "Approve v1.3.1 visual differences", then `release-baselines.sh`.
   - Run `deploy-dev.sh`, then device acceptance (reconciliation checks 7 and 13).

@@ -1,13 +1,11 @@
 // v0.9.4 (B-101, B-106): rules the app applies before it asks the cloud, so the screens offer only what the server will accept.
 // The server stays the authority (discard_game, undiscard_game, reopen_game); these only decide what is shown.
-import { hasRole } from './gateway.ts';
 import type { CloudGameRow, Role } from './gateway.ts';
 
 /** D-25 discard rule: it lives in the permissions mirror (src/sync/permissions.ts, #84); re-exported for existing callers. */
 export { mayDiscardForTeam } from './permissions.ts';
-/** D-27: Captain or Co-Captain reopen a Final game. */
-export const mayReopen = (role: Role | null | undefined, row: Pick<CloudGameRow, 'status' | 'discarded_at'> | null | undefined): boolean =>
-  !!row && row.status === 'complete' && !row.discarded_at && hasRole(role, 'co_captain');
+/** D-27 reopen rule: it lives in the permissions mirror (src/sync/permissions.ts); re-exported for existing callers. */
+export { mayReopen } from './permissions.ts';
 
 const same = (a: string | null | undefined, b: string | null | undefined) => (a ?? '').trim().toLowerCase().replace(/\s+/g, ' ') === (b ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 /** D-26: active cloud games of the same team, date and opponent as a game about to start (a warning, never a block).

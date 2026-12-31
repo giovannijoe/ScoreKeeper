@@ -326,9 +326,11 @@ function LineupEditor({ team, spec, named, initialName, title, disabled, onSave,
 }
 
 /** v0.9.5 (SK-10): the Games section holds prepared games, their own lineups and the games already saved on this device. */
-export function TeamGames({ team, games, onOpenStats, profiles = [], templates = [], onChange, onCommit, canEdit = false, canStart = false, startProblem, onStartPlan, planStart, onRetryLink, otherChanges = [], linkedGame }: {
+export function TeamGames({ team, games, onOpenStats, profiles = [], templates = [], onChange, onCommit, canEdit = false, canStart = false, startProblem, onStartPlan, planStart, onRetryLink, otherChanges = [], linkedGame, onOpenGame }: {
   team: Team; games: readonly LibrarySummary[]; onOpenStats?: () => void; profiles?: LeagueProfile[]; templates?: LeagueProfile[];
   onChange?: (team: Team) => void; canEdit?: boolean; canStart?: boolean; onStartPlan?: (plan: ScheduledPlan) => void;
+  /** D-91: opens a game's read-only Game page. */
+  onOpenGame?: (gameId: string) => void;
   startProblem?: string | null;
   /** v1.2.2 (#94): a game already started from the plan on this device; such a plan is not offered for a second start. */
   planStart?: (plan: ScheduledPlan) => PlanStart | null; onRetryLink?: (plan: ScheduledPlan) => void;
@@ -400,11 +402,14 @@ export function TeamGames({ team, games, onOpenStats, profiles = [], templates =
       })}</ul>}
     {started.length > 0 && <><h3>Started</h3><ul className="plan-list" aria-label="Started scheduled games">{started.map(p => <li key={p.id}>
       <ScheduledGame plan={p} profiles={profiles}>
-        {canStart && onStartPlan && <button type="button" className="secondary" onClick={() => onStartPlan(p)}>Open game</button>}
+        {p.startedGameId && onOpenGame
+          ? <button type="button" className="secondary" onClick={() => onOpenGame(p.startedGameId!)}>Open game</button>
+          : canStart && onStartPlan && <button type="button" className="secondary" onClick={() => onStartPlan(p)}>Open game</button>}
       </ScheduledGame></li>)}</ul></>}
-    <h3>Saved games</h3>
-    {mine.length === 0 ? <p className="muted">No saved games for this team on this device yet.</p>
-      : <ul className="summary-list">{mine.map(g => <li key={g.gameId}><strong>{g.side === 'home' ? 'vs' : '@'} {g.opponent}</strong><span className="muted"> · {g.date} · {text[g.result]} {g.us}–{g.them}</span></li>)}</ul>}
+    <h3>Final games</h3>
+    {mine.filter(g => g.status === 'complete').length === 0 ? <p className="muted">No saved games for this team on this device yet.</p>
+      : <ul className="summary-list" aria-label="Final games">{mine.filter(g => g.status === 'complete').map(g => <li key={g.gameId}><strong>{g.side === 'home' ? 'vs' : '@'} {g.opponent}</strong><span className="muted"> · {g.date} · {text[g.result]} {g.us}–{g.them}</span>
+        {onOpenGame && <button type="button" className="secondary small" onClick={() => onOpenGame(g.gameId)}>View game</button>}</li>)}</ul>}
     {onOpenStats && <button type="button" className="secondary" onClick={onOpenStats}>Season stats and past games</button>}
   </section>;
 }

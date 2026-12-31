@@ -72,6 +72,10 @@ export function mayDiscardForTeam(role: Role | null | undefined, row: Pick<Cloud
   return hasRole(role, 'co_captain') || (!!userId && row.scorer_user_id === userId);
 }
 
+/** D-27: Captain (role `owner`) or Co-Captain reopens a Final game. The Server decides (`reopen_game`). */
+export const mayReopen = (role: Role | null | undefined, row: Pick<CloudGameRow, 'status' | 'discarded_at'> | null | undefined): boolean =>
+  !!row && row.status === 'complete' && !row.discarded_at && hasRole(role, 'co_captain');
+
 export interface GameDiscardInput {
   /** The account's Team_Role in the game's cloud team (from the Server); null for a device-only game or a non-member. */
   role?: Role | null;
@@ -104,4 +108,111 @@ export function gameDiscard({ role, row, userId, unsent, awaitingLink, conflict,
   if (awaitingLink) return { team: false, device: false, reason: DISCARD_REASON.link };
   if (conflict || (unsent ?? 0) > 0) return { team: false, device: false, reason: DISCARD_REASON.unsent };
   return { team: online && mayDiscardForTeam(role, row, userId), device: true, reason: null };
+}
+
+export type GameActionId = 'resume' | 'claim' | 'takeOver' | 'reopen' | 'discardTeam' | 'discardDevice' | 'removeDownload' | 'restore' | 'saveFile' | 'addToTeam';
+export type GameLifecycle = 'live' | 'final' | 'discarded';
+export type GameCopyState = 'not-here' | 'scoring-here' | 'following' | 'device-only' | 'needs-review' | 'unknown';
+export type GameHolder = 'this-device' | 'other-device' | 'nobody' | 'unknown';
+export interface GameAction { allowed: boolean; reason: string | null }
+export type GameActions = Record<GameActionId, GameAction>;
+export interface GameActionsInput extends GameDiscardInput {
+  /** The cloud row's lifecycle (discarded takes precedence over the row status). */
+  lifecycle: GameLifecycle;
+  copy: GameCopyState;
+  holder: GameHolder;
+  /** False for a guest/device-only game. */
+  teamGame: boolean;
+}
+
+export const GAME_ACTION_REASON = {
+  discarded: 'Restore this game to use it.',
+  scoringHere: 'This device is scoring this game.',
+  notHere: 'This game is not on this device.',
+  onlyScorer: 'Only a team member who may score can do this.',
+  onlyDiscard: 'Only a Captain, Co-Captain, or this game’s scorer can discard it for the team.',
+  onlyReopen: 'Only a Captain or Co-Captain can reopen a Final game.',
+  finalForReopen: 'Only a Final game can be reopened.',
+  onlyTakeOver: 'Only a Captain, or the person scoring on another device, can take over.',
+  takeOverFinal: 'A Final game cannot be taken over.',
+  takeOverNobody: 'No other device is scoring this game.',
+  claimFinal: 'This game is Final. A Captain or Co-Captain reopens it first.',
+  claimHeld: 'Another device is scoring this game.',
+  claimUnknown: 'Sync first to see who is scoring this game.',
+  onlyRestore: 'Only a Captain can restore a game for the team.',
+  saveFile: 'Restore this game to save its file.',
+  addToTeam: 'This game already belongs to a team.',
+  removed: 'This device has no copy of this game to remove.',
+} as const;
+
+const action = (allowed: boolean, reason: string | null = null): GameAction => ({ allowed, reason: allowed ? null : reason });
+
+/**
+ * D-91 (WP-6): every action on the read-only Game page, with the reason it is unavailable. Screens render these; they never
+ * derive their own. The Server remains the authority. Discard uses the same capability as every other path (#84).
+ */
+export function gameActions(input: GameActionsInput): GameActions {
+  const { role, row, userId, teamGame, lifecycle, copy, holder, online } = input;
+  const discarded = lifecycle === 'discarded';
+  const scoringHere = copy === 'scoring-here' || (copy === 'device-only' && holder === 'this-device');
+  const discard = gameDiscard(input);
+  const takeOverAllowed = teamGame && !discarded && lifecycle === 'live' && holder === 'other-device'
+    && hasRole(role, 'scorer') && (role === 'owner' || (!!userId && !!row && row.scorer_user_id === userId));
+  return {
+    resume: action(
+      !discarded && lifecycle === 'live' && scoringHere,
+      discarded ? GAME_ACTION_REASON.discarded : copy === 'following' || copy === 'not-here' ? GAME_ACTION_REASON.notHere : 'Resume is only for a game this device is scoring.',
+    ),
+    // The Server allows a claim when nobody scores a live game (claim_scoring); the same rule as Score's ScoringElsewhere.
+    claim: action(
+      teamGame && !discarded && lifecycle === 'live' && holder === 'nobody' && hasRole(role, 'scorer'),
+      discarded ? GAME_ACTION_REASON.discarded
+        : lifecycle !== 'live' ? GAME_ACTION_REASON.claimFinal
+        : !teamGame || holder === 'this-device' ? GAME_ACTION_REASON.scoringHere
+        : holder === 'other-device' ? GAME_ACTION_REASON.claimHeld
+        : holder !== 'nobody' ? GAME_ACTION_REASON.claimUnknown
+        : GAME_ACTION_REASON.onlyScorer,
+    ),
+    takeOver: action(
+      takeOverAllowed,
+      discarded ? GAME_ACTION_REASON.discarded
+        : lifecycle !== 'live' ? GAME_ACTION_REASON.takeOverFinal
+        : holder === 'this-device' ? GAME_ACTION_REASON.scoringHere
+        : holder !== 'other-device' ? GAME_ACTION_REASON.takeOverNobody
+        : !hasRole(role, 'scorer') ? GAME_ACTION_REASON.onlyScorer
+        : GAME_ACTION_REASON.onlyTakeOver,
+    ),
+    reopen: action(
+      teamGame && !discarded && lifecycle === 'final' && hasRole(role, 'co_captain'),
+      discarded ? GAME_ACTION_REASON.discarded
+        : lifecycle !== 'final' ? GAME_ACTION_REASON.finalForReopen
+        : GAME_ACTION_REASON.onlyReopen,
+    ),
+    discardTeam: action(
+      teamGame && !discarded && discard.team,
+      discarded ? GAME_ACTION_REASON.discarded
+        : discard.reason
+        ?? (!hasRole(role, 'scorer') ? GAME_ACTION_REASON.onlyScorer : GAME_ACTION_REASON.onlyDiscard),
+    ),
+    discardDevice: action(
+      !discarded && (!teamGame || discard.device),
+      discarded ? GAME_ACTION_REASON.discarded : !teamGame ? null : discard.reason,
+    ),
+    removeDownload: action(
+      teamGame && !discarded && (copy === 'following' || copy === 'needs-review'),
+      discarded ? GAME_ACTION_REASON.discarded
+        : copy === 'scoring-here' ? GAME_ACTION_REASON.scoringHere
+        : copy === 'not-here' ? GAME_ACTION_REASON.removed
+        : null,
+    ),
+    restore: action(
+      teamGame && discarded && hasRole(role, 'owner'),
+      !discarded ? 'This game is not discarded.' : GAME_ACTION_REASON.onlyRestore,
+    ),
+    saveFile: action(!discarded, discarded ? GAME_ACTION_REASON.saveFile : null),
+    addToTeam: action(
+      !teamGame && copy === 'device-only' && hasRole(role, 'scorer'),
+      teamGame ? GAME_ACTION_REASON.addToTeam : GAME_ACTION_REASON.onlyScorer,
+    ),
+  };
 }

@@ -21,7 +21,7 @@ function PendingResolver({ state, disabled, run }: { state: GameState; disabled:
         <label>Decision basis (required)<input value={basis[k] ?? ''} maxLength={300} onChange={e => setBasis({ ...basis, [k]: e.target.value })} placeholder="e.g. league office ruling" /></label>
         <button className="primary full" disabled={disabled || !ready} onClick={() => void run({ type: 'statResolve', targetId: p.unitId, playerId: p.playerId, values: Object.fromEntries(p.fields.map(f => [f, Number(v[f])])), basis: (basis[k] ?? '').trim() })}>Resolve credit</button></div>; })}</section>;
 }
-export function Scorebook({ state, disabled, run }: { state: GameState; disabled: boolean; run: Run }) {
+export function Scorebook({ state, disabled, run, readOnly = false }: { state: GameState; disabled: boolean; run: Run; readOnly?: boolean }) {
   const undone = undoneIds(state), latest = latestActiveEvent(state);
   const thirdToFirst = new Set(state.events.filter(e => e.action.type === 'play' && isThirdToFirstDP(e.action)).map(e => e.id));
   const units = state.events.filter(e => e.action.type !== 'undo').map(e => state.units[e.id]).filter(Boolean);
@@ -30,14 +30,14 @@ export function Scorebook({ state, disabled, run }: { state: GameState; disabled
   // v0.8.1: an opponent fence HR is a scoring entry, not a control entry (it showed grey before).
   const isControl = (kind: string) => !['play', 'group', 'opponentRun', 'opponentOut', 'opponentFence', 'quickScore', 'absentOut', 'runnerOut'].includes(kind);
   return <section className="panel scorebook"><div className="section-heading"><h2>Scorebook</h2><span className="badge">{statPolicyLabel(state.config.stat.label)}</span></div>
-    <p className="muted">Newest first. Undo the latest entry first. Crossed-out entries stay in the history and can’t be redone.</p>
+    {!readOnly && <p className="muted">Newest first. Undo the latest entry first. Crossed-out entries stay in the history and can’t be redone.</p>}
     {state.view.customLabels.length > 0 && <p className="info">Team scoring choices used in this game: {state.view.customLabels.join(', ')}.</p>}
-    <PendingResolver state={state} disabled={disabled} run={run} />
+    {!readOnly && <PendingResolver state={state} disabled={disabled} run={run} />}
     {[...groups].reverse().map(g => { const last = [...g.items].reverse().find(u => !undone.has(u.id));
       return <div key={g.key} className="book-half"><h3><span>{g.half === 'top' ? 'Top' : 'Bottom'} {g.inning} · {g.side === 'us' ? state.config.teamName : state.config.opponent}</span><span>{last ? `${last.halfRunsAfter} R${last.outsAfter !== null ? ` · ${last.outsAfter} out` : ''}` : ''}</span></h3>
         <ol className="book-list">{[...g.items].reverse().map(u => { const isUndone = undone.has(u.id), isLatest = latest?.id === u.id;
           return <li key={u.id} className={`${isUndone ? 'undone' : ''} ${isControl(u.kind) ? 'control' : ''}`}><div><p>{u.text}{thirdToFirst.has(u.id) && ' Batter out before 1B.'}</p>{(u.labels.length > 0 || isUndone) && <div className="labels">{isUndone && <span className="badge">UNDONE</span>}{u.labels.map(l => <span key={l} className={`badge${/custom|pending|umpire/.test(l) ? ' amber' : ''}`}>{l}</span>)}</div>}{u.detail && <details><summary>Details</summary><p>{u.detail}</p></details>}</div>
-            {!isUndone && <button className={isLatest ? 'secondary small' : 'quiet small'} disabled={disabled || !isLatest} title={isLatest ? 'Undo this unit' : 'Undo later events first'} aria-label={isLatest ? `Undo: ${u.text}` : 'Undo later events first'} onClick={() => void run({ type: 'undo', targetId: u.id })}>{isLatest ? (u.kind === 'endGame' ? 'Reopen' : 'Undo') : 'Undo later first'}</button>}</li>; })}</ol></div>; })}
+            {!readOnly && !isUndone && <button className={isLatest ? 'secondary small' : 'quiet small'} disabled={disabled || !isLatest} title={isLatest ? 'Undo this unit' : 'Undo later events first'} aria-label={isLatest ? `Undo: ${u.text}` : 'Undo later events first'} onClick={() => void run({ type: 'undo', targetId: u.id })}>{isLatest ? (u.kind === 'endGame' ? 'Reopen' : 'Undo') : 'Undo later first'}</button>}</li>; })}</ol></div>; })}
     {!units.length && <p>No plays yet.</p>}</section>;
 }
 /** Read-only view of an earlier version's game (schema 1/2 via frozen v0.3; schema 3 via frozen v0.4). Never rescored. */

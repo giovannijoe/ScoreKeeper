@@ -34,7 +34,7 @@ async function goHome(page: Page) {
 }
 async function openTeamFromHome(page: Page, team: string) {
   await goHome(page);
-  const item = page.getByRole('list', { name: 'My Teams' }).getByRole('listitem').filter({ hasText: team });
+  const item = page.getByRole('list', { name: 'My Teams', exact: true }).getByRole('listitem').filter({ hasText: team });
   await expect(item).toBeVisible();
   await item.getByRole('button', { name: `Open ${team}` }).click();
   await expect(page.getByRole('heading', { name: team, exact: true })).toBeVisible();
@@ -442,11 +442,11 @@ test.describe('v1.2.4 one record per game', () => {
       await signIn(a2.page, ownerEmail);
       await tap(a2.page, 'Sync now');
       await goHome(a2.page);
-      const unfinished = a2.page.getByRole('list', { name: 'Unfinished games' }).getByRole('listitem').filter({ hasText: 'Follow Owls' });
-      await expect(unfinished).toBeVisible({ timeout: 30_000 });
-      await unfinished.getByRole('button', { name: 'Resume' }).click();
-      await expect(a2.page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
-      await expect(a2.page.getByRole('status', { name: 'Scoring authority' })).toBeVisible({ timeout: 30_000 });
+      const live = a2.page.getByRole('list', { name: 'In progress' }).getByRole('listitem').filter({ hasText: 'Follow Owls' });
+      await expect(live).toBeVisible({ timeout: 30_000 });
+      await live.getByRole('button', { name: 'Follow' }).click();
+      await expect(a2.page.getByRole('region', { name: 'Game page' })).toBeVisible();
+      await expect(a2.page.getByRole('button', { name: 'Resume', exact: true })).toHaveCount(0);
       // The scorer ends the game.
       await tap(a.page, 'Game ⋯');
       const dlg = a.page.getByRole('dialog');
@@ -458,10 +458,9 @@ test.describe('v1.2.4 one record per game', () => {
       // One sync on the follower.
       await syncNow(a2.page);
       await back(a2.page);
-      await gameTab(a2.page, 'Score').click();
       await expect(a2.page.getByText('Final', { exact: true })).toBeVisible({ timeout: 30_000 });
       await goHome(a2.page);
-      await expect(a2.page.getByText('No unfinished games.')).toBeVisible();
+      await expect(a2.page.getByText('No games in progress.')).toBeVisible();
       await expect(a2.page.getByRole('list', { name: 'Recent scores' })).toContainText('Follow Owls');
     } finally {
       await a.context.close(); await a2.context.close();
@@ -524,6 +523,8 @@ test('#100: a signed-out device can reopen a live scheduled game and its Final l
   await page.goto('/#/teams/team-sluggers/games');
   const started = page.getByRole('list', { name: 'Started scheduled games' });
   await started.getByRole('button', { name: 'Open game' }).click();
+  await expect(page.getByRole('region', { name: 'Game page' })).toBeVisible();
+  await page.getByRole('button', { name: 'Resume', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
   expect(await activeId(page)).toBe(id);
   await tap(page, 'Game ⋯');

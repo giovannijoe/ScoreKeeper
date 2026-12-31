@@ -3,6 +3,7 @@
 // copies and their team bindings, acknowledgements, Conflicts, plan links). Screens adopt it one by one (#100 first; WP-3b next).
 // Statistics stay derived from plays; the index only says which game is which and what state it is in.
 import type { CloudGameRow } from './gateway.ts';
+import type { LibrarySummary } from '../domain/library.ts';
 
 /** The game's state for the team. The server's row decides for a team game; the device's copy for a device-only game. */
 export type GameLifecycle = 'live' | 'final' | 'discarded';
@@ -100,3 +101,23 @@ export function gameIndex(input: GameIndexInput): Map<string, GameIndexEntry> {
  *  Final game moves to the team's completed games; a game discarded for the team leaves the schedule (a restore brings it back). */
 export const showsAsStarted = (entry: Pick<GameIndexEntry, 'lifecycle'> | null | undefined): boolean =>
   !entry || entry.lifecycle === 'live';
+/** D-104: the lifecycle every screen shows for a game. Reopen (D-27) sets the cloud row to active while the plays still end with
+ *  the game's ending. Once the row holds every play this device has, the row decides, so a reopened game is live until its next
+ *  accepted change locks it again. While this device has plays the team has not accepted, or the cloud has no row, this device's
+ *  copy is ahead and decides (`localFinal`: whether that copy's plays end the game). */
+export function shownLifecycle(
+  entry: Pick<GameIndexEntry, 'lifecycle' | 'acceptedVersion' | 'unsent'> | null | undefined,
+  localFinal: boolean,
+): GameLifecycle {
+  if (entry?.lifecycle === 'discarded') return 'discarded';
+  if (entry && entry.acceptedVersion !== null && entry.unsent === 0) return entry.lifecycle;
+  return localFinal ? 'final' : 'live';
+}
+/** D-104: a copy whose plays are Final while the team has reopened the game (the Game page badge reads "Reopened"). */
+export const reopenedCopy = (entry: Parameters<typeof shownLifecycle>[0], localFinal: boolean): boolean =>
+  localFinal && shownLifecycle(entry, true) === 'live';
+/** D-104: a library summary as the lists show it. A reopened game is listed as in progress; nothing else changes. For lists only:
+ *  season statistics keep the copy's own summary until D-79 ships (#68). */
+export function shownSummary<T extends Pick<LibrarySummary, 'status' | 'result'>>(summary: T, entry: Parameters<typeof shownLifecycle>[0]): T {
+  return summary.status === 'complete' && reopenedCopy(entry, true) ? { ...summary, status: 'active', result: 'live' } : summary;
+}

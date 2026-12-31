@@ -74,8 +74,8 @@ test.describe('v0.8.1 Export and Game menu', () => {
     await freezeClock(page);
     await openWithLibrary(page, SEASON_GAMES.slice(0, 2).map(seasonGame), play(fixture(), 'K'));
     await openControls(page);
-    const [file] = await Promise.all([page.waitForEvent('download'), dialog(page).getByRole('button', { name: 'Save game file (JSON)' }).click()]);
-    expect(file.suggestedFilename()).toBe('diamond-ledger-v0.5-backup.json');
+    const [file] = await Promise.all([page.waitForEvent('download'), dialog(page).getByRole('button', { name: 'Save game file' }).click()]);
+    expect(file.suggestedFilename()).toBe('diamond-ledger-2026-11-18-Northside-Owls.json');
     await dialog(page).getByRole('button', { name: 'Cancel and close' }).click();
     await gameTab(page, 'More').click();
     const exportView = page.getByRole('region', { name: 'Export' });
