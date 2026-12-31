@@ -2,8 +2,8 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { appDestinationFor, navFor, resolveAppRoute, routeFromHash, routeHref, teamHref, teamRouteFromHash, TEAM_SECTIONS } from '../../src/appRoute.ts';
 
-const noData = { hasGame: false, hasBasics: false, hasAccount: false, signedIn: false };
-const established = { ...noData, hasGame: true };
+const noData = { hasGame: false, hasBasics: false, hasAccount: false, signedIn: false, scoringHere: false };
+const established = { ...noData, hasGame: true, scoringHere: true };
 
 test('legacy bare entry can resume, but explicit Home and standalone screens never depend on the active slot', () => {
   assert.equal(resolveAppRoute('', noData), 'home');

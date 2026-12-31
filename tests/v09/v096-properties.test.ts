@@ -380,6 +380,7 @@ const routeFlagsArb = fc.record({
   hasBasics: fc.boolean(),
   hasAccount: fc.boolean(),
   signedIn: fc.boolean(),
+  scoringHere: fc.boolean(),
 });
 
 const teamCaseArb = fc.record({
@@ -423,8 +424,8 @@ test('Property 8: Landing and navigation choice (Requirements 15.1, 15.2, 15.3, 
       if (hash === '') {
         assert.equal(
           route,
-          flags.hasGame ? 'game/score' : 'home',
-          'a bare launch resumes an open game, otherwise Home',
+          flags.scoringHere ? 'game/score' : 'home',
+          'a bare launch resumes only a game this device scores (D-93)',
         );
       }
 

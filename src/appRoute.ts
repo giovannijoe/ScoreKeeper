@@ -6,8 +6,32 @@ const PATHS = {
 } as const;
 export const TEAM_SECTIONS = ['overview', 'roster', 'games', 'access'] as const;
 export type TeamSection = typeof TEAM_SECTIONS[number];
-export type AppRoute = keyof typeof PATHS | 'team';
+export type AppRoute = keyof typeof PATHS | 'team' | 'game-page';
 export type TeamRoute = { id: string; section: TeamSection };
+export const GAME_PAGE_VIEWS = ['summary', 'plays', 'file'] as const;
+export type GamePageView = typeof GAME_PAGE_VIEWS[number];
+export type GamePageRoute = { gameId: string; view: GamePageView };
+
+/**
+ * A read-only Game page link (D-91). The id is encoded so it stays one path segment.
+ * A missing or unknown view opens summary.
+ */
+export const gamePageHref = (gameId: string, view: GamePageView = 'summary'): string =>
+  `#/games/${encodeURIComponent(gameId)}/${view}`;
+
+/** The game and view named by a Game page hash, or null when the hash is not a Game page address. */
+export function gamePageFromHash(hash: string): GamePageRoute | null {
+  const match = /^#\/games\/([^/]+)(?:\/([^/]+))?$/.exec(hash);
+  if (!match) return null;
+  const [, encodedId, view] = match;
+  try {
+    const gameId = decodeURIComponent(encodedId);
+    if (!gameId) return null;
+    return { gameId, view: (GAME_PAGE_VIEWS as readonly string[]).includes(view ?? '') ? view as GamePageView : 'summary' };
+  } catch {
+    return null;
+  }
+}
 
 /** A Team_Dashboard link. The id is encoded so it stays one path segment. */
 export const teamHref = (id: string, section: TeamSection = 'overview'): string =>
@@ -27,20 +51,24 @@ export function teamRouteFromHash(hash: string): TeamRoute | null {
   }
 }
 
-export const routeHref = (route: AppRoute): string => route === 'team' ? '#/teams' : `#${PATHS[route]}`;
+export const routeHref = (route: AppRoute): string =>
+  route === 'team' ? '#/teams' : route === 'game-page' ? '#/games' : `#${PATHS[route]}`;
 export function routeFromHash(hash: string): AppRoute | null {
   const route = (Object.keys(PATHS) as AppRoute[]).find(route => routeHref(route) === hash);
   if (route) return route;
+  if (gamePageFromHash(hash)) return 'game-page';
   return teamRouteFromHash(hash) ? 'team' : null;
 }
 
-export function resolveAppRoute(hash: string, { hasGame, hasBasics, hasAccount }: {
+export function resolveAppRoute(hash: string, { hasGame, hasBasics, hasAccount, scoringHere }: {
   hasGame: boolean; hasBasics: boolean; hasAccount: boolean; signedIn: boolean;
+  /** D-93: this device scores an unfinished game. Falls back to hasGame for callers that do not supply it. */
+  scoringHere?: boolean;
 }): AppRoute {
   // signedIn is part of the route contract (Property 8). App.tsx renders route 'home'
   // as Setup for guests and as Home_Dashboard for signed-in accounts.
   // Only a bare launch from an older bookmark/install retains the old active-slot boot behavior.
-  if (!hash) return hasGame ? 'game/score' : 'home';
+  if (!hash) return (scoringHere ?? hasGame) ? 'game/score' : 'home';
   const route = routeFromHash(hash);
   if (route === 'confirm' && !hasBasics) return 'setup';
   if (route === 'game/account') return hasAccount ? hasGame ? route : 'account' : hasGame ? 'game/more' : 'home';
@@ -54,9 +82,14 @@ export function resolveAppRoute(hash: string, { hasGame, hasBasics, hasAccount }
 }
 
 /** Which bottom navigation belongs to this route. Hiding a nav is presentation, never security. */
-export function navFor(route: AppRoute | null, signedIn: boolean): 'game' | 'app' | null {
+export function navFor(route: AppRoute | null, signedIn: boolean, originHash = ''): 'game' | 'app' | null {
   if (!route) return null;
   if (route.startsWith('game/')) return 'game';
+  if (route === 'game-page') {
+    // D-91: a Game page keeps the shell it was opened from.
+    if (originHash.startsWith('#/game/')) return 'game';
+    return signedIn ? 'app' : null;
+  }
   return signedIn && appDestinationFor(route) ? 'app' : null;
 }
 
