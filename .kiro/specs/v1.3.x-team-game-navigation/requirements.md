@@ -68,6 +68,7 @@ Each test names its requirement. WP-4 tests, unit tests and property tests are w
 | D-96 | Every layout change follows `.kiro/steering/design-system.md` and `docs/ux/design-system.md` |
 | D-97 | Screen text and accessible names never use the word "plan"; it is a "scheduled game" |
 | D-103 | Home cards: In progress (Resume only for a game this device controls), Scheduled games, Recent scores |
+| D-106 | Unfinished games read "In progress" everywhere; the team's Games list is "In progress", not "Live" |
 | D-98, D-99 | Last 5 and the team's game order follow the date played, newest first; only the optional scheduled-game time breaks a tie; recorded timestamps are never used |
 | D-100 | #69: the "On this device only" label and the confirmed "Add this game to <team>" |
 | D-25, D-27, D-40, D-61, D-77 | Unchanged unless the rows above say otherwise |
@@ -187,7 +188,7 @@ Source: #82; D-91 (1); IA-05.
 1. Each of these SHALL open the same Game_Page address for the same game:
    - Home Recent scores ("View game")
    - Home In progress ("Follow", for a game this device does not control)
-   - the team's Games, Final ("View game") and Live ("Follow")
+   - the team's Games, Final ("View game") and In progress ("Follow", D-106)
    - Stats → Games
    - the Started card
    - the team's "View Game Summary" [G2]

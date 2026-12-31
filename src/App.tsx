@@ -1058,7 +1058,7 @@ export default function App() {
       const deviceOnly = row
         ? row.discarded_at
           ? `Remove ${label} from this device only? It is deleted from this device. It is already discarded for the team.`
-          : `Remove ${label} from this device only? This device's copy is deleted. The game stays in the cloud for the team, in the team's games and, once it is Final, in the team's season.${needsConnection ? ' (Discarding it for the whole team needs a connection.)' : ''}`
+          : `Remove ${label} from this device only? This device's copy is deleted. The game stays in the cloud for the team, in the team's Games and, once it is Final, in the team's season.${needsConnection ? ' (Discarding it for the whole team needs a connection.)' : ''}`
         : `Discard ${label}? It is deleted from this device and is not counted in your stats. This cannot be undone.`;
       if (!teamWide && !window.confirm(deviceOnly)) return false;
       setBusy(true);

@@ -398,7 +398,7 @@ test.describe('v1.3.x Game page review fixes (#82)', () => {
     test.setTimeout(120_000);
     const ownerEmail = email('g16-owner'), team = `G16 ${nextSeq()}`;
     const a = await device(browser), a2 = await device(browser);
-    const live = (page: Page) => listItem(page.getByRole('list', { name: 'Live games' }), 'Unscheduled Owls');
+    const live = (page: Page) => listItem(page.getByRole('list', { name: 'In progress', exact: true }), 'Unscheduled Owls');
     try {
       await syncedCloudTeam(a.page, ownerEmail, team);
       await startFor(a.page, team, { opponent: 'Unscheduled Owls', date: '2026-12-29' });

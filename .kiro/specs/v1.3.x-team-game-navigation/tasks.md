@@ -98,7 +98,7 @@
     - Stats → Games rows (removing the inline box score);
     - "View Game Summary";
     - the Started card, for a game this device does not score;
-    - the team's Games "Live" (Follow) and "Final games" (View game), which replace "Saved games";
+    - the team's Games "In progress" (Follow, D-106) and "Final games" (View game), which replace "Saved games";
     - Home "In progress" (Resume or Follow, D-103) and "Recent scores" (View game), built from the Game_Index.
   - Resume appears only for a game this device scores.
   - The page reads its game again after each sync that changes the game's version.

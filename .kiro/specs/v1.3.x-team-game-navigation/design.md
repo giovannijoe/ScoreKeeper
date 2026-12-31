@@ -25,7 +25,7 @@ Statistics stay derived from plays. Library writes stay in `src/storage/persiste
 
 WP-6 owns every entry point that opens the Game page, so its tests can pass on `v1.3.1` without WP-7. Those entry points are:
 - Home "In progress" (Follow) and "Recent scores" (View game) (D-103)
-- the team's Games "Live" and "Final games"
+- the team's Games "In progress" (D-106) and "Final games"
 - the Started card
 - Stats → Games
 - "View Game Summary"
@@ -128,7 +128,7 @@ The three views:
 - The Started card's "Open game" (`Teams.tsx:401-404`) for a game this device does not score. A game this device scores keeps Resume.
 - Home "Recent scores" ("View game") and "In progress" ("Follow" for a game this device does not control, D-103). Both are built from the Game_Index in `homeSections`; "Live in my teams" means the holder is another device.
 - The team's Games:
-  - "Live" ("Follow") and "Final games" ("View game") replace the plain "Saved games" list (`Teams.tsx:405-407`).
+  - "In progress" ("Follow", D-106) and "Final games" ("View game") replace the plain "Saved games" list (`Teams.tsx:405-407`).
   - "On this device only" lists device games; its labels arrive in WP-4.
 
 **Followed games.**

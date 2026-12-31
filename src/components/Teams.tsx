@@ -371,7 +371,7 @@ export function TeamGames({ team, games, teamOf = () => null, timeOf, onOpenStat
   const linkedFinalIds = new Set(linkedPlans.filter(p => startedGame(p)?.lifecycle === 'final').map(p => p.startedGameId));
   // WP-4 (D-87, D-99): the team's games by team ID, in the D-99 order; a same-name game of no team or another team is not listed.
   const mine = orderGames(games.filter(g => (g.status === 'complete' && linkedFinalIds.has(g.gameId)) || teamOf(g.gameId) === team.teamId), timeOf);
-  // #82 review (Requirement 7.1): every live game of the team that no scheduled-game card shows, with Follow, including an unscheduled
+  // #82 review (Requirement 7.1, D-106): "In progress" lists every unfinished game of the team that no scheduled-game card shows, with Follow, including an unscheduled
   // game and one removed from this device (Requirement 13.3).
   const planGameIds = new Set((team.scheduledGames ?? []).filter(p => !p.deletedAt).flatMap(p => [p.startedGameId, p.pendingStartGameId]).filter((id): id is string => !!id));
   const liveGames = orderGames([...mine.filter(g => g.status !== 'complete'), ...listedLive.filter(g => !mine.some(m => m.gameId === g.gameId))]
@@ -421,7 +421,7 @@ export function TeamGames({ team, games, teamOf = () => null, timeOf, onOpenStat
           ? <button type="button" className="secondary" onClick={() => onOpenGame(p.startedGameId!)}>Open game</button>
           : canStart && onStartPlan && <button type="button" className="secondary" onClick={() => onStartPlan(p)}>Open game</button>}
       </ScheduledGame></li>)}</ul></>}
-    {liveGames.length > 0 && <><h3>Live games</h3><ul className="summary-list" aria-label="Live games">{liveGames.map(g => <li key={g.gameId}><strong>{g.side === 'home' ? 'vs' : '@'} {g.opponent}</strong><span className="muted"> · {g.date} · {text.live} {g.us}–{g.them}</span>
+    {liveGames.length > 0 && <><h3>In progress</h3><ul className="summary-list" aria-label="In progress">{liveGames.map(g => <li key={g.gameId}><strong>{g.side === 'home' ? 'vs' : '@'} {g.opponent}</strong><span className="muted"> · {g.date} · {text.live} {g.us}–{g.them}</span>
       {canResumeGame?.(g.gameId) && onResumeGame
         ? <button type="button" className="secondary small" onClick={() => onResumeGame(g.gameId)}>Resume</button>
         : onOpenGame && <button type="button" className="secondary small" onClick={() => onOpenGame(g.gameId)}>Follow</button>}</li>)}</ul></>}
