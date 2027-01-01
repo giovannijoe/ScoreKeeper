@@ -5,7 +5,7 @@ Release facts only: tags, merge commits, deploys and pending typed approvals. Up
 - Development site: https://scorekeeper-dev.pages.dev, deployed from `deploy/development` at `d7fb382` (v1.3.2 WP-4 team season, #69 Add to team, the 2026-12-31 review fixes, D-106 and #141; PR #142 to `feature/v1.3.x`, not merged; About `v1.3.2 (d7fb382)`), CI run 53056670328, deploy run 53062868683, 2026-12-31; no pending migrations. Previous: `10c87bd` (v1.3.1).
 - Production: no instance yet (D-14). `deploy/production` is never pushed without Giovanni's separate approval. Production starts only at v2.0 after adoption is confirmed (D-85).
 - v1.2.0 sub-releases, all on `feature/v1.2.0` before the merge: v1.2.1 (PR #92, `a3f7667`), v1.2.2 (PR #101, `3bdf640`), v1.2.3 (PR #102, `fc2eea4`), v1.2.4 (PR #109, `9b87880`), v1.2.5 (PR #114, `263afc4`), v1.2.6 (direct commits, baselines `d050361`), v1.2.7 (PR #119, `437927d`); then #93 (`91c7b71`) and #129 (`50559bd`). No v1.2.0 spec (D-88).
-- Next: **v1.3.x** "Team and game navigation" (WP-4, WP-6, WP-7; D-83, D-87). v1.3.1 merged to `feature/v1.3.x` (PR #135, merge `bd31abb`); next `v1.3.2` (WP-4). Branch `feature/v1.3.x` (D-90), milestone `v1.3.x`; the release is tagged with its latest version (D-90).
+- Next: **v1.3.x** "Team and game navigation" (WP-4, WP-6, WP-7; D-83, D-87). v1.3.1 merged to `feature/v1.3.x` (PR #135, merge `bd31abb`); v1.3.2 (WP-4, review fixes, D-106, #141) merged (PR #142, merge `c5da75b`); next `v1.3.3` (WP-7). Branch `feature/v1.3.x` (D-90), milestone `v1.3.x`; the release is tagged with its latest version (D-90).
 ## Pending approvals
 - None.
 ## Waiting on Giovanni

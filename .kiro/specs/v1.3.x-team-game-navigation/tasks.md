@@ -293,7 +293,8 @@ Each sub-branch releases in this order. The exact approval phrases are in `relea
   - After "Merge v1.3.1", run `gh pr merge --merge --match-head-commit <sha>`.
   - Post handoffs on #82 and #55.
   - _Requirements: 31.1, 32.1, 32.2_
-- [ ] R-v1.3.2. Release the `v1.3.2` sub-branch
+- [x] R-v1.3.2. Release the `v1.3.2` sub-branch
+  - Done. PR #142 merged to `feature/v1.3.x` as `c5da75b` ("Merge v1.3.2"); CI run 53056670328 on `d7fb382` green, no visual differences; development deploy run 53062868683. The second independent review round was waived by Giovanni; live pilot check 12 was not recorded as run before the merge.
   - Same steps as R-v1.3.1. Giovanni first reviews the C7 listing with #61 and the #47 original, and decides #61.
   - Check 12 must pass on device acceptance.
   - After "Merge v1.3.2", post handoffs on #68, #69, #121, #122, #123, #124 and #132.
