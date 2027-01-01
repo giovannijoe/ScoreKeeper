@@ -151,7 +151,10 @@ A copy this device follows (downloaded, scored elsewhere) shows the status
 "Synced" with the cloud icon, or "◌ Updating" while newer plays
 download. Stats → Games, the box score after the game ends
 and Game ⋯ offer the same Discard, from one capability in
-`src/sync/permissions.ts`; scoring authority does not disable it. When it is
+`src/sync/permissions.ts`. A Captain, Co-Captain or the game's scorer can
+use "Discard for the team" on the Game page even before the first play
+and without downloading the game. With no download, Cancel leaves the
+game unchanged and ends the prompt. When discard is
 unavailable, the reason is shown under the button in muted text. After a team
 discard, sync removes clean copies on every device (D-77); an open game closes
 with the existing info notice. A Conflict for a discarded game offers

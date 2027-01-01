@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { backupJson, importBackup } from '../../src/domain/export.ts';
 import { libraryExportJson } from '../../src/domain/library.ts';
 import { teamsExportJson } from '../../src/domain/teams.ts';
-import { cloudLibrary, conflictExportJson, localGameWriteGuard, mayReadGame, readGameScope, readRosterShelf, saveCloudGame } from '../../src/storage/scopedAccess.ts';
+import { cloudLibrary, conflictExportJson, discardTarget, localGameWriteGuard, mayReadGame, readGameScope, readRosterShelf, saveCloudGame } from '../../src/storage/scopedAccess.ts';
 import { createGame } from '../../src/domain/engine.ts';
 import { SEED_PROFILES } from '../../src/domain/profiles.ts';
 import type { Team } from '../../src/domain/teams.ts';
@@ -904,6 +904,44 @@ test('D-77 review: closing a discarded open game never removes a play or a game 
   assert.equal((await disk.readGameCopy(game.config.id))?.json, '');
   assert.equal((await disk.gameTeamBinding(game.config.id))?.teamId, binding.teamId);
 });
+test('#82: the same Captain can discard a live game with no plays from a second device without a download', async () => {
+  const w = setup(), userId = w.owner.id, a = w.device(userId), t = team('team-empty'), id = 'empty-live';
+  const empty = createGame({ ...makeConfig(), id }); assert.ok(empty.ok);
+  await disk.writeScopedTeam(t, { kind: 'create', userId, allow }); await a.engine.syncNow();
+  await disk.saveGame(empty.state, 0, { userId, teamId: t.teamId }); await a.engine.syncNow();
+  assert.equal(w.cloud.games.get(id)?.version, 0);
+
+  disk.resetDatabaseHandle(); installFakeIndexedDb();
+  const store = new SyncStore(), b = w.device(userId, 'tablet', store);
+  await b.engine.syncNow();
+  const row = b.engine.gameRow(id); assert.ok(row);
+  assert.ok((await b.engine.peekGame(id)).ok);
+  assert.equal(await disk.readGameCopy(id), null);
+  const scope = await readGameScope(userId, store), binding = await disk.gameTeamBinding(id);
+  assert.equal(disk.canReadGame(scope, id, binding), false, 'the cache ID stays protected for local reads');
+  assert.equal(await discardTarget(scope, id, binding, row.team_id), 'cloud-only');
+  assert.equal(await discardTarget(scope, id, binding, null), null, 'no device removal');
+  assert.equal(await discardTarget(scope, id, binding, 'other-team'), null);
+  assert.equal(await discardTarget(await readGameScope(null, store), id, binding, row.team_id), null);
+  assert.equal(await b.engine.discardForTeam(id), null);
+  await b.engine.syncNow();
+  assert.equal(b.engine.snapshot().index?.get(id)?.lifecycle, 'discarded');
+  assert.equal(await disk.readGameCopy(id), null);
+  assert.equal((await store.hiddenGames(userId)).has(id), false);
+});
+
+test('#82: a team discard cannot bypass a saved copy’s account or team binding', async () => {
+  const w = setup(), userId = w.owner.id, teamId = 'discard-team', id = 'protected-game';
+  await w.store.confirmRosterRoles(userId, await w.store.beginRosterRoleCheck(userId), [[teamId, 'owner']]);
+  const scope = await readGameScope(userId, w.store);
+  await disk.saveGame(makeGame(id), 0);
+  assert.equal(await discardTarget(scope, id, undefined, teamId), null, 'unbound local copy');
+  assert.equal(await discardTarget(scope, id, undefined, null), 'local', 'device-only discard');
+  assert.equal(await discardTarget(scope, id, { userId: w.other.id, teamId }, teamId), null);
+  assert.equal(await discardTarget(scope, id, { userId, teamId }, 'other-team'), null);
+  assert.equal(await discardTarget(scope, id, { userId, teamId }, teamId), 'local');
+});
+
 test('D-77: a downloaded copy leaves the real library after a team discard and comes back with a restore; a device-only game stays', async () => {
   const w = setup(), a = w.device(w.owner.id), t = team('team-d77-sync'), game = play(makeGame('d77-shared'), 'K');
   assert.ok(await disk.writeScopedTeam(t, { kind: 'create', userId: w.owner.id, allow })); await a.engine.syncNow();

@@ -4,7 +4,7 @@ import { canScore } from '../sync/gateway.ts';
 import { readableGameTeam, readableTeam } from '../sync/syncStore.ts';
 import { conflictVersionJson } from '../sync/history.ts';
 import type { ConflictCopy, RosterRoleSnapshot, SyncStore } from '../sync/syncStore.ts';
-import { accountTeamCopies, canReadGame, gameTeamBinding, importLibrary, preparedStartStore, replaceLibraryGame, saveGame, visibleTeams } from './persistence.ts';
+import { accountTeamCopies, canReadGame, gameTeamBinding, importLibrary, preparedStartStore, readGameCopy, replaceLibraryGame, saveGame, visibleTeams } from './persistence.ts';
 import type { GameReadScope, GameTeamBinding } from './persistence.ts';
 
 async function rosterAccess(userId: string | null, store: SyncStore) {
@@ -46,6 +46,17 @@ export async function readRosterShelf(userId: string | null, store: SyncStore) {
 export async function readGameScope(userId: string | null, store: SyncStore): Promise<GameReadScope> {
   const [legacy, { canReadGameTeam }] = await Promise.all([store.legacyGameRefs(), rosterAccess(userId, store)]);
   return { userId, legacyKnown: legacy.known, canReadTeam: canReadGameTeam };
+}
+
+/** #82: a team list entry protects its ID in legacyKnown even when nothing was downloaded (#93).
+ *  Only a confirmed team discard may proceed without a local copy. Never delete local bytes on that path. */
+export async function discardTarget(scope: GameReadScope, gameId: string, binding: GameTeamBinding | undefined, teamId: string | null) {
+  if (teamId !== null) {
+    if (!scope.userId || !scope.canReadTeam(teamId)) return null;
+    if (!binding) return await readGameCopy(gameId) ? null : 'cloud-only';
+    if (binding.teamId !== teamId) return null;
+  }
+  return canReadGame(scope, gameId, binding) ? 'local' : null;
 }
 
 export async function mayReadGame(userId: string | null, store: SyncStore, gameId: string, isCurrent: () => boolean) {

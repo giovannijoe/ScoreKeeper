@@ -2,7 +2,7 @@
 // Red-first: written before the code, each test fails on feature/v1.3.x at 36e238e at its first new step, named in the
 // verification map of .kiro/specs/v1.3.x-team-game-navigation/requirements.md. Viewing must never write the scoring slot.
 import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import type { Dialog, Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { activeId, allow, device, email, LOCAL_URL, nextSeq, phone, pill, signIn, startFor, strikeout } from './cloud-support.ts';
 import { backup, fixture, play, SEASON_GAMES, seasonGame } from './fixtures.ts';
@@ -206,6 +206,42 @@ test.describe('v1.3.x Game page for team games (signed in)', () => {
       await expect(gamePage(a.page).getByRole('button', { name: 'Reopen this game' })).toBeEnabled();
       await expect(gamePage(a.page).getByRole('button', { name: 'Discard for the team' })).toBeEnabled();
     } finally { await a.context.close(); await v.context.close(); }
+  });
+
+  test('#82: a Captain discards a zero-play game from the team’s Games on a second device without taking over', async ({ browser }) => {
+    test.setTimeout(120_000);
+    const ownerEmail = email('empty-owner'), team = `Empty ${nextSeq()}`, opponent = 'Empty Owls';
+    const a = await device(browser), b = await device(browser);
+    try {
+      await syncedCloudTeam(a.page, ownerEmail, team);
+      await startFor(a.page, team, { opponent, date: '2026-12-29' });
+      await expect(pill(a.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
+      await signIn(b.page, ownerEmail);
+      await syncNow(b.page);
+      await openTeamFromHome(b.page, team);
+      await teamSection(b.page, 'Games').click();
+      const live = listItem(b.page.getByRole('list', { name: 'In progress', exact: true }), opponent);
+      await live.getByRole('button', { name: 'Follow' }).click();
+      await expect(gamePage(b.page).getByRole('button', { name: 'Take over scoring' })).toBeVisible();
+      await expect(gamePage(b.page).getByRole('button', { name: 'Remove from this device' })).toHaveCount(0);
+      const discard = gamePage(b.page).getByRole('button', { name: 'Discard for the team' });
+      const prompts: string[] = [];
+      const cancel = (d: Dialog) => { prompts.push(d.message()); void d.dismiss(); };
+      b.page.on('dialog', cancel);
+      await discard.click();
+      b.page.off('dialog', cancel);
+      expect(prompts).toEqual([expect.stringContaining('for the whole team?')]);
+      await expect(discard).toBeEnabled();
+      b.page.once('dialog', d => void d.accept());
+      await discard.click();
+      await expect(b.page.getByRole('status').filter({ hasText: 'for the team.' })).toBeVisible({ timeout: 30_000 });
+      await expect(gamePage(b.page)).toHaveCount(0);
+      await expect(b.page.getByRole('region', { name: 'Team games' })).toBeVisible();
+      await expect(live).toHaveCount(0);
+      expect(await hasActiveGame(b.page)).toBe(false);
+      await syncNow(a.page);
+      await expect(a.page.getByRole('status').filter({ hasText: 'discarded for the team, so it was closed and removed from this device' })).toBeVisible({ timeout: 30_000 });
+    } finally { await a.context.close(); await b.context.close(); }
   });
 
   test('G6: a game another device scores opens on the Game page as followed, with Take over for the Captain and no Resume (Requirement 11)', async ({ browser }) => {

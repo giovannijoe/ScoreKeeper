@@ -84,7 +84,7 @@ import type { GameCopyState, GameHolder, GameLifecycle } from './sync/permission
 import type { GameDiscard } from './sync/permissions.ts';
 
 import { newId } from './newId.ts';
-import { cloudLibrary, localGameWriteGuard, mayReadGame, readGameScope, readRosterShelf, saveCloudGame } from './storage/scopedAccess.ts';
+import { cloudLibrary, discardTarget, localGameWriteGuard, mayReadGame, readGameScope, readRosterShelf, saveCloudGame } from './storage/scopedAccess.ts';
 
 const id = (): string => newId();
 export const BUILD = 'v1.3.2';
@@ -1050,10 +1050,13 @@ export default function App() {
       // #82 review: "Remove from this device" (reach 'device') asks only about this device; the team-wide choice is "Discard for the team".
       const forTeam = reach === 'choose' && !!row && !row.discarded_at && offer.team;
       const needsConnection = reach === 'choose' && !!row && !row.discarded_at && !offer.team && offer.teamWhenOnline;
+      const noDownload = viewingGamePage && gamePageCopy === 'not-here';
       let teamWide = false;
       if (forTeam) {
-        teamWide = window.confirm(`Discard ${label} for the whole team?\n\nOK: it is marked discarded in the cloud and leaves every teammate's device at their next sync. A copy with plays not in the cloud is kept there as a Conflict first. The Captain can restore it.\nCancel: choose next whether to remove it from this device only.`);
+        const fallback = noDownload ? '' : '\nCancel: choose next whether to remove it from this device only.';
+        teamWide = window.confirm(`Discard ${label} for the whole team?\n\nOK: it is marked discarded in the cloud and leaves every teammate's device at their next sync. A copy with plays not in the cloud is kept there as a Conflict first. The Captain can restore it.${fallback}`);
       }
+      if (noDownload && !teamWide) return false;
       // D-105: removing a team game's copy frees storage only; the game stays in the team's games and, once Final, in its season.
       const deviceOnly = row
         ? row.discarded_at
@@ -1063,11 +1066,13 @@ export default function App() {
       if (!teamWide && !window.confirm(deviceOnly)) return false;
       setBusy(true);
       const binding = await gameTeamBinding(gameId), scope = await gameScope();
+      const target = await discardTarget(scope, gameId, binding, teamWide ? row!.team_id : null);
       if (!stillCurrent()) return false;
       const sameBinding = !active || (binding?.userId === currentGameBinding?.userId && binding?.teamId === currentGameBinding?.teamId);
-      if (!sameBinding || !canReadGame(scope, gameId, binding)) { setError('Sign in to the account that started this game to change it.'); return false; }
+      if (!sameBinding || !target || (active && target === 'cloud-only')) { setError('The game or your access changed. Check it and try again.'); return false; }
       if (blocked()) return false;
       if (teamWide) {
+        if (!discardFor(gameId).team) { setError('Check your connection and team access, then try again.'); return false; }
         const why = await cloud!.engine!.discardForTeam(gameId); if (why) { setError(why); return false; }
         cloudDone = true;
         if (!stillCurrent()) { setError(`Discarded ${label} for the team. It leaves this device at the next sync.`); return false; }
@@ -1082,7 +1087,8 @@ export default function App() {
       if (shared && !engine) { setError('Account & sync is still opening. Try removing this game again.'); return false; }
       // D-77: after a team discard the copy goes without a device-removal mark, so a restore brings it back here too. Removing a copy
       // from this device only keeps its mark, so sync does not download it again.
-      const cleared = shared && engine ? await (teamWide ? engine.removeDiscarded(gameId, remove) : engine.removeHere(gameId, remove)) : await remove();
+      const cleared = target === 'cloud-only' ? null
+        : shared && engine ? await (teamWide ? engine.removeDiscarded(gameId, remove) : engine.removeHere(gameId, remove)) : await remove();
       if (cleared !== null) {
         revision.current = cleared; gameRef.current = null; setGame(null); setPending(null); setDialog(null); setSavedPlay(null); setBasics(null); go('setup');
         channel.current?.postMessage({ revision: cleared });
