@@ -588,6 +588,43 @@ export function writeScopedTeam(team: Team, mutation: TeamMutation, historicalCl
   }));
 }
 
+/**
+ * D-107 (#144): the Server refused to create this account's new team because the account may not create cloud teams. Keep it on this
+ * device, in one transaction: the account copy (still marked for creation, never in the cloud) becomes the Device_Team with the same ID
+ * and content, and each game bound to it for this account loses that binding and becomes the team's device game (its library copy
+ * names the team), with every play kept. Nothing changes, and `kept` is false, when the copy is not a pending creation, a device team
+ * already uses the ID, `historicalCloudIds` knows the ID from the Server, or `allow` fails.
+ */
+export function keepTeamOnDevice(userId: string, teamId: string, historicalCloudIds: ReadonlySet<string>, allow: () => boolean): Promise<{ kept: boolean; name: string; gameIds: string[] }> {
+  return database().then(db => new Promise((resolve, reject) => {
+    const tx = db.transaction(['teams', 'snapshots'], 'readwrite'), teams = tx.objectStore('teams'), snapshots = tx.objectStore('snapshots');
+    const result = { kept: false, name: '', gameIds: [] as string[] };
+    const copyKey = accountTeamKey(userId, teamId), copy = teams.get(copyKey), device = teams.get(teamId);
+    device.onsuccess = () => {
+      const row = parseAccountTeam(copy.result);
+      if (!row || row.userId !== userId || !row.createName || readTeam(device.result) || historicalCloudIds.has(teamId) || !allow()) return;
+      teams.put(row.team, teamId);
+      teams.delete(copyKey);
+      result.kept = true; result.name = row.team.name;
+      const bound = snapshots.getAll(gameTeamRange());
+      bound.onsuccess = () => {
+        for (const b of bound.result as (GameTeamBinding & { kind?: string; gameId: string })[]) {
+          if (b.kind !== 'cloud-team-1' || b.userId !== userId || b.teamId !== teamId) continue;
+          snapshots.delete(gameTeamKey(b.gameId));
+          result.gameIds.push(b.gameId);
+          const record = snapshots.get(libraryKey(b.gameId));
+          record.onsuccess = () => {
+            const rec = readLibraryRecord(record.result);
+            if (rec) snapshots.put({ ...(record.result as object), deviceTeamId: teamId }, libraryKey(b.gameId));
+          };
+        }
+      };
+    };
+    tx.oncomplete = () => resolve(result);
+    tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('The team was not kept on this device.'));
+  }));
+}
+
 export function completeTeamCreate(userId: string, teamId: string): Promise<void> {
   return database().then(db => new Promise((resolve, reject) => {
     const tx = db.transaction('teams', 'readwrite'), store = tx.objectStore('teams'), k = accountTeamKey(userId, teamId), r = store.get(k);

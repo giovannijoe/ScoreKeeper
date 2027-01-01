@@ -38,6 +38,7 @@ function setup() {
       teamCopies: () => disk.accountTeamCopies(userId), saveCloudTeam: (t, expected) => disk.writeScopedTeam(t, { kind: 'cloud', userId, expected, allow }),
       beginTeamShare: t => deviceStore.knownTeamIds().then(ids => disk.writeScopedTeam(t, { kind: 'share', userId, allow }, ids)),
       completeTeamCreate: id => disk.completeTeamCreate(userId, id), gameAssignments: () => disk.gameTeamAssignments(userId),
+      keepTeamOnDevice: async id => { const r = await disk.keepTeamOnDevice(userId, id, await deviceStore.knownTeamIds(), allow); return r.kept ? r.gameIds : null; },
       canOpenGame: (id, teamId) => disk.canInstallCloudGame(id, { userId, teamId }),
       adoptLegacyGames: refs => disk.adoptLegacyGameBindings(refs, allow),
       gameCopy: id => disk.readGameCopy(id),
@@ -929,4 +930,66 @@ test('D-77: a downloaded copy leaves the real library after a team discard and c
   await tablet.engine.syncNow();
   assert.deepEqual(await library(), ['d77-device', 'd77-device-open', 'd77-shared'], 'the restore brought it back');
   assert.equal((await disk.gameTeamBinding(game.config.id))?.upload, false, 'still a follower\'s copy');
+});
+
+// D-107 (#144): a new team the Server refuses because the account may not create cloud teams stays on this device, with its games.
+const startedGame = (id: string) => { const created = createGame({ ...makeConfig(), id }); assert.ok(created.ok); return play(created.state, 'K'); };
+test('D-107: a Standard User\'s team made offline and refused (NOT_TEAM_ADMIN) becomes a Device_Team; its game keeps every play', async () => {
+  const w = setup(), plain = w.cloud.addUser('plain@example.test', { teamAdmin: false }), p = w.device(plain.id);
+  const t = team('refused-team');
+  w.cloud.offline = true;
+  assert.ok(await disk.writeScopedTeam(t, { kind: 'create', userId: plain.id, allow }));
+  const game = startedGame('refused-game');
+  await disk.saveGame(game, 0, { userId: plain.id, teamId: t.teamId });
+  await p.engine.assign(game.config.id, t.teamId);
+  const before = (await disk.readGameCopy(game.config.id))!.json;
+  await p.engine.syncNow();
+  assert.equal(p.engine.snapshot().games.length, 1, 'offline, the game waits for the team');
+  w.cloud.offline = false;
+  await p.engine.syncNow();
+  assert.equal(w.cloud.teams.size, 0, 'nothing was created'); assert.equal(w.cloud.games.size, 0, 'nothing was uploaded');
+  assert.deepEqual(await disk.accountTeamCopies(plain.id), [], 'no account copy is left to retry');
+  const device = (await disk.visibleTeams(plain.id, await w.store.knownTeamIds())).find(x => x.teamId === t.teamId);
+  assert.deepEqual(device, t, 'the same team, now on this device only');
+  assert.equal(await disk.gameTeamBinding(game.config.id), undefined, 'the game is no longer bound to a cloud team');
+  const row = (await disk.listLibrary(plain.id)).find(r => r.gameId === game.config.id);
+  assert.equal(row?.deviceTeamId, t.teamId, 'it is the team\'s device game');
+  assert.equal((await disk.readGameCopy(game.config.id))?.json, before, 'every play kept, unchanged');
+  assert.equal((await disk.loadGame()).state?.config.id, game.config.id, 'the open game stays open');
+  assert.deepEqual(await w.store.assignments(plain.id), new Map(), 'the engine forgets the assignment');
+  assert.equal(p.engine.snapshot().teams.find(x => x.teamId === t.teamId)?.problem ?? null, null, 'no refusal is shown');
+  assert.equal(p.engine.snapshot().games.length, 0, 'no game waits to upload');
+  // Scoring continues: the next save is a device save that keeps the team.
+  const next = play(game, 'K');
+  await disk.saveGame(next, 1);
+  assert.equal((await disk.listLibrary(plain.id)).find(r => r.gameId === game.config.id)?.deviceTeamId, t.teamId);
+  await p.engine.syncNow();
+  assert.equal(w.cloud.teams.size, 0); assert.equal(w.cloud.games.size, 0);
+});
+test('D-107: a League Admin\'s refusal for its quota, a team known to the cloud, a device team with the ID or a changed account keep today\'s behaviour', async () => {
+  const w = setup(), a = w.device(w.owner.id);
+  // QUOTA is not the account's capability: the team keeps its cloud intent and the refusal is shown.
+  (w.cloud as unknown as { leagueAdmins: Map<string, { team_quota: number }> }).leagueAdmins.get(w.owner.id)!.team_quota = 0;
+  const q = team('quota-team');
+  assert.ok(await disk.writeScopedTeam(q, { kind: 'create', userId: w.owner.id, allow }));
+  await a.engine.syncNow();
+  assert.equal((await disk.accountTeamCopies(w.owner.id))[0]?.createName, q.name, 'still waiting to be created');
+  assert.match(a.engine.snapshot().teams.find(x => x.teamId === q.teamId)?.problem ?? '', /allocation/u);
+  // The storage rule refuses every other case and changes nothing.
+  const plain = w.cloud.addUser('plain2@example.test', { teamAdmin: false });
+  const t = team('guarded-team');
+  assert.ok(await disk.writeScopedTeam(t, { kind: 'create', userId: plain.id, allow }));
+  const game = startedGame('guarded-game');
+  await disk.saveGame(game, 0, { userId: plain.id, teamId: t.teamId });
+  assert.equal((await disk.keepTeamOnDevice(plain.id, t.teamId, new Set([t.teamId]), allow)).kept, false, 'known to the cloud');
+  assert.equal((await disk.keepTeamOnDevice(plain.id, t.teamId, new Set(), () => false)).kept, false, 'account changed');
+  assert.equal((await disk.keepTeamOnDevice(w.other.id, t.teamId, new Set(), allow)).kept, false, 'another account\'s copy');
+  await disk.saveTeam({ ...t, name: 'Same ID on this device' });
+  assert.equal((await disk.keepTeamOnDevice(plain.id, t.teamId, new Set(), allow)).kept, false, 'a device team already uses the ID');
+  assert.equal((await disk.accountTeamCopies(plain.id))[0]?.createName, t.name, 'the account copy is untouched');
+  assert.deepEqual(await disk.gameTeamBinding(game.config.id), { userId: plain.id, teamId: t.teamId, kind: 'cloud-team-1', gameId: game.config.id }, 'the game keeps its binding');
+  // A copy that already reached the cloud (createName cleared) is never moved.
+  await disk.completeTeamCreate(plain.id, t.teamId);
+  await disk.deleteTeam(t.teamId);
+  assert.equal((await disk.keepTeamOnDevice(plain.id, t.teamId, new Set(), allow)).kept, false, 'not a pending creation');
 });

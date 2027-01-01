@@ -47,6 +47,9 @@ export interface LocalData {
   saveCloudTeam?(team: Team, expected?: Team | null): Promise<boolean>;
   beginTeamShare?(team: Team): Promise<boolean>;
   completeTeamCreate?(teamId: string): Promise<void>;
+  /** D-107 (#144): the Server refused to create this new team (NOT_TEAM_ADMIN): keep it, and its games, on this device. Returns the
+   *  game IDs that became its device games, or null when nothing was changed. */
+  keepTeamOnDevice?(teamId: string): Promise<string[] | null>;
   gameAssignments?(): Promise<Map<string, string>>;
   canOpenGame?(gameId: string, teamId: string): Promise<boolean>;
   /** v0.9.1: what this browser holds for a game (read-only), and the explicit replacement of a copy that is not linked to this account:
@@ -349,6 +352,18 @@ export class SyncEngine {
       try { r = await pushTeam(this.ctx, team, createName ?? null); }
       catch (e) { if (!isGatewayError(e, 'forbidden')) throw e; this.problems.set(key, ROSTER_ROLE); continue; }
       if (r.kind === 'offline') throw r.reason === 'signed-out' ? signedOut() : new OfflineSignal();
+      // D-107 (#144): a team this account started here, never in the cloud, that the Server refuses because the account may not create
+      // cloud teams stays on this device as a Device_Team with its games; the person is told once, and nothing is asked.
+      if (r.kind === 'refused' && r.code === 'NOT_TEAM_ADMIN' && createName && !synced.size && this.o.local.keepTeamOnDevice) {
+        this.assertAccount();
+        const kept = await this.o.local.keepTeamOnDevice(team.teamId);
+        if (kept) {
+          const unassigned = await this.ctx.store.unassignTeam(this.ctx.userId, team.teamId);
+          for (const id of new Set([...kept, ...unassigned])) this.problems.delete(id);
+          this.problems.delete(key);
+          continue;
+        }
+      }
       if (r.kind === 'refused' || r.kind === 'invalid') this.problems.set(key, r.kind === 'refused' ? teamRefusal(r.code, r.detail) : r.message);
       else this.problems.delete(key);
       if (r.kind === 'cloud-saved' && createName) created.push(team.teamId);

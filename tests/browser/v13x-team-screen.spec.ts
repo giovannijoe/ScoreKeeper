@@ -7,7 +7,7 @@ import { activeId, allow, device, email, nextSeq, openAccount, pill, signIn, SIM
 import { gameTab, openGameStats, tap } from './support.ts';
 import {
   appLink, discardForTeam, endGame, gameNav, gamePage, gamePageUrl, gamePageView, goHome, invite, join, libraryKeys, listItem,
-  openTeamFromHome, playByPlay, scoreText, statsView, syncedCloudTeam, syncNow, teamPrimary, teamSection, teamSections,
+  openTeamFromHome, playByPlay, returnBar, scoreRegion, scoreText, statsView, syncedCloudTeam, syncNow, teamPrimary, teamSection, teamSections,
 } from './v13x-support.ts';
 
 const OWNER_SECTIONS = ['Overview', 'Roster', 'Games', 'Access'], MEMBER_SECTIONS = ['Overview', 'Roster', 'Games'];
@@ -353,5 +353,54 @@ test.describe('v1.3.x one team screen', () => {
       await expect(a.page.getByRole('heading', { name: team, exact: true })).toBeVisible();
       await expect(teamSections(a.page)).toBeVisible();
     } finally { await a.context.close(); }
+  });
+
+  test('S13 (D-107, #144): a Standard User\'s team the cloud refuses stays on this device with its game, and scoring goes on', async ({ browser }) => {
+    const address = email('s13-standard'), team = `S13 Refused ${nextSeq()}`;
+    const p = await device(browser);
+    try {
+      await allow(p.page, address, false);
+      // No capability answer arrives (account_status fails), so the new team keeps its cloud intent and the Server decides. The
+      // creation request is held until a game is scored for the team, so the refusal also moves that game.
+      await p.context.route(`${SIM_URL}/rest/v1/rpc/account_status*`, route => route.abort());
+      await p.context.route(`${SIM_URL}/rest/v1/rpc/create_team*`, route => route.abort());
+      await signIn(p.page, address);
+      await goHome(p.page);
+      await appLink(p.page, 'TEAMS').click();
+      await p.page.getByLabel('New team name').fill(team);
+      await tap(p.page, 'Create team');
+      await expect(p.page.getByRole('heading', { name: team, exact: true })).toBeVisible();
+      for (const [i, [n, no]] of [['Ann', '7'], ['Bo', '12'], ['Cy', '3']].entries()) {
+        await tap(p.page, '+ Add player'); await p.page.getByLabel(`Player ${i + 1} name`).fill(n); await p.page.getByLabel(`Player ${i + 1} number`).fill(no);
+      }
+      await tap(p.page, 'Save team');
+      await expect(p.page.getByText('3 active of 3')).toBeVisible();
+      await expect(p.page.getByText('Draft saved on this device only. Select Save team to commit these changes.')).toHaveCount(0);
+      await startFor(p.page, team, { opponent: 'Refusal Owls', date: '2026-12-29' });
+      const id = await activeId(p.page);
+      await strikeout(p.page);
+      const score = await scoreText(p.page);
+      await p.context.unroute(`${SIM_URL}/rest/v1/rpc/create_team*`);
+      await syncNow(p.page);
+      // Red before: the team showed "League Admins create cloud teams…" as a problem and the game waited to upload forever.
+      await expect(p.page.getByText(`${team} is saved on this device only. League Admins create cloud teams.`)).toBeVisible({ timeout: 30_000 });
+      await expect(p.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · On this device only`);
+      await expect(p.page.getByRole('region', { name: 'Games and sync' })).not.toContainText('Refusal Owls');
+      await returnBar(p.page).click();
+      await expect(scoreRegion(p.page)).toBeVisible();
+      expect(await scoreText(p.page)).toBe(score);
+      expect(await activeId(p.page)).toBe(id);
+      await strikeout(p.page);
+      await expect(pill(p.page)).toHaveText(/Saved on this device/u, { timeout: 30_000 });
+      await p.page.locator('a.brand').click();
+      await appLink(p.page, 'TEAMS').click();
+      await expect(p.page.getByRole('region', { name: 'On this device only' })).toContainText(team);
+      const cloudNames = await p.page.evaluate(async sim => {
+        const session = JSON.parse(localStorage.getItem('scorekeeper-cloud-session-1') ?? 'null');
+        const r = await fetch(`${sim}/rest/v1/teams?select=name`, { headers: { apikey: 'x', Authorization: `Bearer ${session.accessToken}` } });
+        return ((await r.json()) as { name: string }[]).map(t => t.name);
+      }, SIM_URL);
+      expect(cloudNames).not.toContain(team);
+    } finally { await p.context.close(); }
   });
 });

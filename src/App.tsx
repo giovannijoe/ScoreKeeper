@@ -52,7 +52,7 @@ import type { ScheduledPlan, Team } from './domain/teams.ts';
 import { profileKey } from './domain/quickSetup.ts';
 import type { QuickPrefs } from './domain/quickSetup.ts';
 import { gameFileName } from './domain/export.ts';
-import { accountTeamCopies, adoptLegacyGameBindings, canInstallCloudGame, linkGameToTeam, canReadGame, completeTeamCreate, deleteDeviceTeam, gameTeamAssignments, gameTeamBinding, importDeviceTeams, writeScopedTeam } from './storage/persistence.ts';
+import { accountTeamCopies, adoptLegacyGameBindings, canInstallCloudGame, keepTeamOnDevice, linkGameToTeam, canReadGame, completeTeamCreate, deleteDeviceTeam, gameTeamAssignments, gameTeamBinding, importDeviceTeams, writeScopedTeam } from './storage/persistence.ts';
 import type { AccountTeamCopy, GameTeamBinding } from './storage/persistence.ts';
 import { cloudConfig } from './sync/cloud.ts';
 import { conflictLocalGameId, readableGameTeam, readableTeam, SyncStore } from './sync/syncStore.ts';
@@ -173,6 +173,9 @@ export default function App() {
   /** #98: the guarded follower update of the open game (set below, once persist exists). */
   const followOpenRef = useRef<(state: GameState, source: { userId: string; teamId: string }) => Promise<boolean>>(async () => false);
   /** D-77 (#47): the guarded close of an open game the team discarded (set below, once the slot's revision is known). */
+  /** D-107 (#144): after the Server refused a new team and it was kept on this device (set below, where the screen's state is). */
+  const keptOnDeviceRef = useRef<(userId: string, name: string, gameIds: readonly string[]) => void>(() => {});
+  const [bindingStamp, setBindingStamp] = useState(0);
   const closeDiscardedRef = useRef<(gameId: string, expectedJson: string, source: { userId: string; teamId: string }, kept: boolean) => Promise<boolean>>(async () => false);
   const cloud = useCloud(CLOUD, (userId, isCurrent, store) => ({
     activeGame: async () => {
@@ -193,6 +196,12 @@ export default function App() {
     saveCloudTeam: (team, expected) => writeScopedTeam(team, { kind: 'cloud', userId, expected, allow: isCurrent }),
     beginTeamShare: async team => writeScopedTeam(team, { kind: 'share', userId, allow: isCurrent }, await store.knownTeamIds()),
     completeTeamCreate: teamId => completeTeamCreate(userId, teamId),
+    keepTeamOnDevice: async teamId => {
+      const kept = await keepTeamOnDevice(userId, teamId, await store.knownTeamIds(), isCurrent);
+      if (!kept.kept) return null;
+      keptOnDeviceRef.current(userId, kept.name, kept.gameIds);
+      return kept.gameIds;
+    },
     gameAssignments: () => gameTeamAssignments(userId),
     adoptLegacyGames: bindings => adoptLegacyGameBindings(bindings, isCurrent),
     canOpenGame: async (gameId, teamId) => {
@@ -418,7 +427,7 @@ export default function App() {
       if (!cancelled && isCurrentAccess()) setGameLink({ id, stamp: accessStamp, binding, readable: canReadGame(scope, id, binding) });
     }).catch(() => { if (!cancelled && isCurrentAccess()) setGameLink({ id, stamp: accessStamp, readable: false }); });
     return () => { cancelled = true; };
-  }, [game?.config.id, accessStamp]);
+  }, [game?.config.id, accessStamp, bindingStamp]);
   const checkedGame = gameLink?.id === game?.config.id && !!gameLink && sameAccess(gameLink.stamp) ? gameLink : null;
   const pendingBinding = pendingGameLink.current?.id === game?.config.id ? pendingGameLink.current?.binding : undefined;
   const currentGameBinding = checkedGame?.binding ?? pendingBinding;
@@ -761,6 +770,13 @@ export default function App() {
   /** D-77 (#47, WP-3b): sync found that the team discarded the open game. Close it only when the same game is still open, its saved
    *  copy is the one sync checked, nothing is saving and the binding matches; then empty the slot through persistence.ts (the
    *  revision check) and say why. Plays the cloud lacks were already kept as a Conflict (`kept`). Anything else: nothing changes. */
+  keptOnDeviceRef.current = (userId, name, gameIds) => {
+    if (!isCurrentAccount(userId)) return;
+    if (pendingGameLink.current && gameIds.includes(pendingGameLink.current.id)) pendingGameLink.current = null;
+    setBindingStamp(n => n + 1);
+    void refreshTeams().catch(() => {}); void refreshLibrary();
+    setInfo(`${name} is saved on this device only. League Admins create cloud teams.`);
+  };
   closeDiscardedRef.current = async (gameId, expectedJson, source, kept) => {
     const current = gameRef.current;
     if (!current || current.config.id !== gameId || staleRef.current || saves.current.pending || pendingWritesRef.current > 0
