@@ -1,0 +1,237 @@
+// v1.3.x WP-7 (#70, #72, #85, #71, #131): one team screen for every signed-in path (D-94), hidden sections explained, Back to the
+// origin, in-game Teams showing the game's team, Discarded games in the team's Games, no duplicate Quick links, signed-in TEAMS
+// without Setup-era controls, a Standard User's team on this device, and the Captain's preview of a discarded game (G9, Requirement 14). Red-first: each test fails on feature/v1.3.x at 36e238e
+// at the step named in the verification map of .kiro/specs/v1.3.x-team-game-navigation/requirements.md.
+import { expect, test } from '@playwright/test';
+import { activeId, allow, device, email, nextSeq, openAccount, signIn, SIM_URL, startFor, strikeout } from './cloud-support.ts';
+import { gameTab, openGameStats, tap } from './support.ts';
+import {
+  appLink, discardForTeam, endGame, gameNav, gamePage, gamePageUrl, gamePageView, goHome, invite, join, libraryKeys, listItem,
+  openTeamFromHome, playByPlay, scoreText, statsView, syncedCloudTeam, syncNow, teamPrimary, teamSection, teamSections,
+} from './v13x-support.ts';
+
+const OWNER_SECTIONS = ['Overview', 'Roster', 'Games', 'Access'], MEMBER_SECTIONS = ['Overview', 'Roster', 'Games'];
+
+test.describe('v1.3.x one team screen', () => {
+  test.describe.configure({ timeout: 300_000 });
+
+  test('S1: Home, a link, Account, League Admin and TEAMS open the same team screen with the same sections and main action (Requirement 18)', async ({ browser }) => {
+    const ownerEmail = email('s1-owner'), scorerEmail = email('s1-scorer'), team = `S1 ${nextSeq()}`;
+    const a = await device(browser), s = await device(browser);
+    try {
+      await syncedCloudTeam(a.page, ownerEmail, team);
+      const code = await invite(a.page, scorerEmail, 'scorer');
+      await join(s.page, scorerEmail, code, team, 'Scorer');
+      for (const [page, sections, owner] of [[a.page, OWNER_SECTIONS, true], [s.page, MEMBER_SECTIONS, false]] as const) {
+        const teamId = await openTeamFromHome(page, team);
+        await expect(teamSections(page).getByRole('button')).toHaveText(sections);
+        const main = await teamPrimary(page).allInnerTexts();
+        const same = async () => {
+          await expect(page.getByRole('heading', { name: team, exact: true })).toBeVisible();
+          await expect(teamSections(page).getByRole('button')).toHaveText(sections);
+          expect(await teamPrimary(page).allInnerTexts()).toEqual(main);
+        };
+        await page.goto(`./#/teams/${encodeURIComponent(teamId)}/overview`);
+        await same();
+        if (owner) {
+          await openAccount(page);
+          await page.getByRole('region', { name: 'League Admin' }).getByRole('button', { name: 'Open team' }).click();
+          await same();
+        }
+        // Red today: TEAMS rows offer "Edit <team>", not the team name (D-94 (1)).
+        await appLink(page, 'TEAMS').click();
+        const byName = page.getByRole('button', { name: `Open ${team}`, exact: true });
+        await expect(byName).toBeVisible();
+        await byName.click();
+        await same();
+        await expect(page.getByRole('button', { name: 'Save team' })).toHaveCount(0); // never the older editor
+      }
+    } finally { await a.context.close(); await s.context.close(); }
+  });
+
+  test('S2: a Scorer sees why Access is hidden, also when following a link to it (Requirement 19)', async ({ browser }) => {
+    const ownerEmail = email('s2-owner'), scorerEmail = email('s2-scorer'), team = `S2 ${nextSeq()}`;
+    const a = await device(browser), s = await device(browser);
+    try {
+      await syncedCloudTeam(a.page, ownerEmail, team);
+      const teamId = await openTeamFromHome(a.page, team);
+      const code = await invite(a.page, scorerEmail, 'scorer');
+      await join(s.page, scorerEmail, code, team, 'Scorer');
+      await openTeamFromHome(s.page, team);
+      await expect(teamSections(s.page).getByRole('button')).toHaveText(MEMBER_SECTIONS);
+      const why = s.page.getByText('Captains manage members and invitations.', { exact: true });
+      // Red today: the section is hidden without a word.
+      await expect(why).toBeVisible();
+      await s.page.goto(`./#/teams/${encodeURIComponent(teamId)}/access`);
+      await expect(s.page).toHaveURL(/\/overview$/);
+      await expect(why).toBeVisible();
+    } finally { await a.context.close(); await s.context.close(); }
+  });
+
+  test('S3: the team screen\'s Back returns to Home, to Account, or to TEAMS from a link (Requirement 20)', async ({ browser }) => {
+    const ownerEmail = email('s3-owner'), team = `S3 ${nextSeq()}`;
+    const a = await device(browser);
+    try {
+      await syncedCloudTeam(a.page, ownerEmail, team);
+      const teamId = await openTeamFromHome(a.page, team);
+      const teamBack = a.page.getByRole('button', { name: '← Back', exact: true });
+      // Red today: the team screen has no Back of its own.
+      await expect(teamBack).toBeVisible();
+      await teamBack.click();
+      await expect(a.page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+      await openAccount(a.page);
+      await tap(a.page, 'Team access');
+      await expect(teamSections(a.page)).toBeVisible();
+      await teamBack.click();
+      await expect(a.page.getByRole('heading', { name: 'Account & sync' })).toBeVisible();
+      const tab = await a.context.newPage();
+      await tab.goto(`./#/teams/${encodeURIComponent(teamId)}/overview`);
+      await expect(teamSections(tab)).toBeVisible({ timeout: 30_000 });
+      await tab.getByRole('button', { name: '← Back', exact: true }).click();
+      await expect(tab).toHaveURL(/#\/teams$/);
+    } finally { await a.context.close(); }
+  });
+
+  test('S4: during a game, Teams shows the game\'s team inside the game shell; a roster edit leaves Score unchanged (Requirement 21)', async ({ browser }) => {
+    const ownerEmail = email('s4-owner'), team = `S4 ${nextSeq()}`;
+    const a = await device(browser);
+    try {
+      await syncedCloudTeam(a.page, ownerEmail, team);
+      await startFor(a.page, team, { opponent: 'Roster Owls', date: '2026-12-29' });
+      await strikeout(a.page);
+      const score = await scoreText(a.page);
+      await gameTab(a.page, 'Teams').click();
+      // Red today: in-game Teams opens the device-wide "Teams & rosters" list and the older editor.
+      await expect(a.page.getByRole('heading', { name: team, exact: true })).toBeVisible();
+      await expect(teamSections(a.page).getByRole('button')).toHaveText(OWNER_SECTIONS);
+      await expect(gameNav(a.page)).toBeVisible();
+      await expect(a.page.getByRole('heading', { name: 'Teams & rosters' })).toHaveCount(0);
+      await teamSection(a.page, 'Roster').click();
+      await tap(a.page, '+ Add player');
+      await a.page.getByLabel('Player 4 name').fill('Dee');
+      await a.page.getByLabel('Player 4 number').fill('4');
+      await tap(a.page, 'Save team');
+      await expect(a.page.getByText('4 active of 4')).toBeVisible();
+      await gameTab(a.page, 'Score').click();
+      expect(await scoreText(a.page)).toBe(score);
+    } finally { await a.context.close(); }
+  });
+
+  test('S5: a Captain restores a discarded game from the team\'s Games; Access no longer lists it and a Co-Captain sees no Discarded group (Requirement 22)', async ({ browser }) => {
+    const ownerEmail = email('s5-owner'), coEmail = email('s5-co'), team = `S5 ${nextSeq()}`;
+    const a = await device(browser), c = await device(browser);
+    try {
+      await syncedCloudTeam(a.page, ownerEmail, team);
+      const code = await invite(a.page, coEmail, 'co_captain');
+      await join(c.page, coEmail, code, team, 'Co-Captain');
+      await startFor(a.page, team, { opponent: 'Bin Owls', date: '2026-12-29' });
+      await strikeout(a.page);
+      await endGame(a.page);
+      await openGameStats(a.page);
+      await discardForTeam(a.page, 'Bin Owls');
+      await openTeamFromHome(a.page, team);
+      await teamSection(a.page, 'Games').click();
+      const discarded = a.page.getByRole('region', { name: 'Discarded games' });
+      // Red today: the list is under Access.
+      await expect(discarded).toBeVisible({ timeout: 30_000 });
+      await expect(discarded).toContainText('Discarded games are kept until a Captain restores them. Nothing is deleted automatically.');
+      await listItem(discarded, 'Bin Owls').getByRole('button', { name: 'Restore' }).click();
+      await expect(a.page.getByText(/^Restored\./)).toBeVisible({ timeout: 30_000 });
+      await teamSection(a.page, 'Access').click();
+      await expect(a.page.getByRole('list', { name: 'Discarded games' })).toHaveCount(0);
+      await syncNow(c.page);
+      await openTeamFromHome(c.page, team);
+      await teamSection(c.page, 'Games').click();
+      await expect(c.page.getByRole('region', { name: 'Discarded games' })).toHaveCount(0);
+    } finally { await a.context.close(); await c.context.close(); }
+  });
+
+  test('S6: the team screen has no Quick links panel, and Schedule Game and Roster stay one tap away (Requirement 23)', async ({ browser }) => {
+    const ownerEmail = email('s6-owner'), team = `S6 ${nextSeq()}`;
+    const a = await device(browser);
+    try {
+      await syncedCloudTeam(a.page, ownerEmail, team);
+      await openTeamFromHome(a.page, team);
+      await expect(teamPrimary(a.page)).toHaveText('Schedule Game');
+      // Red today: Quick links repeats Schedule a game and the Roster tab (#71).
+      await expect(a.page.getByRole('heading', { name: 'Quick links' })).toHaveCount(0);
+      await expect(teamSection(a.page, 'Roster')).toBeVisible();
+    } finally { await a.context.close(); }
+  });
+
+  test('S7: signed-in TEAMS has no Setup-era controls; game files open from Stats → Games and team files from Account (Requirement 24)', async ({ browser }) => {
+    const ownerEmail = email('s7-owner'), team = `S7 ${nextSeq()}`;
+    const a = await device(browser);
+    try {
+      await syncedCloudTeam(a.page, ownerEmail, team);
+      await goHome(a.page);
+      await appLink(a.page, 'TEAMS').click();
+      await expect(a.page.getByRole('region', { name: 'Teams and rosters' })).toBeVisible();
+      // Red today: signed-in TEAMS shows "← Back to setup" and "Restore / open JSON backup" (IA-14).
+      await expect(a.page.getByRole('button', { name: '← Back to setup' })).toHaveCount(0);
+      await expect(a.page.getByText('Restore / open JSON backup')).toHaveCount(0);
+      await appLink(a.page, 'STATS').click();
+      await statsView(a.page, 'Games').click();
+      await expect(a.page.getByLabel('Open a game file')).toBeAttached();
+      await openAccount(a.page);
+      await expect(a.page.getByRole('button', { name: 'Export teams (JSON)' })).toBeVisible();
+      await expect(a.page.getByLabel('Import teams (JSON)')).toBeAttached();
+    } finally { await a.context.close(); }
+  });
+
+  test('S8: a signed-in account without League Admin creates a team on this device, with no cloud write (Requirement 25)', async ({ browser }) => {
+    const address = email('s8-standard'), team = `S8 Device ${nextSeq()}`;
+    const p = await device(browser);
+    try {
+      await allow(p.page, address, false);
+      await signIn(p.page, address);
+      await goHome(p.page);
+      await appLink(p.page, 'TEAMS').click();
+      // Red today: "League Admins create cloud teams, and your teams on this device still work." and no form (#131).
+      await expect(p.page.getByLabel('New team name')).toBeVisible();
+      await p.page.getByLabel('New team name').fill(team);
+      await tap(p.page, 'Create team');
+      await goHome(p.page);
+      await appLink(p.page, 'TEAMS').click();
+      const local = p.page.getByRole('region', { name: 'On this device only' });
+      await expect(local).toContainText(team);
+      await local.getByRole('button', { name: `Open ${team}`, exact: true }).click();
+      await expect(teamSections(p.page).getByRole('button')).toHaveText(MEMBER_SECTIONS);
+      const cloudNames = await p.page.evaluate(async sim => {
+        const s = JSON.parse(localStorage.getItem('scorekeeper-cloud-session-1') ?? 'null');
+        const r = await fetch(`${sim}/rest/v1/teams?select=name`, { headers: { apikey: 'x', Authorization: `Bearer ${s.accessToken}` } });
+        return ((await r.json()) as { name: string }[]).map(t => t.name);
+      }, SIM_URL);
+      expect(cloudNames).not.toContain(team);
+    } finally { await p.context.close(); }
+  });
+
+  test('G9: a Captain previews a team-discarded game from the team\'s Discarded games, with Restore as its only action (Requirement 14)', async ({ browser }) => {
+    const ownerEmail = email('g9-owner'), team = `G9 ${nextSeq()}`;
+    const a = await device(browser);
+    try {
+      await syncedCloudTeam(a.page, ownerEmail, team);
+      await startFor(a.page, team, { opponent: 'Gone Owls', date: '2026-12-29' });
+      const id = await activeId(a.page);
+      await strikeout(a.page);
+      await endGame(a.page);
+      await openGameStats(a.page);
+      await discardForTeam(a.page, 'Gone Owls');
+      const before = await libraryKeys(a.page);
+      await openTeamFromHome(a.page, team);
+      await teamSection(a.page, 'Games').click();
+      // Red today: Discarded games are listed only under Access, with no preview.
+      const discarded = a.page.getByRole('region', { name: 'Discarded games' });
+      await expect(discarded).toBeVisible({ timeout: 30_000 });
+      await listItem(discarded, 'Gone Owls').getByRole('button', { name: 'View game' }).click();
+      await expect(a.page).toHaveURL(gamePageUrl(id));
+      await gamePageView(a.page, 'Play-by-play').click();
+      await expect(playByPlay(a.page).getByRole('listitem')).not.toHaveCount(0);
+      await expect(gamePage(a.page).getByRole('button', { name: 'Restore' })).toBeVisible();
+      for (const other of ['Discard for the team', 'Reopen this game', 'Take over scoring', 'Resume', 'Save game file']) {
+        await expect(gamePage(a.page).getByRole('button', { name: other, exact: true })).toHaveCount(0);
+      }
+      expect(await libraryKeys(a.page)).toEqual(before);
+    } finally { await a.context.close(); }
+  });
+});
