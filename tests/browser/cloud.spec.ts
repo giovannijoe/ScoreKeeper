@@ -255,7 +255,7 @@ test.describe('Two devices', () => {
       await tap(b.page, 'Join this team');
       await expect(b.page.getByText(/You joined /)).toBeVisible();
       await openSetupFromHome(b.page);
-      await b.page.getByLabel('Playing for').selectOption({ label: `${localTeam} · 3 active` });
+      await b.page.getByLabel('Playing for').selectOption({ label: `${localTeam} · 3 active · On this device only` }); // D-100
       await b.page.getByLabel('Opponent').fill(localOpponent); await b.page.getByLabel('Game date').fill('2026-11-29');
       await tap(b.page, 'Next · lineup →'); await tap(b.page, 'Next · confirm league rules →');
       await b.page.getByRole('button', { name: 'ROE OFF', exact: true }).click(); await tap(b.page, 'Start game →');

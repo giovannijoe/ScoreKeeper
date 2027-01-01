@@ -70,5 +70,36 @@ SK_FAKE_LIST='[{"databaseId":42}]'
 if newer_run abc 42 > /dev/null; then r=0; else r=1; fi
 check 'newer_run gives up when no newer run appears' 1 "$r"
 
+# team-final-games.sh (#124): arguments, the read-only query and the listing, with no database connection.
+L=./team-final-games.sh
+code() { "$@" > /dev/null 2>&1; echo $?; }
+check 'team-final-games rejects an unknown argument' 2 "$(code bash $L --bogus)"
+check 'team-final-games rejects a year that is not four digits' 2 "$(code bash $L --year 26 --print-sql)"
+check 'team-final-games rejects a team filter with quotes' 2 "$(code bash $L --team "x'; drop table games; --" --print-sql)"
+check 'team-final-games needs a value after --team' 2 "$(code bash $L --team)"
+Q=$(bash $L --year 2026 --team ab12 --print-sql)
+check 'the query starts read only and rolls back' 'begin read only;|rollback;' "$(printf '%s\n' "$Q" | head -1)|$(printf '%s\n' "$Q" | tail -1)"
+check 'the query only reads' 0 "$(printf '%s' "$Q" | grep -ciE '\b(insert|update|delete|truncate|drop|alter|grant|create)\b')"
+check 'the query reads no account columns' 0 "$(printf '%s' "$Q" | grep -ciE 'email|auth\.|scorer_user_id|created_by|password')"
+check 'the query counts Final, not discarded games with an accepted log' 1 "$(printf '%s' "$Q" | grep -c "g.status = 'complete' and g.discarded_at is null and g.version > 0")"
+check 'the filters reach the query' '1 1' "$(printf '%s' "$Q" | grep -c "'2026' = ''") $(printf '%s' "$Q" | grep -c "starts_with(t.id, 'ab12')")"
+TAB=$(printf '\t')
+printf '%s\n' \
+  "Mavericks${TAB}team-mav-0001${TAB}2026${TAB}game-aaaa-1111${TAB}2026-06-07${TAB}Owls${TAB}W${TAB}10${TAB}8" \
+  "Mavericks${TAB}team-mav-0001${TAB}2026${TAB}game-bbbb-2222${TAB}2026-06-07${TAB}owls${TAB}L${TAB}3${TAB}4" \
+  "Mavericks${TAB}team-mav-0001${TAB}2026${TAB}game-cccc-3333${TAB}2026-06-01${TAB}Hawks${TAB}T${TAB}5${TAB}5" \
+  "Mavericks${TAB}team-mav-0001${TAB}2025${TAB}game-dddd-4444${TAB}2025-08-10${TAB}Owls${TAB}W${TAB}6${TAB}2" \
+  "Raccoons${TAB}team-rac-0002${TAB}${TAB}game-eeee-5555${TAB}${TAB}${TAB}${TAB}${TAB}" > "$T/rows.tsv"
+OUTL=$(bash $L --format "$T/rows.tsv")
+check 'the listing has one block per team and year' 'Mavericks (team-mav) 2026: 3 Final games|Mavericks (team-mav) 2025: 1 Final game|Raccoons (team-rac) no date: 1 Final game' \
+  "$(printf '%s\n' "$OUTL" | grep -E '^[A-Z]' | paste -sd '|' -)"
+check 'game IDs are shortened to 8 characters' 0 "$(printf '%s' "$OUTL" | grep -c 'game-aaaa-1111')"
+check 'a same-date, same-opponent pair is flagged on both lines' 2 "$(printf '%s\n' "$OUTL" | grep -c '<< same date and opponent: game-aaa, game-bbb')"
+check 'another date or opponent is not flagged' 0 "$(printf '%s\n' "$OUTL" | grep -E 'game-ccc|game-ddd' | grep -c '<<')"
+check 'a game without a date or opponent still lists' 1 "$(printf '%s\n' "$OUTL" | grep -c 'game-eee  ----------  (no opponent)')"
+: > "$T/empty.tsv"
+check 'no rows says so' 'No counted Final games.' "$(bash $L --format "$T/empty.tsv")"
+check 'running without SK_DEV_DB_URL stops before any connection' 1 "$(SK_LOG_DIR="$T/logs" SK_DEV_DB_URL='' code bash $L)"
+check 'a URL for another project is refused and never logged' '1 0' "$(SK_LOG_DIR="$T/logs" SK_DEV_DB_URL='postgresql://postgres.other:<password>@aws-0-x.pooler.supabase.com:5432/postgres' code bash $L) $(grep -c -e '<password>' -e 'aws-0-x' "$T/logs/team-final-games.log")"
 echo "$N tests, $FAILS failed"
 [ "$FAILS" -eq 0 ]

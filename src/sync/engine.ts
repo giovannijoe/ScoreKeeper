@@ -164,6 +164,8 @@ export class SyncEngine {
   private rowsPulled = false;
   /** Library replays are immutable. Reuse their hashes across refreshes while the replay is in memory. */
   private indexHashes = new WeakMap<GameState, string[]>();
+  /** The rows the last game index listed (readable teams only); see `listedRow`. */
+  private listedRows: ReadonlyMap<string, CloudGameRow> = new Map();
   private roleRequest: Promise<void> | null = null;
   private localRosterRoles: RosterRoleSnapshot = this.snap.membership;
 
@@ -603,9 +605,18 @@ export class SyncEngine {
     this.assertAccount();
     this.rows = rows;
     this.rowsPulled = true;
+    // D-105: a Final game of the team counts in its season on every device. When this device does not keep its accepted plays in the
+    // library (removed here, or a copy with a different tail), they are fetched into the sync cache only, never the library.
+    const seasonOnly: CloudGameRow[] = [];
     for (const row of rows.values()) {
-      if (row.discarded_at || hidden.has(row.id)) continue;
+      if (row.discarded_at) continue;
       const have = active?.config.id === row.id ? active : library.get(row.id);
+      // A copy with as many plays as the team accepted is the accepted log only when its chain ends at the row's head: another
+      // history of the same length is kept as it is here, and the season reads the accepted copy from the cache (#68 review).
+      if (hidden.has(row.id) || (have && (have.events.length > row.version || (have.events.length === row.version && !this.endsAtHead(have, row))))) {
+        if (row.status === 'complete' && row.version > 0) seasonOnly.push(row);
+        if (hidden.has(row.id)) continue;
+      }
       // A game with no accepted plays is not downloaded (#93), except where this account held it before a team discard removed it
       // (D-77): its team binding stays, so a restore brings it back here too.
       if (row.version === 0 && (have || !await this.heldBefore(row))) continue;
@@ -626,9 +637,26 @@ export class SyncEngine {
       const visible = fresh.filter(g => !hiddenNow.has(g.config.id) && !this.rows.get(g.config.id)?.discarded_at);
       if (visible.length) await this.o.local.importGames(visible, provenance);
     });
+    for (const row of seasonOnly) await this.cacheForSeason(row);
     const removed = await this.applyTeamDiscards();
     if (teamsChanged) this.o.onLocalChange?.('teams');
     if (fresh.length || followed || removed) this.o.onLocalChange?.('games');
+  }
+  /** True when this copy's hash chain at the row's version is the row's head (the same accepted plays). Unprovable copies are false. */
+  private endsAtHead(state: GameState, row: CloudGameRow): boolean {
+    let local = this.indexHashes.get(state);
+    if (!local) {
+      try { local = chainHashes(state.config, state.events); } catch { return false; }
+      this.indexHashes.set(state, local);
+    }
+    return local[row.version] === row.head_hash;
+  }
+  /** D-105: keep the team's accepted log of a Final game in the sync cache (verified like every download), for the season only. */
+  private async cacheForSeason(row: CloudGameRow): Promise<void> {
+    const c = await this.ctx.store.getGameCache(this.ctx.userId, row.id);
+    if (c?.teamId === row.team_id && c.events.length === row.version && c.hashes[row.version] === row.head_hash) return;
+    try { await downloadGame(this.ctx, row.team_id, row.id, row); }
+    catch (e) { if (isGatewayError(e, 'unreachable') || isGatewayError(e, 'signed-out')) throw e; /* counted again once it verifies */ }
   }
   /** D-77 (#47, WP-3b): once the team list is read, a game the team discarded leaves this device, so it leaves the library, Stats,
    *  Home and team lists. Only this account's copies bound to that team are touched: device-only, unbound and other teams' copies
@@ -816,6 +844,7 @@ export class SyncEngine {
     }
     rows = rows.filter(r => canRead(r.team_id));
     const byRow = new Map(rows.map(r => [r.id, r]));
+    this.listedRows = byRow;
     const bound = await this.o.local.gameTeams?.() ?? new Map<string, { teamId: string; kind: 'cloud' | 'device' }>();
     const active = await this.o.local.activeGame();
     const states = new Map<string, GameState>();
@@ -952,6 +981,26 @@ export class SyncEngine {
   /** v0.9.6: true only for the team's accountable Owner (also its Captain). */
   isOwner(teamId: string): boolean { return this.roles.get(teamId)?.isOwner === true; }
   gameRow(gameId: string): CloudGameRow | null { return this.rows.get(gameId) ?? null; }
+  /** The team record's row the game index lists for this game: the last pull, or the cached team record before one (offline after a
+   *  restart). Only rows of teams this account reads. For a listed game's date and opponent (#82, #68 review). Reads only. */
+  listedRow(gameId: string): CloudGameRow | null { return this.listedRows.get(gameId) ?? null; }
+  /** D-105: the team's accepted copy of each Final game, from the sync cache (no network, so it works offline). A game is returned only
+   *  when the cache holds exactly `version` plays of a team this account still reads and they replay to a Final game. Reads only. */
+  async seasonStates(want: readonly { gameId: string; version: number }[]): Promise<Map<string, GameState>> {
+    const out = new Map<string, GameState>();
+    for (const { gameId, version } of want) {
+      const c = await this.ctx.store.getGameCache(this.ctx.userId, gameId);
+      if (!c || c.events.length !== version || !this.localRosterRoles.roles.has(c.teamId)) continue;
+      const r = replay(c.config, c.events);
+      if (r.ok && r.state.view.status === 'complete') out.set(gameId, r.state);
+    }
+    return out;
+  }
+  /** #122 (D-87 (3)): when this device last read the team's record from the cloud (its cached team), for the offline season label.
+   *  Reads only; null when the team is not cached for this account. */
+  async teamFetchedAt(teamId: string): Promise<string | null> {
+    return (await this.ctx.store.getTeamCache(this.ctx.userId, teamId))?.fetchedAt ?? null;
+  }
 
   // ---- Commands (each is an explicit user action) ----
   /** "Playing for" a cloud team: the new game belongs to that team and uploads from now on. */

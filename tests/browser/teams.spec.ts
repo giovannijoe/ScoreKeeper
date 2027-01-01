@@ -68,7 +68,7 @@ async function makeSluggers(page: Page): Promise<void> {
   await expect(page.getByLabel('Player 3 roster status')).toHaveValue('inactive');
   await saveTeam(page);
 }
-const teamItem = (page: Page, name: string) => page.getByRole('list', { name: 'On this device' }).getByRole('listitem').filter({ hasText: name });
+const teamItem = (page: Page, name: string) => page.getByRole('list', { name: 'On this device only' }) /* D-100 */.getByRole('listitem').filter({ hasText: name });
 
 test.describe('Team Management', () => {
   test('create a team with players, jersey numbers, M/F and active status; it survives a reload', async ({ page }) => {
@@ -237,18 +237,12 @@ test.describe('Saved team in game setup', () => {
     expect(game.config.roster[0]).toMatchObject({ id: team.players[0].id, name: 'Annie', number: '29' });
     await tap(page, /^1B/);
     await expect.poll(async () => (await storedGame(page)).view.stats[team.players[0].id]?.H).toBe(1);
+    // D-87: a device team has no season on screen, so the season line of this person (one identity, "Annie #29", GP 2, Exclude
+    // Call-ups) is asserted on seasonView in tests/v09/v13x-season-figures.test.ts, with the same two games and roster.
     await openGameStats(page);
-    const rows = page.locator('table.season-table tbody tr');
-    await expect(rows).toHaveCount(1);
-    await expect(rows.first().getByRole('rowheader')).toHaveText('Annie #29');
-    await expect(rows.first().getByRole('cell').first()).toHaveText('2'); // GP
-    await expect(page.locator('.leader-list .jersey-badge').first()).toHaveText('29');
-    const filters = page.getByRole('group', { name: 'Player filters' });
-    await filters.getByRole('button', { name: 'Exclude Call-ups' }).click();
-    await expect(rows).toHaveCount(0);
-    await expect(page.getByRole('region', { name: 'Season leaders' }).getByRole('list')).toHaveCount(0);
-    await filters.getByRole('button', { name: 'All players' }).click();
-    await expect(rows).toHaveCount(1);
+    await page.getByRole('group', { name: 'Stats views' }).getByRole('button', { name: 'Season', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'Season' })).toContainText('Season statistics are for cloud teams.');
+    await expect(page.locator('table.season-table')).toHaveCount(0);
   });
 
   test('without choosing a team, game setup still starts with the sample lineup', async ({ page }) => {

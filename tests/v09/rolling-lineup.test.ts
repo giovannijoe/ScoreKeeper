@@ -73,12 +73,12 @@ test('undo, unfinished review and local reload keep the next turn and new-game P
 
 test('previous final respects team bindings, dates, reversed sync order and reopened games', () => {
   const team = { name: ' Us ', teamId: 'ours' };
-  const record = (id: string, at: string, savedAt: string, date = '2026-11-18') => {
+  const record = (id: string, at: string, savedAt: string, date = '2026-11-18', deviceTeamId?: string) => {
     const created = createGame({ ...game().config, id, date });
     assert.ok(created.ok);
     const s = end(play(created.state, 'K'));
     const timed = { ...s, events: s.events.map(event => ({ ...event, at })) };
-    return libraryRecord(timed, backupJson(timed), savedAt);
+    return libraryRecord(timed, backupJson(timed), savedAt, deviceTeamId);
   };
   const first = record('first', AT, '2026-11-21T00:00:00Z');
   const second = record('second', '2026-11-18T23:30:00Z', AT);
@@ -89,10 +89,44 @@ test('previous final respects team bindings, dates, reversed sync order and reop
   const bindings = new Map([['second', 'ours'], ['other', 'theirs']]);
   assert.equal(previousFinal(records, team, first.date, bindings)?.config.id, 'second');
   assert.equal(previousFinal(records, { ...team, name: 'Renamed' }, first.date, bindings)?.config.id, 'second');
-  assert.equal(previousFinal([first], team, first.date, new Map())?.config.id, 'first');
+  // D-87 (WP-4): a game with no team binding and no device team is never the source, even with the team's name (it was before).
+  assert.equal(previousFinal([first], team, first.date, new Map()), null);
   assert.equal(previousFinal(records, team, '2026-11-17', new Map()), null);
 });
-
+test('WP-4 (D-87, D-99): the source is the team’s game by team ID, ordered by date, then scheduled-game time, then game ID', () => {
+  const record = (id: string, date: string, opts: { at?: string; deviceTeamId?: string; teamName?: string } = {}) => {
+    const created = createGame({ ...game().config, id, date, teamName: opts.teamName ?? game().config.teamName });
+    assert.ok(created.ok);
+    const s = end(play(created.state, 'K'));
+    const timed = opts.at ? { ...s, events: s.events.map(event => ({ ...event, at: opts.at! })) } : s;
+    return libraryRecord(timed, backupJson(timed), AT, opts.deviceTeamId);
+  };
+  const plan = (startedGameId: string, time: string) => ({ id: `plan-${startedGameId}`, opponent: 'Owls', date: '2026-11-18', time, side: 'away' as const,
+    profileId: 'seed-generic', profileVersion: 1, lineup: [], bench: [], notAttending: [], status: 'started' as const, startedGameId });
+  const bindings = new Map([['b-early', 'ours'], ['a-late', 'ours'], ['c-none', 'ours'], ['imported', 'ours'], ['older', 'ours']]);
+  const early = record('b-early', '2026-11-18'), late = record('a-late', '2026-11-18'), none = record('c-none', '2026-11-18');
+  // An imported game whose events were recorded days later: its event times are never read (D-99).
+  const imported = record('imported', '2026-11-17', { at: '2026-11-25T12:00:00.000Z' });
+  const older = record('older', '2026-11-16', { at: '2026-11-16T12:00:00.000Z' });
+  // Doubleheader with times: the later scheduled time is the previous game, whatever the IDs.
+  const timed = { teamId: 'ours', name: 'Us', scheduledGames: [plan('b-early', '12:00'), plan('a-late', '18:30')] };
+  assert.equal(previousFinal([early, late, none, imported], timed, '2026-11-18', bindings)?.config.id, 'a-late');
+  // A game without a time comes after the timed games of its date.
+  const oneTimed = { teamId: 'ours', name: 'Us', scheduledGames: [plan('c-none', ''), plan('b-early', '09:00')] };
+  assert.equal(previousFinal([none, early], oneTimed, '2026-11-18', bindings)?.config.id, 'b-early');
+  // Doubleheader without times: the game ID decides, so every device picks the same game.
+  const untimed = { teamId: 'ours', name: 'Us', scheduledGames: [] };
+  assert.equal(previousFinal([none, early, late], untimed, '2026-11-18', bindings)?.config.id, 'a-late');
+  assert.equal(previousFinal([older, imported], untimed, '2026-11-18', bindings)?.config.id, 'imported');
+  // A Device_Team's game counts by the device team chosen at Start; a same-name game of another device team never does.
+  const mine = record('device-mine', '2026-11-10', { deviceTeamId: 'device-team' });
+  const sameName = record('device-other', '2026-11-12', { deviceTeamId: 'another-device-team' });
+  const deviceTeam = { teamId: 'device-team', name: game().config.teamName, scheduledGames: [] };
+  assert.equal(previousFinal([mine, sameName], deviceTeam, '2026-11-18', new Map())?.config.id, 'device-mine');
+  // A cloud binding takes precedence over the device team recorded at Start.
+  const rebound = record('rebound', '2026-11-14', { deviceTeamId: 'device-team' });
+  assert.equal(previousFinal([mine, rebound], deviceTeam, '2026-11-18', new Map([['rebound', 'ours']]))?.config.id, 'device-mine');
+});
 test('#76 preview: the source final order names who is carried, dropped and added before applying', () => {
   const s = exec(game({ players: 4 }), { type: 'substitute', slotId: 's0', playerId: 'p4' });
   const preview = rollPreview(end(s), ['p1', 'p4', 'p2', 'new']);
@@ -103,4 +137,26 @@ test('#76 preview: the source final order names who is carried, dropped and adde
   assert.equal(previewName('p3', today, end(s)), end(s).config.roster.find(p => p.id === 'p3')!.name);
   assert.equal(previewName('p1', today, end(s)), 'Ben');
   assert.notEqual(previewName('p3', today, end(s)), 'p3');
+});
+test('#68 review: the team record decides the source: an accepted copy stands in, a removed Final is still one, a reopened game is not', () => {
+  const finalGame = (id: string, date: string) => {
+    const created = createGame({ ...game().config, id, date });
+    assert.ok(created.ok);
+    return end(play(created.state, 'K'));
+  };
+  const older = finalGame('older', '2026-11-10'), latest = finalGame('latest', '2026-11-17');
+  const records = [libraryRecord(older, backupJson(older), AT), libraryRecord(latest, backupJson(latest), AT)];
+  const bindings = new Map([['older', 'ours'], ['latest', 'ours']]);
+  const team = { teamId: 'ours', name: 'Us', scheduledGames: [] };
+  // The latest Final was removed from this device; its accepted copy is in the sync cache (D-105).
+  assert.equal(previousFinal(records.slice(0, 1), team, '2026-11-18', bindings)?.config.id, 'older', 'the library alone suggests an older game');
+  assert.equal(previousFinal(records.slice(0, 1), team, '2026-11-18', bindings, { copies: new Map([['latest', latest]]) })?.config.id, 'latest');
+  // The accepted copy stands in for this device's copy of the same game.
+  const accepted = finalGame('latest', '2026-11-17');
+  assert.deepEqual(previousFinal(records, team, '2026-11-18', bindings, { copies: new Map([['latest', accepted]]) })?.events.map(e => e.id), accepted.events.map(e => e.id));
+  // A game the team has reopened is live in the record, so it is not the source even though this device's copy is Final (D-104).
+  assert.equal(previousFinal(records, team, '2026-11-18', bindings, { lifecycleOf: id => id === 'latest' ? 'live' : 'final' })?.config.id, 'older');
+  assert.equal(previousFinal(records, team, '2026-11-18', bindings, { lifecycleOf: id => id === 'latest' ? 'discarded' : null })?.config.id, 'older');
+  // A copy dated after the new game, or not Final, is never the source.
+  assert.equal(previousFinal([], team, '2026-11-16', bindings, { copies: new Map([['latest', latest]]) }), null);
 });

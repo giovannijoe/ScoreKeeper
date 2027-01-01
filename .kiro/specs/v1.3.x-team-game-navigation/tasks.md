@@ -98,7 +98,7 @@
     - Stats → Games rows (removing the inline box score);
     - "View Game Summary";
     - the Started card, for a game this device does not score;
-    - the team's Games "Live" (Follow) and "Final games" (View game), which replace "Saved games";
+    - the team's Games "In progress" (Follow, D-106) and "Final games" (View game), which replace "Saved games";
     - Home "In progress" (Resume or Follow, D-103) and "Recent scores" (View game), built from the Game_Index.
   - Resume appears only for a game this device scores.
   - The page reads its game again after each sync that changes the game's version.
@@ -134,7 +134,8 @@
 
 ## C. `v1.3.2` WP-4 team season (#68, #69, #121, #122, #123, #124, #132)
 
-- [ ] C1. Create the `v1.3.2` sub-branch with its red-first tests
+- [x] C1. Create the `v1.3.2` sub-branch with its red-first tests
+  - Done. `v1.3.2` from `1d1daff`, About `v1.3.2`. `v13x-team-season.test.ts` and the six `v13x-team-season.spec.ts` tests fail on `1d1daff` at their first WP-4 step; the new cases in `library.test.ts`, `rolling-lineup.test.ts`, `v13x-game-actions.test.ts` and `library-v081.test.ts` fail there too and land with their code.
   - Create `v1.3.2` after `v1.3.1` merges, and raise About to `v1.3.2`.
   - Write these tests and confirm each fails at its first new step:
     - `tests/v09/v13x-team-season.test.ts`;
@@ -149,50 +150,64 @@
       - "Add this game to <team>" is confirmed.
   - _Requirements: 1.1 to 1.8, 2.1 to 2.3, 3.1, 3.2, 4.1 to 4.4, 32.1_
 
-- [ ] C2. Count the team's games from its cloud record, in D-99 order
+- [x] C2. Count the team's games from its cloud record, in D-99 order
+  - Done. `teamSeason.ts` (`teamSeasonGames`, `statsChoices`; counting amended by C10, D-105), `orderGames` and `scheduledTimes`; `seasonView` takes a scope; the name-key figure tests use `tests/v09/seasonScope.ts`.
   - Add `src/sync/teamSeason.ts` (`teamSeasonGames`, returning counted, listed and missing).
   - In `src/domain/library.ts`: `orderGames` (date, then the optional scheduled-game time, then game ID, never a timestamp), and the `seasonView` and `seasonCsv` scopes.
   - Replace `recentFirst` (`teamActions.ts:85-89`) and the date-only sort in `Teams.tsx:361`.
   - With D-87 and D-99, update `tests/v08/library.test.ts:55`, `63`, `186`, `201`, `217`, `229`, `team-actions.test.ts:110-121`, `v096-properties.test.ts:222`, and the `seasonView` callers in `box-score.test.ts:52`, `clutch-view.test.ts:33,193` and `v093-courtesy.test.ts:145-168`.
   - _Requirements: 1.1, 1.2, 1.4, 1.6, 1.7, 1.8, 1.10, 31.2_
 
-- [ ] C3. Show the team season on screen, with no season for guests and offline as of the last sync
+- [x] C3. Show the team season on screen, with no season for guests and offline as of the last sync
+  - Done. Stats, the team dashboard and More → Export read the team season by team ID; `engine.teamFetchedAt`; guest season assertions moved to a signed-in team or `v13x-season-figures.test.ts`.
   - `StatsViews.tsx`, `TeamDashboard.tsx` and `exportSeason` in `App.tsx` read the team season by team ID. The name rules (`sameTeam`, `dashboardOpenGame`, the team Games filter) move to team ID.
   - Add the coverage note and `engine.teamFetchedAt` for the offline label.
   - Guests and Device_Teams get no season, with the sentence.
   - Move the guest season assertions in `stats-library.spec.ts:43`, `:69-150`, `:329` and `stats-clutch.spec.ts:22` to a signed-in team or to `seasonView` unit tests, keeping every figure. Change `:213` with D-79.
   - _Requirements: 1.3, 2.1, 2.2, 2.3, 3.1, 3.2, 30.1 to 30.7, 31.2_
 
-- [ ] C4. Pick the rolling lineup's source game by team ID, in D-99 order
+- [x] C4. Pick the rolling lineup's source game by team ID, in D-99 order
+  - Done. `previousFinal` by binding or device team, in `orderGames` order; `rolling-lineup.spec.ts` now scores the previous final for the team.
   - Change `previousFinal` (`rollingLineup.ts`) to use the team ID and `orderGames`, with no name match and no event-time tie-break.
   - Update `rolling-lineup.test.ts:74-91`.
   - _Requirements: 1.5, 1.7, 31.2_
 
-- [ ] C5. Label device-only teams and games, and add a game to its team (D-100)
+- [x] C5. Label device-only teams and games, and add a game to its team (D-100)
+  - Done. Labels in TEAMS, Playing for, Home and Stats; `gameActions.addToTeam` with `addTarget`; `linkGameToTeam` in `persistence.ts` links a library or open game after the confirmation. Needs the independent review (release-process Risky changes) before merge.
   - Show "On this device only" in TEAMS, Playing for, Home My teams and the Stats rows.
   - Add the "Add this game to <team>" case to `gameActions`, with cases in `v13x-game-actions.test.ts`.
   - The confirmation names the team and who will see the game. Link the game through `importLibrary`'s relink path for a library game, or `saveGame` plus `engine.assign` for the open game. The D-77 discarded check runs first.
   - Extend `import-to-team.spec.ts` where it asserts D-67.
   - _Requirements: 4.1, 4.2, 4.3, 4.4_
 
-- [ ] C6. Remove the parity report: `src/sync/gameParity.ts`, `tests/v09/gameParityFixtures.ts`, `tests/v09/game-parity-report.ts`, the parity cases in `game-index.test.ts:88-130`, and `docs/cloud/sync.md:172-176`. The index cases stay green.
+- [x] C6. Remove the parity report: `src/sync/gameParity.ts`, `tests/v09/gameParityFixtures.ts`, `tests/v09/game-parity-report.ts`, the parity cases in `game-index.test.ts:88-130`, and `docs/cloud/sync.md:172-176`. The index cases stay green.
   - _Requirements: 1.9_
+  - Done. The index cases use `tests/v09/gameIndexFixtures.ts`.
 
-- [ ] C7. Add the read-only listing script `scripts/ops/team-final-games.sh` (#124)
+- [x] C7. Add the read-only listing script `scripts/ops/team-final-games.sh` (#124)
+  - Done. 17 new `test-lib.sh` checks; the query ran on the local stack. Giovanni runs it against development.
   - It lists each team's counted Final games by year, with short ID, opponent and date, and flags same-date, same-opponent pairs.
   - It runs inside `BEGIN READ ONLY`, logs to `${SK_LOG_DIR:-/tmp/sk-ops}/team-final-games.log`, and prints no emails or keys.
   - Add its argument and output checks to `scripts/ops/test-lib.sh`.
   - _Requirements: 5.2_
 
-- [ ] C8. Add live pilot check 12 (#123)
+- [x] C8. Add live pilot check 12 (#123)
+  - Done. `season` group, `plan.test.ts` cases, CI version in `pilot-helpers.spec.ts`; the live run is part of R-v1.3.2.
   - Add `tests/pilot/scenarios/season.ts` and the `season` group in `tests/pilot/plan.ts`, with cases in `tests/pilot/plan.test.ts`.
   - Add the deterministic CI version to `tests/browser/pilot-helpers.spec.ts`, following check 11, and a line in the pilot README.
   - _Requirements: 5.1_
 
-- [ ] C9. Update the documentation
+- [x] C9. Update the documentation
+  - Done.
   - In `docs/project/domain-rules.md`, remove "Until WP-4 ships" from the Season and Last 5 rows.
   - In `docs/ux/design-system.md`, update the Stats and Team Dashboard paragraphs.
   - _Requirements: 1.6, 30.8_
+
+- [x] C10. The season and lists follow the team's cloud record on every device (D-105)
+  - Done. The three new tests failed on `b78766f` and pass; `seasonFetches`, the sync-cache fetch, `engine.seasonStates` and `withAcceptedCopies`; the coverage line is gone.
+  - Write first: `v13x-team-season.test.ts` cases for counted games this device does not hold and the `fetch` list; a `sync-engine.test.ts` case where a removed Final is fetched into the sync cache, stays out of the library and replays offline through `seasonStates`; a `v13x-team-season.spec.ts` case where a Final removed from this device still counts and lists, shows no "N of M" line, and a Captain discards it for the team from Stats.
+  - `teamSeasonGames` counts every Final cloud game of the team; the engine fetches the `fetch` games each sync; Stats, the team dashboard and the season CSV use those copies; the coverage line is removed.
+  - _Requirements: 1.1, 1.3, 3.1, D-105_
 
 ## D. `v1.3.3` WP-7 team screen, Home and return to scoring (#70, #72, #85, #71, #131)
 

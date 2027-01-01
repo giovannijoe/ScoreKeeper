@@ -2,7 +2,8 @@
 // No React, storage, clock, network or Server access: the caller supplies the teams and the
 // games this device holds, and (for the primary action) the capability mirror from
 // `src/sync/permissions.ts`. The Server remains the authority; these only choose what to offer.
-import type { LibraryGame, LibrarySummary } from './library.ts';
+import { orderGames } from './library.ts';
+import type { LibraryGame, LibrarySummary, TimeOf } from './library.ts';
 import { upcomingPlans } from './teams.ts';
 import type { ScheduledPlan, Team } from './teams.ts';
 import type { Role } from '../sync/gateway.ts';
@@ -33,6 +34,8 @@ export interface HomeSectionsInput {
   teams?: readonly HomeTeamInput[];
   /** Every game on this device (library records/games, including the open game when present). */
   games?: readonly DeviceGame[];
+  /** D-99: the time of the scheduled game each game was started from (`scheduledTimes`), for games on one date. */
+  timeOf?: TimeOf;
 }
 
 export interface UpcomingHomeGame {
@@ -41,7 +44,7 @@ export interface UpcomingHomeGame {
   plan: ScheduledPlan;
 }
 
-export type TeamBadge = 'Owner' | 'Captain' | 'Co-Captain' | 'Scorer' | 'Viewer' | 'On this device';
+export type TeamBadge = 'Owner' | 'Captain' | 'Co-Captain' | 'Scorer' | 'Viewer' | 'On this device only';
 
 export interface HomeTeam {
   team: TeamActionTeam;
@@ -76,18 +79,10 @@ export interface HomeSections {
 export const summaryOf = (game: DeviceGame): LibrarySummary =>
   'summary' in game ? game.summary : game;
 
-const savedAtOf = (game: DeviceGame): string =>
-  'summary' in game ? game.savedAt : game.savedAt ?? '';
-
 export const isFinalGame = (game: DeviceGame): boolean => summaryOf(game).status === 'complete';
 
-/** Newest first, the same date/savedAt/gameId order as the library's `sortGames`. */
-const recentFirst = (a: DeviceGame, b: DeviceGame): number => {
-  const sa = summaryOf(a), sb = summaryOf(b);
-  return sb.date.localeCompare(sa.date)
-    || savedAtOf(b).localeCompare(savedAtOf(a))
-    || sa.gameId.localeCompare(sb.gameId);
-};
+/** D-98, D-99: newest first in the library's `orderGames` order (date, then scheduled-game time, then game ID). */
+const recentFirst = (games: readonly DeviceGame[], timeOf?: TimeOf): DeviceGame[] => orderGames(games, timeOf);
 
 const upcomingFirst = (a: UpcomingHomeGame, b: UpcomingHomeGame): number =>
   a.plan.date.localeCompare(b.plan.date)
@@ -105,11 +100,11 @@ const ROLE_BADGE: Record<Role, TeamBadge> = {
 
 /**
  * Requirement 17.4 badge: the accountable Owner is shown as Owner, otherwise the
- * Team_Role. A Device_Team has no role and reads "On this device".
+ * Team_Role. A Device_Team has no role and reads "On this device only" (D-100).
  */
 export function teamBadge(input: Pick<HomeTeamInput, 'role' | 'isOwner' | 'deviceOnly'>): TeamBadge | null {
   if (input.isOwner) return 'Owner';
-  if (input.deviceOnly) return 'On this device';
+  if (input.deviceOnly) return 'On this device only';
   return input.role ? ROLE_BADGE[input.role] ?? null : null;
 }
 
@@ -125,8 +120,8 @@ export function homeSections(input: HomeSectionsInput = {}): HomeSections {
     .flatMap(({ team }) => upcomingPlans(team).map(plan => ({ teamId: team.teamId, teamName: team.name, plan })))
     .sort(upcomingFirst)
     .slice(0, 5);
-  const unfinished = games.filter(game => !isFinalGame(game)).sort(recentFirst);
-  const recent = games.filter(isFinalGame).sort(recentFirst).slice(0, 5);
+  const unfinished = recentFirst(games.filter(game => !isFinalGame(game)), input.timeOf);
+  const recent = recentFirst(games.filter(isFinalGame), input.timeOf).slice(0, 5);
   const myTeams: HomeTeam[] = teams.map(({ team, role = null, isOwner = false, deviceOnly = false }) => ({
     team,
     role,

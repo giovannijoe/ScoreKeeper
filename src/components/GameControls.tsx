@@ -20,6 +20,8 @@ type Props = {
   onScorer?: () => void;
   onSave: () => void;
   onDiscard: () => void;
+  /** D-100 (#69): offered for a device-only game whose name matches a cloud team the account can score for (gameActions). */
+  addToTeam?: { teamName: string; onAdd: () => void } | null;
   /** #84 (WP-3b): Discard follows the discard capability (src/sync/permissions.ts), not scoring authority: a Captain who follows a
    *  game may still discard it. `reason` names why it is unavailable. */
   discard: { disabled: boolean; reason: string | null };
@@ -49,7 +51,7 @@ export function ControlIcon({ name }: { name: keyof typeof icons }) {
   </svg>;
 }
 
-export function GameControls({ state, disabled, readOnly, run, now, initialEnd, onClose, onSave, onDiscard, discard,
+export function GameControls({ state, disabled, readOnly, run, now, initialEnd, onClose, onSave, onDiscard, addToTeam, discard,
   onEarly, onScorer, header, board, navigation, error }: Props) {
   const discardReasonId = useId();
   const c = state.config, v = state.view, g = c.league.gameplay, t = v.control.timer, remaining = timerRemainingMs(t, now);
@@ -111,6 +113,7 @@ export function GameControls({ state, disabled, readOnly, run, now, initialEnd, 
           </div>
           <div className="control-files">
             <button className="quiet small" onClick={onSave}>Save game file</button>
+            {addToTeam && <button className="quiet small" onClick={addToTeam.onAdd}>Add this game to {addToTeam.teamName}</button>}
             <button className="quiet small" disabled={discard.disabled} aria-describedby={discard.reason ? discardReasonId : undefined} onClick={onDiscard}>Discard this game</button>
           </div>
           {discard.reason && <p id={discardReasonId} className="muted">{discard.reason}</p>}

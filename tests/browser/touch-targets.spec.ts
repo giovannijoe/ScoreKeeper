@@ -7,7 +7,8 @@ import { finishOurHalf, fixture, play, SEASON_GAMES, seasonGame } from './fixtur
 import { dialog, freezeClock, gameTab, openGame, openGameStats, openWithLibrary, tap } from './support.ts';
 import { withBases } from '../v05/helpers.ts';
 import type { GameState } from '../../src/domain/types.ts';
-import { allow, device, email, signIn } from './cloud-support.ts';
+import { allow, device, email, nextSeq, signIn } from './cloud-support.ts';
+import { openCloudSeason, teamWithGames } from './v13x-support.ts';
 import { expectContrast, expectStructural, expectWithinFirstScreen } from './structural.ts';
 
 const VIEWPORTS = [{ width: 360, height: 800 }, { width: 390, height: 844 }, { width: 412, height: 915 }];
@@ -173,7 +174,8 @@ for (const viewport of VIEWPORTS) {
       await reach(page, play(fixture(), 'K'));
       await page.getByRole('navigation', { name: 'Game views' }).getByRole('button', { name: 'More', exact: true }).click();
       const hits = await expectTouchable(page, 'main');
-      expect(hits.filter(h => /CSV|Back up all games|Set up a new game/.test(h.label)).length).toBeGreaterThanOrEqual(6); // v0.8.1: Export view
+      // v0.8.1: Export view. D-87: signed out there is no Season stats CSV, so three CSVs, Back up all games and Set up a new game.
+      expect(hits.filter(h => /CSV|Back up all games|Set up a new game/.test(h.label)).length).toBeGreaterThanOrEqual(5);
     });
 
     test('Setup: steppers, Away / Home, switches, ⋮ menus and the sticky Next', async ({ page }) => {
@@ -217,12 +219,8 @@ for (const viewport of VIEWPORTS) {
       await gameTab(page, 'Box Score').click();
       const box = await expectTouchable(page, 'main');
       expect(box.some(h => h.label.includes('More columns'))).toBe(true);
+      // D-87: signed out there is no season; the Season controls are probed on a cloud team's season in the next test.
       await openGameStats(page);
-      await tap(page, 'Season', { exact: true });
-      const season = await expectTouchable(page, 'main');
-      for (const name of ['Season', 'Games', 'Name or number', 'All players', 'Min 10 PA', 'Exclude Call-ups', 'Last 5 games', 'AVG', 'RBI', 'High to low']) expect(season.some(h => h.label.includes(name)), name).toBe(true);
-      expect(season.filter(h => h.label.startsWith('button.leader-row'))).toHaveLength(5);
-      expect(season.filter(h => h.label.startsWith('button.game-row'))).toHaveLength(0);
       await tap(page, 'Games', { exact: true });
       const games = await expectTouchable(page, 'main');
       expect(games.filter(h => h.label.startsWith('button.game-row')).length).toBe(4);
@@ -233,6 +231,21 @@ for (const viewport of VIEWPORTS) {
       await tap(page, 'Game file', { exact: true });
       const file = await expectTouchable(page, 'main');
       expect(file.some(h => h.label.includes('Save game file')), 'Save game file').toBe(true);
+    });
+    test('Stats: the Season controls and leaderboard of a cloud team’s season (D-87)', async ({ browser }) => {
+      test.setTimeout(150_000);
+      const run = `${Date.now().toString(36)}-${nextSeq()}`;
+      const { page, context } = await device(browser, viewport);
+      try {
+        await teamWithGames(page, email('touch-season'), 'Sunday Sluggers', SEASON_GAMES.map(spec => seasonGame({ ...spec, id: `${spec.id}-touch-${run}` })));
+        await openCloudSeason(page, 'Sunday Sluggers');
+        const season = await expectTouchable(page, 'main');
+        for (const name of ['Season', 'Games', 'Name or number', 'All players', 'Min 10 PA', 'Exclude Call-ups', 'Last 5 games', 'AVG', 'RBI', 'High to low']) expect(season.some(h => h.label.includes(name)), name).toBe(true);
+        expect(season.filter(h => h.label.startsWith('button.leader-row'))).toHaveLength(5);
+        expect(season.filter(h => h.label.startsWith('button.game-row'))).toHaveLength(0);
+      } finally {
+        await context.close();
+      }
     });
   });
 }

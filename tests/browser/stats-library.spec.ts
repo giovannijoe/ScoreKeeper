@@ -2,10 +2,12 @@
 // Games are loaded through the real Restore control; a restored game replaces the active one, which must stay in the library.
 // Expected season figures are computed here from each game's own official box score, so the test checks the app's sums, not its code path.
 import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import type { BrowserContext, Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { backup, fixture, play, SEASON_GAMES, seasonGame } from './fixtures.ts';
 import { freezeClock, gameTab, openGame, openGameStats, openWithLibrary, statsRow, storedActiveId, storedGame, tap } from './support.ts';
+import { device, email, nextSeq } from './cloud-support.ts';
+import { openCloudSeason, teamWithGames } from './v13x-support.ts';
 import { withBases } from '../v05/helpers.ts';
 import { officialProjection } from '../../src/domain/export.ts';
 import { currentBatter, rates } from '../../src/domain/engine.ts';
@@ -52,8 +54,9 @@ test.describe('v0.8.0 Stats views', () => {
     expect((await statsRow(page, 'Mike')).R).toBe('1');
     await openGameStats(page);
     await expect(page.getByRole('group', { name: 'Stats views' }).getByRole('button')).toHaveText(['Season', 'Games']);
-    await expect(view(page, 'Season')).toHaveAttribute('aria-pressed', 'true');
-    await expect(view(page, 'Games')).toBeVisible();
+    // D-87: signed out there is no season, so Stats opens Games; Season says where season statistics come from.
+    await expect(view(page, 'Games')).toHaveAttribute('aria-pressed', 'true');
+    await expect(view(page, 'Season')).toBeVisible();
   });
 
   test('a finished game keeps its final Box Score on the game navigation', async ({ page }) => {
@@ -64,91 +67,6 @@ test.describe('v0.8.0 Stats views', () => {
     await expect(page.locator('.game-detail-line')).toContainText('Final · Loss 2–6');
     await expect(page.getByRole('region', { name: 'Game batting totals' })).toBeVisible();
     await expect(page.getByRole('group', { name: 'Stats views' })).toHaveCount(0);
-  });
-
-  test('Season: games, record, runs per game and team OBP from every saved game of this team and year', async ({ page }) => {
-    await library(page); await view(page, 'Season').click();
-    const card = page.getByRole('region', { name: 'Season summary' });
-    await expect(card).toContainText('Sunday Sluggers · 2026 season');
-    const all = ALL(), done = all.filter(g => g.view.status === 'complete'), runs = done.reduce((n, g) => n + (g.view.control.ended?.official.us ?? g.view.score.us), 0);
-    expect(done).toHaveLength(3);
-    const kpi = (label: string) => card.locator('dl > div', { has: page.locator('dt', { hasText: label }) }).locator('dd');
-    await expect(kpi('Games')).toHaveText('4');
-    await expect(kpi('Record')).toHaveText('2–1');
-    await expect(kpi('Runs / G')).toHaveText((runs / 3).toFixed(1)); // finished games only, like the record
-    const team = all.flatMap(g => Object.values(officialProjection(g).stats)).reduce((t, s) => ({ H: t.H + s.H, BB: t.BB + s.BB, AB: t.AB + s.AB, SF: t.SF + s.SF }), { H: 0, BB: 0, AB: 0, SF: 0 });
-    await expect(kpi('Team OBP')).toHaveText(formatRate((team.H + team.BB) / (team.AB + team.BB + team.SF)));
-    await expect(card).toContainText(`${runs} runs scored`); await expect(card).toContainText('in 3 finished games');
-    await expect(card).toContainText('1 in progress (not in the record or runs)');
-  });
-
-  test('Season batting: each player’s line is the sum of their games; AVG and OBP follow from it', async ({ page }) => {
-    await library(page); await view(page, 'Season').click();
-    await page.getByRole('button', { name: 'More columns', exact: true }).click();
-    for (const name of ['Mike', 'Giovanni', 'Chris']) {
-      const want = seasonOf(ALL(), name), r = rates(want), row = await seasonRow(page, name);
-      expect(row, name).toMatchObject({ GP: String(want.G), PA: String(want.PA), AB: String(want.AB), R: String(want.R), H: String(want.H), '2B': String(want['2B']), '3B': String(want['3B']), HR: String(want.HR_F + want.HR_I), RBI: String(want.RBI), BB: String(want.BB), AVG: formatRate(r.AVG), OBP: formatRate(r.OBP) });
-    }
-  });
-
-  test('Leaders: the measure chips re-rank the top five; the bar is decoration only', async ({ page }) => {
-    await library(page); await view(page, 'Season').click();
-    const rows = page.locator('.leader-list > li');
-    await expect(rows).toHaveCount(5);
-    const hits = ['Mike', 'Giovanni', 'Chris', 'Alex', 'Taylor', 'Jordan', 'Sam', 'Riley', 'Morgan', 'Casey'].map(n => ({ n, h: seasonOf(ALL(), n).H })).filter(x => x.h > 0).sort((a, b) => b.h - a.h || a.n.localeCompare(b.n));
-    await page.getByRole('group', { name: 'Leader measure' }).getByRole('button', { name: 'H', exact: true }).click();
-    await expect(rows.first().locator('.leader-name')).toContainText(hits[0].n);
-    await expect(rows.first().locator('.leader-value')).toHaveText(String(hits[0].h));
-    await expect(page.locator('.leader-bar').first()).toHaveAttribute('aria-hidden', 'true');
-  });
-
-  test('Season batting sorts numerically and both player controls open the opponent breakdown', async ({ page }) => {
-    await library(page);
-    const table = page.getByRole('region', { name: 'Season batting totals' });
-    const ops = table.getByRole('columnheader', { name: 'OPS' });
-    await expect(page.getByRole('combobox', { name: 'Sort by', exact: true })).toHaveValue('OPS');
-    await expect(ops).toHaveAttribute('aria-sort', 'descending');
-    const firstOps = async () => Number(await table.getByRole('row').nth(1).getByRole('cell').last().innerText());
-    const descending = await firstOps();
-    await page.getByRole('button', { name: 'High to low' }).click();
-    await expect(ops).toHaveAttribute('aria-sort', 'ascending');
-    expect(await firstOps()).toBeLessThan(descending);
-    await page.getByRole('combobox', { name: 'Sort by', exact: true }).selectOption('H');
-    await expect(table.getByRole('columnheader', { name: 'H', exact: true })).toHaveAttribute('aria-sort', 'descending');
-
-    const mike = table.getByRole('button', { name: /^Mike\b/ });
-    await mike.click();
-    const detail = page.getByRole('dialog', { name: /^Mike\b/ });
-    const owls = detail.getByRole('row', { name: /^Northside Owls\b/ });
-    await expect(owls.getByRole('cell').first()).toHaveText(formatRate(rates(seasonOf([current()], 'Mike')).OPS));
-    await expect(detail.getByRole('rowheader', { name: 'Total' })).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(mike).toBeFocused();
-    const leader = page.getByRole('region', { name: 'Season leaders' }).getByRole('list').getByRole('button').first();
-    await leader.click();
-    await expect(page.getByRole('dialog').getByRole('heading', { name: 'Batting splits by opponent' })).toBeVisible();
-    await page.getByRole('button', { name: 'Cancel and close' }).click();
-    await expect(leader).toBeFocused();
-    await expect(page.getByRole('heading', { name: 'Recent games' })).toHaveCount(0);
-  });
-
-  test('Filters: search, Min 10 PA and Last 5 games narrow the list; All players resets; Women (F) only for coed seasons', async ({ page }) => {
-    await library(page); await view(page, 'Season').click();
-    const filters = page.getByRole('group', { name: 'Player filters' });
-    await expect(filters.getByRole('button', { name: 'Women (F)' })).toHaveCount(0);
-    const rows = page.locator('table.season-table tbody tr');
-    const total = await rows.count();
-    await page.getByLabel('Search players').fill('gio');
-    await expect(rows).toHaveCount(1); await expect(rows.first()).toContainText('Giovanni');
-    await filters.getByRole('button', { name: 'All players' }).click();
-    await expect(page.getByLabel('Search players')).toHaveValue(''); await expect(rows).toHaveCount(total);
-    await filters.getByRole('button', { name: 'Min 10 PA' }).click();
-    await expect(filters.getByRole('button', { name: 'Min 10 PA' })).toHaveAttribute('aria-pressed', 'true');
-    const qualified = ['Mike', 'Giovanni', 'Chris', 'Alex', 'Taylor', 'Jordan', 'Sam', 'Riley', 'Morgan', 'Casey'].filter(n => seasonOf(ALL(), n).PA >= 10);
-    await expect(rows).toHaveCount(qualified.length);
-    await filters.getByRole('button', { name: 'Min 10 PA' }).click();
-    await filters.getByRole('button', { name: 'Last 5 games' }).click();
-    await expect(page.getByRole('region', { name: 'Season summary' })).toContainText('last 4'); // only four games exist
   });
 
   test('Games: newest first with results; filter chips and search; the current game is marked', async ({ page }) => {
@@ -213,17 +131,19 @@ test.describe('v0.8.0 Stats views', () => {
     await expect(gameTab(page, 'Box Score')).toHaveAttribute('aria-pressed', 'true');
   });
 
-  test('the game being scored stays current: a new play shows in Season at once', async ({ page }) => {
+  test('the game being scored stays current: a new play shows on the game at once, and signed out there is no season (D-79, D-87)', async ({ page }) => {
     await library(page);
     await gameTab(page, 'Score').click(); await tap(page, /^1B/); await expect(page.getByText('● Saved on this device')).toBeVisible();
-    await openGameStats(page); await view(page, 'Season').click();
     const now = current(), batter = now.config.roster.find(p => p.id === currentBatter(now))!.name;
-    const other = now.config.roster.find(p => p.name !== batter && seasonOf(ALL(), p.name).PA > 0)!.name;
-    expect((await seasonRow(page, batter)).H, `${batter} hit the single`).toBe(String(seasonOf(ALL(), batter).H + 1));
-    expect((await seasonRow(page, other)).H).toBe(String(seasonOf(ALL(), other).H));
+    const other = now.config.roster.find(p => p.name !== batter && (officialProjection(now).stats[p.id]?.H ?? 0) > 0)!.name;
+    await gameTab(page, 'Box Score').click();
+    expect((await statsRow(page, batter)).H, `${batter} hit the single`).toBe(String((officialProjection(now).stats[now.config.roster.find(p => p.name === batter)!.id]?.H ?? 0) + 1));
+    expect((await statsRow(page, other)).H).toBe(String(officialProjection(now).stats[now.config.roster.find(p => p.name === other)!.id].H));
+    await openGameStats(page); await view(page, 'Season').click();
+    await expect(page.getByRole('region', { name: 'Season' })).toContainText('Season statistics are for cloud teams.');
+    await expect(page.locator('table.season-table')).toHaveCount(0);
   });
 });
-
 test.describe('v0.8.0 library from Setup', () => {
   test('after "Set up a new game" the previous game is kept and browser Back returns from Stats to Setup', async ({ page }) => {
     await freezeClock(page); await openGame(page, current());
@@ -232,7 +152,8 @@ test.describe('v0.8.0 library from Setup', () => {
     await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
     await tap(page, 'Season stats and past games (1)');
     await expect(page.getByRole('group', { name: 'Stats views' }).getByRole('button')).toHaveText(['Season', 'Games']);
-    await expect(page.getByRole('region', { name: 'Season summary' })).toContainText('Sunday Sluggers · 2026 season');
+    await view(page, 'Season').click();
+    await expect(page.getByRole('region', { name: 'Season' })).toContainText('Season statistics are for cloud teams.'); // D-87
     await view(page, 'Games').click(); await tap(page, /^@ Northside Owls/);
     const gamePage = page.getByRole('region', { name: 'Game page' });
     await expect(gamePage.getByRole('button', { name: 'Discard from this device' })).toBeVisible(); // v0.8.1: the game left in the slot can be discarded too
@@ -281,8 +202,6 @@ test.describe('v0.8.0 Stats at 360 x 800 with 200 % text', () => {
   test.use({ viewport: { width: 360, height: 800 } });
   const big = (page: Page) => page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
   const steps: [string, (page: Page) => Promise<void>][] = [
-    ['Season', async p => { await view(p, 'Season').click(); }],
-    ['Season, Women filter off, measure HR', async p => { await view(p, 'Season').click(); await p.getByRole('group', { name: 'Leader measure' }).getByRole('button', { name: 'HR', exact: true }).click(); }],
     ['Games', async p => { await view(p, 'Games').click(); }],
     ['a past game', async p => { await view(p, 'Games').click(); await tap(p, /^vs Riverside Rally/); }],
   ];
@@ -341,32 +260,20 @@ for (const width of [360, 390]) {
     await expect(help).toContainText('BB2');
     await page.keyboard.press('Escape');
     await expect(help).toBeHidden();
-    for (const scope of ['Game', 'Season']) {
-      if (scope === 'Season') {
-        await openGameStats(page); await view(page, 'Games').click();
-        await view(page, 'Season').press('Enter');
-        await expect(view(page, 'Season')).toBeFocused();
-      }
+    // D-87: the Season half of this check runs on a cloud team's season (the signed-in block below).
+    for (const scope of ['Game']) {
       const region = page.getByRole('region', { name: `${scope} batting totals` });
       const headers = region.getByRole('columnheader');
-      const compact = scope === 'Game'
-        ? ['Player', 'AB', 'R', 'H', 'RBI', 'BB', 'SO']
-        : ['Player', 'GP', 'H', 'R', 'RBI', 'OBP', 'OPS'];
+      const compact = ['Player', 'AB', 'R', 'H', 'RBI', 'BB', 'SO'];
       await expect(headers).toHaveText(compact);
       expect(await region.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
       await tap(page, 'More columns');
-      if (scope === 'Game') {
-        await expect(headers).toHaveText([...compact, 'PA', 'BB2', '2B', '3B', 'HR', 'HR(F)', 'HR(I)', 'SF', 'GIDP', 'TB']);
-        await expect(region.getByRole('row', { name: /^TEAM/ }).getByRole('cell')).toHaveText(
-          ['3', '2', '2', '2', '0', '1', '3', '0', '0', '0', '1', '0', '1', '0', '0', '5']);
-        const summary = page.getByLabel('Batting summary');
-        await expect(summary).toContainText('Giovanni 1');
-        await expect(summary).toContainText('Giovanni 4, Mike 1');
-      } else {
-        await expect(region.getByRole('columnheader', { name: 'AVG', exact: true })).toBeVisible();
-        await expect(headers).toHaveText(['Player', 'GP', 'PA', 'AB', 'R', 'H', '2B', '3B', 'HR', 'RBI', 'BB', 'SO',
-          'SF', 'GIDP', 'TB', 'BB2', 'HR(F)', 'HR(I)', 'AVG', 'OBP', 'SLG', 'OPS']);
-      }
+      await expect(headers).toHaveText([...compact, 'PA', 'BB2', '2B', '3B', 'HR', 'HR(F)', 'HR(I)', 'SF', 'GIDP', 'TB']);
+      await expect(region.getByRole('row', { name: /^TEAM/ }).getByRole('cell')).toHaveText(
+        ['3', '2', '2', '2', '0', '1', '3', '0', '0', '0', '1', '0', '1', '0', '0', '5']);
+      const summary = page.getByLabel('Batting summary');
+      await expect(summary).toContainText('Giovanni 1');
+      await expect(summary).toContainText('Giovanni 4, Mike 1');
       expect(await region.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
       await tap(page, 'Fewer columns');
@@ -374,3 +281,148 @@ for (const width of [360, 390]) {
     }
   });
 }
+// D-87 (WP-4): season statistics are a cloud team's, so these Season tests run signed in, on a team whose cloud record holds the three
+// past games (imported to the team, D-67). The expected figures are computed from the counted games as before; the live game is no
+// longer part of a season (D-79), and its four-game figures stay in tests/v09/v13x-season-figures.test.ts.
+test.describe('v0.8.0 Stats views: a cloud team’s season (D-87)', () => {
+  test.describe.configure({ mode: 'serial' });
+  const team = 'Sunday Sluggers', run = `${Date.now().toString(36)}-${nextSeq()}`;
+  let context: BrowserContext, page: Page;
+  test.beforeAll(async ({ browser }) => {
+    test.setTimeout(150_000);
+    ({ context, page } = await device(browser));
+    await teamWithGames(page, email('stats-season'), team, PAST.map(g => ({ ...g, config: { ...g.config, id: `${g.config.id}-${run}` } })));
+  });
+  test.afterAll(async () => { await context?.close(); });
+  const season = () => openCloudSeason(page, team);
+  test('Season: games, record, runs per game and team OBP from the team’s Final games (D-79: a live game is not in the season)', async () => {
+    await season();
+    const card = page.getByRole('region', { name: 'Season summary' });
+    await expect(card).toContainText('Sunday Sluggers · 2026 season');
+    const all = PAST, done = all.filter(g => g.view.status === 'complete'), runs = done.reduce((n, g) => n + (g.view.control.ended?.official.us ?? g.view.score.us), 0);
+    expect(done).toHaveLength(3);
+    const kpi = (label: string) => card.locator('dl > div', { has: page.locator('dt', { hasText: label }) }).locator('dd');
+    await expect(kpi('Games')).toHaveText('3'); // D-79; with the live game it was 4 (v13x-season-figures.test.ts)
+    await expect(kpi('Record')).toHaveText('2–1');
+    await expect(kpi('Runs / G')).toHaveText((runs / 3).toFixed(1)); // finished games only, like the record
+    const team = all.flatMap(g => Object.values(officialProjection(g).stats)).reduce((t, s) => ({ H: t.H + s.H, BB: t.BB + s.BB, AB: t.AB + s.AB, SF: t.SF + s.SF }), { H: 0, BB: 0, AB: 0, SF: 0 });
+    await expect(kpi('Team OBP')).toHaveText(formatRate((team.H + team.BB) / (team.AB + team.BB + team.SF)));
+    await expect(card).toContainText(`${runs} runs scored`); await expect(card).toContainText('in 3 finished games');
+    await expect(card).not.toContainText('in progress'); // D-79: the live game shows on the game, never in the season
+  });
+
+  test('Season batting: each player’s line is the sum of their games; AVG and OBP follow from it', async () => {
+    await season();
+    await page.getByRole('button', { name: 'More columns', exact: true }).click();
+    for (const name of ['Mike', 'Giovanni', 'Chris']) {
+      const want = seasonOf(PAST, name), r = rates(want), row = await seasonRow(page, name);
+      expect(row, name).toMatchObject({ GP: String(want.G), PA: String(want.PA), AB: String(want.AB), R: String(want.R), H: String(want.H), '2B': String(want['2B']), '3B': String(want['3B']), HR: String(want.HR_F + want.HR_I), RBI: String(want.RBI), BB: String(want.BB), AVG: formatRate(r.AVG), OBP: formatRate(r.OBP) });
+    }
+  });
+
+  test('Leaders: the measure chips re-rank the top five; the bar is decoration only', async () => {
+    await season();
+    const rows = page.locator('.leader-list > li');
+    await expect(rows).toHaveCount(5);
+    const hits = ['Mike', 'Giovanni', 'Chris', 'Alex', 'Taylor', 'Jordan', 'Sam', 'Riley', 'Morgan', 'Casey'].map(n => ({ n, h: seasonOf(PAST, n).H })).filter(x => x.h > 0).sort((a, b) => b.h - a.h || a.n.localeCompare(b.n));
+    await page.getByRole('group', { name: 'Leader measure' }).getByRole('button', { name: 'H', exact: true }).click();
+    await expect(rows.first().locator('.leader-name')).toContainText(hits[0].n);
+    await expect(rows.first().locator('.leader-value')).toHaveText(String(hits[0].h));
+    await expect(page.locator('.leader-bar').first()).toHaveAttribute('aria-hidden', 'true');
+  });
+
+  test('Season batting sorts numerically and both player controls open the opponent breakdown', async () => {
+    await season();
+    const table = page.getByRole('region', { name: 'Season batting totals' });
+    const ops = table.getByRole('columnheader', { name: 'OPS' });
+    await expect(page.getByRole('combobox', { name: 'Sort by', exact: true })).toHaveValue('OPS');
+    await expect(ops).toHaveAttribute('aria-sort', 'descending');
+    const firstOps = async () => Number(await table.getByRole('row').nth(1).getByRole('cell').last().innerText());
+    const descending = await firstOps();
+    await page.getByRole('button', { name: 'High to low' }).click();
+    await expect(ops).toHaveAttribute('aria-sort', 'ascending');
+    expect(await firstOps()).toBeLessThan(descending);
+    await page.getByRole('combobox', { name: 'Sort by', exact: true }).selectOption('H');
+    await expect(table.getByRole('columnheader', { name: 'H', exact: true })).toHaveAttribute('aria-sort', 'descending');
+
+    const mike = table.getByRole('button', { name: /^Mike\b/ });
+    await mike.click();
+    const detail = page.getByRole('dialog', { name: /^Mike\b/ });
+    const hawks = detail.getByRole('row', { name: /^Harbour Hawks\b/ });
+    await expect(hawks.getByRole('cell').first()).toHaveText(formatRate(rates(seasonOf([PAST[2]], 'Mike')).OPS));
+    await expect(detail.getByRole('rowheader', { name: 'Total' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(mike).toBeFocused();
+    const leader = page.getByRole('region', { name: 'Season leaders' }).getByRole('list').getByRole('button').first();
+    await leader.click();
+    await expect(page.getByRole('dialog').getByRole('heading', { name: 'Batting splits by opponent' })).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel and close' }).click();
+    await expect(leader).toBeFocused();
+    await expect(page.getByRole('heading', { name: 'Recent games' })).toHaveCount(0);
+  });
+
+  test('Filters: search, Min 10 PA and Last 5 games narrow the list; All players resets; Women (F) only for coed seasons', async () => {
+    await season();
+    const filters = page.getByRole('group', { name: 'Player filters' });
+    await expect(filters.getByRole('button', { name: 'Women (F)' })).toHaveCount(0);
+    const rows = page.locator('table.season-table tbody tr');
+    const total = await rows.count();
+    await page.getByLabel('Search players').fill('gio');
+    await expect(rows).toHaveCount(1); await expect(rows.first()).toContainText('Giovanni');
+    await filters.getByRole('button', { name: 'All players' }).click();
+    await expect(page.getByLabel('Search players')).toHaveValue(''); await expect(rows).toHaveCount(total);
+    await filters.getByRole('button', { name: 'Min 10 PA' }).click();
+    await expect(filters.getByRole('button', { name: 'Min 10 PA' })).toHaveAttribute('aria-pressed', 'true');
+    const qualified = ['Mike', 'Giovanni', 'Chris', 'Alex', 'Taylor', 'Jordan', 'Sam', 'Riley', 'Morgan', 'Casey'].filter(n => seasonOf(PAST, n).PA >= 10);
+    await expect(rows).toHaveCount(qualified.length);
+    await filters.getByRole('button', { name: 'Min 10 PA' }).click();
+    await filters.getByRole('button', { name: 'Last 5 games' }).click();
+    await expect(page.getByRole('region', { name: 'Season summary' })).toContainText('last 3'); // only three Final games exist (four with the live game: v13x-season-figures.test.ts)
+  });
+
+  for (const [name, step] of [
+    ['Season', async () => {}],
+    ['Season, Women filter off, measure HR', async () => { await page.getByRole('group', { name: 'Leader measure' }).getByRole('button', { name: 'HR', exact: true }).click(); }],
+  ] as const) {
+    test(`360 x 800 with 200 % text, ${name}: no word breaks and no sideways scrolling`, async () => {
+      await page.setViewportSize({ width: 360, height: 800 });
+      await season();
+      await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+      try {
+        await step();
+        await page.evaluate(() => document.fonts.ready);
+        expect(await brokenWords(page)).toEqual([]);
+        expect(await sideways(page)).toBe(0);
+      } finally {
+        await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+        await page.setViewportSize({ width: 390, height: 844 });
+      }
+    });
+  }
+  for (const width of [360, 390]) {
+    test(`Compact batting at ${width}px keeps game counts and season rates visible and contains extra columns (Season)`, async () => {
+      await page.setViewportSize({ width, height: width === 360 ? 800 : 844 });
+      try {
+        await season();
+        await view(page, 'Games').click();
+        await view(page, 'Season').press('Enter');
+        await expect(view(page, 'Season')).toBeFocused();
+        const region = page.getByRole('region', { name: 'Season batting totals' });
+        const headers = region.getByRole('columnheader');
+        const compact = ['Player', 'GP', 'H', 'R', 'RBI', 'OBP', 'OPS'];
+        await expect(headers).toHaveText(compact);
+        expect(await region.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+        await tap(page, 'More columns');
+        await expect(region.getByRole('columnheader', { name: 'AVG', exact: true })).toBeVisible();
+        await expect(headers).toHaveText(['Player', 'GP', 'PA', 'AB', 'R', 'H', '2B', '3B', 'HR', 'RBI', 'BB', 'SO',
+          'SF', 'GIDP', 'TB', 'BB2', 'HR(F)', 'HR(I)', 'AVG', 'OBP', 'SLG', 'OPS']);
+        expect(await region.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+        await tap(page, 'Fewer columns');
+        await expect(headers).toHaveText(compact);
+      } finally {
+        await page.setViewportSize({ width: 390, height: 844 });
+      }
+    });
+  }
+});

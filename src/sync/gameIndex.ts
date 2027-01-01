@@ -117,7 +117,7 @@ export function shownLifecycle(
 export const reopenedCopy = (entry: Parameters<typeof shownLifecycle>[0], localFinal: boolean): boolean =>
   localFinal && shownLifecycle(entry, true) === 'live';
 /** D-104: a library summary as the lists show it. A reopened game is listed as in progress; nothing else changes. For lists only:
- *  season statistics keep the copy's own summary until D-79 ships (#68). */
+ *  a cloud team's season reads the row's lifecycle itself (src/sync/teamSeason.ts, D-79), so a reopened game leaves it until Final. */
 export function shownSummary<T extends Pick<LibrarySummary, 'status' | 'result'>>(summary: T, entry: Parameters<typeof shownLifecycle>[0]): T {
   return summary.status === 'complete' && reopenedCopy(entry, true) ? { ...summary, status: 'active', result: 'live' } : summary;
 }

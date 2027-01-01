@@ -7,7 +7,7 @@ import { gameIndex, reopenedCopy, showsAsStarted, shownLifecycle, shownSummary }
 import type { GameIndexInput, LocalCopy } from '../../src/sync/gameIndex.ts';
 import { homeSections } from '../../src/domain/teamActions.ts';
 import type { LibrarySummary } from '../../src/domain/library.ts';
-import { CLOUD, row } from './gameParityFixtures.ts';
+import { CLOUD, row } from './gameIndexFixtures.ts';
 const ME = { userId: 'u-me', deviceId: 'd-me' };
 const copy = (gameId: string, over: Partial<LocalCopy> = {}): LocalCopy => ({ gameId, plays: 30, final: true, open: false, unsent: 0, ...over });
 const index = (over: Partial<GameIndexInput>) => gameIndex({ rows: [], local: [], conflicts: new Set(), plans: [], device: ME, ...over });

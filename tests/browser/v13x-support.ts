@@ -3,7 +3,10 @@
 // contracts that the requirements fix (design-system section 10); renaming one changes these helpers and the requirements together.
 import { expect } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
-import { allow, makeTeam, openAccount, pill, signIn } from './cloud-support.ts';
+import { allow, cloudEvents, makeTeam, openAccount, pill, signIn } from './cloud-support.ts';
+import { backupJson } from '../../src/domain/export.ts';
+import { libraryExportJson } from '../../src/domain/library.ts';
+import type { GameState } from '../../src/domain/types.ts';
 import { toConfirm, toLineup } from './setup-helpers.ts';
 import { dialog, tap } from './support.ts';
 
@@ -160,3 +163,37 @@ export async function expectNoDialog(page: Page, during: () => Promise<void>) {
   await expect(page.getByRole('dialog')).toHaveCount(0);
 }
 export const listItem = (list: Locator, text: string | RegExp) => list.getByRole('listitem').filter({ hasText: text });
+/** v1.3.2 (D-87): a games file for "Import games (JSON)". */
+export const gamesFile = (games: readonly GameState[]) => ({ name: 'games.json', mimeType: 'application/json',
+  buffer: Buffer.from(libraryExportJson(games.map(g => ({ gameId: g.config.id, savedAt: '2026-11-20T12:00:00.000Z', json: backupJson(g) })), '2026-11-20T12:00:00.000Z')) });
+/** v1.3.2 (D-87): a signed-in League Admin with a cloud team whose record holds `games` (imported from the team's Games, D-67), synced,
+ *  so the team's season counts them. Game IDs must be unique to the run: the cloud simulator is shared by every spec. */
+export async function teamWithGames(page: Page, address: string, team: string, games: readonly GameState[]) {
+  await allow(page, address);
+  await signIn(page, address);
+  await makeTeam(page, team);
+  await syncNow(page);
+  await expect(pill(page)).toHaveText('Cloud Saved', { timeout: 30_000 });
+  await openTeamFromHome(page, team);
+  await teamSection(page, 'Games').click();
+  await page.getByLabel('Import games (JSON)').setInputFiles(gamesFile(games));
+  await expect(page.getByRole('status').filter({ hasText: /^Imported / })).toContainText(`${games.length} added to ${team}`);
+  for (const g of games) await expect.poll(() => cloudEvents(page, g.config.id), { timeout: 30_000 }).toBe(g.events.length);
+  await syncNow(page);
+  await expect(pill(page)).toHaveText('Cloud Saved', { timeout: 30_000 });
+}
+/** v1.3.2 (D-87): Stats on the cloud team's season for `year`, by the picker entry "<team> · <year> (N games)" when there is a picker. */
+export async function openCloudSeason(page: Page, team: string, year = '2026') {
+  // Through Home, so Stats opens fresh (filters, sort and category reset) even when it is already showing.
+  await page.evaluate(() => { window.location.hash = '#/home'; });
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+  await page.evaluate(() => { window.location.hash = '#/stats'; });
+  const picker = page.getByLabel('Team and season');
+  await expect(picker.or(page.locator('.season-name'))).toBeVisible();
+  if (await picker.isVisible()) {
+    const option = picker.locator('option').filter({ hasText: new RegExp(`^${escapeRe(team)} · ${year} \\(\\d+ games?\\)$`, 'u') });
+    await picker.selectOption((await option.getAttribute('value'))!);
+  }
+  await statsView(page, 'Season').click();
+  await expect(page.getByRole('region', { name: 'Season summary' })).toBeVisible({ timeout: 30_000 });
+}

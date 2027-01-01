@@ -3,7 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGame } from '../../src/domain/engine.ts';
 import { backupJson, importBackup, officialProjection } from '../../src/domain/export.ts';
-import { filterGames, formatRate, isContinuation, leaders, libraryGames, libraryKey, personKey, libraryRecord, matchup, NO_FILTER, opponentViews, readLibraryRecord, seasonKey, seasons, seasonView, sortGames, summarize } from '../../src/domain/library.ts';
+import { filterGames, formatRate, isContinuation, leaders, libraryGames, libraryKey, personKey, libraryRecord, matchup, NO_FILTER, opponentViews, readLibraryRecord, orderGames, scheduledTimes, seasonCsv, seasonKey, seasons, seasonView, summarize } from '../../src/domain/library.ts';
+import { nameSeason } from '../v09/seasonScope.ts';
 import type { LibraryGame } from '../../src/domain/library.ts';
 import type { GameConfig, GameState, Outcome } from '../../src/domain/types.ts';
 import { draftFor, exec, finishOurHalf, game, makeConfig, play, quick, withBases } from '../v05/helpers.ts';
@@ -64,13 +65,13 @@ test('season view: totals equal the sum of each game’s official stats; record,
   const g1 = oneInning(make('s1', { date: '2026-06-01' }), ['1B', 'HRI', 'BB'], 1);     // win
   const g2 = oneInning(make('s2', { date: '2026-06-08' }), ['2B', 'K', '1B'], 4);       // loss
   const g3 = play(make('s3', { date: '2026-06-15' }), '1B');                             // in progress
-  const v = seasonView([lib(g1), lib(g2), lib(g3)], 'sluggers|2026')!;
+  const v = nameSeason([lib(g1), lib(g2), lib(g3)], 'sluggers|2026')!;
   assert.equal(v.kpis.games, 3); assert.equal(v.kpis.wins, 1); assert.equal(v.kpis.losses, 1); assert.equal(v.kpis.live, 1);
   assert.equal(v.kpis.finished, 2);
   assert.equal(v.kpis.runsFor, g1.view.score.us + g2.view.score.us, 'runs come from finished games only, like the record');
   assert.equal(v.kpis.runsAgainst, g1.view.score.opponent + g2.view.score.opponent);
   assert.equal(v.kpis.runsPerGame, v.kpis.runsFor / 2);
-  assert.equal(seasonView([lib(g3)], 'sluggers|2026')!.kpis.runsPerGame, null, 'no finished game: no runs per game');
+  assert.equal(nameSeason([lib(g3)], 'sluggers|2026')!.kpis.runsPerGame, null, 'no finished game: no runs per game');
   for (const field of ['PA', 'AB', 'H', 'R', 'RBI', 'BB', 'TB'] as const) {
     const expected = [g1, g2, g3].reduce((n, g) => n + Object.values(officialProjection(g).stats).reduce((m, st) => m + st[field], 0), 0);
     assert.equal(v.players.reduce((n, l) => n + l.stats[field], 0), expected, field);
@@ -84,8 +85,8 @@ test('season view: totals equal the sum of each game’s official stats; record,
   assert.equal(v.kpis.teamOBP, (h + bb) / (ab + bb + sf));
   assert.equal(v.label, g1.config.stat.label);
   const relabel = (g: LibraryGame, statLabel: 'strict' | 'custom'): LibraryGame => ({ ...g, summary: { ...g.summary, statLabel } });
-  assert.equal(seasonView([relabel(lib(g1), 'strict'), relabel(lib(g2), 'strict')], 'sluggers|2026')!.label, 'strict');
-  assert.equal(seasonView([relabel(lib(g1), 'strict'), relabel(lib(g2), 'custom')], 'sluggers|2026')!.label, 'mixed');
+  assert.equal(nameSeason([relabel(lib(g1), 'strict'), relabel(lib(g2), 'strict')], 'sluggers|2026')!.label, 'strict');
+  assert.equal(nameSeason([relabel(lib(g1), 'strict'), relabel(lib(g2), 'custom')], 'sluggers|2026')!.label, 'mixed');
 });
 
 test('call-up filtering uses the linked current roster and keeps unlinked and low-PA regular players', () => {
@@ -97,8 +98,8 @@ test('call-up filtering uses the linked current roster and keeps unlinked and lo
   ] };
   const records = [linked, unlinked].map(state => libraryRecord(state, backupJson(state), '2026-06-01'));
   const { games } = libraryGames(records, null, importBackup, { teams: [team], gameTeamIds: new Map([['linked', team.teamId]]) });
-  const full = seasonView(games, 'sluggers|2026')!;
-  const filtered = seasonView(games, 'sluggers|2026', { ...NO_FILTER, excludeCallUps: true })!;
+  const full = nameSeason(games, 'sluggers|2026')!;
+  const filtered = nameSeason(games, 'sluggers|2026', { ...NO_FILTER, excludeCallUps: true })!;
   assert.ok(full.players.some(line => line.name === 'Annie'));
   assert.ok(!filtered.players.some(line => line.name === 'Annie'));
   for (const name of ['Ann', 'Bo']) assert.equal(filtered.players.find(line => line.name === name)?.stats.PA, 1);
@@ -116,16 +117,16 @@ test('confirmed imported IDs use the linked team’s current call-up in both opp
   const records = [first, second].map(state => libraryRecord(state, backupJson(state), '2026-06-01', team.teamId));
   const read = (teams: typeof team[]) => libraryGames(records, null, importBackup, { teams, gameTeamIds: new Map() }).games;
   const games = read([team]);
-  const full = seasonView(games, 'sluggers|2026')!;
+  const full = nameSeason(games, 'sluggers|2026')!;
   const [line] = full.players;
   assert.equal(line.key, JSON.stringify([team.teamId, player.id]));
   assert.deepEqual([line.name, line.games, line.stats.PA, line.stats.H], [player.name, 2, 2, 1]);
   assert.deepEqual(opponentViews(full).map(split => split.view.players[0].key), [line.key, line.key]);
-  const filtered = seasonView(games, full.season.key, { ...NO_FILTER, excludeCallUps: true })!;
+  const filtered = nameSeason(games, full.season.key, { ...NO_FILTER, excludeCallUps: true })!;
   assert.deepEqual(leaders(filtered.players, 'OPS'), []);
   assert.deepEqual(filtered.kpis, full.kpis);
   for (const teams of [[{ ...team, teamId: 'another-team' }], [{ ...team, players: [player, { ...player, id: 'other' }] }]]) {
-    assert.equal(seasonView(read(teams), full.season.key)!.players[0].key, personKey(imported.name, imported.number));
+    assert.equal(nameSeason(read(teams), full.season.key)!.players[0].key, personKey(imported.name, imported.number));
   }
 });
 
@@ -135,7 +136,7 @@ test('native and imported IDs on the same scorecard count once toward games play
   const team = { teamId: 't', name: 'Sluggers', createdAt: '', updatedAt: '',
     players: [{ ...native, active: true, importedPlayerIds: [imported.id] }] };
   const result = libraryGames([], state, importBackup, { teams: [team], gameTeamIds: new Map([['same-game', 't']]) });
-  const { players } = seasonView(result.games, 'sluggers|2026')!;
+  const { players } = nameSeason(result.games, 'sluggers|2026')!;
   assert.deepEqual(players.map(p => [p.name, p.games, p.stats.PA]), [[native.name, 1, 2]]);
 });
 
@@ -143,13 +144,13 @@ test('opponent splits group repeat matchups, respect the game window and recompu
   const game = (id: string, day: string, opponent: string, results: Outcome[]) =>
     lib(oneInning(make(id, { date: `2026-06-${day}`, opponent }), results, 0));
   const games = [game('owls-1', '01', 'Owls', ['1B']), game('owls-2', '08', 'owls', ['K']), game('hawks', '15', 'Hawks', ['HRI'])];
-  const view = seasonView(games, 'sluggers|2026', { ...NO_FILTER, minPA: 3 })!;
+  const view = nameSeason(games, 'sluggers|2026', { ...NO_FILTER, minPA: 3 })!;
   const key = personKey('Ann', '1');
   assert.deepEqual(opponentViews(view).map(({ opponent, view: split }) => {
     const line = split.players.find(player => player.key === key)!;
     return [opponent, line.games, line.stats.H, line.OPS];
   }), [['Hawks', 1, 1, 5], ['owls', 2, 1, 1]]);
-  const latest = seasonView(games, 'sluggers|2026', { ...NO_FILTER, lastN: 1 })!;
+  const latest = nameSeason(games, 'sluggers|2026', { ...NO_FILTER, lastN: 1 })!;
   assert.deepEqual(opponentViews(latest).map(({ opponent }) => opponent), ['Hawks']);
 });
 
@@ -162,18 +163,18 @@ test('player identity: one person = the same name and number; ids are ignored (s
     assert.ok(r.ok, r.ok ? '' : r.error.message); return oneInning(r.state, ['1B'], 0);
   };
   // Same ids, same people (a saved team, or the sample rows typed the same way): one line each.
-  const same = seasonView([lib(g1), lib(retyped('i2', p => p))], 'sluggers|2026')!;
+  const same = nameSeason([lib(g1), lib(retyped('i2', p => p))], 'sluggers|2026')!;
   assert.equal(same.players.filter(l => l.name === 'Ann').length, 1); assert.equal(same.players.find(l => l.name === 'Ann')!.games, 2);
   // New ids, same name and number (a typed roster): still one line.
-  const fresh = seasonView([lib(g1), lib(retyped('i3', (p, i) => ({ ...p, id: `new-${i}` })))], 'sluggers|2026')!;
+  const fresh = nameSeason([lib(g1), lib(retyped('i3', (p, i) => ({ ...p, id: `new-${i}` })))], 'sluggers|2026')!;
   assert.equal(fresh.players.find(l => l.name === 'Ann')!.games, 2);
   // The SAME id typed over with a different person (Setup's sample row renamed): two people, never merged.
-  const other = seasonView([lib(g1), lib(retyped('i4', (p, i) => i === 0 ? { ...p, name: 'Dave', number: '44' } : p))], 'sluggers|2026')!;
+  const other = nameSeason([lib(g1), lib(retyped('i4', (p, i) => i === 0 ? { ...p, name: 'Dave', number: '44' } : p))], 'sluggers|2026')!;
   assert.equal(other.players.find(l => l.name === 'Ann')!.games, 1); assert.equal(other.players.find(l => l.name === 'Dave')!.games, 1);
   // A different number is a different person; case and spacing in the name are ignored.
-  const renumbered = seasonView([lib(g1), lib(retyped('i5', (p, i) => i === 0 ? { ...p, number: '99' } : p))], 'sluggers|2026')!;
+  const renumbered = nameSeason([lib(g1), lib(retyped('i5', (p, i) => i === 0 ? { ...p, number: '99' } : p))], 'sluggers|2026')!;
   assert.equal(renumbered.players.filter(l => l.name === 'Ann').length, 2);
-  const spaced = seasonView([lib(g1), lib(retyped('i6', (p, i) => i === 0 ? { ...p, name: ' ann ' } : p))], 'sluggers|2026')!;
+  const spaced = nameSeason([lib(g1), lib(retyped('i6', (p, i) => i === 0 ? { ...p, name: ' ann ' } : p))], 'sluggers|2026')!;
   assert.equal(spaced.players.filter(l => /ann/iu.test(l.name)).length, 1);
 });
 
@@ -186,15 +187,15 @@ test('continuation: a save extends the saved events; an older or different versi
 test('filters: search, minimum plate appearances, women (coed) and last N games; KPIs follow the games filter only', () => {
   const coed = { coed: true, categories: ['F', 'M', 'F', 'M', 'M', 'M', 'M', 'M', 'M', 'M', 'M', 'M'] as const } as unknown as Build;
   const games = [1, 2, 3, 4, 5, 6].map(i => lib(oneInning(make(`f${i}`, { date: `2026-06-0${i}` }, coed), i > 3 ? ['1B', '1B', '1B'] : ['1B', '1B'], 0)));
-  const all = seasonView(games, 'sluggers|2026')!;
+  const all = nameSeason(games, 'sluggers|2026')!;
   assert.ok(all.hasCoed);
-  assert.deepEqual(seasonView(games, 'sluggers|2026', { ...NO_FILTER, search: 'an' })!.players.map(l => l.name), ['Ann']);
-  assert.deepEqual(seasonView(games, 'sluggers|2026', { ...NO_FILTER, search: '2' })!.players.map(l => l.name), ['Bo'], 'a number matches exactly');
-  assert.deepEqual(seasonView(games, 'sluggers|2026', { ...NO_FILTER, women: true })!.players.map(l => l.name).sort(), ['Ann', 'Cy']);
-  const min6 = seasonView(games, 'sluggers|2026', { ...NO_FILTER, minPA: 6 })!;
+  assert.deepEqual(nameSeason(games, 'sluggers|2026', { ...NO_FILTER, search: 'an' })!.players.map(l => l.name), ['Ann']);
+  assert.deepEqual(nameSeason(games, 'sluggers|2026', { ...NO_FILTER, search: '2' })!.players.map(l => l.name), ['Bo'], 'a number matches exactly');
+  assert.deepEqual(nameSeason(games, 'sluggers|2026', { ...NO_FILTER, women: true })!.players.map(l => l.name).sort(), ['Ann', 'Cy']);
+  const min6 = nameSeason(games, 'sluggers|2026', { ...NO_FILTER, minPA: 6 })!;
   assert.ok(min6.players.every(l => l.stats.PA >= 6)); assert.ok(min6.players.length < all.players.length);
   assert.equal(min6.kpis.games, 6, 'player filters never change the team summary');
-  const last5 = seasonView(games, 'sluggers|2026', { ...NO_FILTER, lastN: 5 })!;
+  const last5 = nameSeason(games, 'sluggers|2026', { ...NO_FILTER, lastN: 5 })!;
   assert.equal(last5.kpis.games, 5); assert.ok(last5.games.every(g => g.summary.gameId !== 'f1'), 'the oldest game drops out');
 });
 
@@ -206,7 +207,7 @@ test('pending credit: the season keeps the known figures, counts the game and ma
   pend = exec(pend, reviewRuling(pend, d.p, reviewRuling(pend, d.p, d.d, { note: 'Over limit: batter out' }), { countEffect: 'unresolved' }).action, d.eventId);
   assert.ok(pend.view.pending.length > 0, 'the fixture has pending credit');
   const pendingIds = new Set(pend.view.pending.map(p => p.playerId));
-  const v = seasonView([lib(clean), lib(pend)], 'sluggers|2026')!;
+  const v = nameSeason([lib(clean), lib(pend)], 'sluggers|2026')!;
   assert.equal(v.pendingGames, 1);
   const pendingKeys = new Set(pend.config.roster.filter(p => pendingIds.has(p.id)).map(p => personKey(p.name, p.number)));
   for (const l of v.players) assert.equal(l.pending, pendingKeys.has(l.key), l.name);
@@ -216,7 +217,7 @@ test('pending credit: the season keeps the known figures, counts the game and ma
 
 test('leaders: rate leaders need a qualifying appearance, counts need at least one; ties keep name order; top N', () => {
   const g = oneInning(make('l1'), ['HRI', 'HRI', 'K', 'BB', '1B'], 0);
-  const v = seasonView([lib(g)], 'sluggers|2026')!;
+  const v = nameSeason([lib(g)], 'sluggers|2026')!;
   const hr = leaders(v.players, 'HR');
   assert.deepEqual(hr.map(x => [x.line.name, x.value]), [['Ann', 1], ['Bo', 1]]);
   assert.ok(leaders(v.players, 'AVG').every(x => x.line.stats.AB > 0));
@@ -226,15 +227,62 @@ test('leaders: rate leaders need a qualifying appearance, counts need at least o
   assert.equal(formatRate(0.5), '.500'); assert.equal(formatRate(1), '1.000'); assert.equal(formatRate(null), '…');
 });
 
-test('games list: newest first by date then save time; search by opponent, team or date; result filters', () => {
+test('games list: newest first by date, then game ID on one date (D-99); search by opponent, team or date; result filters', () => {
   const a = lib(oneInning(make('a', { date: '2026-06-01', opponent: 'Owls' }), ['HRI'], 0), '2026-06-01T01:00:00.000Z');
   const b = lib(oneInning(make('b', { date: '2026-06-03', opponent: 'Hawks' }), [], 2), '2026-06-03T01:00:00.000Z');
   const c = lib(play(make('c', { date: '2026-06-03', opponent: 'Rally' }), '1B'), '2026-06-03T05:00:00.000Z');
-  assert.deepEqual(sortGames([a, b, c]).map(g => g.summary.gameId), ['c', 'b', 'a']);
+  // D-99: b and c share a date and have no scheduled time, so the game ID orders them; c's later save time is never read.
+  assert.deepEqual(orderGames([a, b, c]).map(g => g.summary.gameId), ['b', 'c', 'a']);
   assert.deepEqual(filterGames([a, b, c], 'hawk', 'all').map(g => g.summary.gameId), ['b']);
-  assert.deepEqual(filterGames([a, b, c], '2026-06-03', 'all').map(g => g.summary.gameId), ['c', 'b']);
+  assert.deepEqual(filterGames([a, b, c], '2026-06-03', 'all').map(g => g.summary.gameId), ['b', 'c']);
   assert.deepEqual(filterGames([a, b, c], '', 'W').map(g => g.summary.gameId), ['a']);
   assert.deepEqual(filterGames([a, b, c], '', 'L').map(g => g.summary.gameId), ['b']);
   assert.deepEqual(filterGames([a, b, c], '', 'live').map(g => g.summary.gameId), ['c']);
   assert.equal(game().config.schema, 4, 'the library stores schema-4 games unchanged');
+});
+// ---- v1.3.2 WP-4: the D-99 order (#132) and the season CSV's scope ----
+const plan = (startedGameId: string, time: string, pending = false) => ({ id: `plan-${startedGameId}`, opponent: 'Owls', date: '2026-06-03', time,
+  side: 'away' as const, profileId: 'seed-generic', profileVersion: 1, lineup: [], bench: [], notAttending: [], status: pending ? 'scheduled' as const : 'started' as const,
+  ...(pending ? { pendingStartGameId: startedGameId } : { startedGameId }) });
+test('D-99: a doubleheader with times orders by the scheduled-game time, later first, whatever the IDs or save times', () => {
+  const early = lib(oneInning(make('z-early', { date: '2026-06-03' }), ['HRI'], 0), '2026-06-03T23:00:00.000Z');
+  const late = lib(oneInning(make('a-late', { date: '2026-06-03' }), [], 2), '2026-06-03T01:00:00.000Z');
+  const older = lib(oneInning(make('m-older', { date: '2026-06-01' }), ['HRI'], 0));
+  const timeOf = scheduledTimes([{ scheduledGames: [plan('z-early', '12:00'), plan('a-late', '18:30', true)] }]);
+  assert.equal(timeOf('z-early'), '12:00'); assert.equal(timeOf('a-late'), '18:30', 'a pending start link carries its time too');
+  assert.deepEqual(orderGames([early, older, late], timeOf).map(g => g.summary.gameId), ['a-late', 'z-early', 'm-older']);
+  // Last 5 takes the same games in the same order on every device.
+  const v = seasonView([early, older, late], { teamId: 't', teamName: 'Sluggers', year: '2026', gameIds: ['z-early', 'a-late', 'm-older'], timeOf }, { ...NO_FILTER, lastN: 2 })!;
+  assert.deepEqual(v.games.map(g => g.summary.gameId), ['a-late', 'z-early']);
+});
+test('D-99: without times the game ID breaks the tie; a game without a time comes after the timed games of its date', () => {
+  const x = lib(oneInning(make('b-x', { date: '2026-06-03' }), ['HRI'], 0), '2026-06-03T23:59:00.000Z');
+  const y = lib(oneInning(make('a-y', { date: '2026-06-03' }), [], 1), '2026-06-03T00:01:00.000Z');
+  const z = lib(oneInning(make('c-z', { date: '2026-06-03' }), [], 1));
+  assert.deepEqual(orderGames([x, z, y]).map(g => g.summary.gameId), ['a-y', 'b-x', 'c-z'], 'no time: game ID order, save times ignored');
+  const timeOf = scheduledTimes([{ scheduledGames: [plan('c-z', '09:00'), { ...plan('b-x', '20:00'), deletedAt: '2026-06-02' }] }]);
+  assert.equal(timeOf('b-x'), undefined, 'a cancelled scheduled game gives no time');
+  assert.deepEqual(orderGames([x, z, y], timeOf).map(g => g.summary.gameId), ['c-z', 'a-y', 'b-x']);
+  // Summaries and replayed games order the same way.
+  assert.deepEqual(orderGames([x.summary, z.summary, y.summary], timeOf).map(s => s.gameId), ['c-z', 'a-y', 'b-x']);
+});
+test('D-99: an imported game whose plays were recorded on a later date orders by the date it was played', () => {
+  const played = oneInning(make('imported', { date: '2026-06-01' }), ['HRI'], 0);
+  const imported = lib({ ...played, events: played.events.map(e => ({ ...e, at: '2026-06-20T12:00:00.000Z' })) }, '2026-06-20T12:00:00.000Z');
+  const later = lib(oneInning(make('later', { date: '2026-06-05' }), [], 1), '2026-06-05T20:00:00.000Z');
+  assert.deepEqual(orderGames([imported, later]).map(g => g.summary.gameId), ['later', 'imported']);
+  const v = seasonView([imported, later], { teamId: 't', teamName: 'Sluggers', year: '2026', gameIds: ['imported', 'later'] }, { ...NO_FILTER, lastN: 1 })!;
+  assert.deepEqual(v.games.map(g => g.summary.gameId), ['later']);
+});
+test('#132: the season CSV states the team, the year, the games filter and how many games it covers', () => {
+  const games = [1, 2, 3, 4, 5, 6].map(i => lib(oneInning(make(`csv${i}`, { date: `2026-06-0${i}` }), ['1B'], 0)));
+  const scope = { teamId: 'team-1', teamName: ' Sluggers ', year: '2026', gameIds: games.map(g => g.summary.gameId) };
+  const head = (csv: string) => csv.slice(1).split('\r\n')[0];
+  assert.equal(head(seasonCsv(seasonView(games, scope)!)), '"SEASON STATISTICS","Sluggers","2026","All games","6 games"');
+  assert.equal(head(seasonCsv(seasonView(games, scope, { ...NO_FILTER, lastN: 5 })!)), '"SEASON STATISTICS","Sluggers","2026","Last 5 games","5 games"');
+  assert.equal(head(seasonCsv(seasonView(games.slice(0, 1), { ...scope, gameIds: ['csv1'] })!)), '"SEASON STATISTICS","Sluggers","2026","All games","1 game"');
+  // Only the scope's games count: a same-name game outside it changes nothing.
+  const outside = lib(oneInning(make('same-name', { date: '2026-06-09' }), ['HRI', 'HRI'], 0));
+  assert.equal(seasonView([...games, outside], scope)!.kpis.games, 6);
+  assert.equal(seasonView([outside], scope), null, 'no game of the scope on this device: no season');
 });

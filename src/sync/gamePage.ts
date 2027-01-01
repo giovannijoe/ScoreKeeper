@@ -15,6 +15,13 @@ export interface GamePageFacts {
 }
 
 export type GamePageSource = 'slot' | 'library' | 'cloud' | 'listed' | 'unavailable';
+/** The cloud team of a game on the Game page: the team record's row, or this device's cloud team binding for its copy. A game of a
+ *  device team (the index entry's teamId with the copy `device-only`) belongs to no cloud team, so it keeps its device actions:
+ *  Discard from this device and Add this game to <team> (#82 review, D-91 (3), D-100). */
+export function gamePageCloudTeam(entry: { teamId: string | null; copy: GameCopyState } | null | undefined, binding: string | null | undefined): string | null {
+  if (entry?.teamId && entry.copy !== 'device-only') return entry.teamId;
+  return binding ?? null;
+}
 
 /** Slot first, then this device's copy, then the cloud (without saving), then the listed offline state. Nothing is readable last. */
 export function gamePageSource(facts: GamePageFacts): GamePageSource {

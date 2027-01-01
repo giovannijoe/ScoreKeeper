@@ -1,25 +1,30 @@
 // B-212 (v1.0.0 clutch hitting analytics): the Season players panel's Clutch category (src/components/ClutchTable.tsx,
 // src/components/StatsViews.tsx Season). Requirements 9.1-9.3, 9.7, 9.8, 10.1-10.3, 10.6, 11.2, 11.7, 12.1, 13.1-13.3, 13.5.
-// Games are loaded through the real Restore control. Expected rows come from src/domain/clutch.ts applied to the same games, so the
-// test checks what the screen shows against the domain, not the component's own code path.
+// D-87 (WP-4): season statistics are a cloud team's, so the games are imported to a signed-in team's cloud record (D-67) and the
+// Season view counts its Final games (D-79). The game with pending RISP credit is therefore finished (ended by the umpire) before it is
+// imported, so its pending line still reaches the season. Expected rows come from src/domain/clutch.ts applied to the same games, so
+// the test checks what the screen shows against the domain, not the component's own code path.
 import { expect, test } from '@playwright/test';
-import type { Locator, Page } from '@playwright/test';
-import { pendingRispGame, SEASON_GAMES, seasonGame } from './fixtures.ts';
-import { freezeClock, openGameStats, openWithLibrary } from './support.ts';
+import type { BrowserContext, Locator, Page } from '@playwright/test';
+import { exec, pendingRispGame, SEASON_GAMES, seasonGame } from './fixtures.ts';
+import { device, email, nextSeq } from './cloud-support.ts';
+import { openCloudSeason, teamWithGames } from './v13x-support.ts';
 import { clutchView, DEFAULT_CLUTCH_SORT, formatPercent } from '../../src/domain/clutch.ts';
 import type { ClutchCell, ClutchSort, ClutchThresholds } from '../../src/domain/clutch.ts';
-import { formatRate, seasonKey, seasonView, summarize } from '../../src/domain/library.ts';
+import { formatRate, seasonView, summarize } from '../../src/domain/library.ts';
 import type { GameState } from '../../src/domain/types.ts';
 
 const PAST = SEASON_GAMES.map(seasonGame);
-const ACTIVE = pendingRispGame(); // Taylor's RISP plate appearance has credit pending
+// Taylor's RISP plate appearance has credit pending; the game is Final so a cloud team's season counts it (D-79).
+const PENDING = exec(pendingRispGame(), { type: 'endGame', reason: 'umpire', treatment: 'actual', note: 'Rain' });
+const TEAM = 'Sunday Sluggers', RUN = `${Date.now().toString(36)}-${nextSeq()}`;
+const GAMES: GameState[] = [...PAST, PENDING].map(g => ({ ...g, config: { ...g.config, id: `clutch-${g.config.id}-${RUN}` } }));
 const HEADERS = ['Player', 'RISP AB', 'AVG/RISP', 'OPS/RISP', '3B OPP', 'SR3B', 'SR3B%'];
 
 /** The domain's rows for the season these games form, as the table's text content (header cell first, then the six data cells). */
 function expected(thresholds: ClutchThresholds, sort: ClutchSort = DEFAULT_CLUTCH_SORT): string[][] {
-  const all: GameState[] = [...PAST, ACTIVE];
-  const lib = all.map((state, i) => ({ summary: summarize(state), state, current: i === all.length - 1, savedAt: '2026-11-18T23:00:00.000Z' }));
-  const view = seasonView(lib, seasonKey(ACTIVE.config.teamName, ACTIVE.config.date))!;
+  const lib = GAMES.map(state => ({ summary: summarize(state), state, current: false, savedAt: '2026-11-18T23:00:00.000Z' }));
+  const view = seasonView(lib, { teamId: 'team', teamName: TEAM, year: '2026', gameIds: GAMES.map(g => g.config.id) })!;
   const show = (c: ClutchCell, f: (v: number) => string) => 'value' in c ? f(c.value) : `–${c.missing === 'below-minimum' ? 'below minimum' : 'not available'}`;
   return clutchView(view, thresholds, sort).rows.map(r => [`${r.name} #${r.number}${r.pending ? ' …' : ''}`,
     String(r.rispAB), show(r.avg, formatRate), show(r.ops, formatRate), String(r.opp3B), String(r.sr3b), show(r.sr3bPct, formatPercent)]);
@@ -40,15 +45,22 @@ const sortStates = (page: Page): Promise<Record<string, string | null>> => clutc
 const rowOf = (page: Page, name: string) => clutchTable(page).getByRole('row').filter({ has: page.getByRole('rowheader', { name: new RegExp(`^${name}\\b`) }) });
 
 async function season(page: Page) {
-  await freezeClock(page); await openWithLibrary(page, PAST, ACTIVE);
-  await openGameStats(page);
-  await page.getByRole('group', { name: 'Stats views' }).getByRole('button', { name: 'Season', exact: true }).click();
+  await openCloudSeason(page, TEAM);
   await expect(page.getByRole('heading', { name: 'Season batting' })).toBeVisible();
 }
 async function clutch(page: Page) { await season(page); await category(page, 'Clutch').click(); await expect(clutchTable(page)).toBeVisible(); }
 
+let shared: { context: BrowserContext; page: Page } | null = null;
+test.describe.configure({ mode: 'serial' });
+test.beforeAll(async ({ browser }) => {
+  test.setTimeout(150_000);
+  shared = await device(browser);
+  await teamWithGames(shared.page, email('stats-clutch'), TEAM, GAMES);
+});
+test.afterAll(async () => { await shared?.context.close(); });
 test.describe('v1.0.0 Season clutch category', () => {
-  test('Batting is pressed by default; Clutch shows the clutch table; switching back shows the same Batting table', async ({ page }) => {
+  test('Batting is pressed by default; Clutch shows the clutch table; switching back shows the same Batting table', async () => {
+    const page = shared!.page;
     await season(page);
     await expect(category(page, 'Batting')).toHaveAttribute('aria-pressed', 'true');
     await expect(category(page, 'Clutch')).toHaveAttribute('aria-pressed', 'false');
@@ -65,7 +77,8 @@ test.describe('v1.0.0 Season clutch category', () => {
     expect(await battingTable(page).innerText()).toBe(before);
   });
 
-  test('seven column headers; rows match the domain, sorted by OPS/RISP descending; dashes carry screen-reader text; pending is marked', async ({ page }) => {
+  test('seven column headers; rows match the domain, sorted by OPS/RISP descending; dashes carry screen-reader text; pending is marked', async () => {
+    const page = shared!.page;
     await clutch(page);
     await expect(clutchTable(page).getByRole('columnheader')).toHaveText(HEADERS);
     const want = expected(ANY);
@@ -81,7 +94,8 @@ test.describe('v1.0.0 Season clutch category', () => {
     await expect(rowOf(page, 'Taylor').getByRole('rowheader')).toHaveText(/…$/);
   });
 
-  test('header sorting: first activation uses the column default, a second reverses it; aria-sort follows', async ({ page }) => {
+  test('header sorting: first activation uses the column default, a second reverses it; aria-sort follows', async () => {
+    const page = shared!.page;
     await clutch(page);
     const states = (active: string, dir: 'ascending' | 'descending') => Object.fromEntries(HEADERS.map(h => [h, h === active ? dir : 'none']));
     await expect.poll(() => sortStates(page)).toEqual(states('OPS/RISP', 'descending'));
@@ -99,7 +113,8 @@ test.describe('v1.0.0 Season clutch category', () => {
     await expect.poll(() => shownRows(page)).toEqual(expected(ANY, { column: 'player', direction: 'desc' }));
   });
 
-  test('Min RISP AB and Min 3B OPP change the rows and mask rates below the minimum', async ({ page }) => {
+  test('Min RISP AB and Min 3B OPP change the rows and mask rates below the minimum', async () => {
+    const page = shared!.page;
     await clutch(page);
     await expect(minRisp(page)).toHaveValue('0');
     await expect(min3B(page)).toHaveValue('0');
@@ -115,7 +130,8 @@ test.describe('v1.0.0 Season clutch category', () => {
     await expect(rowOf(page, 'Alex').getByRole('cell').nth(5).locator('.sr-only')).toHaveText('below minimum');
   });
 
-  test('R11.8 (review M-1): switching to Batting and back keeps the minimums, sort column and direction', async ({ page }) => {
+  test('R11.8 (review M-1): switching to Batting and back keeps the minimums, sort column and direction', async () => {
+    const page = shared!.page;
     await clutch(page);
     await minRisp(page).selectOption('5');
     await sortButton(page, 'SR3B').click();
@@ -130,7 +146,8 @@ test.describe('v1.0.0 Season clutch category', () => {
     await expect.poll(() => shownRows(page)).toEqual(expected({ minRispAB: 5, min3BOpp: 0 }, { column: 'sr3b', direction: 'desc' }));
   });
 
-  test('About clutch stats starts collapsed and expands', async ({ page }) => {
+  test('About clutch stats starts collapsed and expands', async () => {
+    const page = shared!.page;
     await clutch(page);
     const risp = page.getByText(/^Runners in scoring position:/);
     await expect(help(page)).not.toHaveAttribute('open', '');
@@ -140,7 +157,8 @@ test.describe('v1.0.0 Season clutch category', () => {
     await expect(risp).toBeVisible();
   });
 
-  test('keyboard: Tab, Enter and Space operate the category, a sort header, a select and the summary', async ({ page }) => {
+  test('keyboard: Tab, Enter and Space operate the category, a sort header, a select and the summary', async () => {
+    const page = shared!.page;
     await season(page);
     await category(page, 'Batting').focus();
     await page.keyboard.press('Tab');
@@ -177,8 +195,9 @@ test.describe('v1.0.0 Season clutch category', () => {
 const sideways = (page: Page): Promise<{ scroll: number; client: number }> => page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
 for (const [width, height] of [[360, 800], [390, 844]] as const) {
   test.describe(`v1.0.0 Season clutch at ${width} x ${height}, normal text`, () => {
-    test.use({ viewport: { width, height } });
-    test('no page-level sideways scrolling; every new control is at least 44 x 44 px', async ({ page }) => {
+    test('no page-level sideways scrolling; every new control is at least 44 x 44 px', async () => {
+      const page = shared!.page;
+      await page.setViewportSize({ width, height });
       await clutch(page);
       await summary(page).click(); await expect(help(page)).toHaveAttribute('open', '');
       await page.evaluate(() => document.fonts.ready);

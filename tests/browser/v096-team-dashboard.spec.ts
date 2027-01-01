@@ -4,9 +4,10 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { activeId, allow, back, cloudEvents, device, email, makeTeam, nextSeq, openAccount, pill, signIn, SIM_URL, startFor, strikeout } from './cloud-support.ts';
-import { backup, seasonGame } from './fixtures.ts';
+import { seasonGame } from './fixtures.ts';
 import { importTeams, openSetup, SLUGGERS, toConfirm, toLineup } from './setup-helpers.ts';
 import { gameTab, tap } from './support.ts';
+import { gamesFile } from './v13x-support.ts';
 
 const appNav = (page: Page) => page.getByRole('navigation', { name: 'App views' });
 const appLink = (page: Page, name: 'HOME' | 'TEAMS' | 'STATS' | 'ACCOUNT') => appNav(page).getByRole('link', { name, exact: true });
@@ -24,7 +25,7 @@ async function expectPrimary(page: Page, label: 'Schedule Game' | 'Prepare Lineu
 async function expectNoPrimary(page: Page) {
   await expect(primary(page)).toHaveCount(0);
 }
-async function expectBadge(page: Page, label: 'Owner' | 'Captain' | 'Co-Captain' | 'Scorer' | 'Viewer' | 'On this device') {
+async function expectBadge(page: Page, label: 'Owner' | 'Captain' | 'Co-Captain' | 'Scorer' | 'Viewer' | 'On this device only') {
   await expect(page.locator('.section-heading .badge').first()).toHaveText(label);
 }
 async function goHome(page: Page) {
@@ -109,13 +110,6 @@ async function schedulePlan(page: Page, team: string, opponent: string, date: st
   await tap(page, 'Sync now');
   await expect(pill(page)).toHaveText('Cloud Saved', { timeout: 30_000 });
 }
-async function restoreAsSignedIn(page: Page, state: ReturnType<typeof seasonGame>) {
-  await goHome(page);
-  await tap(page, 'Start Quick Game');
-  await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
-  await page.locator('input[type=file]').setInputFiles({ name: 'final.json', mimeType: 'application/json', buffer: Buffer.from(backup(state)) });
-  await expect(page.getByText('Final', { exact: true })).toBeVisible();
-}
 async function startPreparedGame(page: Page, opponent: string, date: string) {
   await tap(page, 'Start Scoring');
   await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
@@ -192,7 +186,14 @@ test.describe('v0.9.6 Team dashboard', () => {
 
       const base = seasonGame({ id: `viewer-final-${nextSeq()}`, opponent: 'Final Owls', date: '2026-12-19', side: 'home', ours: [['K', 'K', 'K']], theirs: [0] });
       const final = { ...base, config: { ...base.config, teamName: team } };
-      await restoreAsSignedIn(member.page, final);
+      // D-87: the team's games are its cloud record by team ID (a same-name game restored on this device is not one of them), so the
+      // Owner adds the Final game to the team (D-67) and the Viewer's device downloads it.
+      await openTeamFromHome(owner.page, team);
+      await section(owner.page, 'Games').click();
+      await owner.page.getByLabel('Import games (JSON)').setInputFiles(gamesFile([final]));
+      await expect(owner.page.getByRole('status').filter({ hasText: /^Imported / })).toContainText(`1 added to ${team}`);
+      await expect.poll(() => cloudEvents(owner.page, final.config.id), { timeout: 30_000 }).toBe(final.events.length);
+      await syncRole(member.page, team, 'Viewer');
       await openTeamFromHome(member.page, team);
       await expectPrimary(member.page, 'View Game Summary');
       for (const label of ['Schedule Game', 'Prepare Lineup', 'Start Scoring', 'Resume Scoring']) {
@@ -273,7 +274,7 @@ test.describe('v0.9.6 Team dashboard', () => {
 
     await expect(page).toHaveURL(/#\/teams\/team-sluggers\/overview$/u);
     await expectSections(page, ['Overview', 'Roster', 'Games']);
-    await expectBadge(page, 'On this device');
+    await expectBadge(page, 'On this device only'); // D-100
     await expectPrimary(page, 'Schedule Game');
     await expect(page.getByRole('heading', { name: 'Quick links' })).toBeVisible();
 

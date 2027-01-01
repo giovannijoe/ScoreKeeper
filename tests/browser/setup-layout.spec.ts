@@ -132,7 +132,9 @@ test.describe('v0.7.2 bottom bar', () => {
     await expect(page.getByRole('button', { name: 'Set up a new game' })).toHaveCount(0);
     await gameTab(page, 'More').click();
     await expect(gameTab(page, 'More')).toHaveAttribute('aria-pressed', 'true');
-    for (const name of ['Batting stats CSV', 'Play-by-play CSV', 'Innings CSV', 'Season stats CSV', 'Back up all games', 'Set up a new game']) await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
+    for (const name of ['Batting stats CSV', 'Play-by-play CSV', 'Innings CSV', 'Back up all games', 'Set up a new game']) await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
+    // D-87: a guest has no season, so no season file (a cloud team's game offers it: discard-backup.spec.ts).
+    await expect(page.getByRole('button', { name: 'Season stats CSV', exact: true })).toHaveCount(0);
     await expect(page.locator('input[type=file]')).toHaveCount(1);
   });
 

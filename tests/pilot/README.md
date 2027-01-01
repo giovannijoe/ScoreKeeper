@@ -77,7 +77,20 @@ planned game, records a strikeout, then moves the due batter down one
 place in **Manage lineup / substitutes** and records another strikeout.
 The check passes when the next batter follows the new order and the
 team's cloud plays equal the Scorer's plays, including the `lineupMove`
-play. Check 6's re-join pastes the invitation code with spaces (#74) and
+play.
+Check 12 (WP-4, #123, D-87) runs on the regression plan only and needs
+v1.3.2 or later. The Captain and the Scorer each read the QA team's
+season in Stats (games played, record and the first batting line) for the
+year of its newest Final cloud game. The Scorer then imports a finished
+game named like the QA team and keeps it on this device only. After a
+sync, both phones show the same totals as before, equal to the team's
+Final, not discarded cloud games read under the Captain's normal access,
+and the dummy game is listed by itself as "On this device only". It is
+never uploaded, so the run leaves no extra cloud game. On a build that
+still groups seasons by team name, the Scorer's games played grows by one
+and the check fails. Its CI version is in
+`tests/browser/pilot-helpers.spec.ts`.
+Check 6's re-join pastes the invitation code with spaces (#74) and
 reads the membership back on Account, because a join opens the team
 (#116).
 The workflow writes check results and short game IDs to the run summary
@@ -126,10 +139,11 @@ them. Live mode runs preflight automatically.
 | Patch affecting permissions and draft privacy | `regression` | `smoke,access,setup` |
 | Patch affecting handoff or follower sync | `regression` | `smoke,conflict,handoff` |
 | Patch affecting in-game lineup changes | `regression` | `smoke,lineup` |
+| Patch affecting season statistics or team game lists | `regression` | `smoke,season` |
 
 Groups are **smoke** (1), **prepared** (1, 2), **access** (3, 4),
-**setup** (5, 6), **conflict** (7), **discard** (8, 9), **handoff** (10) and **lineup** (11); handoff and
-lineup are on the regression plan only. Overlapping
+**setup** (5, 6), **conflict** (7), **discard** (8, 9), **handoff** (10), **lineup** (11) and **season** (12);
+handoff, lineup and season are on the regression plan only. Overlapping
 checks run once. Check 6 temporarily removes team membership and runs last.
 The regression plan's `all` runs the current catalog. Only the full original
 release plan on its pinned build can print the v1.2.3 pass phrase.

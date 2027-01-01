@@ -4,7 +4,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { activeId, allow, device, email, LOCAL_URL, nextSeq, phone, signIn, startFor, strikeout } from './cloud-support.ts';
+import { activeId, allow, device, email, LOCAL_URL, nextSeq, phone, pill, signIn, startFor, strikeout } from './cloud-support.ts';
 import { backup, fixture, play, SEASON_GAMES, seasonGame } from './fixtures.ts';
 import { dialog, freezeClock, gameTab, openGame, openGameStats, openWithLibrary, storedActiveId, storedGame, tap } from './support.ts';
 import { withBases } from '../v05/helpers.ts';
@@ -359,5 +359,178 @@ test.describe('v1.3.x Game page for team games (signed in)', () => {
       await expect(a.page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
       await expect(scoreRegion(a.page)).toHaveCount(0);
     } finally { await a.context.close(); }
+  });
+});
+
+// Independent review of v1.3.1 and v1.3.2 (2026-12-31): each test reproduces one Blocking or Major finding and fails on `3d8568f`.
+test.describe('v1.3.x Game page review fixes (#82)', () => {
+  test('G15: cancelling the switch to another game leaves scoring where it was, so Take over never moves it first (Requirement 10.8)', async ({ browser }) => {
+    test.setTimeout(120_000);
+    const ownerEmail = email('g15-owner'), team = `G15 ${nextSeq()}`;
+    const a = await device(browser), a2 = await device(browser);
+    try {
+      await syncedCloudTeam(a.page, ownerEmail, team);
+      await startFor(a.page, team, { opponent: 'Held Owls', date: '2026-12-29' });
+      const id = await activeId(a.page);
+      await strikeout(a.page);
+      await expect(pill(a.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
+      // The same Captain (role `owner`) scores another game on a second device, then opens the first one's Game page.
+      await signIn(a2.page, ownerEmail);
+      await startFor(a2.page, team, { opponent: 'Own Owls', date: '2026-12-30' });
+      const own = await activeId(a2.page);
+      await syncNow(a2.page);
+      await a2.page.goto(gamePageHref(id));
+      const asked: string[] = [];
+      a2.page.on('dialog', d => { asked.push(d.message()); void (asked.length === 1 ? d.accept() : d.dismiss()); });
+      await gamePage(a2.page).getByRole('button', { name: 'Take over scoring' }).click();
+      await expect.poll(() => asked.length).toBe(2);
+      expect(asked[1]).toMatch(/^Open (vs|@) Held Owls \(2026-12-29\) on this device\?/u);
+      // Cancel changed nothing: this device's game is still open, and the first device still scores (Take over is still offered).
+      expect(await activeId(a2.page)).toBe(own);
+      await syncNow(a2.page);
+      await a2.page.goto(gamePageHref(id));
+      await expect(gamePage(a2.page).getByRole('button', { name: 'Take over scoring' })).toBeEnabled({ timeout: 30_000 });
+      await strikeout(a.page);
+      await expect(pill(a.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
+    } finally { await a.context.close(); await a2.context.close(); }
+  });
+  test('G16: the team\'s Games follow an unscheduled live game, also once it is removed from this device (Requirements 7.1, 13.3)', async ({ browser }) => {
+    test.setTimeout(120_000);
+    const ownerEmail = email('g16-owner'), team = `G16 ${nextSeq()}`;
+    const a = await device(browser), a2 = await device(browser);
+    const live = (page: Page) => listItem(page.getByRole('list', { name: 'In progress', exact: true }), 'Unscheduled Owls');
+    try {
+      await syncedCloudTeam(a.page, ownerEmail, team);
+      await startFor(a.page, team, { opponent: 'Unscheduled Owls', date: '2026-12-29' });
+      const id = await activeId(a.page);
+      await strikeout(a.page);
+      await expect(pill(a.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
+      // The scoring device resumes it from the team's Games (red before: only a Started scheduled game had an entry).
+      await openTeamFromHome(a.page, team);
+      await teamSection(a.page, 'Games').click();
+      await expect(live(a.page).getByRole('button', { name: 'Resume' })).toBeVisible();
+      // A teammate's device follows it there.
+      await signIn(a2.page, ownerEmail);
+      await syncNow(a2.page);
+      await openTeamFromHome(a2.page, team);
+      await teamSection(a2.page, 'Games').click();
+      await live(a2.page).getByRole('button', { name: 'Follow' }).click();
+      await expect(a2.page).toHaveURL(gamePageUrl(id));
+      expect(await hasActiveGame(a2.page)).toBe(false);
+      // Removed from this device, it stays in the team's Games, from the team record.
+      a2.page.on('dialog', d => void (/for the whole team\?/u.test(d.message()) ? d.dismiss() : d.accept()));
+      await gamePage(a2.page).getByRole('button', { name: 'Remove from this device' }).click();
+      await syncNow(a2.page);
+      await openTeamFromHome(a2.page, team);
+      await teamSection(a2.page, 'Games').click();
+      await expect(live(a2.page).getByRole('button', { name: 'Follow' })).toBeVisible({ timeout: 30_000 });
+    } finally { await a.context.close(); await a2.context.close(); }
+  });
+  test('G18: Remove from this device asks about this device only, and offline the removed game keeps its date and opponent (Requirements 13.2, 13.3)', async ({ browser }) => {
+    test.setTimeout(120_000);
+    const ownerEmail = email('g18-owner'), team = `G18 ${nextSeq()}`;
+    const a = await device(browser), a2 = await device(browser);
+    try {
+      await syncedCloudTeam(a.page, ownerEmail, team);
+      await startFor(a.page, team, { opponent: 'Removed Owls', date: '2026-12-29' });
+      const id = await activeId(a.page);
+      await strikeout(a.page);
+      await expect(pill(a.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
+      // The same Captain (role `owner`) follows it on a second device and removes that copy.
+      await signIn(a2.page, ownerEmail);
+      await syncNow(a2.page);
+      await a2.page.goto(gamePageHref(id));
+      const asked: string[] = [];
+      a2.page.on('dialog', d => { asked.push(d.message()); void (/for the whole team\?/u.test(d.message()) ? d.dismiss() : d.accept()); });
+      await gamePage(a2.page).getByRole('button', { name: 'Remove from this device' }).click();
+      // Red before: the Captain was first asked to discard it for the whole team.
+      await expect.poll(() => asked.length).toBeGreaterThan(0);
+      expect(asked[0]).toMatch(/^Remove (vs|@) Removed Owls from this device only\?/u);
+      expect(asked[0]).toContain('stays in the cloud for the team');
+      await expect(a2.page).not.toHaveURL(gamePageUrl(id));
+      expect(asked).toHaveLength(1);
+      await syncNow(a2.page);
+      // Offline, its Game page names the game and its date (Requirement 13.2).
+      await a2.context.setOffline(true);
+      await a2.page.evaluate(href => { window.location.hash = href; }, `#/games/${encodeURIComponent(id)}/summary`);
+      await expect(gamePage(a2.page).getByRole('heading', { name: /^(vs|@) Removed Owls$/u })).toBeVisible();
+      await expect(gamePage(a2.page).getByText('Dec 29, 2026')).toBeVisible();
+      await expect(gamePage(a2.page).getByText("Play-by-play loads when you're online.")).toBeVisible();
+      await a2.context.setOffline(false);
+    } finally { await a.context.close(); await a2.context.close(); }
+  });
+  test('G17: signed in, a saved game of a device team keeps Discard from this device and Add this game to <team> (Requirements 10.7, 4.3)', async ({ browser }) => {
+    test.setTimeout(90_000);
+    const ownerEmail = email('g17-owner'), team = `G17 ${nextSeq()}`;
+    const { page, context } = await device(browser);
+    try {
+      await syncedCloudTeam(page, ownerEmail, team);
+      // A device team with the cloud team's name (teams imported signed in stay on this device).
+      await appLink(page, 'TEAMS').click();
+      const now = '2026-11-20T12:00:00.000Z';
+      await page.getByLabel('Import teams (JSON)').setInputFiles({ name: 'teams.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({
+        format: 'diamond-ledger-teams', schema: 1, exportedAt: now,
+        teams: [{ teamId: `device-${nextSeq()}-${Date.now().toString(36)}`, name: team, players: [{ id: 'p1', name: 'Ann', number: '7', active: true }], createdAt: now, updatedAt: now }],
+      })) });
+      await expect(page.getByRole('list', { name: 'On this device only' }).getByRole('listitem').filter({ hasText: team })).toBeVisible();
+      // Score a game for the device team and end it.
+      await goHome(page);
+      await tap(page, 'Start Quick Game');
+      const playingFor = page.getByLabel('Playing for');
+      await playingFor.selectOption((await playingFor.locator('option').filter({ hasText: new RegExp(`^${escapeRe(team)} · .* · On this device only$`, 'u') }).getAttribute('value'))!);
+      await page.getByLabel('Opponent').fill('Garage Owls'); await page.getByLabel('Game date').fill('2026-12-29');
+      await tap(page, 'Next · lineup →'); await tap(page, 'Next · confirm league rules →');
+      await page.getByRole('group', { name: 'ROE for this game' }).getByRole('button', { name: 'ROE OFF' }).click();
+      await tap(page, 'Start game →');
+      await expect(scoreRegion(page)).toBeVisible();
+      const id = await activeId(page);
+      await strikeout(page);
+      await tap(page, 'Game ⋯');
+      const ending = dialog(page);
+      await ending.getByRole('button', { name: 'End game', exact: true }).click();
+      await ending.getByRole('button', { name: /^Keep actual score/ }).click();
+      await ending.getByLabel(/Reason \/ umpire decision \(required\)/).fill('Time');
+      await ending.getByRole('button', { name: 'End Game', exact: true }).click();
+      await expect(page.getByText('Final', { exact: true })).toBeVisible();
+      await page.goto(gamePageHref(id));
+      await expect(gamePage(page).getByRole('heading', { name: /^(vs|@) Garage Owls$/u })).toBeVisible();
+      // Red before: any team ID made it a team game, so these were hidden and "Discard for the team" showed, disabled.
+      await expect(gamePage(page).getByRole('button', { name: 'Discard from this device' })).toBeVisible();
+      await expect(gamePage(page).getByRole('button', { name: `Add this game to ${team}` })).toBeVisible();
+      await expect(gamePage(page).getByRole('button', { name: 'Discard for the team' })).toHaveCount(0);
+    } finally { await context.close(); }
+  });
+  test('G19: Resume on the Game page opens a game this device controls that is not the open game (#141, Requirement 10.6)', async ({ browser }) => {
+    test.setTimeout(90_000);
+    const { page, context } = await device(browser);
+    const quickGame = async (opponent: string) => {
+      await goHome(page);
+      await tap(page, 'Start Quick Game');
+      await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
+      await page.getByLabel('Opponent').fill(opponent); await page.getByLabel('Game date').fill('2026-12-29');
+      await tap(page, 'Next · lineup →'); await tap(page, 'Next · confirm league rules →');
+      await page.getByRole('group', { name: 'ROE for this game' }).getByRole('button', { name: 'ROE OFF' }).click();
+      await tap(page, 'Start game →');
+      await expect(scoreRegion(page)).toBeVisible();
+      await strikeout(page);
+      return activeId(page);
+    };
+    try {
+      const address = email('g19');
+      await allow(page, address);
+      await signIn(page, address);
+      page.on('dialog', d => void d.accept());
+      // Two device-only games: the first moves to Stats → Games, still unfinished, when the second starts.
+      const first = await quickGame('First Owls');
+      const second = await quickGame('Second Owls');
+      expect(second).not.toBe(first);
+      await page.goto(gamePageHref(first));
+      const resume = gamePage(page).getByRole('button', { name: 'Resume', exact: true });
+      await expect(resume).toBeVisible();
+      // Red before: Resume acted only for the game in the slot, so nothing happened.
+      await resume.click();
+      await expect(scoreRegion(page)).toBeVisible({ timeout: 15_000 });
+      await expect.poll(() => activeId(page)).toBe(first);
+    } finally { await context.close(); }
   });
 });

@@ -6,7 +6,8 @@ import { activePlayers, cleanTeam, createTeam, draftChanges, keepInactive, MAX_P
 import type { LineupSpec, ScheduledPlan, Team, TeamType } from '../domain/teams.ts';
 import type { LeagueProfile } from '../domain/profiles.ts';
 import { profileKey } from '../domain/quickSetup.ts';
-import type { LibrarySummary } from '../domain/library.ts';
+import { orderGames } from '../domain/library.ts';
+import type { LibrarySummary, TimeOf } from '../domain/library.ts';
 import { ReadOnlyRoster, SaveTeam, TeamRoster, TeamSettings, TeamTypeBadge } from './TeamRoster.tsx';
 import { ScheduledGame } from './ScheduledGame.tsx';
 import { newId } from '../newId.ts';
@@ -41,6 +42,10 @@ interface TeamsProps {
   onOpenTeam?: (teamId: string) => void;
   /** v0.9.2 (SK-09): this device's saved games, for each team's Games section. */
   games?: readonly LibrarySummary[]; onOpenStats?: () => void;
+  /** WP-4 (D-87): the team a game belongs to (cloud binding, the device team chosen at Start, or the game index); never its name. */
+  teamOf?: (gameId: string) => string | null;
+  /** D-99: the time of the scheduled game each game was started from. */
+  timeOf?: TimeOf;
   /** v0.9.5 (SK-10): profiles available to a prepared game, and who may start one. */
   profiles?: LeagueProfile[];
   templates?: LeagueProfile[];
@@ -69,7 +74,7 @@ function keepVolatile(key: string, entry: Editing | null) {
 export function Teams({ draftContext = null, ...props }: TeamsProps) {
   return <TeamsForContext key={JSON.stringify(draftContext)} {...props} draftContext={draftContext} />;
 }
-function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onImport, onBack, backLabel = '← Back to setup', inGame = false, draftContext = null, canReadDraft, canEdit, canDelete, cloudStatus, canCreate = true, allocationLeft = null, teamGroup, openTeamId = null, onOpenTeamConsumed, onOpenTeam, games = [], onOpenStats, profiles = [], templates = [], canStart, startProblem, onStartPlan, planStart, onRetryLink, linkedGame }: TeamsProps) {
+function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onImport, onBack, backLabel = '← Back to setup', inGame = false, draftContext = null, canReadDraft, canEdit, canDelete, cloudStatus, canCreate = true, allocationLeft = null, teamGroup, openTeamId = null, onOpenTeamConsumed, onOpenTeam, games = [], teamOf, timeOf, onOpenStats, profiles = [], templates = [], canStart, startProblem, onStartPlan, planStart, onRetryLink, linkedGame }: TeamsProps) {
   const store = useMemo(() => { try { return rosterDraftStore(window.localStorage, draftContext); } catch { return null; } }, [draftContext]);
   const key = (teamId: string) => rosterDraftKey(draftContext, teamId);
   const entries = (): Editing[] => {
@@ -163,7 +168,7 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
       <div className="team-title"><strong>{team.name || 'Unnamed team'}</strong><TeamTypeBadge type={team.teamType} /><TeamSettings team={team} allowUnset={!baseline?.teamType} update={update} /></div>
       <div className="seg side-pill team-sections" role="group" aria-label="Team sections">{(['roster', 'lineups', 'games'] as const).map(k => <button type="button" key={k} aria-pressed={section === k} onClick={() => setSection(k)}>{k === 'roster' ? 'Roster' : k === 'lineups' ? 'Lineups' : 'Games'}</button>)}</div>
       {section === 'lineups' && <TeamLineups team={team} onChange={update} disabled={saving} />}
-      {section === 'games' && <TeamGames team={team} games={games} onOpenStats={onOpenStats} profiles={profiles} templates={templates} onChange={update} onCommit={commit} canEdit={!saving} canStart={canStart?.(team) ?? false} onStartPlan={onStartPlan ? p => onStartPlan(team, p) : undefined}
+      {section === 'games' && <TeamGames team={team} games={games} teamOf={teamOf} timeOf={timeOf} onOpenStats={onOpenStats} profiles={profiles} templates={templates} onChange={update} onCommit={commit} canEdit={!saving} canStart={canStart?.(team) ?? false} onStartPlan={onStartPlan ? p => onStartPlan(team, p) : undefined}
         startProblem={startProblem?.(team)} planStart={planStart ? p => planStart(team, p) : undefined} onRetryLink={onRetryLink ? p => onRetryLink(team, p) : undefined} otherChanges={edit.dirty ? draftChanges(baseline, team) : []} linkedGame={linkedGame} />}
       {section === 'roster' && <>
       <div className="section-heading"><h2>Roster</h2><span className="muted">{team.players.filter(p => p.active).length} active of {team.players.length}</span></div>
@@ -203,7 +208,7 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
   </li>;
   const groupOf = teamGroup ?? (() => 'device' as const);
   const teamList = inGame ? <ul className="summary-list" aria-label="Saved teams">{teams.map(teamRow)}</ul>
-    : <>{([['owned', 'Teams you own'], ['member', 'Your teams'], ['device', 'On this device']] as const).map(([key, label]) => {
+    : <>{([['owned', 'Teams you own'], ['member', 'Your teams'], ['device', 'On this device only']] as const).map(([key, label]) => {
         const list = teams.filter(t => groupOf(t) === key);
         return list.length ? <section key={key} aria-label={label}><h3>{label}</h3><ul className="summary-list" aria-label={label}>{list.map(teamRow)}</ul></section> : null;
       })}</>;
@@ -230,7 +235,7 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
       <p>Delete <strong>{confirmDelete.name}</strong> and its {confirmDelete.players.length} saved {confirmDelete.players.length === 1 ? 'player' : 'players'}? Games already played keep their own copy of the roster. Export first if you may want it back.</p>
       <div className="button-row"><button type="button" className="secondary" onClick={() => setConfirmDelete(null)}>Keep team</button><button type="button" className="danger" disabled={busy} onClick={() => void onDelete(confirmDelete).then(() => setConfirmDelete(null))}>Delete team</button></div></Dialog>}
     {scheduleTeam && <Dialog title={`Upcoming · ${scheduleTeam.name}`} onClose={() => setScheduleTeamId(null)}>
-      <TeamGames team={scheduleTeam} games={games} profiles={profiles} canEdit={false} canStart={canStart?.(scheduleTeam) ?? false} onStartPlan={onStartPlan ? p => {
+      <TeamGames team={scheduleTeam} games={games} teamOf={teamOf} timeOf={timeOf} profiles={profiles} canEdit={false} canStart={canStart?.(scheduleTeam) ?? false} onStartPlan={onStartPlan ? p => {
         // The app reports an unavailable Started game outside this modal.
         if (p.status === 'started') setScheduleTeamId(null);
         onStartPlan(scheduleTeam, p);
@@ -326,11 +331,16 @@ function LineupEditor({ team, spec, named, initialName, title, disabled, onSave,
 }
 
 /** v0.9.5 (SK-10): the Games section holds prepared games, their own lineups and the games already saved on this device. */
-export function TeamGames({ team, games, onOpenStats, profiles = [], templates = [], onChange, onCommit, canEdit = false, canStart = false, startProblem, onStartPlan, planStart, onRetryLink, otherChanges = [], linkedGame, onOpenGame }: {
+export function TeamGames({ team, games, teamOf = () => null, timeOf, onOpenStats, profiles = [], templates = [], onChange, onCommit, canEdit = false, canStart = false, startProblem, onStartPlan, planStart, onRetryLink, otherChanges = [], linkedGame, onOpenGame, listedLive = [], canResumeGame, onResumeGame }: {
   team: Team; games: readonly LibrarySummary[]; onOpenStats?: () => void; profiles?: LeagueProfile[]; templates?: LeagueProfile[];
+  /** WP-4 (D-87): the team a game belongs to, by ID. */ teamOf?: (gameId: string) => string | null; timeOf?: TimeOf;
   onChange?: (team: Team) => void; canEdit?: boolean; canStart?: boolean; onStartPlan?: (plan: ScheduledPlan) => void;
   /** D-91: opens a game's read-only Game page. */
   onOpenGame?: (gameId: string) => void;
+  /** #82 review (Requirements 7.1, 13.3): the team's live cloud games this device holds no copy of, from the team record. */
+  listedLive?: readonly LibrarySummary[];
+  /** D-103: Resume only for a live game this device controls; any other live game shows Follow (the Game page). */
+  canResumeGame?: (gameId: string) => boolean; onResumeGame?: (gameId: string) => void;
   startProblem?: string | null;
   /** v1.2.2 (#94): a game already started from the plan on this device; such a plan is not offered for a second start. */
   planStart?: (plan: ScheduledPlan) => PlanStart | null; onRetryLink?: (plan: ScheduledPlan) => void;
@@ -359,8 +369,13 @@ export function TeamGames({ team, games, onOpenStats, profiles = [], templates =
   const linkedPlans = (team.scheduledGames ?? []).filter(p => !p.deletedAt && p.status === 'started');
   const started = linkedPlans.filter(p => showsAsStarted(startedGame(p)));
   const linkedFinalIds = new Set(linkedPlans.filter(p => startedGame(p)?.lifecycle === 'final').map(p => p.startedGameId));
-  const mine = games.filter(g => (g.status === 'complete' && linkedFinalIds.has(g.gameId))
-    || g.teamName.trim().toLowerCase() === team.name.trim().toLowerCase()).sort((a, b) => b.date.localeCompare(a.date));
+  // WP-4 (D-87, D-99): the team's games by team ID, in the D-99 order; a same-name game of no team or another team is not listed.
+  const mine = orderGames(games.filter(g => (g.status === 'complete' && linkedFinalIds.has(g.gameId)) || teamOf(g.gameId) === team.teamId), timeOf);
+  // #82 review (Requirement 7.1, D-106): "In progress" lists every unfinished game of the team that no scheduled-game card shows, with Follow, including an unscheduled
+  // game and one removed from this device (Requirement 13.3).
+  const planGameIds = new Set((team.scheduledGames ?? []).filter(p => !p.deletedAt).flatMap(p => [p.startedGameId, p.pendingStartGameId]).filter((id): id is string => !!id));
+  const liveGames = orderGames([...mine.filter(g => g.status !== 'complete'), ...listedLive.filter(g => !mine.some(m => m.gameId === g.gameId))]
+    .filter(g => !planGameIds.has(g.gameId)), timeOf);
   const text = { W: 'Win', L: 'Loss', T: 'Tie', live: 'In progress' } as const;
   const newPlan = (): ScheduledPlan => {
     const r = resolveLineup(team, team.defaultLineup);
@@ -406,6 +421,10 @@ export function TeamGames({ team, games, onOpenStats, profiles = [], templates =
           ? <button type="button" className="secondary" onClick={() => onOpenGame(p.startedGameId!)}>Open game</button>
           : canStart && onStartPlan && <button type="button" className="secondary" onClick={() => onStartPlan(p)}>Open game</button>}
       </ScheduledGame></li>)}</ul></>}
+    {liveGames.length > 0 && <><h3>In progress</h3><ul className="summary-list" aria-label="In progress">{liveGames.map(g => <li key={g.gameId}><strong>{g.side === 'home' ? 'vs' : '@'} {g.opponent}</strong><span className="muted"> · {g.date} · {text.live} {g.us}–{g.them}</span>
+      {canResumeGame?.(g.gameId) && onResumeGame
+        ? <button type="button" className="secondary small" onClick={() => onResumeGame(g.gameId)}>Resume</button>
+        : onOpenGame && <button type="button" className="secondary small" onClick={() => onOpenGame(g.gameId)}>Follow</button>}</li>)}</ul></>}
     <h3>Final games</h3>
     {mine.filter(g => g.status === 'complete').length === 0 ? <p className="muted">No saved games for this team on this device yet.</p>
       : <ul className="summary-list" aria-label="Final games">{mine.filter(g => g.status === 'complete').map(g => <li key={g.gameId}><strong>{g.side === 'home' ? 'vs' : '@'} {g.opponent}</strong><span className="muted"> · {g.date} · {text[g.result]} {g.us}–{g.them}</span>

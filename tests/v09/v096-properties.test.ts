@@ -19,7 +19,7 @@ import type {
   PrimaryActionResult,
   PrimaryTeamActionInput,
 } from '../../src/domain/teamActions.ts';
-import { sortGames } from '../../src/domain/library.ts';
+import { orderGames } from '../../src/domain/library.ts';
 import type { LibraryGame, LibrarySummary } from '../../src/domain/library.ts';
 import { upcomingPlans } from '../../src/domain/teams.ts';
 import type { ScheduledPlan } from '../../src/domain/teams.ts';
@@ -218,8 +218,8 @@ test('Property 10: Home sections are bounded and ordered (Requirements 17.1, 17.
       );
       assert.ok(sections.unfinished.every(game => !isFinalGame(game)), 'no Final game is in unfinished');
 
-      // Recent: at most 5 Final games, most recent first, as the library orders them.
-      const expectedRecent = sortGames(games.filter(isFinalGame).map(asLibraryGame))
+      // Recent: at most 5 Final games, most recent first, as the library orders them (D-99: date, then game ID with no scheduled time).
+      const expectedRecent = orderGames(games.filter(isFinalGame).map(asLibraryGame))
         .slice(0, 5)
         .map(game => game.summary.gameId);
       assert.ok(sections.recent.length <= 5, 'at most 5 recent Final games');

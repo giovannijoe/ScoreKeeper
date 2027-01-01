@@ -8,7 +8,8 @@ import type { ClutchCell, ClutchRow, ClutchSort, ClutchThresholds } from '../../
 import { backupJson, csvCell, importBackup } from '../../src/domain/export.ts';
 import { createTeam } from '../../src/domain/teams.ts';
 import { createGame } from '../../src/domain/engine.ts';
-import { leaders, libraryGames, libraryRecord, NO_FILTER, seasonCsv, seasonKey, seasonView, summarize } from '../../src/domain/library.ts';
+import { leaders, libraryGames, libraryRecord, NO_FILTER, seasonCsv, seasonKey, summarize } from '../../src/domain/library.ts';
+import { nameSeason } from './seasonScope.ts';
 import type { LibraryGame, SeasonFilter, SeasonView } from '../../src/domain/library.ts';
 import { reviewRuling } from '../../src/domain/review.ts';
 import { draftFor, exec, makeConfig, play, withBases } from '../v05/helpers.ts';
@@ -30,7 +31,7 @@ const sample = (b: Build = {}) => play(play(withBases(fresh(b), 0b010), '1B'), '
 /** sample, then p3 walks (first and third, one out: AVG and OPS undefined) and p4 singles with the bases loaded. */
 const rich = (b: Build = {}) => play(play(sample(b), 'BB'), '1B');
 function view(games: GameState[], filter: SeasonFilter = NO_FILTER): SeasonView {
-  const all = games.map(lib), v = seasonView(all, seasonKey('Us', '2026-01-01'), filter);
+  const all = games.map(lib), v = nameSeason(all, seasonKey('Us', '2026-01-01'), filter);
   assert.ok(v); return v;
 }
 const names = (rows: readonly ClutchRow[]) => rows.map(r => r.name);
@@ -199,7 +200,7 @@ test('season batting, leaders, search and Clutch share a verified team player th
       { id: 'p2', name: 'Pat Updated', number: '11', active: true },
     ];
     const { games } = libraryGames(records, number === '29' ? newer : null, importBackup, { teams: [team, otherTeam], gameTeamIds });
-    const season = seasonView(games, key);
+    const season = nameSeason(games, key);
     assert.ok(season);
     const rob = season.players.find(p => p.games === 2 && p.name === name);
     assert.ok(rob);
@@ -210,7 +211,7 @@ test('season batting, leaders, search and Clutch share a verified team player th
     previousKey = rob.key;
     assert.equal(leaders(season.players, 'H').find(l => l.line.key === rob.key)?.value, 2);
     assert.equal(clutchView(season, ANY, DEFAULT_CLUTCH_SORT).rows.find(r => r.key === rob.key)?.rispAB, 2);
-    assert.ok(seasonView(games, key, { ...NO_FILTER, search: number || 'Robert Brown' })?.players.some(p => p.key === rob.key));
+    assert.ok(nameSeason(games, key, { ...NO_FILTER, search: number || 'Robert Brown' })?.players.some(p => p.key === rob.key));
     assert.ok(seasonCsv(season).includes([name, number, 2].map(csvCell).join(',') + ','));
     assert.equal(season.players.find(p => p.name === 'Robert from Team B')?.stats.H, 1);
     assert.ok(season.players.some(p => p.key === 'rob b#' && p.games === 1));
