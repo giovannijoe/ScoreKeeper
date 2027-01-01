@@ -24,6 +24,8 @@ import type { TeamGroup } from './components/Teams.tsx';
 import { Home } from './components/Home.tsx';
 import { TeamDashboard } from './components/TeamDashboard.tsx';
 import { BottomNav, AppNav } from './components/BottomNav.tsx';
+import { ReturnToScoring } from './components/ReturnToScoring.tsx';
+import { JoinTeam } from './components/JoinTeam.tsx';
 import type { GameView } from './components/BottomNav.tsx';
 import { ConfirmGame, Setup } from './components/Setup.tsx';
 import type { Basics } from './components/Setup.tsx';
@@ -68,10 +70,10 @@ import { canEditRoster, canScore } from './sync/gateway.ts';
 import type { CloudGameRow } from './sync/gateway.ts';
 import { keepsHistory } from './sync/history.ts';
 import { summaryOf } from './domain/teamActions.ts';
-import type { DeviceGame, HomeTeamInput } from './domain/teamActions.ts';
+import type { DeviceGame, HomeTeamInput, TeamGameFact } from './domain/teamActions.ts';
 import { watchOfflineStatus, activateWaitingUpdate } from './offline.ts';
 import type { OfflineStatus } from './offline.ts';
-import { gamePageFromHash, gamePageHref, navFor, resolveAppRoute, routeHref, teamHref, teamRouteFromHash } from './appRoute.ts';
+import { backTarget, gamePageFromHash, gamePageHref, navFor, resolveAppRoute, routeHref, teamHref, teamRouteFromHash } from './appRoute.ts';
 import type { GamePageView } from './appRoute.ts';
 import type { AppRoute, TeamSection } from './appRoute.ts';
 import { useAppRoute } from './useAppRoute.ts';
@@ -439,6 +441,8 @@ export default function App() {
   const scorerRole = useScorerRole(cloud?.gateway, cloudGame?.teamId, notScorer && cloudGame?.scorer === 'other-device' ? cloudGame.row?.scorer_user_id : null);
   const [legacySlots, setLegacySlots] = useState<LegacyLoaded[]>([]); const [legacyView, setLegacyView] = useState<LegacyLoaded | null>(null);
   const { now, suspect } = useClock();
+  /** D-95 (2), D-102: this device's calendar day; a scheduled game before it lists last as Not started. */
+  const today = (() => { const d = new Date(now); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
   const route = resolveAppRoute(hash, { hasGame: !!game, hasBasics: !!visibleBasics, hasAccount: !!cloud, signedIn: !!accountId, scoringHere });
   const originHash = typeof window.history.state?.diamondLedgerFromHash === 'string' ? window.history.state.diamondLedgerFromHash as string : '';
   const nav = navFor(route, !!accountId, originHash);
@@ -462,9 +466,19 @@ export default function App() {
     return { team, role, isOwner, deviceOnly: !copy };
   };
   const homeTeams: HomeTeamInput[] = route === 'home' ? teams.map(teamEntry) : [];
+  // D-94 (2), Requirement 21: signed in, in-game Teams shows the game's team on the one team screen, inside the game shell. The team
+  // is found by ID: this device's cloud binding, the game index, or the device team chosen at Start. A game with no saved team, and
+  // a guest's game (D-94 (1)), keep the team list.
+  const inGameTeamId = accountId && tab === 'teams' && game && gameVisible
+    ? statsGameTeamIds.get(game.config.id) ?? cloud?.snap?.index?.get(game.config.id)?.teamId
+      ?? (library ?? []).find(r => r.gameId === game.config.id)?.deviceTeamId ?? null
+    : null;
+  const inGameTeam = inGameTeamId ? teams.find(t => t.teamId === inGameTeamId) ?? null : null;
+  const [inGameSection, setInGameSection] = useState<TeamSection>('overview');
+  useEffect(() => { if (tab !== 'teams') setInGameSection('overview'); }, [tab]);
   const teamRoute = route === 'team' ? teamRouteFromHash(hash) : null;
-  const dashboardTeam = teamRoute ? teams.find(t => t.teamId === teamRoute.id) ?? null : null;
-  const dashboardEntry = route === 'team' && dashboardTeam ? {
+  const dashboardTeam = teamRoute ? teams.find(t => t.teamId === teamRoute.id) ?? null : inGameTeam;
+  const dashboardEntry = (route === 'team' || inGameTeam) && dashboardTeam ? {
     ...teamEntry(dashboardTeam),
     // A team still waiting for its first cloud upload is local-only: keep every local action
     // and no Access section until createName is cleared by completeTeamCreate (Requirement 9.6).
@@ -476,8 +490,8 @@ export default function App() {
   // scorebook lock), so a same-named device team never shows another account's game after sign-out or an account change.
   const readableGame = gameVisible ? game : null;
   const dashboardGames = useMemo<LibraryGame[]>(
-    () => route === 'team' ? libraryGames(library, readableGame, importBackup).games : [],
-    [route, library, readableGame],
+    () => route === 'team' || inGameTeam ? libraryGames(library, readableGame, importBackup).games : [],
+    [route, !!inGameTeam, library, readableGame],
   );
   // WP-4 (D-87, D-99): which team a game belongs to, by ID, never by name: this device's cloud team binding (a game it scores or
   // downloaded), the game index (the team record, or the device team chosen at Start), or the library copy's device team.
@@ -532,15 +546,20 @@ export default function App() {
     cloudTeams: accountId ? teams.filter(t => !!teamCopy(t.teamId)).map(t => ({ teamId: t.teamId, name: t.name })) : [],
     cloudTeamOf, dateOf: gameDate, timeOf, asOf: seasonAsOf, copies: acceptedCopies,
   };
-  const dashboardOpenGame: DeviceGame | null = route === 'team' && dashboardTeam && readableGame
+  const dashboardOpenGame: DeviceGame | null = (route === 'team' || inGameTeam) && dashboardTeam && readableGame
     && gameTeamOf(readableGame.config.id) === dashboardTeam.teamId
     ? { ...summarize(readableGame), savedAt: '9999' }
     : null;
   /** v1.2.2 (#94): the team of the prepared game open in Setup, for "Edit the plan" (Co-Captain or above, src/sync/permissions.ts). */
   const setupPlanTeam = visibleBasics?.scheduledPlanId ? teams.find(t => t.teamId === visibleBasics.savedTeamId) : undefined;
-  const openTeamSection = (teamId: string, section: TeamSection) => {
-    const next = teamHref(teamId, section);
-    if (window.location.hash !== next) window.location.hash = next;
+  /** Requirement 20: opening a team records where it was opened from, so its Back returns there. A section change replaces the
+   *  address and keeps that origin, so Back leaves the team screen in one step. */
+  const openTeamSection = (teamId: string, section: TeamSection) => goHref(teamHref(teamId, section));
+  const changeTeamSection = (teamId: string, section: TeamSection) => replaceHref(teamHref(teamId, section));
+  /** Requirement 20.2: opened from a link with no in-app origin, the team screen's Back opens the TEAMS list. */
+  const teamBack = () => {
+    const target = backTarget(window.history.state?.diamondLedgerFromHash, routeHref('teams'));
+    if (target === 'history') window.history.back(); else goHref(target);
   };
   /** D-104: a library game as the lists show it; a reopened team game is in progress until it is Final again. */
   const shown = <T extends LibrarySummary>(s: T): T => shownSummary(s, cloud?.snap?.index?.get(s.gameId));
@@ -982,7 +1001,10 @@ export default function App() {
         if (!unpublished && !await engine?.verifyRosterEdit(team.teamId)) throw new Error('This roster is read-only until your editing access can be verified. Nothing was saved.');
       }
       const allow = () => isCurrentAccount() && (isNew || canEditTeam(team));
-      const ok = await writeScopedTeam(team, isNew ? { kind: 'create', userId: accountId, allow } : { kind: 'edit', userId: accountId, expected: expected!, allow }, known);
+      // #131: a signed-in account that cannot create cloud teams (Standard User) creates a Device_Team: no account copy, so no cloud
+      // intent and no Server call. A League Admin's new team keeps its cloud intent; the Server still decides (D-45).
+      const creator = isNew && cloud?.snap?.canCreateTeams === false ? null : accountId;
+      const ok = await writeScopedTeam(team, isNew ? { kind: 'create', userId: creator, allow } : { kind: 'edit', userId: accountId, expected: expected!, allow }, known);
       if (!ok) throw new Error('The team changed while you were editing, or access could not be verified. Nothing was overwritten.');
       await refreshTeams().catch(() => {});
       if (isCurrentAccount()) { setError(''); setTeamsMessage(CLOUD ? `Saved ${team.name} on this device.` : `Saved ${team.name}.`); nudge(); }
@@ -1002,14 +1024,17 @@ export default function App() {
     try { const { teams, copies } = await readTeams(accountId); if (isCurrentAccount()) download('diamond-ledger-teams.json', teamsExportJson(teams.filter(t => !copies.some(c => c.team.teamId === t.teamId) || canReadScopedTeam(t.teamId)), new Date().toISOString()), 'application/json'); }
     catch (e) { storageFailure(e, 'Teams not exported.'); }
   };
-  const importTeamsFile = async (file: File | undefined) => {
-    if (!file) return;
+  /** Resolves to the outcome sentence, shown on TEAMS (guests) or Account (signed in, D-94 (5)); null when nothing was imported. */
+  const importTeamsFile = async (file: File | undefined): Promise<string | null> => {
+    if (!file) return null;
     try {
       const parsed = parseTeamsImport(await file.text());
       if (!parsed.ok) throw new Error(parsed.error);
       const plan = CLOUD ? await importDeviceTeams(parsed.teams, await historicalTeamIds(), isCurrentAccount) : await importTeams(parsed.teams);
-      await refreshTeams(); setError(''); setTeamsMessage(`Imported ${plan.added} new, updated ${plan.updated}, left ${plan.unchanged} unchanged.`);
-    } catch (e) { storageFailure(e, 'Teams not imported.'); }
+      await refreshTeams(); setError('');
+      const outcome = `Imported ${plan.added} new, updated ${plan.updated}, left ${plan.unchanged} unchanged.`;
+      setTeamsMessage(outcome); return outcome;
+    } catch (e) { storageFailure(e, 'Teams not imported.'); return null; }
   };
   /** #84 (WP-3b): what Discard offers for one game copy on this device, from the Server's facts through the mirror
    *  (src/sync/permissions.ts). Stats → Games, the post-game box score and Game ⋯ all read this one answer. A followed (downloaded)
@@ -1247,6 +1272,9 @@ export default function App() {
     : originHash.startsWith('#/account') ? 'account'
     : 'home';
   const showNav = gameNavShown || appNavShown;
+  // D-95 (1), Requirement 26: while this device scores an unfinished game, every screen without Game_Nav shows one Return to scoring
+  // bar. scoringHere is false for a followed copy, a Final and after a handoff (notScorer); with Game_Nav, the Score tab returns.
+  const returnShown = !loading && !legacyView && !!game && gameVisible && scoringHere && !gameNavShown;
   // v0.9.2 (SK-06): who is signed in, and the team and role in play, without opening Account & sync. The team and role are shown only
   // when a game of a cloud team is open, so an account is never mistaken for a team permission.
   const session = cloud?.session ?? null;
@@ -1628,22 +1656,92 @@ export default function App() {
       status={shownStatusPill}
       pending={uploadPending ? `${cloud?.snap?.phase === 'offline' ? 'Cloud unavailable · ' : ''}Upload pending${cloudGame?.row ? '' : ' · Waiting for the team to confirm this game'}` : undefined}
     />;
+  /** D-95 (3), D-102 (Requirement 28): the team's games by team ID, as its main action reads them. The open game is this device's when
+   *  it scores it here; every other game takes its copy, holder and lifecycle from the game index (D-104 applied); a Device_Team's
+   *  games on this device are device-only. A same-name game of no team or another team is never one of them. */
+  const teamGameFacts = (teamId: string): TeamGameFact[] => {
+    const index = cloud?.snap?.index;
+    const rows = new Map((library ?? []).map(r => [r.gameId, r]));
+    const facts: TeamGameFact[] = [];
+    const openId = readableGame && gameTeamOf(readableGame.config.id) === teamId ? readableGame.config.id : null;
+    if (readableGame && openId) {
+      const entry = index?.get(openId), final = readableGame.view.status === 'complete';
+      facts.push(scoringHere ? { gameId: openId, copy: 'scoring-here', holder: 'this-device', lifecycle: 'live' }
+        : { gameId: openId, copy: entry?.copy ?? 'unknown', holder: entry?.holder ?? 'unknown', lifecycle: entry ? shownLifecycle(entry, final) : final ? 'final' : 'live' });
+    }
+    for (const entry of index?.values() ?? []) {
+      if (entry.teamId !== teamId || entry.gameId === openId) continue;
+      facts.push({ gameId: entry.gameId, copy: entry.copy, holder: entry.holder, lifecycle: shownLifecycle(entry, rows.get(entry.gameId)?.status === 'complete') });
+    }
+    for (const row of rows.values()) {
+      if (row.deviceTeamId !== teamId || row.gameId === openId || index?.has(row.gameId)) continue;
+      facts.push({ gameId: row.gameId, copy: 'device-only', holder: 'this-device', lifecycle: row.status === 'complete' ? 'final' : 'live' });
+    }
+    return facts;
+  };
+  /** The one team screen (D-94): the team route, and in-game Teams inside the game shell, render the same dashboard for a team. */
+  const teamDashboard = (section: TeamSection, onSection: (section: TeamSection) => void, onBack: () => void) => dashboardTeam && dashboardEntry
+    ? <TeamDashboard
+          key={`${dashboardTeam.teamId}:${accountId ?? 'device'}`}
+          team={dashboardTeam}
+          section={section}
+          role={dashboardEntry.role}
+          isOwner={dashboardEntry.isOwner}
+          deviceOnly={dashboardEntry.deviceOnly}
+          startProblem={teamStartProblem(dashboardTeam)}
+          games={dashboardSeasonGames}
+          teamOf={gameTeamOf}
+          // The dashboard's season reads the same games as Stats: a copy that is not the accepted log never stands in (#68 review).
+          seasonFor={dashboardEntry.deviceOnly ? () => null : year => { const s = teamSeasonGames(cloud?.snap?.index, dashboardTeam.teamId, year, gameDate); return { ...s, counted: seasonGameIds(s, acceptedCopies) }; }}
+          timeOf={timeOf}
+          today={today}
+          asOf={(() => { const at = seasonAsOf(dashboardTeam.teamId); return at ? asOfText(at) : null; })()}
+          openGame={dashboardOpenGame}
+          facts={teamGameFacts(dashboardTeam.teamId)}
+          busy={disabled || !!saves.current.pending || saveStatus === 'failed'}
+          onSectionChange={onSection}
+          onBack={onBack}
+          onResume={deviceGame => void resumeHomeGame(deviceGame)}
+          onStartPlan={openScheduledPlan}
+          planStart={planStartFor}
+          linkedGame={linkedGame} shownGame={shown}
+          listedLive={listedLiveGames(dashboardTeam.teamId)} canResumeGame={homeCanResume}
+          onRetryLink={(team, plan) => void retryPlanLink(team, plan)}
+          onPrepareLineup={() => onSection('games')}
+          onScheduleGame={() => onSection('games')}
+          onViewSummary={deviceGame => openGamePage(summaryOf(deviceGame).gameId)}
+          onOpenGame={openGamePage}
+          onSaveTeam={saveTeamRecord}
+          draftContext={accountId}
+          profiles={profiles}
+          templates={currentTemplates}
+          onOpenStats={() => go('stats')}
+          onImportGames={file => void importAll(file, teamCopy(dashboardTeam.teamId) ? { teamId: dashboardTeam.teamId } : 'device')}
+          gateway={cloud?.gateway ?? null}
+          myId={accountId ?? ''}
+          onRestoreGame={cloud?.engine ? id => cloud.engine!.restoreGame(id) : undefined} />
+    : null;
+  /** #116: after joining (Account or Home), open the team only for the sign-in that joined, and only once its team record is here. */
+  const onJoined = async (teamId: string, message: (teamOnDevice: boolean) => string): Promise<boolean> => {
+    const shelf = await refreshTeams().catch(() => null);
+    if (!shelf || !isCurrentAccount() || !shelf.copies.some(c => c.team.teamId === teamId)) return false;
+    setInfo(message(true)); openTeamSection(teamId, 'overview'); return true;
+  };
+  /** Requirement 27.4: Home starts a scheduled game as the team's Games does (Scorer or above, through the capability mirror). */
+  const homePlanTeam = (teamId: string) => teams.find(t => t.teamId === teamId);
+  const homeCanStartPlan = (teamId: string) => { const team = homePlanTeam(teamId); return !!team && hasTeamScoringRole(team) && !teamStartProblem(team); };
   const compactBoard = (lineupOpen || controlsOpen) && game && <ScoreHeader compact state={game} now={now} clockSuspect={suspect} disabled={scoringDisabled} onWhyFence={() => { setInfo(fenceGate(game.config, game.view, ours ? 'us' : 'opponent').reason); setDialog(null); }} />;
   const dialogNav = gameNavShown && tab && <BottomNav tab={tab === 'stats' ? 'more' : tab} onChange={view => { setDialog(null); setTab(view); }} />;
-  return <PreviousGame.Provider value={loadPreviousGame}><div className={`app${showNav ? ' has-nav' : ''}`}>
+  return <PreviousGame.Provider value={loadPreviousGame}><div className={`app${showNav ? ' has-nav' : ''}${returnShown ? ' has-return' : ''}`}>
     {header}
     {offline.updateWaiting && <p className="notice" role="status"><strong>Update ready.</strong> A newer version of Diamond Ledger is downloaded but not in use yet, and your games are safe. {offline.updateWaiting && (canApplyUpdate || updateAction === 'working') && <button type="button" className="secondary small" disabled={updateAction === 'working'} onClick={applyUpdate}>{updateAction === 'working' ? 'Updating…' : 'Use the new version now'}</button>} {updateAction === 'timeout' ? 'The update did not take over. Close every Diamond Ledger tab or window and open it again.' : 'When you are between games, back up (More → Export), then close every Diamond Ledger tab or window and open it again. Never clear site data.'}</p>}
     {error && !lineupOpen && !controlsOpen && <div className="error banner" role="alert">{error}</div>}
     {info && <div className="info" role="status">{info} <button className="quiet small" onClick={() => setInfo('')}>Dismiss</button></div>}
     {gameVisible && (saveStatus === 'failed' || stale) && <div className="notice"><strong>{stale ? 'Scoring blocked to protect local data.' : saves.current.pending ? 'Accepted once but not saved. Scoring is locked; retry this exact state.' : 'Latest state may be unsaved.'}</strong> Export a JSON backup before closing. {game && <button className="small secondary" onClick={() => void withGameRead(game, () => download(gameFileName(game), backupJson(game), 'application/json'))}>Backup now</button>}{!stale && game && <button className="small secondary" disabled={busy} onClick={() => void retry()}>Retry save</button>}{stale && <button className="small secondary" onClick={() => window.location.reload()}>Reload latest</button>}</div>}
     <main>{loading ? <section className="panel"><h1>Opening your scorebook…</h1></section>
-      : accountOpen && cloud ? <AccountSync appVersion={BUILD_LABEL} focusGame={scorerLink} key={accountId ?? 'device'} cloud={cloud} teams={teams} activeId={gameVisible ? game?.config.id ?? null : null} busy={disabled} onBack={() => route === 'game/account' ? back('game/more', 'game/score', 'game/box-score', 'game/book', 'game/teams', 'game/stats', 'game-page') : back('home', 'setup', 'lineup', 'confirm', 'teams', 'game-page')} onDownload={(name, json) => download(name, json, 'application/json')} onOpenGame={(state, source) => openGame(state, source, { replaceOwnPlays: true })} canReadTeam={canReadScopedGameTeam} canShareTeam={canShareTeam} onOpenTeam={teamId => openTeamSection(teamId, 'overview')}
-      onJoined={async (teamId, message) => {
-        // #116: open the team only for the sign-in that joined, and only once its team record is on this device.
-        const shelf = await refreshTeams().catch(() => null);
-        if (!shelf || !isCurrentAccount() || !shelf.copies.some(c => c.team.teamId === teamId)) return false;
-        setInfo(message(true)); openTeamSection(teamId, 'overview'); return true;
-      }} />
+      : accountOpen && cloud ? <AccountSync appVersion={BUILD_LABEL} focusGame={scorerLink} key={accountId ?? 'device'} cloud={cloud} teams={teams} activeId={gameVisible ? game?.config.id ?? null : null} busy={disabled} onBack={() => route === 'game/account' ? back('game/more', 'game/score', 'game/box-score', 'game/book', 'game/teams', 'game/stats', 'game-page') : back('home', 'setup', 'lineup', 'confirm', 'teams', 'game-page')} onDownload={(name, json) => download(name, json, 'application/json')} onOpenGame={(state, source) => openGame(state, source, { replaceOwnPlays: true })} canReadTeam={canReadScopedGameTeam} canShareTeam={canShareTeam} onOpenTeam={(teamId, section) => openTeamSection(teamId, section ?? 'overview')}
+      onExportTeams={teams.length ? () => void exportTeams() : undefined} onImportTeams={importTeamsFile} onRuleProfiles={() => go('rules')}
+      onJoined={onJoined} />
       : legacyView ? <LegacyView schema={legacyView.schema} state={legacyView.state} onClose={() => setLegacyView(null)} onDownload={legacyDownload(legacyView)} />
       : route === 'game-page' ? (gamePageState && gamePageActions
           ? <GamePage state={gamePageState} view={gamePage?.view ?? 'summary'} actions={gamePageActions}
@@ -1669,59 +1767,26 @@ export default function App() {
                 : <h1>Opening game…</h1>}
             </section>)
       : route === 'rules' ? <RuleProfiles key={accountId ?? 'guest'} profiles={currentTemplates} legacyProfiles={legacyProfiles}
-          gateway={cloud?.gateway ?? null} onPublished={templatePublished} onBack={() => back(accountId ? 'account' : 'home', 'setup', 'lineup', 'confirm')} />
-      : route === 'stats' ? <StatsScreen seasons={statsSeasons} initialTab={statsTabFromHistory()} onTabChange={onStatsTab} onOpenGame={openGamePage} libraryNote={libraryNote} game={null} records={library} teams={teams} gameTeamIds={statsGameTeamIds} busy={disabled} onRemove={removeGame} discardFor={discardFor} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onDownloadCsv={downloadStatsCsv} />
+          gateway={cloud?.gateway ?? null} onPublished={templatePublished} onBack={() => back(accountId ? 'account' : 'home', 'account', 'game/account', 'setup', 'lineup', 'confirm')} />
+      : route === 'stats' ? <StatsScreen seasons={statsSeasons} initialTab={statsTabFromHistory()} onTabChange={onStatsTab} onOpenGame={openGamePage} libraryNote={libraryNote} game={null} records={library} teams={teams} gameTeamIds={statsGameTeamIds} busy={disabled} onRemove={removeGame} discardFor={discardFor} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onOpenFile={accountId ? f => void restore(f) : undefined} onDownloadCsv={downloadStatsCsv} />
       : route === 'team' ? (dashboardTeam && dashboardEntry && teamRoute
-          ? <TeamDashboard
-              key={`${dashboardTeam.teamId}:${accountId ?? 'device'}`}
-              team={dashboardTeam}
-              section={teamRoute.section}
-              role={dashboardEntry.role}
-              isOwner={dashboardEntry.isOwner}
-              deviceOnly={dashboardEntry.deviceOnly}
-              startProblem={teamStartProblem(dashboardTeam)}
-              games={dashboardSeasonGames}
-              teamOf={gameTeamOf}
-              // The dashboard's season reads the same games as Stats: a copy that is not the accepted log never stands in (#68 review).
-              seasonFor={dashboardEntry.deviceOnly ? () => null : year => { const s = teamSeasonGames(cloud?.snap?.index, dashboardTeam.teamId, year, gameDate); return { ...s, counted: seasonGameIds(s, acceptedCopies) }; }}
-              timeOf={timeOf}
-              asOf={(() => { const at = seasonAsOf(dashboardTeam.teamId); return at ? asOfText(at) : null; })()}
-              openGame={dashboardOpenGame}
-              busy={disabled || !!saves.current.pending || saveStatus === 'failed'}
-              onSectionChange={section => openTeamSection(dashboardTeam.teamId, section)}
-              onResume={deviceGame => void resumeHomeGame(deviceGame)}
-              onStartPlan={openScheduledPlan}
-              planStart={planStartFor}
-              linkedGame={linkedGame} shownGame={shown}
-              listedLive={listedLiveGames(dashboardTeam.teamId)} canResumeGame={homeCanResume}
-              onRetryLink={(team, plan) => void retryPlanLink(team, plan)}
-              onPrepareLineup={team => openTeamSection(team.teamId, 'games')}
-              onScheduleGame={team => openTeamSection(team.teamId, 'games')}
-              onViewSummary={deviceGame => openGamePage(summaryOf(deviceGame).gameId)}
-              onOpenGame={openGamePage}
-              onSaveTeam={saveTeamRecord}
-              draftContext={accountId}
-              profiles={profiles}
-              templates={currentTemplates}
-              onOpenStats={() => go('stats')}
-              onImportGames={file => void importAll(file, teamCopy(dashboardTeam.teamId) ? { teamId: dashboardTeam.teamId } : 'device')}
-              gateway={cloud?.gateway ?? null}
-              myId={accountId ?? ''}
-              onRestoreGame={cloud?.engine ? id => cloud.engine!.restoreGame(id) : undefined} />
+          ? teamDashboard(teamRoute.section, section => changeTeamSection(dashboardTeam.teamId, section), teamBack)
           : <section className="panel"><h1>Team not available</h1><p className="muted">This team is not on this device, or this account cannot open it.</p><button type="button" className="secondary" onClick={() => go('teams')}>Back to Teams</button></section>)
       : game && !gameVisible && (gameRoute || route === 'home') ? <section className="panel" aria-label="Account scorebook">
         <h2>{wrongGameAccount ? 'Scorebook belongs to another account' : restrictedGame ? 'Scorebook access is not available' : 'Opening scorebook…'}</h2>
         {restrictedGame && <><p>Sign in with an account that can verify access. The plays remain saved on this device.</p>{gameRoute && accountEntry}
           <button className="secondary full" onClick={openQuickSetup}>Set up a new game</button></>}
       </section>
-      : route === 'home' && accountId ? <Home profiles={profiles} planStart={planStartFor} onOpenSchedule={teamId => openTeamSection(teamId, 'games')} teams={homeTeams} games={homeGames} gameTeamIds={homeGameTeamIds} busy={disabled || !!saves.current.pending || saveStatus === 'failed'} onQuickGame={openQuickSetup} onResume={deviceGame => void resumeHomeGame(deviceGame)} onOpenTeam={teamId => openTeamSection(teamId, 'overview')} onOpenGame={openGamePage} canResumeGame={homeCanResume} />
+      : route === 'home' && accountId ? <Home profiles={profiles} planStart={planStartFor} onOpenSchedule={teamId => openTeamSection(teamId, 'games')} teams={homeTeams} games={homeGames} gameTeamIds={homeGameTeamIds} busy={disabled || !!saves.current.pending || saveStatus === 'failed'} onQuickGame={openQuickSetup} onResume={deviceGame => void resumeHomeGame(deviceGame)} onOpenTeam={teamId => openTeamSection(teamId, 'overview')} onOpenGame={openGamePage} canResumeGame={homeCanResume}
+          today={today} canStartPlan={homeCanStartPlan} onStartPlan={(teamId, plan) => { const team = homePlanTeam(teamId); if (team) openScheduledPlan(team, plan); }}
+          joinTeam={cloud ? <JoinTeam cloud={cloud} onJoined={onJoined} /> : undefined} />
       : route === 'confirm' && visibleBasics?.scheduledPlanId && !scheduledProfile
         ? <section className="panel"><h2>Scheduled rules are unavailable</h2><p>Sync this device to load the version selected for this game.</p><button className="secondary" onClick={() => go('teams')}>Back to Teams</button></section>
       : route === 'confirm' && visibleBasics ? <ConfirmGame basics={visibleBasics} profiles={currentTemplates} globals={globals} busy={disabled}
           pinnedProfile={scheduledProfile} teamRoe={teams.find(t => t.teamId === visibleBasics.savedTeamId)?.roeDefault}
           startProblem={teamStartProblem(teams.find(t => t.teamId === visibleBasics.savedTeamId))}
           onBack={() => back('lineup')} onStart={config => void start(config, visibleBasics)} preferredProfile={visibleBasics.profileKey ?? quickPrefs?.profileKey} />
-      : route === 'teams' ? <Teams canCreate={!session || cloud?.snap?.canCreateTeams !== false} allocationLeft={allocationLeft} teamGroup={teamGroup} openTeamId={teamFocus} onOpenTeamConsumed={() => setTeamFocus(null)} onOpenTeam={teamId => openTeamSection(teamId, 'overview')} games={(library ?? []).map(shown)} teamOf={gameTeamOf} timeOf={timeOf} onOpenStats={() => go('stats')} profiles={profiles} templates={currentTemplates} canStart={hasTeamScoringRole} startProblem={teamStartProblem} onStartPlan={openScheduledPlan} planStart={planStartFor} onRetryLink={(team, plan) => void retryPlanLink(team, plan)} linkedGame={linkedGame} draftContext={accountId} teams={teams} canEdit={canEditTeam} canDelete={canDeleteTeam} cloudStatus={CLOUD ? teamCloudText : undefined} busy={disabled} message={currentSetup ? teamsMessage : ''} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { back('setup', 'home', 'lineup'); setTeamsMessage(''); }} />
+      : route === 'teams' ? <Teams signedIn={!!accountId} deviceTeamsOnly={!!accountId && cloud?.snap?.canCreateTeams === false} onCreated={teamId => openTeamSection(teamId, 'roster')} allocationLeft={allocationLeft} teamGroup={teamGroup} openTeamId={teamFocus} onOpenTeamConsumed={() => setTeamFocus(null)} onOpenTeam={teamId => openTeamSection(teamId, 'overview')} games={(library ?? []).map(shown)} teamOf={gameTeamOf} timeOf={timeOf} onOpenStats={() => go('stats')} profiles={profiles} templates={currentTemplates} canStart={hasTeamScoringRole} startProblem={teamStartProblem} onStartPlan={openScheduledPlan} planStart={planStartFor} onRetryLink={(team, plan) => void retryPlanLink(team, plan)} linkedGame={linkedGame} draftContext={accountId} teams={teams} canEdit={canEditTeam} canDelete={canDeleteTeam} cloudStatus={CLOUD ? teamCloudText : undefined} busy={disabled} message={currentSetup ? teamsMessage : ''} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { back('setup', 'home', 'lineup'); setTeamsMessage(''); }} />
       : route === 'home' && game && gameVisible && scoringHere ? <section className="panel" aria-label="Home"><h1>Home</h1><p>{matchup(game.config)} · {game.config.date}</p><div className="button-row">
         <button className="primary" onClick={() => setTab('score')}>Resume game</button>
         <button className="secondary" disabled={disabled || !!saves.current.pending || saveStatus === 'failed'} onClick={setupNew}>Set up a new game</button>
@@ -1761,7 +1826,7 @@ export default function App() {
         {tab === 'box-score' && <BoxScore state={game} />}
         {/* #84 (WP-3b): after the game ends, its box score offers the same Discard as Stats → Games and Game ⋯. */}
         {tab === 'box-score' && !activeGame && <DiscardGame offer={discardFor(game.config.id)} busy={disabled} onDiscard={() => void discard(game.config.id, gameLabel(game))} />}
-        {tab === 'stats' && <StatsScreen seasons={statsSeasons} initialTab={statsTabFromHistory()} onTabChange={onStatsTab} onOpenGame={openGamePage} libraryNote={libraryNote} game={game} records={library} teams={teams} gameTeamIds={statsGameTeamIds} busy={disabled} onRemove={removeGame} discardFor={discardFor} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onDownloadCsv={downloadStatsCsv} />}
+        {tab === 'stats' && <StatsScreen seasons={statsSeasons} initialTab={statsTabFromHistory()} onTabChange={onStatsTab} onOpenGame={openGamePage} libraryNote={libraryNote} game={game} records={library} teams={teams} gameTeamIds={statsGameTeamIds} busy={disabled} onRemove={removeGame} discardFor={discardFor} onDownload={downloadGame} onExportAll={() => void exportAll()} onImportAll={f => void importAll(f)} onOpenFile={accountId ? f => void restore(f) : undefined} onDownloadCsv={downloadStatsCsv} />}
         {tab === 'book' && <Scorebook state={game} disabled={scoringDisabled} run={run} />}
         {tab === 'score' && <ScoreDetails state={game} />}
         {/* v0.9.2: the scattered game labels (date, side, rules, statistics, ROE) are one quiet "Game info" line; the full rules are in Game ⋯ → Rules. */}
@@ -1777,7 +1842,8 @@ export default function App() {
             {teamRow && <div><dt>In the cloud</dt><dd>{teamRow.status === 'complete' ? 'Final (locked)' : 'In progress'}{teamRow.reopened_at ? ` · reopened ${teamRow.reopened_at.slice(0, 10)}` : ''}</dd></div>}</dl>
           {teamRow && mayReopen(roleForGame, teamRow) && <button type="button" className="secondary small" disabled={disabled} onClick={() => { if (window.confirm(REOPEN_CONFIRM)) void cloud!.engine!.reopen(teamRow.id).then(why => why ? setError(why) : setInfo('Reopened. A scorer can now claim it.')).catch(e => setError(e instanceof Error ? e.message : 'Not reopened.')); }}>Reopen this game</button>}
           <p className="muted">Every rule in force is under Game ⋯ → Rules.</p></details>}
-        {tab === 'teams' && <Teams canCreate={!session || cloud?.snap?.canCreateTeams !== false} allocationLeft={allocationLeft} teamGroup={teamGroup} games={(library ?? []).map(shown)} teamOf={gameTeamOf} timeOf={timeOf} onOpenStats={() => go('stats')} profiles={profiles} templates={currentTemplates} canStart={hasTeamScoringRole} startProblem={teamStartProblem} onStartPlan={openScheduledPlan} planStart={planStartFor} onRetryLink={(team, plan) => void retryPlanLink(team, plan)} linkedGame={linkedGame} draftContext={accountId} teams={teams} canEdit={canEditTeam} canDelete={canDeleteTeam} cloudStatus={CLOUD ? teamCloudText : undefined} busy={disabled} message={currentSetup ? teamsMessage : ''} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { back('game/score'); setTeamsMessage(''); }} backLabel="← Back to score" inGame />}
+        {tab === 'teams' && inGameTeam && teamDashboard(inGameSection, setInGameSection, () => back('game/score'))}
+        {tab === 'teams' && !inGameTeam && <Teams signedIn={!!accountId} deviceTeamsOnly={!!accountId && cloud?.snap?.canCreateTeams === false} onCreated={teamId => openTeamSection(teamId, 'roster')} onOpenTeam={teamId => openTeamSection(teamId, 'overview')} allocationLeft={allocationLeft} teamGroup={teamGroup} games={(library ?? []).map(shown)} teamOf={gameTeamOf} timeOf={timeOf} onOpenStats={() => go('stats')} profiles={profiles} templates={currentTemplates} canStart={hasTeamScoringRole} startProblem={teamStartProblem} onStartPlan={openScheduledPlan} planStart={planStartFor} onRetryLink={(team, plan) => void retryPlanLink(team, plan)} linkedGame={linkedGame} draftContext={accountId} teams={teams} canEdit={canEditTeam} canDelete={canDeleteTeam} cloudStatus={CLOUD ? teamCloudText : undefined} busy={disabled} message={currentSetup ? teamsMessage : ''} onSave={saveTeamRecord} onDelete={deleteTeamRecord} onExport={exportTeams} onImport={f => void importTeamsFile(f)} onBack={() => { back('game/score'); setTeamsMessage(''); }} backLabel="← Back to score" inGame />}
         {tab === 'more' && <>
         <button className="secondary full" onClick={() => go('game/stats')}>Season stats &amp; past games</button>
         {/* v0.8.1: Export holds what a scorer takes away: this game, the season, every game. Saving a game file is in the Game menu. */}
@@ -1809,8 +1875,9 @@ export default function App() {
           setBasics(b);
         }}
         startProblem={teamStartProblem} onDraftChange={keepSetupDraft} /></div>}
-      {!loading && !legacyView && setupTools && <section className="restore-section">{accountEntry}{library && library.length > 0 && <button className="secondary full library-link" onClick={() => go('stats')}>Season stats and past games ({library.length})</button>}{restorePicker}</section>}
+      {!loading && !legacyView && setupTools && !(route === 'teams' && accountId) && <section className="restore-section">{accountEntry}{library && library.length > 0 && <button className="secondary full library-link" onClick={() => go('stats')}>Season stats and past games ({library.length})</button>}{restorePicker}</section>}
     </main>
+    {returnShown && game && <ReturnToScoring state={game} teamName={game.config.teamName} onReturn={() => setTab('score')} />}
     {gameNavShown && (gamePageGameNav || tab) && <BottomNav tab={gamePageGameNav ? gamePageTab : (tab === 'stats' ? 'more' : tab!)} onChange={setTab} />}
     {appNavShown && <AppNav route={appNavRoute} onNavigate={go} />}
     <footer className="app-footer">

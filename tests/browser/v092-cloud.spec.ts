@@ -33,13 +33,14 @@ test.describe('Cloud: identity, team admins and invitations', () => {
     await a.page.getByLabel('Their email').fill(invitee); await a.page.getByLabel('Invite as').selectOption('scorer');
     await tap(a.page, 'Create invitation');
     const code = await a.page.getByLabel('Code to send').inputValue();
-    // The invited person is not a team admin: the app hides "New team" and explains, instead of letting a team be made and refused later.
+    // The invited person is not a team admin: #131, they create teams on this device only, and the app says so, instead of letting a
+    // cloud team be made and refused later.
     await signIn(b.page, invitee);
     await openTeams(b.page);
-    await expect(b.page.getByText('League Admins create cloud teams, and your teams on this device still work.')).toBeVisible({ timeout: 20_000 });
-    await expect(b.page.getByLabel('New team name')).toHaveCount(0);
-    await expect(b.page.getByRole('button', { name: 'Create team' })).toHaveCount(0);
-    await tap(b.page, '← Back to setup');
+    await expect(b.page.getByText('Teams you create here are saved on this device only. League Admins create cloud teams.')).toBeVisible({ timeout: 20_000 });
+    await expect(b.page.getByLabel('New team name')).toBeVisible();
+    await expect(b.page.getByRole('button', { name: 'Create team' })).toBeVisible();
+    await expect(b.page.getByRole('button', { name: '← Back to setup' })).toHaveCount(0); // D-94 (5)
     await openAccount(b.page);
     // Look first: the team and role are shown, nothing is joined, and declining leaves it that way.
     await b.page.getByLabel('Invitation code').fill(code); await tap(b.page, 'Join', { exact: true });
@@ -54,7 +55,7 @@ test.describe('Cloud: identity, team admins and invitations', () => {
     await expect(b.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · In the cloud · Scorer`);
     // Joining a team does not make anyone a team admin.
     await openTeams(b.page);
-    await expect(b.page.getByText('League Admins create cloud teams, and your teams on this device still work.')).toBeVisible();
+    await expect(b.page.getByText('Teams you create here are saved on this device only. League Admins create cloud teams.')).toBeVisible();
     await a.context.close(); await b.context.close();
   });
 });

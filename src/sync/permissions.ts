@@ -33,11 +33,13 @@ export interface TeamCapabilities {
   transfer: boolean;
   /** Show the team's Access section (Captain or Owner; never for a Device_Team). */
   access: boolean;
+  /** Restore (undiscard) a game discarded for the team, and preview it first (Captain, D-25; #85, D-94 (4)). Never a Device_Team. */
+  restoreGames: boolean;
 }
 
 const NOTHING: TeamCapabilities = {
   view: false, score: false, editRoster: false, schedule: false, manageMembers: false,
-  assignCaptains: false, deleteTeam: false, transfer: false, access: false,
+  assignCaptains: false, deleteTeam: false, transfer: false, access: false, restoreGames: false,
 };
 
 /**
@@ -62,6 +64,8 @@ export function teamCapabilities({ role, isOwner = false, deviceOnly = false }: 
     deleteTeam: isOwner,
     transfer: isOwner,
     access: captain || isOwner,
+    // The Server's undiscard_game requires the Captain role (`owner`); the Owner always holds it.
+    restoreGames: captain,
   };
 }
 

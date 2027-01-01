@@ -4,9 +4,9 @@
 // same batter, runners, outs and plays.
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { activeId, device, email, nextSeq, openAccount, signIn, startFor, strikeout } from './cloud-support.ts';
+import { activeId, device, email, nextSeq, openAccount, pill, signIn, startFor, strikeout } from './cloud-support.ts';
 import { fixture, play } from './fixtures.ts';
-import { freezeClock, gameTab, openGame } from './support.ts';
+import { freezeClock, gameTab, openGame, tap } from './support.ts';
 import { withBases } from '../v05/helpers.ts';
 import {
   appLink, endGame, escapeRe, expectNoDialog, gamePageUrl, goHome, listItem, openTeamFromHome, returnBar, schedulePlan, scoreRegion,
@@ -90,6 +90,18 @@ test.describe('v1.3.x return to scoring and Home (signed in)', () => {
       await goHome(a2.page);
       await expect(a2.page.getByRole('list', { name: 'In progress' })).toContainText('Held Owls', { timeout: 30_000 });
       await expect(returnBar(a2.page)).toHaveCount(0);
+      // Requirement 26.5 (task D7): after a handoff this device no longer scores, so there is no bar; a claim brings it back.
+      await expect(pill(a.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
+      await openAccount(a.page);
+      await tap(a.page, 'Hand off scoring');
+      await expect(a.page.getByText(/^Scoring handed off\./)).toBeVisible({ timeout: 30_000 });
+      await brandHome(a.page);
+      await expect(returnBar(a.page)).toHaveCount(0);
+      await openAccount(a.page);
+      await tap(a.page, 'Score this game here');
+      await expect(a.page.getByText('This device is now the scorer.').or(scoreRegion(a.page))).toBeVisible({ timeout: 30_000 });
+      await brandHome(a.page);
+      await expect(returnBar(a.page)).toBeVisible();
       await returnBar(a.page).click();
       await endGame(a.page);
       await brandHome(a.page);

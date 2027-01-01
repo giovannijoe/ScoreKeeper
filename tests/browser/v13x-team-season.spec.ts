@@ -2,7 +2,7 @@
 // Requirements 1 to 4 in .kiro/specs/v1.3.x-team-game-navigation/requirements.md. Each test names the criteria it covers.
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { allow, appLink, CLOUD_URL, cloudEvents, device, email, nextSeq, phone, signIn } from './cloud-support.ts';
+import { allow, appLink, CLOUD_URL, cloudEvents, device, email, nextSeq, openAccount, phone, signIn } from './cloud-support.ts';
 import { SEASON_GAMES, seasonGame } from './fixtures.ts';
 import { openWithLibrary, freezeClock, offlineReady, openGameStats } from './support.ts';
 import { openTeamFromHome, statsView, syncNow, teamWithGames } from './v13x-support.ts';
@@ -87,14 +87,17 @@ test.describe('WP-4 no season signed out or for a device-only team', () => {
       await allow(page, owner);
       await signIn(page, owner);
       // Teams imported signed in are device-only (Teams: "Import adds device-only teams").
-      await appLink(page, 'TEAMS').click();
+      // D-94 (5): signed in, the team files are on Account; the imported team is then listed in TEAMS.
+      await openAccount(page);
       const now = '2026-11-20T12:00:00.000Z';
       await page.getByLabel('Import teams (JSON)').setInputFiles({ name: 'teams.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({
         format: 'diamond-ledger-teams', schema: 1, exportedAt: now,
         teams: [{ teamId: `device-${nextSeq()}-${Date.now().toString(36)}`, name: team, players: [{ id: 'p1', name: 'Ann', number: '7', active: true }], createdAt: now, updatedAt: now }],
       })) });
+      await appLink(page, 'TEAMS').click();
       await expect(page.getByRole('list', { name: 'On this device only' }).getByRole('listitem').filter({ hasText: team })).toBeVisible();
-      await page.getByRole('list', { name: 'On this device only' }).getByRole('listitem').filter({ hasText: team }).getByRole('button', { name: `Edit ${team}` }).click();
+      // D-94 (1): signed in, the row opens the team screen by name.
+      await page.getByRole('list', { name: 'On this device only' }).getByRole('listitem').filter({ hasText: team }).getByRole('button', { name: `Open ${team}` }).click();
       await expect(page.getByRole('heading', { name: team, exact: true })).toBeVisible();
       await expect(page.getByText(DEVICE_SENTENCE)).toBeVisible();
       await expect(dashboardKpi(page, 'Record (W–L–T)')).toHaveCount(0);
@@ -142,12 +145,14 @@ test.describe('WP-4 offline season, labels and Add to team', () => {
     const { page, context } = await device(browser);
     try {
       await teamWithGames(page, owner, team, finals(run(), 1));
-      await appLink(page, 'TEAMS').click();
+      // D-94 (5): signed in, the team files are on Account; the imported team is then listed in TEAMS.
+      await openAccount(page);
       const now = '2026-11-20T12:00:00.000Z';
       await page.getByLabel('Import teams (JSON)').setInputFiles({ name: 'teams.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({
         format: 'diamond-ledger-teams', schema: 1, exportedAt: now,
         teams: [{ teamId: `device-${nextSeq()}-${Date.now().toString(36)}`, name: deviceTeam, players: [{ id: 'p1', name: 'Ann', number: '7', active: true }], createdAt: now, updatedAt: now }],
       })) });
+      await appLink(page, 'TEAMS').click();
       await expect(page.getByRole('list', { name: 'On this device only' }).getByRole('listitem').filter({ hasText: deviceTeam })).toBeVisible();
       await expect(page.getByRole('list', { name: 'On this device only' }).getByRole('listitem').filter({ hasText: team })).toHaveCount(0);
       await page.goto('./#/home');
@@ -232,6 +237,8 @@ test.describe('D-105 the season and lists follow the team record on every device
       await row.click();
       teamWide = true;
       await b.page.getByRole('region', { name: 'Game page' }).getByRole('button', { name: 'Discard for the team' }).click();
+      // Wait for the discard and the Game page's Back before syncing, so the sync's navigation never races it.
+      await expect(b.page.getByRole('status').filter({ hasText: 'for the team.' })).toBeVisible({ timeout: 30_000 });
       await expect.poll(async () => { await syncNow(b.page); return (await seasonTotals(b.page, team, YEAR)).games; }, { timeout: 30_000 }).toBe(1);
       await expect.poll(async () => { await syncNow(a.page); return (await seasonTotals(a.page, team, YEAR)).games; }, { timeout: 30_000 }).toBe(1);
     } finally {

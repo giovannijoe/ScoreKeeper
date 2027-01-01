@@ -4,10 +4,10 @@
 // `src/sync/permissions.ts`. The Server remains the authority; these only choose what to offer.
 import { orderGames } from './library.ts';
 import type { LibraryGame, LibrarySummary, TimeOf } from './library.ts';
-import { upcomingPlans } from './teams.ts';
+import { isPastPlan, upcomingPlans } from './teams.ts';
 import type { ScheduledPlan, Team } from './teams.ts';
 import type { Role } from '../sync/gateway.ts';
-import type { TeamCapabilities } from '../sync/permissions.ts';
+import type { GameCopyState, GameHolder, GameLifecycle, TeamCapabilities } from '../sync/permissions.ts';
 
 /**
  * A game on this device, in either shape the app already holds:
@@ -36,12 +36,16 @@ export interface HomeSectionsInput {
   games?: readonly DeviceGame[];
   /** D-99: the time of the scheduled game each game was started from (`scheduledTimes`), for games on one date. */
   timeOf?: TimeOf;
+  /** D-95 (2): this device's calendar day (YYYY-MM-DD). Scheduled games before it list last, marked Not started. */
+  today?: string;
 }
 
 export interface UpcomingHomeGame {
   teamId: string;
   teamName: string;
   plan: ScheduledPlan;
+  /** D-95 (2): its date has passed and it was not started ("Not started · <date>"); it stays startable. */
+  past?: boolean;
 }
 
 export type TeamBadge = 'Owner' | 'Captain' | 'Co-Captain' | 'Scorer' | 'Viewer' | 'On this device only';
@@ -116,9 +120,10 @@ export function teamBadge(input: Pick<HomeTeamInput, 'role' | 'isOwner' | 'devic
 export function homeSections(input: HomeSectionsInput = {}): HomeSections {
   const teams = input.teams ?? [];
   const games = input.games ?? [];
+  const today = input.today;
   const upcoming = teams
-    .flatMap(({ team }) => upcomingPlans(team).map(plan => ({ teamId: team.teamId, teamName: team.name, plan })))
-    .sort(upcomingFirst)
+    .flatMap(({ team }) => upcomingPlans(team, today).map(plan => ({ teamId: team.teamId, teamName: team.name, plan, ...(today ? { past: isPastPlan(plan, today) } : {}) })))
+    .sort((a, b) => Number(!!a.past) - Number(!!b.past) || upcomingFirst(a, b))
     .slice(0, 5);
   const unfinished = recentFirst(games.filter(game => !isFinalGame(game)), input.timeOf);
   const recent = recentFirst(games.filter(isFinalGame), input.timeOf).slice(0, 5);
@@ -145,7 +150,7 @@ export function homeSections(input: HomeSectionsInput = {}): HomeSections {
 
 // ---- Primary action (Requirement 19) ----
 
-export const PRIMARY_ACTIONS = ['resume', 'start', 'prepare', 'schedule', 'summary'] as const;
+export const PRIMARY_ACTIONS = ['resume', 'start', 'prepare', 'follow', 'schedule', 'summary'] as const;
 export type PrimaryAction = typeof PRIMARY_ACTIONS[number];
 export type PrimaryActionResult = PrimaryAction | null;
 
@@ -154,6 +159,7 @@ export const PRIMARY_ACTION_CAPABILITY: Readonly<Record<PrimaryAction, keyof Tea
   resume: 'score',
   start: 'score',
   prepare: 'schedule',
+  follow: 'view',
   schedule: 'schedule',
   summary: 'view',
 };
@@ -171,7 +177,30 @@ export interface PrimaryTeamActionInput {
   nextPlan?: ScheduledPlan | null;
   /** Whether this team has a Final game on this device, when `games` is not supplied. */
   hasFinalGame?: boolean;
+  /**
+   * D-95 (3), D-102, Requirement 28: the copy facts of this team's games, selected by team ID (the game index, this device's open game
+   * and its Device_Team games). When given, they decide Resume and Follow instead of `games` and `openGame`: only a game this device
+   * controls resumes, and a live game another device scores is followed. A same-name game of no team or another team is never here.
+   */
+  facts?: readonly TeamGameFact[];
 }
+
+/** One game of the team as the team screen sees it (the index entry's copy, holder and lifecycle, D-104 applied). */
+export interface TeamGameFact {
+  gameId: string;
+  copy: GameCopyState;
+  holder: GameHolder;
+  lifecycle: GameLifecycle;
+}
+
+/** D-103: this device controls the game: it scores it, or the game exists only on this device. Only those resume. */
+export const controlsGame = (fact: Pick<TeamGameFact, 'copy'>): boolean => fact.copy === 'scoring-here' || fact.copy === 'device-only';
+/** The live game this device resumes, if any. */
+export const resumableGame = (facts: readonly TeamGameFact[]): TeamGameFact | null =>
+  facts.find(f => f.lifecycle === 'live' && controlsGame(f)) ?? null;
+/** The live game another device scores, which this device follows on its Game page. */
+export const followedGame = (facts: readonly TeamGameFact[]): TeamGameFact | null =>
+  facts.find(f => f.lifecycle === 'live' && !controlsGame(f) && f.holder === 'other-device') ?? null;
 
 /** The next upcoming plan: cancelled and started plans are never upcoming. */
 function nextUpcoming(input: PrimaryTeamActionInput): ScheduledPlan | null {
@@ -181,6 +210,7 @@ function nextUpcoming(input: PrimaryTeamActionInput): ScheduledPlan | null {
 }
 
 function hasNonFinal(input: PrimaryTeamActionInput): boolean {
+  if (input.facts) return resumableGame(input.facts) !== null;
   if (input.openGame && !isFinalGame(input.openGame)) return true;
   return (input.games ?? []).some(game => !isFinalGame(game));
 }
@@ -192,13 +222,14 @@ function hasFinal(input: PrimaryTeamActionInput): boolean {
 }
 
 /**
- * Requirement 19, first match wins:
- * 1. resume: a non-Final game of this team is open or in the library, and `caps.score`;
+ * Requirement 19, with D-95 (3) and D-102 (Requirement 28), first match wins:
+ * 1. resume: a non-Final game of this team that this device controls (with `facts`: scoring here, or device-only), and `caps.score`;
  * 2. start: the next upcoming plan has a batting lineup, and `caps.score`;
  * 3. prepare: the next upcoming plan has an empty batting lineup, and `caps.schedule`;
- * 4. schedule: no upcoming plan, and `caps.schedule`;
- * 5. summary: a Final game of this team is on this device, and `caps.view`;
- * 6. none (`null`).
+ * 4. follow: with `facts`, a live game of this team that another device scores, and `caps.view` (it opens the Game page);
+ * 5. schedule: no upcoming plan, and `caps.schedule`;
+ * 6. summary: a Final game of this team is on this device, and `caps.view`;
+ * 7. none (`null`).
  *
  * A Scorer with an empty plan lineup gets `start`: game-only lineup changes happen at
  * setup (D-24), and a Scorer has no `schedule` capability to prepare the saved plan.
@@ -209,6 +240,7 @@ export function primaryTeamAction(input: PrimaryTeamActionInput, caps: TeamCapab
   const next = nextUpcoming(input);
   if (next && caps.score && canStart && ((next.lineup?.length ?? 0) > 0 || !caps.schedule)) return 'start';
   if (next && (next.lineup?.length ?? 0) === 0 && caps.schedule) return 'prepare';
+  if (input.facts && followedGame(input.facts) && caps.view) return 'follow';
   if (!next && caps.schedule) return 'schedule';
   if (hasFinal(input) && caps.view) return 'summary';
   return null;

@@ -76,7 +76,8 @@ test.describe('Scheduled games save for the whole team (D-68)', () => {
     await a.context.close(); await b.context.close();
   });
 
-  test('in-game Teams editor: Save scheduled game saves the team and keeps the editor open on Games', async ({ browser }) => {
+  // D-94 (2): in-game Teams is the game's team screen inside the game shell (it was the older editor, reached through Edit <team>).
+  test('in-game Teams: Save scheduled game saves the team and keeps the team screen open on Games', async ({ browser }) => {
     test.setTimeout(180_000);
     const captain = email('plan-editor'), team = `Editors ${nextSeq()}`;
     const a = await device(browser), b = await device(browser);
@@ -85,11 +86,12 @@ test.describe('Scheduled games save for the whole team (D-68)', () => {
     await cloudTeam(a.page, team);
     await startFor(a.page, team);
     await gameTab(a.page, 'Teams').click();
-    await tap(a.page, `Edit ${team}`);
-    await expect(a.page.getByRole('region', { name: 'Edit team' })).toBeVisible();
-    await tap(a.page, 'Games');
+    await expect(a.page.getByRole('heading', { name: team, exact: true })).toBeVisible();
+    const games = a.page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Games', exact: true });
+    await games.click();
     await schedule(a.page, 'Hilltop Herons', '2026-12-28');
-    await expect(a.page.getByRole('region', { name: 'Edit team' })).toBeVisible();
+    await expect(games).toHaveAttribute('aria-pressed', 'true');
+    await expect(a.page.getByRole('navigation', { name: 'Game views' })).toBeVisible();
     await expect(upcoming(a.page)).toContainText('Hilltop Herons');
     await noDraft(a.page);
     await expect(a.page.getByText('The saved team changed since this draft began')).toHaveCount(0);

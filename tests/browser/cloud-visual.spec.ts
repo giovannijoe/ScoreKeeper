@@ -38,6 +38,9 @@ async function makeCloudTeam(page: Page, name: string) {
     await page.getByLabel(`Player ${i + 1} number`).fill(number);
   }
   await tap(page, 'Save team');
+  // D-94 (1): signed in, Create team opens the team screen; the saved team is then listed in TEAMS.
+  await expect(page.getByText('3 active of 3')).toBeVisible();
+  await appLink(page, 'TEAMS').click();
   await expect(page.getByRole('region', { name: 'Teams and rosters' })).toBeVisible();
   await expect(page.getByRole('listitem').filter({ hasText: name }).first()).toContainText('Cloud Saved', { timeout: 30_000 });
 }

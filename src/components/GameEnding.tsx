@@ -6,7 +6,7 @@ import { NavIcon } from './BottomNav.tsx';
 import { Dialog } from './Dialog.tsx';
 import { ControlIcon } from './GameControls.tsx';
 
-function halfName({ view }: GameState) {
+export function halfName({ view }: Pick<GameState, 'view'>) {
   return `${view.half === 'top' ? 'Top' : 'Bottom'} ${view.inning}`;
 }
 

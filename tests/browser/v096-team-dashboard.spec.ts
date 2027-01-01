@@ -139,6 +139,7 @@ test.describe('v0.9.6 Team dashboard', () => {
       await expectSections(owner.page, ['Overview', 'Roster', 'Games', 'Access']);
       await expectBadge(owner.page, 'Owner');
       await expectPrimary(owner.page, 'Schedule Game');
+      await expect(owner.page.getByText('Captains manage members and invitations.', { exact: true })).toHaveCount(0); // D-94 (3): the Owner sees Access itself
 
       // A Standard User invited as Captain keeps Captain sections and actions, but not Owner powers.
       const captainCode = await invite(owner.page, team, memberEmail, 'owner');
@@ -157,7 +158,10 @@ test.describe('v0.9.6 Team dashboard', () => {
       await expectSections(member.page, ['Overview', 'Roster', 'Games']);
       await expectBadge(member.page, 'Co-Captain');
       await expectPrimary(member.page, 'Schedule Game');
-      await expect(member.page.getByRole('heading', { name: 'Quick links' })).toBeVisible();
+      // #71: no Quick links panel; Schedule Game stays the one-tap main action and Roster stays a section.
+      await expect(member.page.getByRole('heading', { name: 'Quick links' })).toHaveCount(0);
+      await expect(section(member.page, 'Roster')).toBeVisible();
+      await expect(member.page.getByText('Captains manage members and invitations.', { exact: true })).toBeVisible(); // D-94 (3)
 
       await schedulePlan(owner.page, team, 'Empty Owls', '2026-12-20', '18:30', true);
       await syncRole(member.page, team, 'Co-Captain');
@@ -174,6 +178,7 @@ test.describe('v0.9.6 Team dashboard', () => {
       await expect(member.page.getByRole('button', { name: 'Schedule Game', exact: true })).toHaveCount(0);
       await expect(member.page.getByRole('button', { name: 'Prepare Lineup', exact: true })).toHaveCount(0);
       await expect(member.page.getByRole('heading', { name: 'Quick links' })).toHaveCount(0);
+      await expect(member.page.getByText('Captains manage members and invitations.', { exact: true })).toBeVisible(); // D-94 (3)
 
       // Viewer: only View Game Summary or no action, never scoring or scheduling.
       await changeRole(owner.page, team, memberEmail, 'viewer');
@@ -183,6 +188,7 @@ test.describe('v0.9.6 Team dashboard', () => {
       await expectBadge(member.page, 'Viewer');
       await expectNoPrimary(member.page);
       await expect(member.page.getByRole('heading', { name: 'Quick links' })).toHaveCount(0);
+      await expect(member.page.getByText('Captains manage members and invitations.', { exact: true })).toBeVisible(); // D-94 (3)
 
       const base = seasonGame({ id: `viewer-final-${nextSeq()}`, opponent: 'Final Owls', date: '2026-12-19', side: 'home', ours: [['K', 'K', 'K']], theirs: [0] });
       const final = { ...base, config: { ...base.config, teamName: team } };
@@ -276,7 +282,10 @@ test.describe('v0.9.6 Team dashboard', () => {
     await expectSections(page, ['Overview', 'Roster', 'Games']);
     await expectBadge(page, 'On this device only'); // D-100
     await expectPrimary(page, 'Schedule Game');
-    await expect(page.getByRole('heading', { name: 'Quick links' })).toBeVisible();
+    // #71: no Quick links panel; Schedule Game stays the main action and Roster a section. A Device_Team has no Access line (D-94 (3)).
+    await expect(page.getByRole('heading', { name: 'Quick links' })).toHaveCount(0);
+    await expect(section(page, 'Roster')).toBeVisible();
+    await expect(page.getByText('Captains manage members and invitations.', { exact: true })).toHaveCount(0);
 
     await section(page, 'Roster').click();
     await tap(page, /^Edit player 1,/);

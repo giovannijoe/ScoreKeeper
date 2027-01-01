@@ -13,3 +13,10 @@
 .sticky-actions {
   position: static;
 }
+/* v1.3.3 (D-95 (1)): the Return to scoring bar is pinned the same way, in the room .app.has-return reserves above the navigation. */
+.app.has-return {
+  position: relative;
+}
+.app.has-return > .return-bar {
+  position: absolute;
+}

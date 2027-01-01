@@ -113,7 +113,8 @@ test.describe('scheduled games', () => {
     await tap(scorer.page, 'Start game →');
     await expect(scorer.page.getByRole('region', { name: 'Score', exact: true })).toBeVisible();
 
-    await gameTab(scorer.page, 'Teams').click();
+    // D-94 (2): signed in, in-game Teams is the game's team screen, so the team list's Upcoming dialog is reached from TEAMS.
+    await scorer.page.locator('a.brand').click(); await openTeams(scorer.page);
     await tap(scorer.page, `Upcoming games for ${team}`);
     await expect(scorer.page.getByRole('list', { name: 'Upcoming games' })).toContainText('Start saved on this device · cloud link pending');
     await tap(scorer.page, 'Cancel and close');
@@ -124,7 +125,7 @@ test.describe('scheduled games', () => {
     await tap(scorer.page, 'Sync now');
     await expect(pill(scorer.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
     await back(scorer.page);
-    await gameTab(scorer.page, 'Teams').click();
+    await scorer.page.locator('a.brand').click(); await openTeams(scorer.page);
     await tap(scorer.page, `Upcoming games for ${team}`);
     const started = scorer.page.getByRole('list', { name: 'Started scheduled games' });
     await expect(started).toContainText('Offline Owls', { timeout: 30_000 });
@@ -144,7 +145,7 @@ test.describe('scheduled games', () => {
     await started.getByRole('button', { name: 'Open game', exact: true }).click();
     await expect(scorer.page.getByRole('alert')).toContainText('This game was discarded for the team');
     expect(await activeId(scorer.page)).toBe(gameId);
-    await expect(scorer.page).toHaveURL(/#\/game\/teams$/u);
+    await expect(scorer.page).toHaveURL(/#\/teams$/u); // the person stays where they were
 
     await owner.context.close(); await scorer.context.close();
   });

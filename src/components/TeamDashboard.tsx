@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { orderGames, seasonView } from '../domain/library.ts';
 import type { LibraryGame, LibrarySummary, TimeOf } from '../domain/library.ts';
-import { isFinalGame, primaryTeamAction, summaryOf, teamBadge } from '../domain/teamActions.ts';
-import type { DeviceGame } from '../domain/teamActions.ts';
+import { followedGame, isFinalGame, primaryTeamAction, resumableGame, summaryOf, teamBadge } from '../domain/teamActions.ts';
+import type { DeviceGame, TeamGameFact } from '../domain/teamActions.ts';
 import { cleanTeam, draftChanges, teamProblems, upcomingPlans } from '../domain/teams.ts';
 import type { PlanStart } from '../domain/preparedGame.ts';
 import type { ScheduledPlan, Team } from '../domain/teams.ts';
@@ -16,7 +16,7 @@ import { rosterDraftStore, sameSavedTeam } from '../storage/rosterDrafts.ts';
 import type { DraftContext } from '../storage/rosterDrafts.ts';
 import { TeamGames, TeamLineups } from './Teams.tsx';
 import type { GameIndexEntry } from '../sync/gameIndex.ts';
-import { TeamAccess } from './Cloud.tsx';
+import { DiscardedGames, TeamAccess } from './Cloud.tsx';
 import type { TeamSeasonGames } from '../sync/teamSeason.ts';
 import { DEVICE_TEAM_SENTENCE } from './StatsViews.tsx';
 
@@ -38,13 +38,19 @@ export interface TeamDashboardProps {
   seasonFor?: (year: string) => TeamSeasonGames | null;
   /** D-99: the time of the scheduled game each game was started from. */
   timeOf?: TimeOf;
+  /** D-102: this device's calendar day; the next scheduled game is today's or a future one, before a past-dated one. */
+  today?: string;
   /** #122: "As of <time>, last sync" while offline; null online. */
   asOf?: string | null;
   /** The game open on this device, when it belongs to this team. */
   openGame?: DeviceGame | null;
+  /** D-95 (3), D-102: the copy facts of this team's games by team ID; they decide Resume Scoring and Follow Live Game. */
+  facts?: readonly TeamGameFact[];
   busy?: boolean;
   /** Opens a section of this team's dashboard (the App updates the team route). */
   onSectionChange?: (section: TeamSection) => void;
+  /** Requirement 20: "← Back" to the screen the team was opened from (the TEAMS list when there is none). */
+  onBack?: () => void;
   /** Existing App paths for the Primary_Action. */
   onResume?: (game: DeviceGame) => void;
   onStartPlan?: (team: Team, plan: ScheduledPlan) => void;
@@ -66,7 +72,7 @@ export interface TeamDashboardProps {
   onOpenStats?: () => void;
   /** D-67: import a games file into this team (Scorer or higher). A cloud team's games then upload; a Device_Team's stay on this device. */
   onImportGames?: (file: File | undefined) => void;
-  /** Access section (Captain or Owner): the cloud gateway, this account and discarded-game restore. */
+  /** Access section (Captain or Owner): the cloud gateway and this account. Games: discarded-game restore (Captain, #85). */
   gateway?: CloudGateway | null;
   myId?: string;
   onRestoreGame?: (gameId: string) => Promise<string | null>;
@@ -98,10 +104,13 @@ export function TeamDashboard({
   teamOf = () => null,
   seasonFor = () => null,
   timeOf,
+  today,
   asOf = null,
   openGame = null,
+  facts,
   busy = false,
   onSectionChange,
+  onBack,
   onResume,
   onStartPlan,
   onPrepareLineup,
@@ -133,7 +142,7 @@ export function TeamDashboard({
     [games, team.teamId, teamOf],
   );
   const sorted = useMemo(() => orderGames(teamGames, timeOf), [teamGames, timeOf]);
-  const nextPlan = upcomingPlans(team)[0] ?? null;
+  const nextPlan = upcomingPlans(team, today)[0] ?? null;
   const nextStart = nextPlan ? planStart?.(team, nextPlan) ?? null : null;
   // The season is the calendar year of the team's latest game. With no games yet, the next
   // scheduled game's year is the useful season; then the current year.
@@ -146,10 +155,16 @@ export function TeamDashboard({
   const kpis = view?.kpis;
   const seasonNote = season && asOf;
   const recent = sorted.filter(game => isFinalGame(shownGame(summaryOf(game)))).slice(0, 3);
-  const action = primaryTeamAction({ team, games: teamGames, openGame, nextPlan }, caps, !startProblem || !!nextStart);
-  const resumeTarget = openGame && !isFinalGame(openGame)
+  const action = primaryTeamAction({ team, games: teamGames, openGame, nextPlan, facts }, caps, !startProblem || !!nextStart);
+  // With facts, Resume opens only the game this device controls (D-103), never a followed copy; Follow opens the live game's Game page.
+  const resumable = facts ? resumableGame(facts) : null;
+  const byId = (gameId: string) => (openGame && summaryOf(openGame).gameId === gameId ? openGame : null)
+    ?? teamGames.find(game => summaryOf(game).gameId === gameId) ?? null;
+  const resumeTarget = facts ? (resumable ? byId(resumable.gameId) : null)
+    : openGame && !isFinalGame(openGame)
     ? openGame
     : sorted.find(game => !isFinalGame(game)) ?? null;
+  const followTarget = facts ? followedGame(facts) : null;
   const summaryTarget = openGame && isFinalGame(openGame)
     ? openGame
     : sorted.find(game => isFinalGame(game)) ?? null;
@@ -245,10 +260,18 @@ export function TeamDashboard({
   if (caps.access) sections.push(['access', 'Access']);
   // A Device_Team has no Access section (Requirement 9.6); a stale deep link shows Overview.
   const shownSection: TeamSection = section === 'access' && !caps.access ? 'overview' : section;
-  const sectionNav = <div className="seg side-pill team-sections" role="group" aria-label="Team sections">
-    {sections.map(([key, label]) => <button type="button" key={key} aria-pressed={shownSection === key}
-      onClick={() => onSectionChange?.(key)}>{label}</button>)}
-  </div>;
+  // D-94 (3), Requirement 19: a Co-Captain, Scorer or Viewer is told why Access is hidden, also after a link to it. A Device_Team has
+  // no Access section and no such line. The role must be known first, so a Captain whose role is still loading is never redirected.
+  const accessExplained = !caps.access && !deviceOnly && role !== null;
+  const accessFallback = section === 'access' && !caps.access && (deviceOnly || role !== null);
+  useEffect(() => { if (accessFallback) onSectionChange?.('overview'); }, [accessFallback]);
+  const sectionNav = <>
+    <div className="seg side-pill team-sections" role="group" aria-label="Team sections">
+      {sections.map(([key, label]) => <button type="button" key={key} aria-pressed={shownSection === key}
+        onClick={() => onSectionChange?.(key)}>{label}</button>)}
+    </div>
+    {accessExplained && <p className="muted">Captains manage members and invitations.</p>}
+  </>;
 
   const primary = (() => {
     switch (action) {
@@ -264,6 +287,10 @@ export function TeamDashboard({
         return nextPlan && (onPrepareLineup || onSectionChange)
           ? <button type="button" className="primary big full" disabled={busy}
               onClick={() => onPrepareLineup ? onPrepareLineup(team, nextPlan) : onSectionChange?.('games')}>Prepare Lineup</button>
+          : null;
+      case 'follow':
+        return followTarget && onOpenGame
+          ? <button type="button" className="primary big full" onClick={() => onOpenGame(followTarget.gameId)}>Follow Live Game</button>
           : null;
       case 'schedule':
         return onScheduleGame || onSectionChange
@@ -312,6 +339,8 @@ export function TeamDashboard({
       otherChanges={canEdit && edit ? draftChanges(edit.baseline, edit.draft) : []}
       linkedGame={linkedGame} onOpenGame={onOpenGame} listedLive={listedLive} canResumeGame={canResumeGame}
       onResumeGame={onResume ? gameId => { const g = teamGames.find(x => summaryOf(x).gameId === gameId); if (g) onResume(g); } : undefined} />
+    {/* #85 (D-94 (4)): the Captain's Discarded games, with View game (D-91 (5)) and Restore. Never for a Device_Team. */}
+    {caps.restoreGames && gateway && onRestoreGame && <DiscardedGames gateway={gateway} teamId={team.teamId} onRestore={onRestoreGame} onView={onOpenGame} />}
     {caps.score && onImportGames && <div className="library-file"><h3>Import games</h3>
       <p className="muted">{deviceOnly ? `Games in the file are added to ${current.name} on this device.` : `Games in the file are added to ${current.name} and upload to the cloud for every member.`}</p>
       <div className="button-row"><label className="secondary file-picker">Import games (JSON)<input type="file" accept="application/json,.json" disabled={busy}
@@ -322,12 +351,13 @@ export function TeamDashboard({
   const accessSection = <section className="panel" aria-labelledby="team-access-heading">
     <div className="section-heading"><h2 id="team-access-heading">Access</h2></div>
     {gateway && myId
-      ? <TeamAccess gateway={gateway} teamId={team.teamId} myId={myId} isOwner={isOwner} onRestore={onRestoreGame} />
+      ? <TeamAccess gateway={gateway} teamId={team.teamId} myId={myId} isOwner={isOwner} />
       : <p className="muted">Team access loads when the cloud is available.</p>}
   </section>;
 
   const overview = shownSection === 'overview';
   const heading = overview ? 'team-overview-heading' : 'team-section-heading';
+  const backRow = onBack ? <div className="section-heading"><button type="button" className="quiet small" onClick={onBack}>← Back</button></div> : null;
   const identity = <div className="section-heading team-heading-row">
     <div>
       <div className="team-meta">{seasonYear} season {badge && <span className="badge">{badge}</span>}</div>
@@ -338,13 +368,14 @@ export function TeamDashboard({
 
   if (!overview) {
     return <div className="team-dashboard">
-      <section aria-labelledby={heading}>{identity}{sectionNav}</section>
+      <section aria-labelledby={heading}>{backRow}{identity}{sectionNav}</section>
       {shownSection === 'roster' ? rosterSection : shownSection === 'games' ? gamesSection : accessSection}
     </div>;
   }
 
   return <>
     <section className="panel" aria-labelledby={heading}>
+      {backRow}
       {identity}
       {sectionNav}
       {deviceOnly ? <p className="muted">{DEVICE_TEAM_SENTENCE}</p> : <>
@@ -386,12 +417,5 @@ export function TeamDashboard({
           })}</ul>}
     </section>
 
-    {onSectionChange && (caps.editRoster || caps.schedule) && <section className="panel" aria-labelledby="team-quick-heading">
-      <div className="section-heading"><h2 id="team-quick-heading">Quick links</h2></div>
-      <div className="button-row">
-        {caps.editRoster && <button type="button" className="secondary" onClick={() => onSectionChange('roster')}>Roster</button>}
-        {caps.schedule && <button type="button" className="secondary" onClick={() => onSectionChange('games')}>Schedule a game</button>}
-      </div>
-    </section>}
   </>;
 }

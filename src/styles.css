@@ -3588,3 +3588,40 @@ html:has(.sticky-actions) {
 /* v1.2.2 (#94): a prepared game's team, opponent and date are fixed in Setup. Read-only fields use the sunken surface so they
    do not look editable; the text keeps full ink contrast. */
 .setup-form input[readonly] { background: var(--sunken); color: var(--ink); }
+/* v1.3.3 (D-95 (1), #72): the Return to scoring bar. Fixed just above the bottom navigation (or at the bottom edge on guest screens),
+   as wide as the navigation, below dialogs (.modal-backdrop is 20). .app.has-return reserves its height so it never covers content. */
+.return-bar {
+  position: fixed;
+  left: max(var(--space-2), calc((100% - var(--nav-width)) / 2));
+  right: max(var(--space-2), calc((100% - var(--nav-width)) / 2));
+  bottom: calc(var(--space-2) + env(safe-area-inset-bottom));
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--tap);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-nav);
+  text-align: start;
+}
+.app.has-nav .return-bar {
+  bottom: calc(var(--nav-item) + var(--space-4) + env(safe-area-inset-bottom));
+}
+.return-bar-label {
+  flex: none;
+  font-weight: var(--weight-bold);
+}
+.return-bar-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+}
+.app.has-return {
+  padding-bottom: calc(var(--tap) + var(--space-6) + env(safe-area-inset-bottom));
+}
+.app.has-nav.has-return {
+  padding-bottom: calc(var(--nav-item) + var(--tap) + var(--space-8) + var(--space-4) + env(safe-area-inset-bottom));
+}
