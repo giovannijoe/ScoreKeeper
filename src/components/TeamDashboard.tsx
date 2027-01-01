@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { orderGames, seasonView } from '../domain/library.ts';
 import type { LibraryGame, LibrarySummary, TimeOf } from '../domain/library.ts';
-import { followedGame, isFinalGame, primaryTeamAction, resumableGame, summaryOf, teamBadge } from '../domain/teamActions.ts';
+import { followedGame, isFinalGame, latestFinal, primaryTeamAction, resumableGame, summaryOf, teamBadge } from '../domain/teamActions.ts';
 import type { DeviceGame, TeamGameFact } from '../domain/teamActions.ts';
 import { cleanTeam, draftChanges, teamProblems, upcomingPlans } from '../domain/teams.ts';
 import type { PlanStart } from '../domain/preparedGame.ts';
@@ -14,7 +14,7 @@ import { ReadOnlyRoster, SaveTeam, TeamRoster, TeamSettings, TeamTypeBadge } fro
 import { ScheduledGame } from './ScheduledGame.tsx';
 import { rosterDraftStore, sameSavedTeam } from '../storage/rosterDrafts.ts';
 import type { DraftContext } from '../storage/rosterDrafts.ts';
-import { TeamGames, TeamLineups } from './Teams.tsx';
+import { TeamGames, TeamLineups, volatileTeamDraft } from './Teams.tsx';
 import type { GameIndexEntry } from '../sync/gameIndex.ts';
 import { DiscardedGames, TeamAccess } from './Cloud.tsx';
 import type { TeamSeasonGames } from '../sync/teamSeason.ts';
@@ -155,7 +155,10 @@ export function TeamDashboard({
   const kpis = view?.kpis;
   const seasonNote = season && asOf;
   const recent = sorted.filter(game => isFinalGame(shownGame(summaryOf(game)))).slice(0, 3);
-  const action = primaryTeamAction({ team, games: teamGames, openGame, nextPlan, facts }, caps, !startProblem || !!nextStart);
+  // Audit M1: View Game Summary opens the team's latest Final as the lists show it (a reopened game is in progress, D-104).
+  const summaryTarget = latestFinal<DeviceGame>(openGame && !teamGames.some(g => summaryOf(g).gameId === summaryOf(openGame).gameId)
+    ? [...teamGames, openGame] : teamGames, shownGame, timeOf);
+  const action = primaryTeamAction({ team, games: teamGames, openGame, nextPlan, facts, hasFinalGame: !!summaryTarget }, caps, !startProblem || !!nextStart);
   // With facts, Resume opens only the game this device controls (D-103), never a followed copy; Follow opens the live game's Game page.
   const resumable = facts ? resumableGame(facts) : null;
   const byId = (gameId: string) => (openGame && summaryOf(openGame).gameId === gameId ? openGame : null)
@@ -165,9 +168,6 @@ export function TeamDashboard({
     ? openGame
     : sorted.find(game => !isFinalGame(game)) ?? null;
   const followTarget = facts ? followedGame(facts) : null;
-  const summaryTarget = openGame && isFinalGame(openGame)
-    ? openGame
-    : sorted.find(game => isFinalGame(game)) ?? null;
   // Roster, saved-lineup and scheduling edits share one explicit Save team action, as in
   // the Teams editor, and the same device-only draft store (so a draft survives navigation).
   const store = useMemo(() => {
@@ -175,7 +175,8 @@ export function TeamDashboard({
   }, [draftContext]);
   const [edit, setEdit] = useState<{ draft: Team; baseline: Team; token: string | null; problem?: string } | null>(() => {
     try {
-      const entry = store?.read(team.teamId);
+      // Audit B3: a draft the Teams list kept only in memory (device storage failed) continues here too.
+      const entry = store?.read(team.teamId) ?? volatileTeamDraft(draftContext, team.teamId);
       // A dashboard always edits an existing team; ignore a new-team draft with no baseline.
       return entry?.draft.baseline ? { draft: entry.draft.team, baseline: entry.draft.baseline, token: entry.token } : null;
     } catch { return null; }

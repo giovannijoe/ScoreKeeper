@@ -43,7 +43,7 @@ interface TeamsProps {
   /** D-94 (1, 5), #131: signed in, every row opens the one team screen ("Open <team>"), Create team saves the team and opens its
    *  screen, and the list has no Back to setup or team files (those are on Account). Guests keep the older editor and both. */
   signedIn?: boolean;
-  /** Signed in: opens the team screen of a team just created here. */
+  /** Signed in: opens a team's screen on Roster (a team just created here, or a draft resumed from this list). */
   onCreated?: (teamId: string) => void;
   /** #131: a signed-in account that cannot create cloud teams (Standard User) creates a team on this device; the note says so. */
   deviceTeamsOnly?: boolean;
@@ -79,6 +79,12 @@ function keepVolatile(key: string, entry: Editing | null) {
   else window.removeEventListener('beforeunload', warnBeforeRefresh);
 }
 
+/** Audit B3: an existing team's draft kept only in memory (device storage failed), so the team screen continues it. */
+export function volatileTeamDraft(draftContext: DraftContext, teamId: string): { draft: RosterDraft; token: string | null } | null {
+  const entry = volatileDrafts.get(rosterDraftKey(draftContext, teamId));
+  return entry && entry.draft.baseline ? { draft: entry.draft, token: entry.token } : null;
+}
+
 /** Team management writes only through the explicit Save team action. */
 export function Teams({ draftContext = null, ...props }: TeamsProps) {
   return <TeamsForContext key={JSON.stringify(draftContext)} {...props} draftContext={draftContext} />;
@@ -99,6 +105,8 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
   const [newName, setNewName] = useState(''); const [newType, setNewType] = useState<TeamType | ''>(''); const [errors, setErrors] = useState<string[]>([]);
   const [section, setSection] = useState<Section>('roster');
   const [scheduleTeamId, setScheduleTeamId] = useState<string | null>(null);
+  /** Audit B3: signed in, a new team's draft waiting for Create team. */
+  const [pendingNew, setPendingNew] = useState<Editing | null>(null);
   const [saving, setSaving] = useState(false); const savingRef = useRef(false);
   const nowIso = () => new Date().toISOString();
   const allowed = (draft: RosterDraft) => draft.baseline === null || teams.some(t => t.teamId === draft.team.teamId && (canReadDraft?.(t.teamId) ?? true) && (canEdit?.(t) ?? true));
@@ -129,6 +137,8 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
     if (!openTeamId) return;
     const team = teams.find(t => t.teamId === openTeamId);
     if (!team) return;
+    // D-94 (1), audit B3: signed in, the one team screen opens; the older editor is for guests only.
+    if (signedIn && onOpenTeam) { onOpenTeamConsumed?.(); onOpenTeam(team.teamId); return; }
     const draft = entries().find(e => e.draft.team.teamId === team.teamId);
     setErrors([]); setSection('roster');
     setEdit(draft ?? { draft: { team: structuredClone(team), baseline: team }, token: null, dirty: false });
@@ -188,7 +198,9 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
     </section>;
   }
   const create = async () => {
-    const team = createTeam(newName, newId(), nowIso(), newType || undefined), problems = teamProblems(team);
+    const draft = signedIn ? pendingNew : null;
+    const fresh = createTeam(newName, newId(), nowIso(), newType || undefined);
+    const team = draft ? { ...draft.draft.team, name: fresh.name, teamType: fresh.teamType } : fresh, problems = teamProblems(team);
     setErrors(problems); if (problems.length) return;
     if (signedIn && onCreated) {
       // D-94 (1): signed in, the team is saved at once and opens on the team screen; the older editor is for guests only.
@@ -196,7 +208,10 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
       savingRef.current = true; setSaving(true);
       try {
         const cleaned = cleanTeam(team, nowIso());
-        if (await onSave(cleaned, true, null)) { setNewName(''); setNewType(''); onCreated(cleaned.teamId); }
+        if (await onSave(cleaned, true, null)) {
+          if (draft) { try { if (draft.token !== null) store?.discard(draft.draft.team.teamId, draft.token); } catch { /* a newer draft in another tab stays */ } keepVolatile(key(draft.draft.team.teamId), null); }
+          setPendingNew(null); setNewName(''); setNewType(''); onCreated(cleaned.teamId);
+        }
       } finally { savingRef.current = false; setSaving(false); }
       return;
     }
@@ -204,7 +219,17 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
   };
   const drafts = available();
   const scheduleTeam = teams.find(t => t.teamId === scheduleTeamId) ?? null;
-  const resume = (entry: Editing) => { setErrors([]); setSection('roster'); setEdit(entry); };
+  const resume = (entry: Editing) => {
+    setErrors([]);
+    // D-94 (1), audit B3: signed in, a draft of a saved team continues on its team screen (Roster reads the same draft), and a new
+    // team's draft (kept from before v1.3.3) fills Create team, which saves it with its players and opens the team screen.
+    if (signedIn && entry.draft.baseline && onCreated) { onCreated(entry.draft.team.teamId); return; }
+    if (signedIn && !entry.draft.baseline && onCreated) {
+      setPendingNew(entry); setNewName(entry.draft.team.name); setNewType(entry.draft.team.teamType ?? '');
+      return;
+    }
+    setSection('roster'); setEdit(entry);
+  };
   const open = (team: Team) => resume(drafts.find(e => e.draft.team.teamId === team.teamId) ?? { draft: { team: structuredClone(team), baseline: team }, token: null, dirty: false });
   // Signed in, every row opens the team screen, also from in-game Teams' list (D-94 (1)); a guest's in-game list keeps the editor.
   const dashboard = signedIn || !inGame ? onOpenTeam : undefined;
@@ -212,14 +237,17 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
     <div className="team-card">
       <Monogram name={t.name} />
       <div>
-        <strong>{t.name}</strong>
+        {/* D-94 (1), Requirement 18.1 (audit m2): signed in, the team's name is the button that opens its team screen. */}
+        {signedIn && dashboard
+          ? <button type="button" className="team-open" aria-label={`Open ${t.name}`} onClick={() => dashboard(t.teamId)}><strong>{t.name}</strong><span className="team-open-go" aria-hidden="true">›</span></button>
+          : <strong>{t.name}</strong>}
         <div className="muted">{activePlayers(t).length} active / {t.players.length} players</div>
         {cloudStatus && <div className="muted">{cloudStatus(t)}</div>}
       </div>
     </div>
     <div className="button-row">
       {signedIn && dashboard
-        ? <button type="button" className="secondary small" aria-label={`Open ${t.name}`} onClick={() => dashboard(t.teamId)}>Open</button>
+        ? null
         : (!canEdit || canEdit(t))
         ? <button type="button" className="secondary small" aria-label={`Edit ${t.name}`} onClick={() => dashboard ? dashboard(t.teamId) : open(t)}>Edit</button>
         : <button type="button" className="secondary small" aria-expanded={dashboard ? undefined : viewId === t.teamId} onClick={() => dashboard ? dashboard(t.teamId) : setViewId(viewId === t.teamId ? null : t.teamId)}>View roster</button>}
@@ -239,6 +267,7 @@ function TeamsForContext({ teams, busy, message, onSave, onDelete, onExport, onI
     <div className="section-heading"><h2>Teams &amp; rosters</h2>{(!signedIn || inGame) && <button type="button" className="quiet small" onClick={onBack}>{backLabel}</button>}</div>
     <p className="muted">{cloudStatus ? 'Team changes save on this device first.' : 'Device only. Export to move teams to another browser.'}{inGame ? ' The current game keeps its own roster.' : ''}</p>
     {message && <p className="info" role="status">{message}</p>}
+    {pendingNew && <p className="info" role="status">The draft of {pendingNew.draft.team.name.trim() || 'a new team'} ({pendingNew.draft.team.players.length} {pendingNew.draft.team.players.length === 1 ? 'player' : 'players'}) is ready below. Select Create team to save it.</p>}
     {drafts.length > 0 && <ul className="summary-list" aria-label="Device roster drafts">{drafts.map(e => <li key={e.draft.team.teamId}><button type="button" className="secondary" onClick={() => resume(e)}>Resume draft · {e.draft.team.name.trim() || 'Unnamed team'}</button></li>)}</ul>}
     {teams.length === 0 ? <p className="muted">No saved teams yet.</p> : teamList}
     {canCreate ? <div className="panel new-team">
@@ -440,8 +469,9 @@ export function TeamGames({ team, games, teamOf = () => null, timeOf, onOpenStat
       })}</ul>}
     {started.length > 0 && <><h3>Started</h3><ul className="plan-list" aria-label="Started scheduled games">{started.map(p => <li key={p.id}>
       <ScheduledGame plan={p} profiles={profiles}>
+        {/* D-104 (3): the Follow rule reaches the Started card; a game this device controls keeps Open game. Both open the Game page. */}
         {p.startedGameId && onOpenGame
-          ? <button type="button" className="secondary" onClick={() => onOpenGame(p.startedGameId!)}>Open game</button>
+          ? <button type="button" className="secondary" onClick={() => onOpenGame(p.startedGameId!)}>{canResumeGame?.(p.startedGameId) ? 'Open game' : 'Follow'}</button>
           : canStart && onStartPlan && <button type="button" className="secondary" onClick={() => onStartPlan(p)}>Open game</button>}
       </ScheduledGame></li>)}</ul></>}
     {liveGames.length > 0 && <><h3>In progress</h3><ul className="summary-list" aria-label="In progress">{liveGames.map(g => <li key={g.gameId}><strong>{g.side === 'home' ? 'vs' : '@'} {g.opponent}</strong><span className="muted"> · {g.date} · {text.live} {g.us}–{g.them}</span>

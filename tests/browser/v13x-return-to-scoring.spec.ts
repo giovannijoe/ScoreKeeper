@@ -3,14 +3,17 @@
 // named in the verification map of .kiro/specs/v1.3.x-team-game-navigation/requirements.md. Returning must never change the game:
 // same batter, runners, outs and plays.
 import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { teamsExportJson } from '../../src/domain/teams.ts';
+import { SLUGGERS } from './setup-helpers.ts';
 import { activeId, device, email, nextSeq, openAccount, pill, signIn, startFor, strikeout } from './cloud-support.ts';
 import { fixture, play } from './fixtures.ts';
 import { freezeClock, gameTab, openGame, tap } from './support.ts';
 import { withBases } from '../v05/helpers.ts';
 import {
-  appLink, endGame, escapeRe, expectNoDialog, gamePageUrl, goHome, listItem, openTeamFromHome, returnBar, schedulePlan, scoreRegion,
-  scoreText, syncedCloudTeam, syncNow, teamPrimary,
+  appLink, endGame, escapeRe, expectNoDialog, gamePage, gamePageUrl, goHome, listItem, openTeamFromHome, returnBar, schedulePlan, scoreRegion,
+  scoreText, syncedCloudTeam, syncNow, teamPrimary, teamSection,
 } from './v13x-support.ts';
 
 // D-103: one In progress card (Resume only for a game this device controls), Scheduled games and Recent scores. My Teams keeps its
@@ -183,5 +186,93 @@ test.describe('v1.3.x return to scoring and Home (signed in)', () => {
       await goHome(a.page);
       await expect(a.page.getByRole('region', { name: 'Join a team' }).getByLabel('Invitation code')).toBeVisible();
     } finally { await a.context.close(); }
+  });
+});
+
+/** Audit B2: `control` is neither overlapped by the Return to scoring bar nor hidden under it (a tap at its centre reaches it). */
+async function expectClearOfBar(page: Page, control: Locator, what: string) {
+  await expect(returnBar(page)).toBeVisible();
+  await expect(control).toBeVisible();
+  for (const scroll of ['top', 'bottom'] as const) {
+    await page.evaluate(where => window.scrollTo(0, where === 'top' ? 0 : document.documentElement.scrollHeight), scroll);
+    const bar = (await returnBar(page).boundingBox())!, box = (await control.boundingBox())!;
+    const overlaps = box.y < bar.y + bar.height && bar.y < box.y + box.height;
+    expect(overlaps, `${what} (${scroll}): the bar overlaps it`).toBe(false);
+    const inView = box.y >= 0 && box.y + box.height <= (page.viewportSize()?.height ?? 0);
+    if (inView) {
+      const hit = await control.evaluate((el, [x, y]) => { const at = document.elementFromPoint(x, y); return !!at && (at === el || el.contains(at)); },
+        [box.x + box.width / 2, box.y + box.height / 2] as const);
+      expect(hit, `${what} (${scroll}): a tap at its centre reaches it`).toBe(true);
+    }
+  }
+}
+
+for (const viewport of [{ width: 360, height: 800 }, { width: 390, height: 844 }]) {
+  test.describe(`v1.3.x return to scoring layout ${viewport.width}x${viewport.height} (audit B2)`, () => {
+    test.use({ viewport });
+    test('R7: the bar never covers Setup\'s sticky Next or the team screen\'s sticky Save team', async ({ page }) => {
+      await freezeClock(page);
+      await openGame(page, play(play(withBases(fixture(), 0b001), 'HRI'), 'K'));
+      await page.locator('a.brand').click();
+      page.once('dialog', d => void d.accept()); // "Set up a new game? This game stays in Stats → Games."
+      await tap(page, 'Set up a new game');
+      await expect(page.getByRole('heading', { name: '1 · Game' })).toBeVisible();
+      // Red before: the sticky Next bar sat under the fixed Return to scoring bar.
+      await expectClearOfBar(page, page.getByRole('button', { name: /^Next · lineup/ }), 'Setup Next');
+      await page.locator('a.brand').click();
+      await tap(page, 'Manage teams & rosters');
+      await page.getByLabel('Import teams (JSON)').setInputFiles({ name: 'teams.json', mimeType: 'application/json', buffer: Buffer.from(teamsExportJson([SLUGGERS], '2026-11-01T10:00:00.000Z')) });
+      await tap(page, `Edit ${SLUGGERS.name}`);
+      await teamSection(page, 'Roster').click();
+      await tap(page, '+ Add player');
+      await page.getByLabel(/^Player \d+ name$/).last().fill('Late Arrival');
+      await expectClearOfBar(page, page.getByRole('button', { name: 'Save team', exact: true }), 'Save team');
+    });
+  });
+}
+
+test.describe('v1.3.x Home lists and previews (audit B4, M3)', () => {
+  test.describe.configure({ timeout: 300_000 });
+
+  test('R8 (audit B4): a teammate\'s game stays on Home after its download is removed: In progress with Follow, then Recent scores', async ({ browser }) => {
+    const ownerEmail = email('r8-owner'), team = `R8 ${nextSeq()}`;
+    const a = await device(browser), a2 = await device(browser);
+    try {
+      await syncedCloudTeam(a.page, ownerEmail, team);
+      await startFor(a.page, team, { opponent: 'Removal Owls', date: '2026-12-29' });
+      const id = await activeId(a.page);
+      await strikeout(a.page);
+      await signIn(a2.page, ownerEmail);
+      await syncNow(a2.page);
+      await goHome(a2.page);
+      const inProgress = listItem(a2.page.getByRole('list', { name: 'In progress' }), 'Removal Owls');
+      await inProgress.getByRole('button', { name: 'Follow' }).click({ timeout: 30_000 });
+      await expect(a2.page).toHaveURL(gamePageUrl(id));
+      a2.page.once('dialog', d => void d.accept());
+      await gamePage(a2.page).getByRole('button', { name: 'Remove from this device' }).click();
+      await goHome(a2.page);
+      // Red before: Home listed only this device's copies, so the game vanished while the team's Games still offered Follow.
+      await expect(inProgress.getByRole('button', { name: 'Follow' })).toBeVisible({ timeout: 30_000 });
+      await inProgress.getByRole('button', { name: 'Follow' }).click();
+      await expect(a2.page).toHaveURL(gamePageUrl(id));
+      await endGame(a.page);
+      await expect.poll(async () => {
+        await syncNow(a2.page); await goHome(a2.page);
+        return listItem(a2.page.getByRole('list', { name: 'Recent scores' }), 'Removal Owls').count();
+      }, { timeout: 60_000 }).toBe(1);
+      await expect(listItem(a2.page.getByRole('list', { name: 'In progress' }), 'Removal Owls')).toHaveCount(0);
+    } finally { await a.context.close(); await a2.context.close(); }
+  });
+
+  test('R9 (audit M3): the bar shows over a previous-version preview, and one tap closes it and returns to the same play', async ({ page }) => {
+    await freezeClock(page);
+    await openGame(page, play(play(withBases(fixture(), 0b001), 'HRI'), 'K'));
+    const score = await scoreText(page);
+    await gameTab(page, 'More').click();
+    await page.locator('input[type=file]').setInputFiles({ name: 'v04.json', mimeType: 'application/json', buffer: Buffer.from(readFileSync('tests/fixtures/v04-schema3.json', 'utf8')) });
+    await expect(page.getByRole('heading', { name: 'Previous-version game · read-only' })).toBeVisible();
+    // Red before: the preview hid the bar, so the scorer had to find Close first.
+    await returnTo(page, score);
+    await expect(page.getByRole('heading', { name: 'Previous-version game · read-only' })).toHaveCount(0);
   });
 });

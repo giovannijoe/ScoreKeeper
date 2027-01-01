@@ -85,6 +85,15 @@ export const summaryOf = (game: DeviceGame): LibrarySummary =>
 
 export const isFinalGame = (game: DeviceGame): boolean => summaryOf(game).status === 'complete';
 
+/**
+ * Audit M1 (D-95 (3), D-99, D-104): the game "View Game Summary" opens: the team's latest Final in the D-99 order (date, then the
+ * scheduled-game time, then game ID), as the lists show it. The open game has no precedence, and a reopened game (shown in progress)
+ * is never a summary. `shown` applies D-104 to a summary; the default shows it as stored.
+ */
+export function latestFinal<T extends DeviceGame>(games: readonly T[], shown: (summary: LibrarySummary) => LibrarySummary = s => s, timeOf?: TimeOf): T | null {
+  return orderGames(games, timeOf).find(game => shown(summaryOf(game)).status === 'complete') ?? null;
+}
+
 /** D-98, D-99: newest first in the library's `orderGames` order (date, then scheduled-game time, then game ID). */
 const recentFirst = (games: readonly DeviceGame[], timeOf?: TimeOf): DeviceGame[] => orderGames(games, timeOf);
 

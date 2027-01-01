@@ -381,7 +381,8 @@ test.describe('v1.2.1 protect plays and private results', () => {
       // The detour: the team's Started card for the same game.
       await openTeamFromHome(a.page, team);
       await section(a.page, 'Games').click();
-      await a.page.getByRole('list', { name: 'Started scheduled games' }).getByRole('button', { name: 'Open game' }).click();
+      // D-104 (3): another device now scores it, so the Started card reads Follow (it opens the Game page, as Open game did).
+      await a.page.getByRole('list', { name: 'Started scheduled games' }).getByRole('button', { name: 'Follow' }).click();
       await expect(a.page.getByText('This device has plays for this game that the copy being opened does not have, so nothing was replaced.', { exact: false })).toBeVisible();
       const after = await downloadMine(a.page);
       expect(after.events.map(e => e.id)).toEqual(before.events.map(e => e.id));

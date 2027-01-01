@@ -69,6 +69,11 @@ export function teamCapabilities({ role, isOwner = false, deviceOnly = false }: 
   };
 }
 
+/** #131 (audit B1): a team created while signed in asks the Server to create it in the cloud only when the Server has confirmed
+ *  that this account may create cloud teams (an active League Admin). An unknown answer (the cloud has not replied, or is offline)
+ *  or a refusal makes a Device_Team, which the Server never refuses; a League Admin can put it in the cloud later from Account. */
+export const newTeamInCloud = (canCreateTeams: boolean | null | undefined): boolean => canCreateTeams === true;
+
 /** D-25: Captain, Co-Captain, or the person who holds the game's scoring may discard it for the whole team. The Server decides
  *  (discard_game); this only chooses what to offer. Moved here from gameIntegrity.ts (#84), which re-exports it. */
 export function mayDiscardForTeam(role: Role | null | undefined, row: Pick<CloudGameRow, 'scorer_user_id' | 'discarded_at'> | null | undefined, userId: string | null | undefined): boolean {

@@ -244,6 +244,12 @@ export class SyncEngine {
     } finally { this.inFlight.clear(); }
   }
 
+  /** #131 (audit B1): the Server's answer to "may this account create cloud teams?", asked now when this sign-in has none yet.
+   *  Null when the cloud cannot be reached: the caller then creates a Device_Team instead of a cloud request the Server may refuse. */
+  async canCreateTeamsNow(): Promise<boolean | null> {
+    if (this.snap.canCreateTeams == null) await this.readCapabilities();
+    return this.snap.canCreateTeams ?? null;
+  }
   // ---- Push ----
   /** v0.9.6: may this account create teams, and what is its League Admin allocation? Any failure keeps the last answer: this must never stop a sync round. */
   private async readCapabilities(): Promise<void> {

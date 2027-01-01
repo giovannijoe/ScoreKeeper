@@ -73,7 +73,7 @@ import { summaryOf } from './domain/teamActions.ts';
 import type { DeviceGame, HomeTeamInput, TeamGameFact } from './domain/teamActions.ts';
 import { watchOfflineStatus, activateWaitingUpdate } from './offline.ts';
 import type { OfflineStatus } from './offline.ts';
-import { backTarget, gamePageFromHash, gamePageHref, navFor, resolveAppRoute, routeHref, teamHref, teamRouteFromHash } from './appRoute.ts';
+import { backTarget, gamePageFromHash, gamePageHref, navFor, TEAM_SECTIONS, resolveAppRoute, routeHref, teamHref, teamRouteFromHash } from './appRoute.ts';
 import type { GamePageView } from './appRoute.ts';
 import type { AppRoute, TeamSection } from './appRoute.ts';
 import { useAppRoute } from './useAppRoute.ts';
@@ -81,7 +81,7 @@ import { awaitingLink, IDENTITY_LABEL, identityMismatches, linkRefusalText, pinT
 import type { PlanStart } from './domain/preparedGame.ts';
 import { setupDraftStore } from './storage/setupDrafts.ts';
 import { sameSavedTeam } from './storage/rosterDrafts.ts';
-import { addToTeamTarget, GAME_ACTION_REASON, gameActions, gameDiscard, teamCapabilities } from './sync/permissions.ts';
+import { addToTeamTarget, GAME_ACTION_REASON, gameActions, gameDiscard, newTeamInCloud, teamCapabilities } from './sync/permissions.ts';
 import type { GameCopyState, GameHolder, GameLifecycle } from './sync/permissions.ts';
 import type { GameDiscard } from './sync/permissions.ts';
 
@@ -474,8 +474,18 @@ export default function App() {
       ?? (library ?? []).find(r => r.gameId === game.config.id)?.deviceTeamId ?? null
     : null;
   const inGameTeam = inGameTeamId ? teams.find(t => t.teamId === inGameTeamId) ?? null : null;
-  const [inGameSection, setInGameSection] = useState<TeamSection>('overview');
-  useEffect(() => { if (tab !== 'teams') setInGameSection('overview'); }, [tab]);
+  // Audit M2: the in-game team section is kept in the game/teams history entry, so Back from a Game page opened there returns to the
+  // same section; opening the Teams tab again starts on Overview.
+  const historySection = (): TeamSection => {
+    const kept = window.history.state?.teamSection;
+    return (TEAM_SECTIONS as readonly string[]).includes(kept) ? kept as TeamSection : 'overview';
+  };
+  const [inGameSection, setInGameSectionState] = useState<TeamSection>(historySection);
+  useEffect(() => { if (tab === 'teams') setInGameSectionState(historySection()); }, [tab, hash]);
+  const setInGameSection = (section: TeamSection) => {
+    window.history.replaceState({ ...window.history.state, teamSection: section }, '');
+    setInGameSectionState(section);
+  };
   const teamRoute = route === 'team' ? teamRouteFromHash(hash) : null;
   const dashboardTeam = teamRoute ? teams.find(t => t.teamId === teamRoute.id) ?? null : inGameTeam;
   const dashboardEntry = (route === 'team' || inGameTeam) && dashboardTeam ? {
@@ -563,12 +573,45 @@ export default function App() {
   };
   /** D-104: a library game as the lists show it; a reopened team game is in progress until it is Final again. */
   const shown = <T extends LibrarySummary>(s: T): T => shownSummary(s, cloud?.snap?.index?.get(s.gameId));
+  /** #82 review (Requirements 7.1, 13.3): the team's live cloud games this device holds no copy of (removed here, or not downloaded
+   *  yet), from the team record's rows, so the team's Games can follow them. Final games come from the accepted copies (D-105). */
+  const listedLiveGames = (teamId: string): LibrarySummary[] => {
+    const out: LibrarySummary[] = [];
+    for (const entry of cloud?.snap?.index?.values() ?? []) {
+      if (entry.teamId !== teamId || entry.acceptedVersion === null || entry.localPlays !== null || shownLifecycle(entry, false) !== 'live') continue;
+      const row = cloud?.engine?.listedRow(entry.gameId);
+      if (row) out.push({ gameId: row.id, teamName: '', opponent: row.opponent ?? '', date: row.game_date ?? '', side: row.side === 'home' ? 'home' : 'away',
+        status: 'active', us: row.us ?? 0, them: row.them ?? 0, result: 'live', detail: '', statLabel: 'strict' });
+    }
+    return out;
+  };
   const homeGames: DeviceGame[] = route === 'home' ? (library ?? []).filter(row => row.gameId !== game?.config.id).map(shown) : [];
   if (route === 'home' && readableGame) homeGames.push(shown({ ...summarize(readableGame), savedAt: '9999' }));
+  // Audit B4 (D-103, D-105): Home lists the same games as the team's Games. A live team game this device holds no copy of (removed
+  // here, or not downloaded yet) is In progress with Follow, and a Final of the team record whose accepted plays are in the sync cache
+  // is a Recent score, so removing a download never hides a game from Home.
+  const homeExtraTeamIds: Record<string, string> = {};
+  if (route === 'home' && accountId) {
+    const held = new Set(homeGames.map(g => summaryOf(g).gameId));
+    for (const t of teams) {
+      if (!teamCopy(t.teamId)) continue;
+      for (const listed of listedLiveGames(t.teamId)) {
+        if (held.has(listed.gameId)) continue;
+        held.add(listed.gameId); homeExtraTeamIds[listed.gameId] = t.teamId;
+        homeGames.push({ ...listed, teamName: t.name, savedAt: '' });
+      }
+    }
+    for (const [id, state] of acceptedCopies) {
+      const teamId = cloud?.snap?.index?.get(id)?.teamId;
+      if (held.has(id) || !teamId || !teams.some(t => t.teamId === teamId)) continue;
+      held.add(id); homeExtraTeamIds[id] = teamId;
+      homeGames.push(shown({ ...summarize(state), savedAt: '' }));
+    }
+  }
   const homeGameTeamIds: Record<string, string> = {};
   if (route === 'home') {
     for (const g of cloud?.snap?.games ?? []) homeGameTeamIds[g.gameId] = g.teamId;
-    Object.assign(homeGameTeamIds, savedGameTeamIds);
+    Object.assign(homeGameTeamIds, savedGameTeamIds, homeExtraTeamIds);
     if (readableGame && currentGameBinding) homeGameTeamIds[readableGame.config.id] = currentGameBinding.teamId;
   }
   // A team route carries its id and section in the hash, so it cannot be rebuilt from the 'team' route key.
@@ -1001,13 +1044,19 @@ export default function App() {
         if (!unpublished && !await engine?.verifyRosterEdit(team.teamId)) throw new Error('This roster is read-only until your editing access can be verified. Nothing was saved.');
       }
       const allow = () => isCurrentAccount() && (isNew || canEditTeam(team));
-      // #131: a signed-in account that cannot create cloud teams (Standard User) creates a Device_Team: no account copy, so no cloud
-      // intent and no Server call. A League Admin's new team keeps its cloud intent; the Server still decides (D-45).
-      const creator = isNew && cloud?.snap?.canCreateTeams === false ? null : accountId;
+      // #131 (audit B1): a new team asks for the cloud only when the Server has confirmed this account may create cloud teams. A
+      // Standard User, or an account whose answer has not arrived (offline), creates a Device_Team: no account copy, so no cloud
+      // intent and no request the Server would refuse. A confirmed League Admin's team keeps its cloud intent (the Server decides, D-45).
+      const canCreate = isNew && accountId ? (cloud?.engine ? await cloud.engine.canCreateTeamsNow() : cloud?.snap?.canCreateTeams ?? null) : null;
+      const creator = isNew && accountId && !newTeamInCloud(canCreate) ? null : accountId;
       const ok = await writeScopedTeam(team, isNew ? { kind: 'create', userId: creator, allow } : { kind: 'edit', userId: accountId, expected: expected!, allow }, known);
       if (!ok) throw new Error('The team changed while you were editing, or access could not be verified. Nothing was overwritten.');
       await refreshTeams().catch(() => {});
-      if (isCurrentAccount()) { setError(''); setTeamsMessage(CLOUD ? `Saved ${team.name} on this device.` : `Saved ${team.name}.`); nudge(); }
+      if (isCurrentAccount()) {
+        setError(''); setTeamsMessage(CLOUD ? `Saved ${team.name} on this device.` : `Saved ${team.name}.`); nudge();
+        // The one case the person could not know beforehand: the cloud has not said whether this account may create cloud teams.
+        if (isNew && accountId && canCreate === null) setInfo(`${team.name} is saved on this device only, because the cloud could not confirm that this account creates cloud teams. A League Admin can put it in the cloud from Account.`);
+      }
       return true;
     } catch (e) {
       if (isCurrentAccount()) await refreshTeams().catch(() => {});
@@ -1274,7 +1323,8 @@ export default function App() {
   const showNav = gameNavShown || appNavShown;
   // D-95 (1), Requirement 26: while this device scores an unfinished game, every screen without Game_Nav shows one Return to scoring
   // bar. scoringHere is false for a followed copy, a Final and after a handoff (notScorer); with Game_Nav, the Score tab returns.
-  const returnShown = !loading && !legacyView && !!game && gameVisible && scoringHere && !gameNavShown;
+  // Audit M3: a previous-version preview (legacyView) hides Game_Nav, so the bar shows there too; a tap closes the preview.
+  const returnShown = !loading && !!game && gameVisible && scoringHere && !gameNavShown;
   // v0.9.2 (SK-06): who is signed in, and the team and role in play, without opening Account & sync. The team and role are shown only
   // when a game of a cloud team is open, so an account is never mistaken for a team permission.
   const session = cloud?.session ?? null;
@@ -1625,18 +1675,6 @@ export default function App() {
   const openGameFile = (state: GameState) => {
     void withGameRead(state, () => download(gameFileName(state), backupJson(state), 'application/json'));
   };
-  /** #82 review (Requirements 7.1, 13.3): the team's live cloud games this device holds no copy of (removed here, or not downloaded
-   *  yet), from the team record's rows, so the team's Games can follow them. Final games come from the accepted copies (D-105). */
-  const listedLiveGames = (teamId: string): LibrarySummary[] => {
-    const out: LibrarySummary[] = [];
-    for (const entry of cloud?.snap?.index?.values() ?? []) {
-      if (entry.teamId !== teamId || entry.acceptedVersion === null || entry.localPlays !== null || shownLifecycle(entry, false) !== 'live') continue;
-      const row = cloud?.engine?.listedRow(entry.gameId);
-      if (row) out.push({ gameId: row.id, teamName: '', opponent: row.opponent ?? '', date: row.game_date ?? '', side: row.side === 'home' ? 'home' : 'away',
-        status: 'active', us: row.us ?? 0, them: row.them ?? 0, result: 'live', detail: '', statLabel: 'strict' });
-    }
-    return out;
-  };
   /** D-103: Resume only for a game this device controls: the one it scores, a team game it still holds, or a game that exists only
    *  on this device. A teammate's game, or one nobody holds, opens its Game page. */
   const homeCanResume = (gameId: string): boolean => {
@@ -1877,7 +1915,7 @@ export default function App() {
         startProblem={teamStartProblem} onDraftChange={keepSetupDraft} /></div>}
       {!loading && !legacyView && setupTools && !(route === 'teams' && accountId) && <section className="restore-section">{accountEntry}{library && library.length > 0 && <button className="secondary full library-link" onClick={() => go('stats')}>Season stats and past games ({library.length})</button>}{restorePicker}</section>}
     </main>
-    {returnShown && game && <ReturnToScoring state={game} teamName={game.config.teamName} onReturn={() => setTab('score')} />}
+    {returnShown && game && <ReturnToScoring state={game} teamName={game.config.teamName} onReturn={() => { setLegacyView(null); setTab('score'); }} />}
     {gameNavShown && (gamePageGameNav || tab) && <BottomNav tab={gamePageGameNav ? gamePageTab : (tab === 'stats' ? 'more' : tab!)} onChange={setTab} />}
     {appNavShown && <AppNav route={appNavRoute} onNavigate={go} />}
     <footer className="app-footer">

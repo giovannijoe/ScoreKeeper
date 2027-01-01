@@ -112,9 +112,11 @@ export function Home({ profiles = [], onOpenSchedule, planStart, teams = [], gam
       {sections.empty.myTeams ? <p className="muted">No teams yet.</p>
         : <ul className="home-list" aria-label="My Teams">{sections.myTeams.map(entry =>
           <li key={entry.team.teamId}>
-            <div className="team-card home-team-name"><Monogram name={entry.team.name} /><div><strong>{entry.team.name}</strong></div></div>
+            {/* Requirement 18.1 (audit m2): the team's name is the button that opens its team screen. */}
+            <div className="team-card home-team-name"><Monogram name={entry.team.name} /><div>{onOpenTeam
+              ? <button type="button" className="team-open" aria-label={`Open ${entry.team.name}`} onClick={() => onOpenTeam(entry.team.teamId)}><strong>{entry.team.name}</strong><span className="team-open-go" aria-hidden="true">›</span></button>
+              : <strong>{entry.team.name}</strong>}</div></div>
             {entry.badge && <span className="badge">{entry.badge}</span>}
-            {onOpenTeam && <button type="button" className="secondary small" aria-label={`Open ${entry.team.name}`} onClick={() => onOpenTeam(entry.team.teamId)}>Open</button>}
           </li>)}</ul>}
     </section>
 
