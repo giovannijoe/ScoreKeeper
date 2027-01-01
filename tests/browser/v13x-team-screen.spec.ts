@@ -285,24 +285,23 @@ test.describe('v1.3.x one team screen', () => {
     } finally { await a.context.close(); }
   });
 
-  test('S10 (audit B1): a Standard User who creates a team before the cloud answers gets a team on this device, never a refused cloud team', async ({ browser }) => {
+  test('S10 (audit B1): a Standard User who creates a team before the account\'s capabilities loaded gets a team on this device, never a refused cloud team', async ({ browser }) => {
     const address = email('s10-standard'), team = `S10 Device ${nextSeq()}`;
     const p = await device(browser);
     try {
       await allow(p.page, address, false);
-      // The account's capabilities have not arrived: the cloud does not answer account_status.
+      // The account's capabilities have not loaded: account_status fails during sign-in and the first syncs, then answers again.
       await p.context.route(`${SIM_URL}/rest/v1/rpc/account_status*`, route => route.abort());
       await signIn(p.page, address);
       await goHome(p.page);
       await appLink(p.page, 'TEAMS').click();
+      await p.context.unroute(`${SIM_URL}/rest/v1/rpc/account_status*`);
       await p.page.getByLabel('New team name').fill(team);
+      // Red before: Create team queued a cloud team, which the Server refused at the next sync (it asks the Server first now).
       await tap(p.page, 'Create team');
       await expect(p.page.getByRole('heading', { name: team, exact: true })).toBeVisible();
-      await expect(p.page.getByText(`${team} is saved on this device only, because the cloud could not confirm`, { exact: false })).toBeVisible();
-      await p.context.unroute(`${SIM_URL}/rest/v1/rpc/account_status*`);
       await syncNow(p.page);
       await expect(pill(p.page)).not.toHaveText(/Conflict/);
-      // Red before: the team was queued for the cloud (Teams you own) and the Server refused it at the next sync.
       await expect(p.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · On this device only`, { timeout: 30_000 });
       await appLink(p.page, 'TEAMS').click();
       await expect(p.page.getByRole('region', { name: 'On this device only' })).toContainText(team);

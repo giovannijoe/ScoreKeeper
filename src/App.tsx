@@ -1044,9 +1044,9 @@ export default function App() {
         if (!unpublished && !await engine?.verifyRosterEdit(team.teamId)) throw new Error('This roster is read-only until your editing access can be verified. Nothing was saved.');
       }
       const allow = () => isCurrentAccount() && (isNew || canEditTeam(team));
-      // #131 (audit B1): a new team asks for the cloud only when the Server has confirmed this account may create cloud teams. A
-      // Standard User, or an account whose answer has not arrived (offline), creates a Device_Team: no account copy, so no cloud
-      // intent and no request the Server would refuse. A confirmed League Admin's team keeps its cloud intent (the Server decides, D-45).
+      // #131 (audit B1): the Server's answer decides, asked now when it has not loaded yet. A Standard User creates a Device_Team: no
+      // account copy, so no cloud intent and no request the Server would refuse. With no answer (offline) the team keeps its cloud
+      // intent, as before, so a League Admin's team uploads on reconnect; the Server still decides (D-45).
       const canCreate = isNew && accountId ? (cloud?.engine ? await cloud.engine.canCreateTeamsNow() : cloud?.snap?.canCreateTeams ?? null) : null;
       const creator = isNew && accountId && !newTeamInCloud(canCreate) ? null : accountId;
       const ok = await writeScopedTeam(team, isNew ? { kind: 'create', userId: creator, allow } : { kind: 'edit', userId: accountId, expected: expected!, allow }, known);
@@ -1054,8 +1054,6 @@ export default function App() {
       await refreshTeams().catch(() => {});
       if (isCurrentAccount()) {
         setError(''); setTeamsMessage(CLOUD ? `Saved ${team.name} on this device.` : `Saved ${team.name}.`); nudge();
-        // The one case the person could not know beforehand: the cloud has not said whether this account may create cloud teams.
-        if (isNew && accountId && canCreate === null) setInfo(`${team.name} is saved on this device only, because the cloud could not confirm that this account creates cloud teams. A League Admin can put it in the cloud from Account.`);
       }
       return true;
     } catch (e) {

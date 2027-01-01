@@ -69,10 +69,10 @@ export function teamCapabilities({ role, isOwner = false, deviceOnly = false }: 
   };
 }
 
-/** #131 (audit B1): a team created while signed in asks the Server to create it in the cloud only when the Server has confirmed
- *  that this account may create cloud teams (an active League Admin). An unknown answer (the cloud has not replied, or is offline)
- *  or a refusal makes a Device_Team, which the Server never refuses; a League Admin can put it in the cloud later from Account. */
-export const newTeamInCloud = (canCreateTeams: boolean | null | undefined): boolean => canCreateTeams === true;
+/** #131 (audit B1): a team created while signed in is a Device_Team when the Server has said this account may not create cloud teams
+ *  (a Standard User), also when that answer is fetched at creation because it had not loaded yet. With no answer at all (offline), the
+ *  team keeps its cloud intent, so a League Admin's team uploads on reconnect (D-84 principle 1); the Server still decides. */
+export const newTeamInCloud = (canCreateTeams: boolean | null | undefined): boolean => canCreateTeams !== false;
 
 /** D-25: Captain, Co-Captain, or the person who holds the game's scoring may discard it for the whole team. The Server decides
  *  (discard_game); this only chooses what to offer. Moved here from gameIntegrity.ts (#84), which re-exports it. */

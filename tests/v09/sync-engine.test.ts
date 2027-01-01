@@ -1351,3 +1351,14 @@ test('#68 review: a Final copy with as many plays as the team accepted but anoth
   assert.deepEqual(copies.get('g-same')?.events.map(e => e.id), final.events.map(e => e.id), 'the accepted plays, cached during the sync');
   assert.deepEqual(seasonGameIds(season, copies), ['g-same']);
 });
+test('v1.3.3 audit B1: canCreateTeamsNow asks the Server when the answer has not loaded, and has no answer offline', async () => {
+  const w = world();
+  const plain = w.cloud.addUser(`b1-plain-${Date.now()}@example.com`, { teamAdmin: false });
+  assert.equal(await w.device(w.owner, 'b1-admin').engine.canCreateTeamsNow(), true, 'a League Admin, before any sync');
+  assert.equal(await w.device(plain, 'b1-plain').engine.canCreateTeamsNow(), false, 'a Standard User, before any sync');
+  const offline = w.device(plain, 'b1-offline');
+  w.cloud.offline = true;
+  assert.equal(await offline.engine.canCreateTeamsNow(), null, 'offline with no answer yet');
+  w.cloud.offline = false;
+  assert.equal(await offline.engine.canCreateTeamsNow(), false, 'asked again once the cloud answers');
+});

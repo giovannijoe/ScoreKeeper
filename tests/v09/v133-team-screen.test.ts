@@ -15,11 +15,13 @@ const game = (gameId: string, date: string, status: 'active' | 'complete'): Libr
   result: status === 'complete' ? 'W' : 'live', detail: status === 'complete' ? 'Final' : 'In progress', statLabel: 'strict',
 });
 
-test('audit B1: a new team asks for the cloud only when the Server confirmed the account creates cloud teams', () => {
+test('audit B1: a Standard User\'s new team is a Device_Team; with no answer (offline) it keeps its cloud intent', () => {
   assert.equal(newTeamInCloud(true), true, 'a confirmed League Admin');
-  assert.equal(newTeamInCloud(false), false, 'a Standard User makes a Device_Team');
-  assert.equal(newTeamInCloud(null), false, 'no answer (offline): a Device_Team, never a request the Server may refuse');
-  assert.equal(newTeamInCloud(undefined), false, 'before the first answer');
+  assert.equal(newTeamInCloud(false), false, 'a Standard User makes a Device_Team, never a request the Server refuses');
+  // The App asks the Server when the answer has not loaded (engine.canCreateTeamsNow); only offline is there no answer. A League
+  // Admin's team made offline then uploads on reconnect (cloud.spec.ts "an offline signed-in team ... upload on reconnect").
+  assert.equal(newTeamInCloud(null), true, 'offline, no answer');
+  assert.equal(newTeamInCloud(undefined), true, 'no cloud engine yet');
 });
 
 test('audit M1: View Game Summary opens the latest Final, never an older open Final or a reopened game', () => {

@@ -245,7 +245,7 @@ export class SyncEngine {
   }
 
   /** #131 (audit B1): the Server's answer to "may this account create cloud teams?", asked now when this sign-in has none yet.
-   *  Null when the cloud cannot be reached: the caller then creates a Device_Team instead of a cloud request the Server may refuse. */
+   *  Null when the cloud cannot be reached (offline): there is no answer to act on. */
   async canCreateTeamsNow(): Promise<boolean | null> {
     if (this.snap.canCreateTeams == null) await this.readCapabilities();
     return this.snap.canCreateTeams ?? null;
