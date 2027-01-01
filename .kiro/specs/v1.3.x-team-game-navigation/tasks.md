@@ -211,18 +211,21 @@
 
 ## D. `v1.3.3` WP-7 team screen, Home and return to scoring (#70, #72, #85, #71, #131)
 
-- [ ] D1. Create the `v1.3.3` sub-branch with its red-first tests
+- [x] D1. Create the `v1.3.3` sub-branch with its red-first tests
+  - Done. `v1.3.3` from `7baa1fd`, About `v1.3.3`. The 16 tests were copied from `6cdfe2b`, renamed for D-103 and D-97, and failed at their first new step (`1bc715e`).
   - Create `v1.3.3` after `v1.3.1` merges (and after `v1.3.2`, if it has landed), and raise About to `v1.3.3`.
   - Add `v13x-team-screen.spec.ts` (S1 to S8, G9) and `v13x-return-to-scoring.spec.ts` (R1 to R6). Copy them from `origin/spec/v1.3-navigation` (tip `6cdfe2b`; do not merge that branch's draft spec docs), check them against the approved requirements (including D-103 and D-104), and confirm each is red. Keep that branch until the copy is committed on `v1.3.3`.
   - _Requirements: 32.1_
 
-- [ ] D2. Back from the team screen returns to where it was opened
+- [x] D2. Back from the team screen returns to where it was opened
+  - Done. `backTarget` in `appRoute.ts`, `goHref` and `replaceHref` for the team screen and Account's Team access, "← Back"; S3 and the `navigation.test.ts` cases pass.
   - Make `openTeamSection` and Account's Team access use `goHref`, and section changes use `replaceHref`. Add "← Back" to `TeamDashboard.tsx`.
   - Add team-origin cases to `tests/v09/navigation.test.ts`.
   - S3 turns green.
   - _Requirements: 20.1, 20.2, 20.3_
 
-- [ ] D3. Every signed-in path opens one team screen
+- [x] D3. Every signed-in path opens one team screen
+  - Done. S1, S7 and S8 pass. A Standard User's new team is written with no account copy (no cloud intent). `visual-fullpage.css`, `touch-targets.spec.ts`, `cloud-visual.spec.ts`, G17 and two WP-4 tests move with the team files and Create team.
   - TEAMS rows show "Open <team>". A signed-in Create team saves the team and opens the dashboard. The older editor is for guests only.
   - A Standard User's Create team makes a Device_Team with no cloud intent.
   - Signed-in TEAMS loses its Back and the restore picker. "Open a game file" moves to Stats → Games, and the team files move to Account.
@@ -231,35 +234,42 @@
   - S1, S7 and S8 turn green.
   - _Requirements: 18.1, 18.2, 18.3, 24.1 to 24.4, 25.1, 25.2, 25.3, 31.2, 31.3_
 
-- [ ] D4. Discarded games in the team's Games, and the Captain's preview
-  - [ ] D4.1 Add a real-stack contract case showing that a Captain can read a team-discarded game's events, and run `scripts/ops/local-db-test.sh --reset --contract`. **If the Server refuses the read, stop and report to Giovanni** with options before D4.2.
+- [x] D4. Discarded games in the team's Games, and the Captain's preview
+  - Done. S5 and G9 pass.
+  - [x] D4.1 Add a real-stack contract case showing that a Captain can read a team-discarded game's events, and run `scripts/ops/local-db-test.sh --reset --contract`. **If the Server refuses the read, stop and report to Giovanni** with options before D4.2.
+    - Done. The Server allows the read: new `contract.ts` case, `local-db-test.sh --reset --contract` passed (843 pgTAP, 33 contract).
     - _Requirements: 14.1_
-  - [ ] D4.2 Add the `restoreGames` capability (Captain), with cases in `properties-permissions.test.ts`.
+  - [x] D4.2 Add the `restoreGames` capability (Captain), with cases in `properties-permissions.test.ts`.
     - Move `DiscardedGames` from Access to Games as the "Discarded games" region, with the retention line, "View game" and "Restore".
     - Add `allowDiscarded` to `peekGame`, with a case in `sync-engine.test.ts`.
     - S5 and G9 turn green.
+    - Done. `restoreGames` with a property case against the fake cloud; `peekGame`'s `allowDiscarded` and its `sync-engine.test.ts` case had shipped in `v1.3.1`.
     - _Requirements: 14.1, 14.2, 22.1, 22.2, 22.3_
 
-- [ ] D5. Explain hidden Access, and remove Quick links
+- [x] D5. Explain hidden Access, and remove Quick links
+  - Done. S2 and S6 pass; the line waits for a known role, so a Captain's Access link is never redirected while the role loads.
   - Show "Captains manage members and invitations." for Co-Captains, Scorers and Viewers. A link to Access replaces its address with Overview.
   - Remove the Quick links panel.
   - With #71, update `v096-team-dashboard.spec.ts:134` (`:166`, `:182`, `:191`) and `:268` (`:278`, plus no line for a Device_Team).
   - S2 and S6 turn green.
   - _Requirements: 19.1, 19.2, 19.3, 23.1, 23.2, 31.2_
 
-- [ ] D6. In-game Teams opens the game's team inside the game shell
+- [x] D6. In-game Teams opens the game's team inside the game shell
+  - Done. Signed in only (guests keep the list, D-94 (1)). S4 passes. `scheduled-commit.spec.ts` follows the team screen; `v095-scheduling.spec.ts` reaches the Upcoming dialog from TEAMS.
   - Render `TeamDashboard` for the game's team inside the game shell. A game with no saved team keeps the list, so `setup-layout.spec.ts:145-156` stays green.
   - Update `cloud.spec.ts:254` and `:286`.
   - S4 turns green.
   - _Requirements: 21.1, 21.2, 21.3, 31.2_
 
-- [ ] D7. Add the Return to scoring bar
+- [x] D7. Add the Return to scoring bar
+  - Done. R1 (both), R2 with the handoff and claim case pass.
   - Add `ReturnToScoring.tsx` and export `halfName`. Append the `.return-bar` and `.app.has-return` styles, using tokens.
   - Add an R2 case to `v13x-return-to-scoring.spec.ts`: no bar after a handoff, and the bar back after a claim.
   - R1 (both tests) and R2 turn green.
   - _Requirements: 26.1 to 26.5, 30.1 to 30.7_
 
-- [ ] D8. Home sections, including Scheduled games and Join a team (D-103)
+- [x] D8. Home sections, including Scheduled games and Join a team (D-103)
+  - Done. R3 and R5 pass. The Game_Index part and the Home list names had shipped in `v1.3.1`; this adds the order, `today`, Start scoring, `JoinTeam` and Quick game.
   - Rewrite `homeSections` to use the Game_Index and today's date. Change `upcomingPlans(team, today)` so past-dated scheduled games come last, marked "Not started · <date>".
   - Extract `JoinTeam.tsx` and use it on Account and Home.
   - Update `team-actions.test.ts` and `v096-properties.test.ts`.
@@ -267,19 +277,22 @@
   - R3 and R5 turn green.
   - _Requirements: 27.1 to 27.4, 29.2, 31.2_
 
-- [ ] D9. Order the team's main action by who is scoring (D-102)
+- [x] D9. Order the team's main action by who is scoring (D-102)
+  - Done. `TeamGameFact`, `follow`; R4, the unit cases and a property pass.
   - Change `primaryTeamAction` to read copy facts by team ID, and add `follow` ("Follow Live Game", which opens the Game page).
   - Add cases to `team-actions.test.ts` and `v096-properties.test.ts`, including "a same-name device game never resumes".
   - R4 turns green.
   - _Requirements: 28.1, 28.2, 28.3_
 
-- [ ] D10. Add a Rule profiles link to Account
+- [x] D10. Add a Rule profiles link to Account
+  - Done. R6 passes.
   - `RuleProfiles` Back allows `account`.
   - R6 turns green.
   - _Requirements: 29.1, 29.3_
 
-- [ ] D11. Update `docs/ux/design-system.md`: Navigation contexts; the Screens entries for the shell, Home, Team Dashboard, Account & sync and Game navigation; Copy states and Discard; Large text; Visual changes.
+- [x] D11. Update `docs/ux/design-system.md`: Navigation contexts; the Screens entries for the shell, Home, Team Dashboard, Account & sync and Game navigation; Copy states and Discard; Large text; Visual changes.
   - _Requirements: 30.8_
+  - Done.
 
 ## Release tasks (required by `specs.md`; these are not coding tasks)
 
