@@ -175,6 +175,11 @@ test.describe('Two devices', () => {
     await a.context.setOffline(false);
     await expect(pill(a.page)).toHaveText('▲ Conflict', { timeout: 20_000 });
     await expect(a.page.getByRole('status', { name: 'Scoring authority' })).toContainText('Scoring: you, on another device.'); // v0.9.4 (B-104)
+    // #148 (D-111): Score's Take over uses the same last accepted play fact and explanation.
+    a.page.once('dialog', d => void d.dismiss());
+    const scoreTakeOver = a.page.waitForEvent('dialog');
+    await a.page.getByRole('button', { name: 'Take over scoring' }).click();
+    expect((await scoreTakeOver).message()).toMatch(/^The scoring device's last play reached the team at .+\. Plays it recorded after that will not be added\. They stay on that device, where they can be downloaded\. Take over scoring on this device\?$/u);
     await expect(a.page.getByRole('button', { name: /^K\b/ })).toBeDisabled();
     await openAccount(a.page);
     const conflicts = a.page.getByRole('region', { name: 'Conflicts' });

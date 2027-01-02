@@ -100,6 +100,7 @@ export function runContract(env: ContractEnv): void {
     assert.deepEqual(await gx.listGames(team), []);
     assert.equal(await gx.gameConfig(g.config.id), null);
     assert.deepEqual(await gx.gameEvents(g.config.id, 0), []);
+    assert.equal(await gx.lastAcceptedPlayAt(g.config.id), null, 'an outsider has no last-play fact, like other game reads');
     await forbidden(gx.savePlayers(team, players(['p9'])), 'outsider roster write');
     await forbidden(gx.updateTeam(team, 1, 'Hacked', [], null), 'outsider team update');
     await forbidden(gx.savePreset(team, 'x', 0, 'X', [], []), 'outsider preset');
@@ -438,6 +439,24 @@ export function runContract(env: ContractEnv): void {
     assert.deepEqual(plays.map(p => p.chain_hash), h.slice(1, 4), 'with the chain the Server accepted');
   });
 
+  t('the last accepted play time is the newest game_events.received_at and an authority change does not alter it', async () => {
+    const owner = await env.newUser('last-play-owner');
+    const go = owner.device('last-play-phone');
+    const team = uniq('team');
+    assert.ok((await go.createTeam(team, 'Last Play')).ok);
+    const s = realGame(uniq('game'), 2), id = s.config.id, h = chainHashes(s.config, s.events);
+    assert.ok((await go.createGame(team, s.config)).ok);
+    assert.equal(await go.lastAcceptedPlayAt(id), null, 'a game with no accepted events has no time');
+    assert.ok((await go.appendEvents(id, 0, h[0], 1, s.events, null)).ok);
+    const rows = await go.gameEvents(id, 0);
+    assert.ok(rows.length > 0);
+    const lastPlay = await go.lastAcceptedPlayAt(id);
+    assert.equal(lastPlay, rows[rows.length - 1].received_at);
+    const took = await go.takeOverScoring(id, 1);
+    assert.ok(took.ok);
+    assert.equal(await go.lastAcceptedPlayAt(id), lastPlay, 'the authority action changed the game row, not the accepted event');
+  });
+
   t('definition of done 1, 2, 3, 5 and 6: a roster and a scored game reach an authorized teammate intact; an outsider sees nothing', async () => {
     const owner = await env.newUser('owner'), mate = await env.newUser('viewer'), outsider = await env.newUser('outsider');
     const { installed } = await syncStores();
@@ -493,6 +512,131 @@ export function runContract(env: ContractEnv): void {
     assert.equal(row.status, 'started'); assert.equal(row.started_game_id, config.id);
     const edit = await go.saveScheduledGame(team, 'plan-1', 2, plan);
     assert.equal(edit.ok, false); assert.equal(edit.code, 'ALREADY_STARTED');
+  });
+
+  t('v1.3.4 (#147, Requirement 35): the 200-per-team schedule limit counts only live, unstarted scheduled games', async () => {
+    const owner = await env.newUser('owner'); const go = owner.device('o1'); const team = uniq('team');
+    assert.ok((await go.createTeam(team, 'Schedule limit')).ok);
+    const plan = { opponent: 'Owls', date: '2026-06-01', time: '', side: 'away' as const, profileId: 'seed-generic', profileVersion: 1, lineup: [], bench: [], notAttending: [] };
+    const ids = Array.from({ length: 200 }, (_, i) => `limit-${i}`);
+    for (const id of ids) assert.ok((await go.saveScheduledGame(team, id, 0, plan)).ok, `${id} is accepted`);
+    const refused = await go.saveScheduledGame(team, 'limit-extra', 0, plan);
+    assert.equal(refused.ok, false); assert.equal(refused.ok === false && refused.code, 'QUOTA', '200 live rows refuse a 201st');
+    const edit = await go.saveScheduledGame(team, ids[0], 1, { ...plan, opponent: 'Edited' });
+    assert.ok(edit.ok, 'editing an existing scheduled game at the limit is unaffected');
+    assert.ok((await go.saveScheduledGame(team, ids[1], 1, plan, true)).ok, 'cancelling at the limit is unaffected');
+    assert.ok((await go.saveScheduledGame(team, 'limit-extra', 0, plan)).ok, 'a cancelled row no longer counts');
+    const again = await go.saveScheduledGame(team, 'limit-extra-2', 0, plan);
+    assert.equal(again.ok === false && again.code, 'QUOTA', 'the limit applies again at 200 live rows');
+    const base = realGame(uniq('game'), 1).config;
+    const started = await go.startScheduledGame(team, ids[2], 'dev-o', { ...base, id: uniq('game'), opponent: 'Owls', date: '2026-06-01', side: 'away' as const });
+    assert.ok(started.ok, 'the owner starts one scheduled game');
+    assert.ok((await go.saveScheduledGame(team, 'limit-extra-2', 0, plan)).ok, 'a Started row no longer counts');
+    const last = await go.saveScheduledGame(team, 'limit-extra-3', 0, plan);
+    assert.equal(last.ok === false && last.code, 'QUOTA');
+  });
+
+  t('v1.3.4 (#125, Requirement 36): a Co-Captain+ removes or repoints a started scheduled game through one audited, retry-safe action', async () => {
+    const owner = await env.newUser('owner'), co = await env.newUser('co-captain'), scorer = await env.newUser('scorer'),
+      viewer = await env.newUser('viewer'), outsider = await env.newUser('outsider');
+    const go = owner.device('o1'), gc = co.device('c1'), gs = scorer.device('s1'), gv = viewer.device('v1'), gx = outsider.device('x1');
+    const team = uniq('team');
+    assert.ok((await go.createTeam(team, 'Started schedule')).ok);
+    for (const [who, role] of [[co, 'co_captain'], [scorer, 'scorer'], [viewer, 'viewer']] as const) {
+      const inv = await go.createInvitation(team, who.email, role); assert.ok(inv.ok);
+      const joined = await who.device('join').acceptInvitation(inv.code); assert.ok(joined.ok); assert.equal(joined.role, role);
+    }
+    const plan = { opponent: 'Owls', date: '2026-06-01', time: '18:30', side: 'away' as const, profileId: 'seed-generic', profileVersion: 1, lineup: [], bench: [], notAttending: [] };
+    const startPlan = async (planId: string, gameId: string) => {
+      assert.ok((await gc.saveScheduledGame(team, planId, 0, plan)).ok, `${planId} is saved`);
+      const config = { ...realGame(gameId, 1).config, id: gameId, opponent: 'Owls', date: '2026-06-01', side: 'away' as const };
+      const started = await gc.startScheduledGame(team, planId, 'dev-co', config);
+      assert.ok(started.ok, `${planId} is started`);
+      return config;
+    };
+    const newTarget = async (id: string) => {
+      const config = { ...realGame(id, 2).config, id, opponent: 'Target', date: '2026-06-01', side: 'away' as const };
+      assert.ok((await go.createGame(team, config)).ok, `${id} is created`);
+      return config;
+    };
+    const removeGame = uniq('game'), oldGame = uniq('game'), otherGame = uniq('game'), cancelledGame = uniq('game');
+    await startPlan('plan-remove', removeGame);
+    await startPlan('plan-repoint', oldGame);
+    await startPlan('plan-other', otherGame);
+    await startPlan('plan-cancelled', cancelledGame);
+    assert.ok((await gc.saveScheduledGame(team, 'plan-open', 0, plan)).ok);
+    const target = await newTarget(uniq('game'));
+    const discarded = await newTarget(uniq('game'));
+    assert.ok((await gc.discardGame(discarded.id, 0)).ok, 'the discarded target is discarded for the team');
+    const otherOwner = await env.newUser('other-owner'), otherGw = otherOwner.device('other'), otherTeam = uniq('team');
+    const foreign = { ...realGame(uniq('game'), 0).config, id: uniq('game') };
+    assert.ok((await otherGw.createTeam(otherTeam, 'Other')).ok);
+    assert.ok((await otherGw.createGame(otherTeam, foreign)).ok);
+
+    await forbidden(gs.manageStartedScheduledGame(team, 'plan-remove', 2, 'remove', null), 'a Scorer removing a started scheduled game');
+    await forbidden(gv.manageStartedScheduledGame(team, 'plan-remove', 2, 'remove', null), 'a Viewer removing a started scheduled game');
+    await forbidden(gx.manageStartedScheduledGame(team, 'plan-remove', 2, 'remove', null), 'a non-member removing a started scheduled game');
+
+    const stale = await gc.manageStartedScheduledGame(team, 'plan-remove', 1, 'remove', null);
+    assert.equal(stale.ok === false && stale.code, 'ROW_VERSION_CONFLICT', 'a stale row version is refused');
+    const open = await gc.manageStartedScheduledGame(team, 'plan-open', 1, 'remove', null);
+    assert.equal(open.ok === false && open.code, 'NOT_STARTED', 'an unstarted scheduled row is not removable');
+    const missing = await gc.manageStartedScheduledGame(team, 'plan-missing', 0, 'remove', null);
+    assert.equal(missing.ok === false && missing.code, 'NOT_FOUND', 'an unknown plan is refused');
+
+    const gamesBefore = await go.listGames(team);
+    const oldEventsBefore = await go.gameEvents(oldGame, 0);
+    const targetEventsBefore = await go.gameEvents(target.id, 0);
+    const configsBefore = await Promise.all([removeGame, oldGame, target.id].map(async id => [id, await go.gameConfig(id)] as const));
+
+    const removeMutation = '12500000-0000-4000-8000-0000000000a1';
+    const removed = await gc.manageStartedScheduledGame(team, 'plan-remove', 2, 'remove', null, removeMutation);
+    assert.ok(removed.ok && removed.row_version === 3 && removed.status === 'started', 'a Co-Captain removes the started row');
+    assert.equal(removed.ok && removed.started_game_id, removeGame, 'the result names the old game');
+    assert.ok(removed.ok && removed.deleted_at, 'the row is soft-deleted');
+    assert.deepEqual(await gc.manageStartedScheduledGame(team, 'plan-remove', 2, 'remove', null, removeMutation), removed,
+      'the same mutation id returns its original result after the row changed');
+    const removedRow = (await go.teamRecords(team)).plans.find(p => p.plan_id === 'plan-remove');
+    assert.equal(removedRow?.row_version, 3, 'the retry made no second write');
+    assert.ok(removedRow?.deleted_at, 'the soft delete is stored');
+    assert.equal(removedRow?.started_game_id, removeGame, 'the game link stays on the soft-deleted row');
+    const removedAgain = await gc.manageStartedScheduledGame(team, 'plan-remove', 3, 'remove', null);
+    assert.equal(removedAgain.ok === false && removedAgain.code, 'ALREADY_REMOVED', 'a different mutation cannot remove it twice');
+
+    for (const [targetGameId, what] of [
+      [oldGame, 'the same game'],
+      [foreign.id, "another team's game"],
+      [discarded.id, 'a discarded game'],
+      [otherGame, 'another live scheduled game\'s started game'],
+      [uniq('missing'), 'a missing game'],
+    ] as const) {
+      const refused = await gc.manageStartedScheduledGame(team, 'plan-repoint', 2, 'repoint', targetGameId);
+      assert.equal(refused.ok === false && refused.code, 'INVALID_TARGET', `repoint refuses ${what}`);
+    }
+    const stillOld = (await go.teamRecords(team)).plans.find(p => p.plan_id === 'plan-repoint');
+    assert.equal(stillOld?.started_game_id, oldGame, 'refused targets changed nothing');
+    assert.equal(stillOld?.row_version, 2);
+
+    const cancelledRemoval = await gc.manageStartedScheduledGame(team, 'plan-cancelled', 2, 'remove', null);
+    assert.ok(cancelledRemoval.ok, 'the cancelled fixture is removed');
+    const firstRepointMutation = '12500000-0000-4000-8000-0000000000b1';
+    const firstRepoint = await gc.manageStartedScheduledGame(team, 'plan-repoint', 2, 'repoint', cancelledGame, firstRepointMutation);
+    assert.ok(firstRepoint.ok && firstRepoint.started_game_id === cancelledGame, 'a cancelled row does not make its old game a live target');
+    assert.deepEqual(await gc.manageStartedScheduledGame(team, 'plan-repoint', 2, 'repoint', cancelledGame, firstRepointMutation), firstRepoint,
+      'a repoint retry returns its original result');
+    const secondRepointMutation = '12500000-0000-4000-8000-0000000000b2';
+    const repointed = await gc.manageStartedScheduledGame(team, 'plan-repoint', 3, 'repoint', target.id, secondRepointMutation);
+    assert.ok(repointed.ok && repointed.row_version === 4 && repointed.started_game_id === target.id, 'a Co-Captain repoints the row');
+    const repointedRow = (await go.teamRecords(team)).plans.find(p => p.plan_id === 'plan-repoint');
+    assert.equal(repointedRow?.started_game_id, target.id);
+    assert.equal(repointedRow?.row_version, 4);
+    assert.equal((await go.teamRecords(team)).plans.find(p => p.plan_id === 'plan-other')?.started_game_id, otherGame,
+      'the other live scheduled row keeps its own game');
+
+    assert.deepEqual(await go.listGames(team), gamesBefore, 'games are untouched');
+    assert.deepEqual(await go.gameEvents(oldGame, 0), oldEventsBefore, 'the old game keeps its plays');
+    assert.deepEqual(await go.gameEvents(target.id, 0), targetEventsBefore, 'the target game keeps its plays');
+    for (const [id, config] of configsBefore) assert.deepEqual(await go.gameConfig(id), config, `${id} config is untouched`);
   });
 
   // ---- v0.9.6 (B-205): account status, League Admin requests, quotas and accountable ownership ----

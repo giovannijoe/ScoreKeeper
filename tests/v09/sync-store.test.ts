@@ -52,6 +52,38 @@ test('record sync state, conflict copies and the cloud cache are kept per user; 
 });
 
 
+test('#149: Keep my game retry records are account-scoped and cleared only for their account', async () => {
+  const retryStore = new SyncStore('keep-game-retry-account-scope');
+  const retry = { conflictId: 'c1', gameId: 'g1', teamId: 't1', createdAt: '2027-01-02T00:00:00.000Z' };
+  assert.equal(await retryStore.getKeepGameRetry('account-a'), null);
+  await retryStore.setKeepGameRetry('account-a', retry);
+  assert.deepEqual(await retryStore.getKeepGameRetry('account-a'), retry);
+  assert.equal(await retryStore.getKeepGameRetry('account-b'), null, 'another account never reads the record');
+  await retryStore.clearKeepGameRetry('account-b');
+  assert.deepEqual(await retryStore.getKeepGameRetry('account-a'), retry, 'another account cannot clear it');
+  await retryStore.clearKeepGameRetry('account-a');
+  assert.equal(await retryStore.getKeepGameRetry('account-a'), null);
+  assert.equal(await retryStore.getKeepGameRetry('account-b'), null);
+});
+
+test('#149: Keep my game retries stay separate per original game within one account', async () => {
+  const retryStore = new SyncStore('keep-game-retry-per-game');
+  const first = { conflictId: 'c1', gameId: 'g1', teamId: 't1', createdAt: '2027-01-02T00:00:00.000Z' };
+  const second = { conflictId: 'c2', gameId: 'g2', teamId: 't1', createdAt: '2027-01-02T00:00:01.000Z' };
+  await retryStore.setKeepGameRetry('account-a', first);
+  await retryStore.setKeepGameRetry('account-a', second);
+  assert.deepEqual(await retryStore.getKeepGameRetry('account-a', 'g1'), first);
+  assert.deepEqual(await retryStore.getKeepGameRetry('account-a', 'g2'), second);
+  assert.deepEqual(await retryStore.listKeepGameRetries('account-a'), [first, second]);
+  await retryStore.clearKeepGameRetry('account-a', 'g1');
+  assert.equal(await retryStore.getKeepGameRetry('account-a', 'g1'), null, 'only the resolved conflict is cleared');
+  assert.deepEqual(await retryStore.getKeepGameRetry('account-a', 'g2'), second, 'the other pending discard survives');
+  await retryStore.clearKeepGameRetry('account-b', 'g2');
+  assert.deepEqual(await retryStore.getKeepGameRetry('account-a', 'g2'), second, 'another account cannot clear it');
+  await retryStore.clearKeepGameRetry('account-a', 'g2');
+  assert.deepEqual(await retryStore.listKeepGameRetries('account-a'), []);
+});
+
 test('a slower older membership response cannot undo a known downgrade or omission', async () => {
   const store = new SyncStore('offline-roster-role-order');
   const old = await store.beginRosterRoleCheck('a'), latest = await store.beginRosterRoleCheck('a');

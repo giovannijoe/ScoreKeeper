@@ -19,6 +19,13 @@ export interface ConflictCopy {
   /** The local version that could not be uploaded, as a normal game backup (or record JSON) the existing Restore can open. */
   json: string;
 }
+/** #149 (D-111): a failed Keep my game discard, retried automatically at each sync. Account-scoped through its meta key. */
+export interface KeepGameRetry {
+  conflictId: string;
+  gameId: string;
+  teamId: string;
+  createdAt: string;
+}
 /** The local game id inside a conflict backup. A scheduling-race Conflict points at the other cloud game, so this can differ from gameId. */
 export function conflictLocalGameId(c: Pick<ConflictCopy, 'json'>): string | null {
   try { const id = JSON.parse(c.json)?.config?.id; return typeof id === 'string' && id ? id : null; }
@@ -241,6 +248,48 @@ export class SyncStore {
   }
   async listConflicts(userId: string): Promise<ConflictCopy[]> { return (await this.all<ConflictCopy>('conflicts')).filter(c => c.userId === userId).sort((a, b) => a.createdAt.localeCompare(b.createdAt)); }
   removeConflict(id: string): Promise<void> { return this.del('conflicts', id); }
+
+  // ---- Keep my game retry (#149, D-111): account-scoped meta records, one per original game; IndexedDB schema unchanged ----
+  /** An older build stored one retry object at the account key. Read it as a one-item list so a pending retry survives the upgrade. */
+  private keepGameRetryList(value: KeepGameRetry | KeepGameRetry[] | undefined): KeepGameRetry[] {
+    if (Array.isArray(value)) return value.filter(r => r && typeof r.gameId === 'string');
+    return value && typeof value.gameId === 'string' ? [value] : [];
+  }
+  private updateKeepGameRetries(userId: string, change: (retries: KeepGameRetry[]) => KeepGameRetry[]): Promise<void> {
+    return this.tx<void>('meta', 'readwrite', (s, _done, fail) => {
+      const k = `keep-game-retry:${userId}`, r = s.get(k);
+      r.onsuccess = () => {
+        try {
+          const next = change(this.keepGameRetryList(r.result as KeepGameRetry | KeepGameRetry[] | undefined));
+          if (next.length) s.put(next, k); else s.delete(k);
+        } catch (e) { fail(e instanceof Error ? e : new Error(String(e))); }
+      };
+      r.onerror = () => fail(r.error ?? new Error('Keep my game retry read failed.'));
+    });
+  }
+  /** Read only this account's key. Another account's retry records are never visible here. Without a game id, returns the first
+   *  pending record for compatibility with the original single-record API. */
+  async getKeepGameRetry(userId: string, gameId?: string): Promise<KeepGameRetry | null> {
+    const retries = this.keepGameRetryList(await this.get<KeepGameRetry | KeepGameRetry[]>('meta', `keep-game-retry:${userId}`));
+    return (gameId === undefined ? retries[0] : retries.find(r => r.gameId === gameId)) ?? null;
+  }
+  /** Every pending original-game discard for this account, in the order it was recorded. */
+  async listKeepGameRetries(userId: string): Promise<KeepGameRetry[]> {
+    return this.keepGameRetryList(await this.get<KeepGameRetry | KeepGameRetry[]>('meta', `keep-game-retry:${userId}`));
+  }
+  /** Upsert one original game's retry without touching another conflict's pending record. */
+  setKeepGameRetry(userId: string, retry: KeepGameRetry): Promise<void> {
+    return this.updateKeepGameRetries(userId, retries => {
+      const at = retries.findIndex(r => r.gameId === retry.gameId);
+      if (at < 0) return [...retries, retry];
+      return retries.map((r, i) => i === at ? retry : r);
+    });
+  }
+  /** With a game id, clears only that conflict's retry; without one, clears the account's retry collection. */
+  clearKeepGameRetry(userId: string, gameId?: string): Promise<void> {
+    if (gameId === undefined) return this.del('meta', `keep-game-retry:${userId}`);
+    return this.updateKeepGameRetries(userId, retries => retries.filter(r => r.gameId !== gameId));
+  }
 
   /** Legacy ownership uses only durable per-account acknowledgements and assignments. Cache IDs identify protected, unattributed copies. */
   async legacyGameRefs(): Promise<{ known: Set<string>; owners: Map<string, { userId: string; teamId: string } | null> }> {

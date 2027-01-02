@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, useRef, useState } from 'react';
 import { matchup } from '../domain/library.ts';
 import { activityCsv, inningsCsv, playByPlayCsv, statsCsv } from '../domain/export.ts';
 import type { GameState } from '../domain/types.ts';
@@ -7,7 +7,7 @@ import { hasRole } from '../sync/gateway.ts';
 import type { Role } from '../sync/gateway.ts';
 import type { GameActions, GameHolder, GameLifecycle } from '../sync/permissions.ts';
 import { BoxScore, dateText } from './BoxScore.tsx';
-import { REOPEN_CONFIRM, TAKE_OVER_CONFIRM } from './Cloud.tsx';
+import { REOPEN_CONFIRM } from './Cloud.tsx';
 import { Scorebook } from './Panels.tsx';
 
 export interface GamePageProps {
@@ -28,8 +28,10 @@ export interface GamePageProps {
   onResume?: () => void;
   /** Claim scoring when nobody scores the game; it then opens in Score. */
   onClaim?: () => void;
-  /** Take over scoring after the confirmation; it then opens in Score. */
-  onTakeOver?: () => void;
+  /** Take over scoring after the confirmation; it then opens in Score. Pending state stays until this settles. */
+  onTakeOver?: () => void | Promise<void>;
+  /** Shows the shared last-accepted-play confirmation (#148, D-111) and resolves to the person's choice. */
+  confirmTakeOver: () => Promise<boolean>;
   onReopen?: () => void;
   onDiscardTeam?: () => void;
   onDiscardDevice?: () => void;
@@ -48,6 +50,21 @@ export function GamePage(props: GamePageProps) {
   const reason = (a: { allowed: boolean; reason: string | null }) => (!a.allowed && a.reason
     ? <p id={reasonId} className="muted">{a.reason}</p>
     : null);
+  // #148 review: one Take over flow at a time. The read before the confirmation is async, so the pending guard starts before it
+  // and stays until the authority action settles; a cancel releases it. The ref also blocks a same-tick double tap.
+  const [takeOverPending, setTakeOverPending] = useState(false);
+  const takeOverInFlight = useRef(false);
+  const requestTakeOver = async () => {
+    if (takeOverInFlight.current) return;
+    takeOverInFlight.current = true;
+    setTakeOverPending(true);
+    try {
+      if (await props.confirmTakeOver()) await props.onTakeOver?.();
+    } finally {
+      takeOverInFlight.current = false;
+      setTakeOverPending(false);
+    }
+  };
   const takeOverOffered = teamGame && lifecycle === 'live' && holder === 'other-device' && hasRole(role, 'scorer');
   const reopenOffered = teamGame && lifecycle === 'final' && hasRole(role, 'co_captain');
   const csv = (name: string, result: { ok: true; csv: string } | { ok: false; reason: string }) => {
@@ -83,7 +100,7 @@ export function GamePage(props: GamePageProps) {
       <div className="button-row">
         {actions.resume.allowed && <button type="button" className="primary" disabled={props.busy} onClick={props.onResume}>Resume</button>}
         {actions.claim.allowed && <button type="button" className="secondary" disabled={props.busy} onClick={props.onClaim}>Score this game</button>}
-        {takeOverOffered && <button type="button" className="secondary" disabled={props.busy || disabled(actions.takeOver)} aria-describedby={describedBy(actions.takeOver)} onClick={() => { if (window.confirm(TAKE_OVER_CONFIRM)) props.onTakeOver?.(); }}>Take over scoring</button>}
+        {takeOverOffered && <button type="button" className="secondary" disabled={props.busy || takeOverPending || disabled(actions.takeOver)} aria-describedby={describedBy(actions.takeOver)} onClick={() => { void requestTakeOver(); }}>Take over scoring</button>}
         {reopenOffered && <button type="button" className="secondary" disabled={props.busy || disabled(actions.reopen)} aria-describedby={describedBy(actions.reopen)} onClick={() => { if (window.confirm(REOPEN_CONFIRM)) props.onReopen?.(); }}>Reopen this game</button>}
         {teamGame && <button type="button" className="danger" disabled={props.busy || disabled(actions.discardTeam)} aria-describedby={describedBy(actions.discardTeam)} onClick={props.onDiscardTeam}>Discard for the team</button>}
         {!teamGame && actions.discardDevice.allowed && <button type="button" className="danger" disabled={props.busy} onClick={props.onDiscardDevice}>Discard from this device</button>}

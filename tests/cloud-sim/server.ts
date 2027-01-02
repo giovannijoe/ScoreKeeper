@@ -59,7 +59,10 @@ async function read(table: string, q: URLSearchParams, userId: string): Promise<
     }
     case 'game_events': {
       const after = Number((q.get('seq') ?? 'gt.0').slice(3));
-      return (await rows(() => g.gameEvents(eq(q, 'game_id')!, after))).slice(0, Number(q.get('limit') ?? 1000));
+      const events = await rows(() => g.gameEvents(eq(q, 'game_id')!, after));
+      // PostgREST honours order before limit. The app's last-accepted-play read asks for seq.desc&limit=1.
+      if (q.get('order') === 'seq.desc') events.sort((a, b) => b.seq - a.seq);
+      return events.slice(0, Number(q.get('limit') ?? 1000));
     }
     default: throw new GatewayError('forbidden', 'FORBIDDEN', 403);
   }
@@ -96,6 +99,7 @@ function rpc(fn: string, a: A, userId: string): Promise<unknown> {
     case 'save_preset': return g.savePreset(a.p_team_id, a.p_preset_id, a.p_expected_row_version, a.p_name, a.p_lineup, a.p_bench, a.p_deleted, a.p_mutation_id ?? undefined);
     case 'save_scheduled_game': return g.saveScheduledGame(a.p_team_id, a.p_plan_id, a.p_expected_row_version, { opponent: a.p_opponent, date: a.p_game_date, time: a.p_game_time, side: a.p_side, profileId: a.p_profile_id, profileVersion: a.p_profile_version, lineup: a.p_lineup, bench: a.p_bench, notAttending: a.p_not_attending }, a.p_deleted, a.p_mutation_id ?? undefined);
     case 'start_scheduled_game': return g.startScheduledGame(a.p_team_id, a.p_plan_id, a.p_device_id, a.p_config);
+    case 'manage_started_scheduled_game': return g.manageStartedScheduledGame(a.p_team_id, a.p_plan_id, a.p_expected_row_version, a.p_operation, a.p_new_game_id ?? null, a.p_mutation_id ?? undefined);
     case 'add_profile_version': return g.addProfileVersion(a.p_team_id, a.p_profile);
     case 'delete_team': return g.deleteTeam(a.p_team_id);
     case 'create_invitation': return g.createInvitation(a.p_team_id, a.p_email, a.p_role);

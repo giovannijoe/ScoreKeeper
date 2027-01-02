@@ -19,7 +19,7 @@ export function Monogram({ name }: { name: string }) {
  * A <details> disclosure: works with keyboard and screen readers without script. Opening one closes any other; choosing an action,
  * Escape, or a tap outside closes it. Each action keeps its own accessible name (for example "Move Mike up").
  */
-export function RowMenu({ label, children }: { label: string; children: ReactNode }) {
+export function RowMenu({ label, children, icon = '⋮' }: { label: string; children: ReactNode; icon?: string }) {
   const ref = useRef<HTMLDetailsElement>(null);
   const [open, setOpen] = useState(false);
   const close = () => { if (ref.current) ref.current.open = false; };
@@ -38,12 +38,12 @@ export function RowMenu({ label, children }: { label: string; children: ReactNod
     if (e.key === 'Escape' && ref.current?.open) { e.stopPropagation(); close(); ref.current.querySelector('summary')?.focus(); }
   };
   return <details ref={ref} className="row-menu" onToggle={onToggle} onKeyDown={onKeyDown}>
-    <summary aria-label={label}><span aria-hidden="true">⋮</span></summary>
+    <summary aria-label={label}><span aria-hidden="true">{icon}</span></summary>
     <div className="row-menu-list" onClick={e => {
       if (!(e.target as HTMLElement).closest('button')) return;
       const before = document.activeElement; // where focus is as the action is chosen
       close();
-      // Keyboard and screen-reader focus returns to this row's ⋮ (it stays on the moved player); after Remove the row is gone. Only while focus has not been moved
+      // Keyboard and screen-reader focus returns to this row's menu summary (it stays with the row); after Remove the row is gone. Only while focus has not been moved
       // on since the action was chosen: still where it was (or on the menu's own, now hidden, button), or dropped to the page. A person who has already reached
       // another control, for example a row's drag grip, keeps focus there.
       requestAnimationFrame(() => {

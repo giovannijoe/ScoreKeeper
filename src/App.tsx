@@ -67,7 +67,8 @@ import { mayReopen } from './sync/gameIntegrity.ts';
 import { gamePageCloudTeam, gamePageSource } from './sync/gamePage.ts';
 import { reopenedCopy, shownLifecycle, shownSummary } from './sync/gameIndex.ts';
 import { canEditRoster, canScore } from './sync/gateway.ts';
-import type { CloudGameRow } from './sync/gateway.ts';
+import type { CloudGameRow, StartedScheduleOperation } from './sync/gateway.ts';
+import { confirmTakeOver } from './sync/takeOver.ts';
 import { keepsHistory } from './sync/history.ts';
 import { summaryOf } from './domain/teamActions.ts';
 import type { DeviceGame, HomeTeamInput, TeamGameFact } from './domain/teamActions.ts';
@@ -89,7 +90,7 @@ import { newId } from './newId.ts';
 import { cloudLibrary, discardTarget, localGameWriteGuard, mayReadGame, readGameScope, readRosterShelf, saveCloudGame } from './storage/scopedAccess.ts';
 
 const id = (): string => newId();
-export const BUILD = 'v1.3.3';
+export const BUILD = 'v1.3.4';
 declare const __BUILD_COMMIT__: string | undefined;
 /** v1.2.1 (#91): the commit this build came from (vite.config.ts), so two development deploys of one version can be told apart. */
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ === 'string' ? __BUILD_COMMIT__ : '';
@@ -131,6 +132,8 @@ export default function App() {
   const [game, setGame] = useState<GameState | null>(null); const gameRef = useRef<GameState | null>(null);
   const [loading, setLoading] = useState(true); const [busy, setBusy] = useState(false); const busyRef = useRef(new OperationLock());
   const revision = useRef(0); const channel = useRef<BroadcastChannel | null>(null);
+  /** #125: one mutation ID per Started-card logical action, reused until the Server confirms it. The key never crosses accounts. */
+  const startedMutations = useRef(new Map<string, string>());
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'failed'>('saved'); const [stale, setStale] = useState(false); const staleRef = useRef(false);
   const saveStatusRef = useRef(saveStatus); saveStatusRef.current = saveStatus;
   const [pendingWrites, setPendingWrites] = useState(0); const pendingWritesRef = useRef(0);
@@ -1791,7 +1794,26 @@ export default function App() {
           onImportGames={file => void importAll(file, teamCopy(dashboardTeam.teamId) ? { teamId: dashboardTeam.teamId } : 'device')}
           gateway={cloud?.gateway ?? null}
           myId={accountId ?? ''}
-          onRestoreGame={cloud?.engine ? id => cloud.engine!.restoreGame(id) : undefined} />
+          onRestoreGame={cloud?.engine ? id => cloud.engine!.restoreGame(id) : undefined}
+          online={(typeof navigator === 'undefined' || navigator.onLine !== false) && cloud?.snap?.phase !== 'offline'}
+          onManageStarted={cloud?.engine ? async (plan, operation: StartedScheduleOperation, newGameId) => {
+            const engine = cloud.engine!;
+            try {
+              // One ID per logical action, reused until the Server confirms it. The account is part of the key; a different
+              // operation or target gets a different ID. Keeping it on failure makes a retry after a lost response replay-safe.
+              const actionKey = JSON.stringify([accountId ?? 'device', dashboardTeam.teamId, plan.id, operation, newGameId ?? null]);
+              let actionMutation = startedMutations.current.get(actionKey);
+              if (!actionMutation) {
+                actionMutation = id();
+                startedMutations.current.set(actionKey, actionMutation);
+              }
+              const result = await engine.manageStartedSchedule(dashboardTeam.teamId, plan.id, operation, newGameId, actionMutation);
+              if (result.ok) startedMutations.current.delete(actionKey);
+              return result.ok ? null : result.reason;
+            } catch (e) {
+              return e instanceof Error ? e.message : String(e);
+            }
+          } : undefined} />
     : null;
   /** #116: after joining (Account or Home), open the team only for the sign-in that joined, and only once its team record is here. */
   const onJoined = async (teamId: string, message: (teamOnDevice: boolean) => string): Promise<boolean> => {
@@ -1822,7 +1844,8 @@ export default function App() {
               busy={disabled} onBack={gamePageBack} onView={gamePageView} onSaveFile={() => openGameFile(gamePageState)}
               onDownloadCsv={downloadCsv} onResume={() => { if (gamePageSlot) setTab('score'); else if (gamePageId) void resumeGameId(gamePageId); }}
               onClaim={() => { if (gamePageId && gamePageTeamGame) void become('claim', gamePageId, gamePageState).catch(e => setError(e instanceof Error ? e.message : 'Not claimed.')); }}
-              onTakeOver={() => { if (gamePageId && gamePageTeamGame) void become('take-over', gamePageId, gamePageState).catch(e => setError(e instanceof Error ? e.message : 'Not taken over.')); }}
+              onTakeOver={() => { if (gamePageId && gamePageTeamGame) return become('take-over', gamePageId, gamePageState).catch(e => setError(e instanceof Error ? e.message : 'Not taken over.')); }}
+              confirmTakeOver={() => confirmTakeOver(cloud?.gateway ?? null, gamePageId)}
               onReopen={() => { if (gamePageId) void cloud?.engine?.reopen(gamePageId).then(why => why ? setError(why) : setInfo('Reopened. A scorer can now claim it.')).catch(e => setError(e instanceof Error ? e.message : 'Not reopened.')); }}
               onDiscardTeam={() => { if (gamePageState) void discard(gamePageState.config.id, matchup(gamePageState.config)).then(ok => { if (ok && route === 'game-page') gamePageBack(); }); }}
               onDiscardDevice={() => { if (gamePageState) void discard(gamePageState.config.id, matchup(gamePageState.config), 'device').then(ok => { if (ok && route === 'game-page') gamePageBack(); }); }}
@@ -1876,7 +1899,7 @@ export default function App() {
           onBox={() => setTab('box-score')} onBook={() => setTab('book')} onMore={() => setTab('more')}
           onGames={() => { setShowGames(true); go('game/stats'); window.history.replaceState({ ...window.history.state, statsTab: 'games' }, ''); }} />}
         {tab === 'score' && !opponentLive && savedPlay && latest?.id === savedPlay && game.units[savedPlay] && <div className="saved-play-bar" role="status"><span>{game.units[savedPlay].text}</span><span className="saved-actions">{latest.action.type === 'play' && !['K', 'BB', 'HR'].includes(latest.action.outcome) && <button className="secondary small" disabled={scoringDisabled} onClick={() => editSaved(savedPlay)}>Edit</button>}{!stopped && <button className="secondary small" disabled={scoringDisabled} onClick={() => void run({ type: 'undo', targetId: savedPlay })}>↶ Undo</button>}</span></div>}
-        {tab === 'score' && notScorer && !wrongGameAccount && cloudGame && <ScoringElsewhere game={cloudGame} role={cloud?.engine?.role(cloudGame.teamId) ?? null} isMe={cloudGame.row?.scorer_user_id === cloud?.session?.userId} scorerRole={scorerRole} busy={disabled} onBecome={mode => void become(mode)} onLoadNewer={cloudGame.row && cloudGame.row.version > game.events.length && cloudGame.unsynced === 0 && !cloudGame.conflict ? () => void openLatest(game.config.id, 'The newer cloud copy was not loaded.').catch(e => setError(e instanceof Error ? e.message : 'The newer cloud copy was not loaded.')) : null} />}
+        {tab === 'score' && notScorer && !wrongGameAccount && cloudGame && <ScoringElsewhere game={cloudGame} role={cloud?.engine?.role(cloudGame.teamId) ?? null} isMe={cloudGame.row?.scorer_user_id === cloud?.session?.userId} scorerRole={scorerRole} busy={disabled} gateway={cloud?.gateway ?? null} onBecome={mode => become(mode)} onLoadNewer={cloudGame.row && cloudGame.row.version > game.events.length && cloudGame.unsynced === 0 && !cloudGame.conflict ? () => void openLatest(game.config.id, 'The newer cloud copy was not loaded.').catch(e => setError(e instanceof Error ? e.message : 'The newer cloud copy was not loaded.')) : null} />}
         {tab === 'score' && activeGame && stopped && <CompletionPanel state={game} disabled={scoringDisabled}
           onConfirm={() => void run({ type: 'endHalf', reason: suggestedEndReason(game) })}
           onUndo={() => latest && void run({ type: 'undo', targetId: latest.id })}

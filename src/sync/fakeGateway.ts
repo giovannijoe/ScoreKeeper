@@ -7,7 +7,7 @@ import type { TeamType } from '../domain/teams.ts';
 import type { GameConfig, GameEvent } from '../domain/types.ts';
 import { canonicalJson, jsonbTextBytes, nextChainHash, sha256Hex } from './canonical.ts';
 import { GatewayError } from './gateway.ts';
-import type { CloudEvent, CloudGameRow, CloudGateway, CloudPlayer, CloudPreset, CloudProfile, CloudScheduledPlan, CloudTeam, AccountStatus, CaptainAccountRequest, CaptainAccountStatus, GameHead, GameSummary, LeagueAdmin, LeagueAdminRequest, LeagueAdminStatus, Member, PlayerWrite, Role, ScheduledPlanWrite, TeamOwnership, TeamRecords } from './gateway.ts';
+import type { CloudEvent, CloudGameRow, CloudGateway, CloudPlayer, CloudPreset, CloudProfile, CloudScheduledPlan, CloudTeam, AccountStatus, CaptainAccountRequest, CaptainAccountStatus, GameHead, GameSummary, LeagueAdmin, LeagueAdminRequest, LeagueAdminStatus, Member, PlayerWrite, Role, ScheduledPlanWrite, StartedScheduleOperation, StartedScheduleResult, TeamOwnership, TeamRecords } from './gateway.ts';
 
 const RANK: Record<Role, number> = { viewer: 1, scorer: 2, co_captain: 3, owner: 4 }; // v0.9.4: as private.role_rank
 const ACTION_TYPES = new Set(['play', 'runnerOut', 'opponentMode', 'opponentRun', 'opponentOut', 'opponentFence', 'quickScore', 'fenceReconcile', 'opponentRunsCorrection', 'endHalf', 'substitute', 'lineupMove', 'lineupAdd', 'courtesyRunner', 'availability', 'slotSkip', 'absentOut', 'coedChoice', 'declareFinal', 'timer', 'statResolve', 'endGame', 'group', 'undo']);
@@ -148,6 +148,13 @@ export class FakeGateway implements CloudGateway {
   gameEvents(gameId: string, afterSeq: number): Promise<CloudEvent[]> {
     return this.s.call(() => { const uid = this.s.uid(this.userId); const g = this.s.games.get(gameId); return g && this.s.roleOf(g.team_id, uid) ? g.events.filter(e => e.seq > afterSeq) : []; });
   }
+  lastAcceptedPlayAt(gameId: string): Promise<string | null> {
+    return this.s.call(() => {
+      const uid = this.s.uid(this.userId); const g = this.s.games.get(gameId);
+      if (!g || !this.s.roleOf(g.team_id, uid)) return null; // RLS: no visible row, like gameEvents
+      return g.events.length ? g.events[g.events.length - 1].received_at ?? null : null;
+    });
+  }
 
   createTeam(teamId: string, name: string) {
     return this.s.call(() => {
@@ -250,7 +257,7 @@ export class FakeGateway implements CloudGateway {
       if (current !== expectedRowVersion) return { ok: false as const, code: 'ROW_VERSION_CONFLICT' as const, row_version: current };
       if (old?.status === 'started') return { ok: false as const, code: 'ALREADY_STARTED' as const, row_version: current, started_game_id: old.started_game_id ?? undefined };
       if (current === 0 && deleted) throw invalid('a new scheduled game cannot start deleted');
-      if (current === 0 && table.size >= 200) return { ok: false as const, code: 'QUOTA' as const, detail: 'At most 200 scheduled games per team' };
+      if (current === 0 && [...table.values()].filter(p => p.status === 'scheduled' && p.deleted_at === null).length >= 200) return { ok: false as const, code: 'QUOTA' as const, detail: 'At most 200 scheduled games per team' };
       const now = this.s.nowIso();
       const row: CloudScheduledPlan = {
         plan_id: planId, opponent: plan.opponent.trim(), game_date: plan.date, game_time: plan.time, side: plan.side,
@@ -287,6 +294,43 @@ export class FakeGateway implements CloudGateway {
       const started: CloudScheduledPlan = { ...plan, status: 'started', started_game_id: config.id, row_version: plan.row_version + 1 };
       table.set(planId, started); this.s.scheduled.set(teamId, table);
       return { ...created, already_started: false, plan_id: planId, plan_row_version: started.row_version };
+    });
+  }
+  /** v1.3.4 (#125, D-110): the audited started scheduled-game action. Same order and checks as the SQL RPC. */
+  manageStartedScheduledGame(teamId: string, planId: string, expectedRowVersion: number, operation: StartedScheduleOperation, newGameId: string | null = null, mutationId?: string) {
+    return this.s.call(() => {
+      this.s.requireRole(teamId, this.userId, 'co_captain'); const uid = this.userId!;
+      const prior = this.s.remembered(uid, mutationId, 'manage_started_scheduled_game'); if (prior) return prior as { ok: true } & StartedScheduleResult;
+      if (!isId(planId)) throw invalid('plan id');
+      if (operation !== 'remove' && operation !== 'repoint') throw invalid('operation');
+      if (operation === 'repoint' && !isId(newGameId)) throw invalid('new game id');
+      const table = new Map(this.s.scheduled.get(teamId) ?? new Map<string, CloudScheduledPlan>());
+      const old = table.get(planId);
+      if (!old) return { ok: false as const, code: 'NOT_FOUND' as const };
+      if (old.row_version !== expectedRowVersion) return { ok: false as const, code: 'ROW_VERSION_CONFLICT' as const, row_version: old.row_version };
+      if (old.deleted_at) return { ok: false as const, code: 'ALREADY_REMOVED' as const, row_version: old.row_version };
+      if (old.status !== 'started' || !old.started_game_id) return { ok: false as const, code: 'NOT_STARTED' as const, row_version: old.row_version };
+      const oldGameId = old.started_game_id;
+      const now = this.s.nowIso();
+      let row: CloudScheduledPlan;
+      if (operation === 'remove') {
+        row = { ...old, deleted_at: now, row_version: old.row_version + 1 };
+      } else {
+        if (newGameId === oldGameId) return { ok: false as const, code: 'INVALID_TARGET' as const, row_version: old.row_version };
+        const target = this.s.games.get(newGameId!);
+        const usedByOther = [...this.s.scheduled.entries()].some(([tid, plans]) => [...plans.values()].some(p =>
+          p.started_game_id === newGameId && p.status === 'started' && !p.deleted_at && (tid !== teamId || p.plan_id !== planId)));
+        if (!target || target.team_id !== teamId || target.discarded_at || usedByOther) {
+          return { ok: false as const, code: 'INVALID_TARGET' as const, row_version: old.row_version };
+        }
+        row = { ...old, started_game_id: newGameId!, row_version: old.row_version + 1 };
+      }
+      table.set(planId, row); this.s.scheduled.set(teamId, table);
+      const result = {
+        ok: true as const, plan_id: planId, row_version: row.row_version, status: row.status,
+        started_game_id: row.started_game_id, deleted_at: row.deleted_at,
+      };
+      return this.s.remember(uid, mutationId, 'manage_started_scheduled_game', result);
     });
   }
   addProfileVersion(teamId: string, profile: LeagueProfile) {
@@ -712,6 +756,7 @@ export class FakeGateway implements CloudGateway {
       const base = expectedVersion === 0 ? g.config_hash : g.events[expectedVersion - 1].chain_hash;
       if (baseHash !== base) return conflict('DIVERGED');
       let chain = base, stack = [...g.active_stack], skipped = 0; const batchIds = new Set<string>(); const fresh: CloudEvent[] = []; const freshIds: string[] = [];
+      const receivedAt = this.s.nowIso(); // one server acceptance time for the batch, like Postgres now() in one transaction
       for (let n = 0; n < events.length; n++) {
         const e = events[n] as unknown as { id: unknown; at: unknown; action: unknown }; const pos = expectedVersion + n + 1;
         if (!e || typeof e !== 'object' || jsonbTextBytes(e) > 16384) throw invalid(`event ${n + 1} is not an object of at most 16 KB`);
@@ -742,7 +787,7 @@ export class FakeGateway implements CloudGateway {
           stack.pop();
         } else stack.push(e.id as string);
         chain = nextChainHash(chain, payload);
-        fresh.push({ seq: pos, event_id: e.id as string, at: e.at, action: clone(action) as GameEvent['action'], payload_hash: payload, chain_hash: chain }); freshIds.push(...ids);
+        fresh.push({ seq: pos, event_id: e.id as string, at: e.at, action: clone(action) as GameEvent['action'], payload_hash: payload, chain_hash: chain, received_at: receivedAt }); freshIds.push(...ids);
       }
       const reached = expectedVersion + events.length;
       if (!fresh.length) return { ok: true as const, appended: 0, skipped, reached_version: reached, reached_hash: chain, ...this.s.head(g) };

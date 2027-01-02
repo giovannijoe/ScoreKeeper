@@ -7,7 +7,7 @@ import { cleanTeam, draftChanges, teamProblems, upcomingPlans } from '../domain/
 import type { PlanStart } from '../domain/preparedGame.ts';
 import type { ScheduledPlan, Team } from '../domain/teams.ts';
 import type { LeagueProfile } from '../domain/profiles.ts';
-import type { CloudGateway, Role } from '../sync/gateway.ts';
+import type { CloudGateway, Role, StartedScheduleOperation } from '../sync/gateway.ts';
 import { teamCapabilities } from '../sync/permissions.ts';
 import type { TeamSection } from '../appRoute.ts';
 import { ReadOnlyRoster, SaveTeam, TeamRoster, TeamSettings, TeamTypeBadge } from './TeamRoster.tsx';
@@ -84,6 +84,10 @@ export interface TeamDashboardProps {
   shownGame?: (summary: LibrarySummary) => LibrarySummary;
   onRetryLink?: (team: Team, plan: ScheduledPlan) => void;
   startProblem?: string | null;
+  /** False when navigator is offline or the sync snapshot says the cloud cannot be reached. */
+  online?: boolean;
+  /** #125 (D-110): the audited Started-card action; a string is the plain refusal/offline reason. */
+  onManageStarted?: (plan: ScheduledPlan, operation: StartedScheduleOperation, newGameId?: string | null) => Promise<string | null>;
 }
 
 const resultLabel = (result: 'W' | 'L' | 'T' | 'live'): string =>
@@ -133,6 +137,8 @@ export function TeamDashboard({
   shownGame = summary => summary,
   listedLive = [],
   canResumeGame,
+  online = true,
+  onManageStarted,
 }: TeamDashboardProps) {
   const caps = teamCapabilities({ role, isOwner, deviceOnly });
   const badge = teamBadge({ role, isOwner, deviceOnly });
@@ -339,6 +345,7 @@ export function TeamDashboard({
       onRetryLink={onRetryLink ? plan => onRetryLink(current, plan) : undefined}
       otherChanges={canEdit && edit ? draftChanges(edit.baseline, edit.draft) : []}
       linkedGame={linkedGame} onOpenGame={onOpenGame} listedLive={listedLive} canResumeGame={canResumeGame}
+      canManageStarted={caps.manageStartedSchedule} online={online} gateway={gateway} onManageStarted={onManageStarted}
       onResumeGame={onResume ? gameId => { const g = teamGames.find(x => summaryOf(x).gameId === gameId); if (g) onResume(g); } : undefined} />
     {/* #85 (D-94 (4)): the Captain's Discarded games, with View game (D-91 (5)) and Restore. Never for a Device_Team. */}
     {caps.restoreGames && gateway && onRestoreGame && <DiscardedGames gateway={gateway} teamId={team.teamId} onRestore={onRestoreGame} onView={onOpenGame} />}

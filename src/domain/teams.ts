@@ -33,6 +33,24 @@ export interface ScheduledPlan {
   status: 'scheduled' | 'started'; startedGameId?: string;
   deletedAt?: string; pendingStartGameId?: string;
 }
+/** A game the Server lists for a started scheduled game's Link action (no domain dependency on the gateway row). */
+export interface StartedGameLinkTarget { id: string; game_date: string | null; discarded_at?: string | null }
+/**
+ * #125 (D-110): eligible games for "Link to a different game". Discarded games, the plan's current game and a game already used by
+ * another live started scheduled row are excluded. The scheduled game's date comes first; both groups keep the Server's order.
+ */
+export function startedGameLinkTargets<T extends StartedGameLinkTarget>(
+  games: readonly T[],
+  plan: Pick<ScheduledPlan, 'id' | 'date' | 'startedGameId'>,
+  plans: readonly Pick<ScheduledPlan, 'id' | 'status' | 'deletedAt' | 'startedGameId'>[],
+): T[] {
+  const used = new Set(plans
+    .filter(p => p.id !== plan.id && p.status === 'started' && !p.deletedAt && !!p.startedGameId)
+    .map(p => p.startedGameId as string));
+  const current = plan.startedGameId ?? plans.find(p => p.id === plan.id)?.startedGameId;
+  const eligible = games.filter(g => !g.discarded_at && g.id !== current && !used.has(g.id));
+  return [...eligible.filter(g => g.game_date === plan.date), ...eligible.filter(g => g.game_date !== plan.date)];
+}
 /** v0.6 Task 2: a saved batting order and bench as roster player ids only (names, numbers and M/F always come from the roster).
  *  Optional on Team, so Task 1 records and exports stay valid. */
 export interface LineupSpec { lineup: string[]; bench: string[] }

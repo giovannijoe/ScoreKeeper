@@ -1,7 +1,7 @@
 import { expect, type Download } from '@playwright/test';
 import {
   account, button, confirm, gameId, gameRow, pill, play, playing, readGames, readPlays, row, saved, schedule,
-  snapshot, startPlan, startScoring, sync, type Play, type Scenario, type ScenarioContext,
+  snapshot, setRole, startPlan, startScoring, sync, type Play, type Scenario, type ScenarioContext,
 } from '../app.ts';
 
 async function downloadedPlays(download: Download): Promise<Play[]> {
@@ -27,7 +27,7 @@ async function createConflict(pilot: ScenarioContext, opponent: string) {
   await play(b.page);
   const local = (await snapshot(b.page))!.events;
   await sync(a.page);
-  const takeoverPrompts = [/^Take over scoring on this device\?/iu];
+  const takeoverPrompts = [/^The scoring device's last play reached the team at .+\. Plays it recorded after that will not be added\. They stay on that device, where they can be downloaded\. Take over scoring on this device\?$/iu];
   const captainGame = await snapshot(a.page);
   if (captainGame && captainGame.config.id !== id) takeoverPrompts.push(openGamePrompt);
   await confirm(a.page, () => button(gameRow(a.page, opponent), 'Take over scoring').click(), takeoverPrompts);
@@ -58,21 +58,33 @@ export const conflict: Scenario = {
     const collect = (file: Download) => downloads.push(file);
     b.page.on('download', collect);
     try {
-      await confirm(b.page, () => button(entry, 'Keep my game').click(), [
-        /^Keep this device’s game as a new cloud game\?/iu,
-        openGamePrompt,
-      ]);
-      await expect.poll(() => downloads.length).toBe(2);
-      await expect.poll(async () => (await snapshot(b.page))?.config.id).not.toBe(id);
-      const replacement = await gameId(pilot);
-      expect(replacement).not.toBe(id);
-      await saved(b.page);
-      expect(await readPlays(pilot, replacement)).toEqual(local);
-      const mine = downloads.find(file => file.suggestedFilename().endsWith('-my-version.json'));
-      if (!mine) throw new Error('Keep my game did not download the Scorer’s version.');
-      expect(await downloadedPlays(mine)).toEqual(local);
-      expect(await readGames(pilot, opponent)).toEqual(expect.arrayContaining([{ id, discarded_at: null }, { id: replacement, discarded_at: null }]));
-      expect(await readPlays(pilot, id)).toEqual(original);
+      // D-111: Keep my game is a Captain/Co-Captain action. Make b a Co-Captain only for this step.
+      await setRole(pilot, 'co_captain');
+      try {
+        await sync(b.page);
+        await confirm(b.page, () => button(entry, 'Keep my game').click(), [
+          /^Keep this device’s game as a new cloud game\?/iu,
+          openGamePrompt,
+        ]);
+        await expect.poll(() => downloads.length).toBe(2);
+        await expect.poll(async () => (await snapshot(b.page))?.config.id).not.toBe(id);
+        const replacement = await gameId(pilot);
+        expect(replacement).not.toBe(id);
+        await saved(b.page);
+        expect(await readPlays(pilot, replacement)).toEqual(local);
+        const mine = downloads.find(file => file.suggestedFilename().endsWith('-my-version.json'));
+        if (!mine) throw new Error('Keep my game did not download the Scorer’s version.');
+        expect(await downloadedPlays(mine)).toEqual(local);
+        const afterKeep = await readGames(pilot, opponent);
+        expect(afterKeep).toEqual(expect.arrayContaining([{ id: replacement, discarded_at: null }]));
+        const originalAfter = afterKeep.find(game => game.id === id);
+        expect(originalAfter).toBeDefined();
+        expect(originalAfter!.discarded_at).not.toBeNull();
+        expect(await readPlays(pilot, id)).toEqual(original);
+      } finally {
+        // Later checks expect b to be the Scorer again.
+        await setRole(pilot, 'scorer');
+      }
     } finally {
       b.page.off('download', collect);
     }

@@ -1,8 +1,8 @@
 import { RollPreviousLineup } from './RollPreviousLineup.tsx';
 import { rotateLineup } from '../domain/rollingLineup.ts';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Dialog } from './Dialog.tsx';
-import { activePlayers, cleanTeam, createTeam, draftChanges, keepInactive, MAX_PRESETS, pruneSpec, resolveLineup, teamProblems, TEAM_TYPE_LABEL, TEAM_TYPES, upcomingPlans, withScheduledPlan, withScheduledPlanCancelled } from '../domain/teams.ts';
+import { activePlayers, cleanTeam, createTeam, draftChanges, keepInactive, MAX_PRESETS, pruneSpec, resolveLineup, startedGameLinkTargets, teamProblems, TEAM_TYPE_LABEL, TEAM_TYPES, upcomingPlans, withScheduledPlan, withScheduledPlanCancelled } from '../domain/teams.ts';
 import type { LineupSpec, ScheduledPlan, Team, TeamType } from '../domain/teams.ts';
 import type { LeagueProfile } from '../domain/profiles.ts';
 import { profileKey } from '../domain/quickSetup.ts';
@@ -17,6 +17,8 @@ import type { DraftContext, RosterDraft } from '../storage/rosterDrafts.ts';
 import type { PlanStart } from '../domain/preparedGame.ts';
 import { showsAsStarted } from '../sync/gameIndex.ts';
 import type { GameIndexEntry } from '../sync/gameIndex.ts';
+import type { CloudGameRow, CloudGateway, StartedScheduleOperation } from '../sync/gateway.ts';
+import { commandFailure, STARTED_SCHEDULE_OFFLINE } from '../sync/engine.ts';
 
 interface TeamsProps {
   teams: Team[]; busy: boolean; message: string;
@@ -383,7 +385,7 @@ function LineupEditor({ team, spec, named, initialName, title, disabled, onSave,
 }
 
 /** v0.9.5 (SK-10): the Games section holds prepared games, their own lineups and the games already saved on this device. */
-export function TeamGames({ team, games, teamOf = () => null, timeOf, onOpenStats, profiles = [], templates = [], onChange, onCommit, canEdit = false, canStart = false, startProblem, onStartPlan, planStart, onRetryLink, otherChanges = [], linkedGame, onOpenGame, listedLive = [], canResumeGame, onResumeGame }: {
+export function TeamGames({ team, games, teamOf = () => null, timeOf, onOpenStats, profiles = [], templates = [], onChange, onCommit, canEdit = false, canStart = false, startProblem, onStartPlan, planStart, onRetryLink, otherChanges = [], linkedGame, onOpenGame, listedLive = [], canResumeGame, onResumeGame, canManageStarted = false, online = true, gateway = null, onManageStarted }: {
   team: Team; games: readonly LibrarySummary[]; onOpenStats?: () => void; profiles?: LeagueProfile[]; templates?: LeagueProfile[];
   /** WP-4 (D-87): the team a game belongs to, by ID. */ teamOf?: (gameId: string) => string | null; timeOf?: TimeOf;
   onChange?: (team: Team) => void; canEdit?: boolean; canStart?: boolean; onStartPlan?: (plan: ScheduledPlan) => void;
@@ -403,12 +405,79 @@ export function TeamGames({ team, games, teamOf = () => null, timeOf, onOpenStat
   /** Saving or cancelling a scheduled game commits the team at once (it uploads for a cloud team), instead of leaving a device-only
    *  draft that waits for Save team. Resolves false when the team was not saved; the change is then kept in the draft. */
   onCommit?: (team: Team) => Promise<boolean>;
+  /** #125 (D-110): Co-Captain+ from teamCapabilities; never inferred from edit access. */
+  canManageStarted?: boolean;
+  /** False when the device is offline or the sync snapshot says the cloud cannot be reached. */
+  online?: boolean;
+  /** Reads the team's cloud games for Link to a different game. */
+  gateway?: CloudGateway | null;
+  /** Null/undefined reason means the audited Server action succeeded. */
+  onManageStarted?: (plan: ScheduledPlan, operation: StartedScheduleOperation, newGameId?: string | null) => Promise<string | null>;
 }) {
   const [editing, setEditing] = useState<ScheduledPlan | null>(null);
+  const [manageNote, setManageNote] = useState('');
+  const [link, setLink] = useState<{ plan: ScheduledPlan; rows: CloudGameRow[] | null; problem: string } | null>(null);
+  const [linkBusy, setLinkBusy] = useState(false);
+  // #125 review: Remove waits for its Server answer before another submission for the same scheduled game can start.
+  const [removing, setRemoving] = useState<ReadonlySet<string>>(new Set());
+  const removeInFlight = useRef(new Set<string>());
+  const linkRequest = useRef(0);
+  const offlineReasonId = useId();
   const apply = (next: Team, done?: () => void) => {
     if (onCommit) void onCommit(next).then(ok => { if (ok) done?.(); });
     else { onChange?.(next); done?.(); }
   };
+  const manage = async (p: ScheduledPlan, operation: StartedScheduleOperation, newGameId?: string | null): Promise<string | null> => {
+    if (!online) return STARTED_SCHEDULE_OFFLINE;
+    if (!onManageStarted) return 'The team cloud is not available yet. Sync and try again.';
+    try { return await onManageStarted(p, operation, newGameId); }
+    catch (e) { return commandFailure(e); }
+  };
+  const removeStarted = async (p: ScheduledPlan) => {
+    if (!online || removeInFlight.current.has(p.id)) return;
+    removeInFlight.current.add(p.id);
+    setRemoving(current => new Set(current).add(p.id));
+    try {
+      setManageNote('');
+      if (!window.confirm("Remove this started scheduled game from the schedule? The game and its plays stay in the team's games.")) return;
+      const why = await manage(p, 'remove');
+      if (why) setManageNote(why);
+    } finally {
+      removeInFlight.current.delete(p.id);
+      setRemoving(current => { const next = new Set(current); next.delete(p.id); return next; });
+    }
+  };
+  const openLink = (p: ScheduledPlan) => {
+    if (!online) return;
+    const request = ++linkRequest.current;
+    setManageNote('');
+    if (!gateway) {
+      setLink({ plan: p, rows: [], problem: 'The team cloud is not available yet. Sync and try again.' });
+      return;
+    }
+    setLink({ plan: p, rows: null, problem: '' });
+    void gateway.listGames(team.teamId).then(rows => {
+      setLink(current => request === linkRequest.current && current?.plan.id === p.id ? { ...current, rows } : current);
+    }).catch((e: unknown) => {
+      setLink(current => request === linkRequest.current && current?.plan.id === p.id ? { ...current, rows: [], problem: commandFailure(e) } : current);
+    });
+  };
+  const closeLink = () => {
+    linkRequest.current++;
+    setLink(null);
+  };
+  const chooseLink = async (gameId: string) => {
+    const current = link;
+    if (!current || linkBusy) return;
+    const request = linkRequest.current;
+    setLinkBusy(true); setLink({ ...current, problem: '' });
+    const why = await manage(current.plan, 'repoint', gameId);
+    setLinkBusy(false);
+    if (request !== linkRequest.current) return; // a closed or replaced dialog owns no completion
+    if (why) setLink(now => now ? { ...now, problem: why } : now);
+    else closeLink();
+  };
+  const linkTargets = link?.rows ? startedGameLinkTargets(link.rows, link.plan, team.scheduledGames ?? []) : null;
   if (editing) return <ScheduledPlanEditor team={team} plan={editing} profiles={profiles} choices={templates} otherChanges={otherChanges}
     onCancel={() => setEditing(null)}
     onSave={plan => apply(withScheduledPlan(team, plan, new Date().toISOString()), () => setEditing(null))} />;
@@ -440,6 +509,7 @@ export function TeamGames({ team, games, teamOf = () => null, timeOf, onOpenStat
       <h2>Upcoming games</h2>
       {canEdit && onChange && <button type="button" className="secondary small" onClick={() => setEditing(newPlan())}>+ Schedule a game</button>}
     </div>
+    {manageNote && <p className="error" role="alert">{manageNote}</p>}
     {startProblem && upcoming.some(p => !planStart?.(p)) && <p className="muted" role="status">{startProblem}</p>}
     {canEdit && onChange && upcoming.length > 0 && <OtherChanges changes={otherChanges} action="Cancel game" />}
     {upcoming.length === 0 ? <p className="muted">No upcoming games. {canEdit && onChange ? 'Schedule one so its lineup is ready before game time.' : 'A Captain or Co-Captain prepares them.'}</p>
@@ -467,12 +537,17 @@ export function TeamGames({ team, games, teamOf = () => null, timeOf, onOpenStat
           </ScheduledGame>
         </li>;
       })}</ul>}
-    {started.length > 0 && <><h3>Started</h3><ul className="plan-list" aria-label="Started scheduled games">{started.map(p => <li key={p.id}>
+    {started.length > 0 && <><h3>Started</h3><ul className="plan-list" aria-label="Started scheduled games">{started.map((p, i) => <li key={p.id}>
       <ScheduledGame plan={p} profiles={profiles}>
         {/* D-104 (3): the Follow rule reaches the Started card; a game this device controls keeps Open game. Both open the Game page. */}
         {p.startedGameId && onOpenGame
           ? <button type="button" className="secondary" onClick={() => onOpenGame(p.startedGameId!)}>{canResumeGame?.(p.startedGameId) ? 'Open game' : 'Follow'}</button>
           : canStart && onStartPlan && <button type="button" className="secondary" onClick={() => onStartPlan(p)}>Open game</button>}
+        {canManageStarted && <RowMenu label={`Manage started game against ${p.opponent}`} icon="⋯">
+          <button type="button" className="menu-danger" disabled={!online || removing.has(p.id)} aria-describedby={online ? undefined : `${offlineReasonId}-${i}`} onClick={() => void removeStarted(p)}>Remove from schedule</button>
+          <button type="button" disabled={!online} aria-describedby={online ? undefined : `${offlineReasonId}-${i}`} onClick={() => openLink(p)}>Link to a different game</button>
+          {!online && <p id={`${offlineReasonId}-${i}`} className="muted">{STARTED_SCHEDULE_OFFLINE}</p>}
+        </RowMenu>}
       </ScheduledGame></li>)}</ul></>}
     {liveGames.length > 0 && <><h3>In progress</h3><ul className="summary-list" aria-label="In progress">{liveGames.map(g => <li key={g.gameId}><strong>{g.side === 'home' ? 'vs' : '@'} {g.opponent}</strong><span className="muted"> · {g.date} · {text.live} {g.us}–{g.them}</span>
       {canResumeGame?.(g.gameId) && onResumeGame
@@ -483,6 +558,19 @@ export function TeamGames({ team, games, teamOf = () => null, timeOf, onOpenStat
       : <ul className="summary-list" aria-label="Final games">{mine.filter(g => g.status === 'complete').map(g => <li key={g.gameId}><strong>{g.side === 'home' ? 'vs' : '@'} {g.opponent}</strong><span className="muted"> · {g.date} · {text[g.result]} {g.us}–{g.them}</span>
         {onOpenGame && <button type="button" className="secondary small" onClick={() => onOpenGame(g.gameId)}>View game</button>}</li>)}</ul>}
     {onOpenStats && <button type="button" className="secondary" onClick={onOpenStats}>Season stats and past games</button>}
+    {link && <Dialog title="Link to a different game" onClose={closeLink}>
+      <p className="muted">Choose the team game this scheduled game should open.</p>
+      {link.problem && <p className="error" role="alert">{link.problem}</p>}
+      {link.rows === null ? <p className="muted" role="status">Loading games…</p>
+        : linkTargets && linkTargets.length > 0
+          ? <ul className="summary-list" aria-label="Games to link">{linkTargets.map(g => <li key={g.id}>
+              <button type="button" className="secondary" disabled={linkBusy} onClick={() => void chooseLink(g.id)}>
+                {g.side === 'home' ? 'vs' : '@'} {g.opponent?.trim() || 'Opponent'} · {g.game_date ?? 'No date'} · {g.status === 'complete' ? 'Final' : 'In progress'}
+              </button>
+            </li>)}</ul>
+          : !link.problem && <p className="muted">No other games are available to link.</p>}
+      <div className="button-row"><button type="button" className="secondary" onClick={() => setLink(null)}>Cancel</button></div>
+    </Dialog>}
   </section>;
 }
 

@@ -24,7 +24,10 @@ test.describe('#93 take over a game with no plays in the cloud yet', () => {
       const games = b.page.getByRole('region', { name: 'Games and sync' });
       await expect(games).toContainText('Scoring on another device', { timeout: 20_000 });
       b.page.once('dialog', d => void d.accept());
+      const takeOverDialog = b.page.waitForEvent('dialog');
       await games.getByRole('button', { name: 'Take over scoring' }).click();
+      // No play has reached the team, so only the time sentence is omitted (#148, D-111).
+      expect((await takeOverDialog).message()).toBe('Plays it recorded after that will not be added. They stay on that device, where they can be downloaded. Take over scoring on this device?');
       await expect(b.page.getByRole('region', { name: 'Score', exact: true })).toBeVisible({ timeout: 20_000 });
       await expect(b.page.getByText("isn't linked to a cloud team")).toHaveCount(0);
       await strikeout(b.page);

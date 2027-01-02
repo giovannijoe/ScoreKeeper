@@ -74,6 +74,16 @@ test('reads: teams carry the caller\'s own role; ids are URL-encoded; long logs 
   assert.ok(calls.some(c => c.url.includes('team_id=eq.t%201%26x')));
   const events = await gw.gameEvents('g', 0);
   assert.equal(events.length, 1500); assert.deepEqual(events.slice(998, 1002).map(e => e.seq), [999, 1000, 1001, 1002]);
+  assert.match(calls.find(c => c.url.includes('/game_events?'))!.url, /select=seq,event_id,at,action,payload_hash,chain_hash,received_at/);
+});
+
+test('the last accepted play time reads the newest game_events row by seq with received_at only', async () => {
+  const receivedAt = '2026-12-31T18:05:00.000Z';
+  const { calls, gw } = setup(url => ({ status: 200, body: url.includes('/game_events?') ? [{ received_at: receivedAt }] : [] }));
+  assert.equal(await gw.lastAcceptedPlayAt('g 1'), receivedAt);
+  assert.equal(calls[0].url, 'https://ref.supabase.co/rest/v1/game_events?select=received_at&game_id=eq.g%201&order=seq.desc&limit=1');
+  const empty = setup(() => ({ status: 200, body: [] }));
+  assert.equal(await empty.gw.lastAcceptedPlayAt('g'), null);
 });
 
 test('#48: disposition reads only one game in the team and bypasses the HTTP cache', async () => {
