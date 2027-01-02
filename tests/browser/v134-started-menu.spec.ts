@@ -112,12 +112,20 @@ test.describe('v1.3.4 Started scheduled-game menu', () => {
       await openStartedMenu(owner.page, 'Remove Owls');
 
       let message = '';
+      const mutationIds: unknown[] = [];
+      owner.page.on('request', request => {
+        if (!request.url().includes('/rpc/manage_started_scheduled_game')) return;
+        const body = request.postDataJSON() as { p_mutation_id?: unknown } | null;
+        mutationIds.push(body?.p_mutation_id);
+      });
       owner.page.once('dialog', dialog => { message = dialog.message(); void dialog.accept(); });
       await started(owner.page).getByRole('button', { name: 'Remove from schedule', exact: true }).click();
       await expect.poll(() => message).toContain("The game and its plays stay in the team's games.");
       await expect(started(owner.page)).toHaveCount(0, { timeout: 30_000 });
       await expect(owner.page.getByRole('list', { name: 'In progress' })).toContainText('Remove Owls');
       expect(await cloudEvents(owner.page, gameId)).toBe(1);
+      expect(mutationIds).toHaveLength(1);
+      expect(mutationIds[0]).toMatch(/^[0-9a-f]{8}-[0-9a-f-]{27}$/u);
     } finally {
       await owner.context.close();
     }
@@ -156,6 +164,92 @@ test.describe('v1.3.4 Started scheduled-game menu', () => {
       await expect(dialog).toHaveCount(0);
       await expect.poll(() => scheduledRowPointsTo(owner.page, decodeURIComponent(teamId!), same.id)).toBe(true);
       await expect(started(owner.page)).toContainText('Link Plan Owls');
+    } finally {
+      await owner.context.close();
+    }
+  });
+
+  test('a retried Link reuses its mutation ID after a failed response', async ({ browser }) => {
+    const ownerEmail = email('started-retry-link'), team = `Started retry link ${nextSeq()}`;
+    const owner = await device(browser);
+    try {
+      await syncedCloudTeam(owner.page, ownerEmail, team);
+      await schedulePlan(owner.page, team, 'Retry Link Owls', '2026-12-20');
+      const teamId = new URL(owner.page.url()).hash.match(/#\/teams\/([^/]+)/)?.[1];
+      expect(teamId).toBeTruthy();
+      await startPreparedGame(owner.page, team, 'Retry Link Owls');
+      await expect(pill(owner.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
+      const sourceId = await activeId(owner.page);
+      const target: Target = { id: `retry-link-${nextSeq()}`, opponent: 'Retry Target Owls', date: '2026-12-20' };
+      await createCloudGame(owner.page, decodeURIComponent(teamId!), sourceId, target);
+
+      const mutationIds: unknown[] = [];
+      let first = true;
+      await owner.page.route('**/rest/v1/rpc/manage_started_scheduled_game', async route => {
+        const body = route.request().postDataJSON() as { p_mutation_id?: unknown } | null;
+        mutationIds.push(body?.p_mutation_id);
+        if (first) { first = false; await route.abort('failed'); } else await route.continue();
+      });
+      await openGames(owner.page, team);
+      await openStartedMenu(owner.page, 'Retry Link Owls');
+      await started(owner.page).getByRole('button', { name: 'Link to a different game', exact: true }).click();
+      const failed = owner.page.getByRole('dialog', { name: 'Link to a different game' });
+      await failed.getByRole('button', { name: /Retry Target Owls/u }).click();
+      await expect(failed.getByRole('alert')).toContainText(/cloud cannot be reached/iu);
+      await failed.getByRole('button', { name: 'Cancel and close', exact: true }).click();
+      await expect(failed).toHaveCount(0);
+
+      await openStartedMenu(owner.page, 'Retry Link Owls');
+      await started(owner.page).getByRole('button', { name: 'Link to a different game', exact: true }).click();
+      const retried = owner.page.getByRole('dialog', { name: 'Link to a different game' });
+      await retried.getByRole('button', { name: /Retry Target Owls/u }).click();
+      await expect(retried).toHaveCount(0, { timeout: 30_000 });
+      await expect.poll(() => scheduledRowPointsTo(owner.page, decodeURIComponent(teamId!), target.id)).toBe(true);
+      expect(mutationIds.length).toBeGreaterThanOrEqual(2);
+      expect(mutationIds[0]).toMatch(/^[0-9a-f]{8}-[0-9a-f-]{27}$/u);
+      expect(mutationIds[1]).toBe(mutationIds[0]);
+      await owner.page.unroute('**/rest/v1/rpc/manage_started_scheduled_game');
+    } finally {
+      await owner.context.close();
+    }
+  });
+
+  test('a superseded Link dialog ignores the earlier request completion', async ({ browser }) => {
+    const ownerEmail = email('started-stale-link'), team = `Started stale link ${nextSeq()}`;
+    const owner = await device(browser);
+    try {
+      await syncedCloudTeam(owner.page, ownerEmail, team);
+      await schedulePlan(owner.page, team, 'Stale Link Owls', '2026-12-20');
+      const teamId = new URL(owner.page.url()).hash.match(/#\/teams\/([^/]+)/)?.[1];
+      expect(teamId).toBeTruthy();
+      await startPreparedGame(owner.page, team, 'Stale Link Owls');
+      await expect(pill(owner.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
+      const sourceId = await activeId(owner.page);
+      const target: Target = { id: `stale-link-${nextSeq()}`, opponent: 'Stale Target Owls', date: '2026-12-20' };
+      await createCloudGame(owner.page, decodeURIComponent(teamId!), sourceId, target);
+
+      await openGames(owner.page, team);
+      await openStartedMenu(owner.page, 'Stale Link Owls');
+      await started(owner.page).getByRole('button', { name: 'Link to a different game', exact: true }).click();
+      const firstDialog = owner.page.getByRole('dialog', { name: 'Link to a different game' });
+      await expect(firstDialog.getByRole('button', { name: /Stale Target Owls/u })).toBeVisible();
+
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      await owner.page.route('**/rest/v1/rpc/manage_started_scheduled_game', async route => { await gate; await route.continue(); });
+      await firstDialog.getByRole('button', { name: /Stale Target Owls/u }).click();
+      await owner.page.getByRole('button', { name: 'Cancel and close', exact: true }).click();
+      await expect(firstDialog).toHaveCount(0);
+
+      await openStartedMenu(owner.page, 'Stale Link Owls');
+      await started(owner.page).getByRole('button', { name: 'Link to a different game', exact: true }).click();
+      const reopened = owner.page.getByRole('dialog', { name: 'Link to a different game' });
+      await expect(reopened).toBeVisible();
+      release();
+      await expect(reopened.getByRole('button', { name: /Stale Target Owls/u })).toBeEnabled({ timeout: 30_000 });
+      await expect(reopened).toBeVisible();
+      await expect(reopened.getByRole('alert')).toHaveCount(0);
+      await owner.page.unroute('**/rest/v1/rpc/manage_started_scheduled_game');
     } finally {
       await owner.context.close();
     }

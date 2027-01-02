@@ -19,7 +19,7 @@ import { replay } from '../domain/engine.ts';
 import { chainHashes, configHash, sha256Hex } from './canonical.ts';
 import { compareLogs, deriveUnsynced, syncStatus } from './model.ts';
 import type { RecordKey, RecordSync, SyncStatus } from './model.ts';
-import { adoptCloudTeam, becomeScorer, downloadGame, hasUnsentTeamEdits, readVerifiedGame, pullTeams, pushProfile, pushTeam, resendAfterRollback, uploadGame } from './operations.ts';
+import { adoptCloudTeam, becomeScorer, downloadGame, hasUnsentTeamEdits, mutationId as stableMutationId, readVerifiedGame, pullTeams, pushProfile, pushTeam, resendAfterRollback, uploadGame } from './operations.ts';
 import { conflictVersionJson, historyOfBackup, keepsHistory } from './history.ts';
 import { withDeviceGameDisposition } from './cloud.ts';
 import type { SyncContext, UploadResult } from './operations.ts';
@@ -677,41 +677,43 @@ export class SyncEngine {
     if (teamsChanged) this.o.onLocalChange?.('teams');
     if (fresh.length || followed || removed) this.o.onLocalChange?.('games');
   }
-  /** #149 (D-111): retry this account's failed Keep my game discard after pull has refreshed roles and game rows. Success,
-   *  an already-discarded original, or a lost role/capability (including Server FORBIDDEN) clears the record. Offline,
-   *  VERSION_CONFLICT and other transient failures leave it for the next sync. Another account's key is never read. */
+  /** #149 (D-111): retry this account's failed Keep my game discards after pull has refreshed roles and game rows. Each original
+   *  game has its own record, so resolving one Conflict cannot clear or overwrite another's. Success, an already-discarded original,
+   *  or a lost role/capability (including Server FORBIDDEN) clears only that record. Offline, VERSION_CONFLICT and other transient
+   *  failures leave it for the next sync. Another account's key is never read. */
   private async retryKeepGameDiscard(): Promise<void> {
     const { store, userId } = this.ctx;
-    const retry = await store.getKeepGameRetry(userId);
-    if (!retry) return;
-    this.assertAccount();
-    if (!teamCapabilities({ role: this.role(retry.teamId) }).keepMyGame) {
-      await store.clearKeepGameRetry(userId);
-      return;
-    }
-    const row = this.rows.get(retry.gameId);
-    if (row?.discarded_at) {
-      await store.clearKeepGameRetry(userId);
-      return;
-    }
-    if (!row || row.team_id !== retry.teamId) return; // not listed yet: a later sync can retry
-    try {
+    const retries = await store.listKeepGameRetries(userId);
+    for (const retry of retries) {
       this.assertAccount();
-      const result = await this.ctx.gateway.discardGame(retry.gameId, row.version);
-      if (result.ok || result.code === 'DISCARDED') {
-        await store.clearKeepGameRetry(userId);
-        // The final refresh reads this map, so the UI sees the discard without waiting for another sync.
-        this.rows.set(row.id, { ...row, discarded_at: row.discarded_at ?? new Date(this.now()).toISOString() });
+      if (!teamCapabilities({ role: this.role(retry.teamId) }).keepMyGame) {
+        await store.clearKeepGameRetry(userId, retry.gameId);
+        continue;
       }
-      // VERSION_CONFLICT and other transient refusals keep the record for the next sync.
-    } catch (e) {
-      if (isGatewayError(e, 'forbidden')) {
-        // The Server confirms the role is gone; this is not a transient failure.
-        await store.clearKeepGameRetry(userId);
-        return;
+      const row = this.rows.get(retry.gameId);
+      if (row?.discarded_at) {
+        await store.clearKeepGameRetry(userId, retry.gameId);
+        continue;
       }
-      if (isGatewayError(e, 'signed-out')) throw e;
-      // Offline and other transient failures leave the record for the next sync.
+      if (!row || row.team_id !== retry.teamId) continue; // not listed yet: a later sync can retry
+      try {
+        this.assertAccount();
+        const result = await this.ctx.gateway.discardGame(retry.gameId, row.version);
+        if (result.ok || result.code === 'DISCARDED') {
+          await store.clearKeepGameRetry(userId, retry.gameId);
+          // The final refresh reads this map, so the UI sees the discard without waiting for another sync.
+          this.rows.set(row.id, { ...row, discarded_at: row.discarded_at ?? new Date(this.now()).toISOString() });
+        }
+        // VERSION_CONFLICT and other transient refusals keep the record for the next sync.
+      } catch (e) {
+        if (isGatewayError(e, 'forbidden')) {
+          // The Server confirms the role is gone; this is not a transient failure.
+          await store.clearKeepGameRetry(userId, retry.gameId);
+          continue;
+        }
+        if (isGatewayError(e, 'signed-out')) throw e;
+        // Offline and other transient failures leave the record for the next sync.
+      }
     }
   }
 
@@ -1226,7 +1228,8 @@ export class SyncEngine {
     return null;
   }
   /** #125 (D-110): the Started card's audited action. The expected row version comes only from this account's sync records:
-   *  a row the Server has not confirmed is never guessed. Offline and Server refusals keep the existing plain reasons. */
+   *  a row the Server has not confirmed is never guessed. Offline and Server refusals keep the existing plain reasons.
+   *  Callers pass the stable ID of this logical action; a caller that omits it gets a deterministic ID for that action. */
   async manageStartedSchedule(
     teamId: string, planId: string,
     operation: StartedScheduleOperation, newGameId?: string | null, mutationId?: string,
@@ -1234,7 +1237,10 @@ export class SyncEngine {
     this.assertAccount();
     const expectedRowVersion = (await this.ctx.store.getRecords(this.ctx.userId, teamId)).get(`plan:${planId}`)?.rowVersion;
     if (expectedRowVersion === undefined) return { ok: false, reason: 'Sync first: this scheduled game is not available yet.' };
-    return this.manageStartedScheduledGame(teamId, planId, expectedRowVersion, operation, newGameId, mutationId);
+    const retryMutationId = mutationId ?? stableMutationId(
+      this.ctx.userId, 'manage_started_scheduled_game', teamId, planId, operation, newGameId ?? '',
+    );
+    return this.manageStartedScheduledGame(teamId, planId, expectedRowVersion, operation, newGameId, retryMutationId);
   }
   /** #125 (D-110): remove or repoint a started scheduled game through the audited Server action. The Server decides; this maps its
    *  answer for the Started card. Offline is never queued: the mutation id makes an online retry of the same action safe. */
@@ -1414,7 +1420,7 @@ export class SyncEngine {
     let message = 'Your game is now a new cloud game. The earlier cloud game is unchanged.';
     const retry = { conflictId, gameId, teamId, createdAt: new Date(this.now()).toISOString() };
     if (live.discarded_at !== null) {
-      await this.ctx.store.clearKeepGameRetry(this.ctx.userId);
+      await this.ctx.store.clearKeepGameRetry(this.ctx.userId, gameId);
       this.rows.set(gameId, { ...row, discarded_at: live.discarded_at });
       message += ' The earlier cloud game was already discarded.';
     } else if (teamCapabilities({ role: this.role(row.team_id) }).keepMyGame) {
@@ -1422,7 +1428,7 @@ export class SyncEngine {
         this.assertAccount();
         const d = await this.ctx.gateway.discardGame(gameId, live.version);
         if (d.ok || d.code === 'DISCARDED') {
-          await this.ctx.store.clearKeepGameRetry(this.ctx.userId);
+          await this.ctx.store.clearKeepGameRetry(this.ctx.userId, gameId);
           this.rows.set(gameId, { ...row, discarded_at: new Date(this.now()).toISOString() });
           message += ' The earlier cloud game was discarded for the team; a Captain can restore it.';
         } else {
@@ -1437,7 +1443,7 @@ export class SyncEngine {
       }
     } else {
       // The role changed between the capability check and the discard; no retry can succeed.
-      await this.ctx.store.clearKeepGameRetry(this.ctx.userId);
+      await this.ctx.store.clearKeepGameRetry(this.ctx.userId, gameId);
       message += ' The earlier cloud game was not discarded because your team role changed.';
     }
     this.o.onLocalChange?.('games');

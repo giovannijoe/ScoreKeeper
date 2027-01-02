@@ -132,6 +132,8 @@ export default function App() {
   const [game, setGame] = useState<GameState | null>(null); const gameRef = useRef<GameState | null>(null);
   const [loading, setLoading] = useState(true); const [busy, setBusy] = useState(false); const busyRef = useRef(new OperationLock());
   const revision = useRef(0); const channel = useRef<BroadcastChannel | null>(null);
+  /** #125: one mutation ID per Started-card logical action, reused until the Server confirms it. The key never crosses accounts. */
+  const startedMutations = useRef(new Map<string, string>());
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'failed'>('saved'); const [stale, setStale] = useState(false); const staleRef = useRef(false);
   const saveStatusRef = useRef(saveStatus); saveStatusRef.current = saveStatus;
   const [pendingWrites, setPendingWrites] = useState(0); const pendingWritesRef = useRef(0);
@@ -1797,7 +1799,16 @@ export default function App() {
           onManageStarted={cloud?.engine ? async (plan, operation: StartedScheduleOperation, newGameId) => {
             const engine = cloud.engine!;
             try {
-              const result = await engine.manageStartedSchedule(dashboardTeam.teamId, plan.id, operation, newGameId);
+              // One ID per logical action, reused until the Server confirms it. The account is part of the key; a different
+              // operation or target gets a different ID. Keeping it on failure makes a retry after a lost response replay-safe.
+              const actionKey = JSON.stringify([accountId ?? 'device', dashboardTeam.teamId, plan.id, operation, newGameId ?? null]);
+              let actionMutation = startedMutations.current.get(actionKey);
+              if (!actionMutation) {
+                actionMutation = id();
+                startedMutations.current.set(actionKey, actionMutation);
+              }
+              const result = await engine.manageStartedSchedule(dashboardTeam.teamId, plan.id, operation, newGameId, actionMutation);
+              if (result.ok) startedMutations.current.delete(actionKey);
               return result.ok ? null : result.reason;
             } catch (e) {
               return e instanceof Error ? e.message : String(e);

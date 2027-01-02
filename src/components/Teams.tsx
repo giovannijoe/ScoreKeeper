@@ -418,6 +418,7 @@ export function TeamGames({ team, games, teamOf = () => null, timeOf, onOpenStat
   const [manageNote, setManageNote] = useState('');
   const [link, setLink] = useState<{ plan: ScheduledPlan; rows: CloudGameRow[] | null; problem: string } | null>(null);
   const [linkBusy, setLinkBusy] = useState(false);
+  const linkRequest = useRef(0);
   const offlineReasonId = useId();
   const apply = (next: Team, done?: () => void) => {
     if (onCommit) void onCommit(next).then(ok => { if (ok) done?.(); });
@@ -438,26 +439,33 @@ export function TeamGames({ team, games, teamOf = () => null, timeOf, onOpenStat
   };
   const openLink = (p: ScheduledPlan) => {
     if (!online) return;
-    setManageNote(''); setLinkBusy(false);
+    const request = ++linkRequest.current;
+    setManageNote('');
     if (!gateway) {
       setLink({ plan: p, rows: [], problem: 'The team cloud is not available yet. Sync and try again.' });
       return;
     }
     setLink({ plan: p, rows: null, problem: '' });
     void gateway.listGames(team.teamId).then(rows => {
-      setLink(current => current?.plan.id === p.id ? { ...current, rows } : current);
+      setLink(current => request === linkRequest.current && current?.plan.id === p.id ? { ...current, rows } : current);
     }).catch((e: unknown) => {
-      setLink(current => current?.plan.id === p.id ? { ...current, rows: [], problem: commandFailure(e) } : current);
+      setLink(current => request === linkRequest.current && current?.plan.id === p.id ? { ...current, rows: [], problem: commandFailure(e) } : current);
     });
+  };
+  const closeLink = () => {
+    linkRequest.current++;
+    setLink(null);
   };
   const chooseLink = async (gameId: string) => {
     const current = link;
     if (!current || linkBusy) return;
+    const request = linkRequest.current;
     setLinkBusy(true); setLink({ ...current, problem: '' });
     const why = await manage(current.plan, 'repoint', gameId);
     setLinkBusy(false);
+    if (request !== linkRequest.current) return; // a closed or replaced dialog owns no completion
     if (why) setLink(now => now ? { ...now, problem: why } : now);
-    else setLink(null);
+    else closeLink();
   };
   const linkTargets = link?.rows ? startedGameLinkTargets(link.rows, link.plan, team.scheduledGames ?? []) : null;
   if (editing) return <ScheduledPlanEditor team={team} plan={editing} profiles={profiles} choices={templates} otherChanges={otherChanges}
@@ -540,7 +548,7 @@ export function TeamGames({ team, games, teamOf = () => null, timeOf, onOpenStat
       : <ul className="summary-list" aria-label="Final games">{mine.filter(g => g.status === 'complete').map(g => <li key={g.gameId}><strong>{g.side === 'home' ? 'vs' : '@'} {g.opponent}</strong><span className="muted"> · {g.date} · {text[g.result]} {g.us}–{g.them}</span>
         {onOpenGame && <button type="button" className="secondary small" onClick={() => onOpenGame(g.gameId)}>View game</button>}</li>)}</ul>}
     {onOpenStats && <button type="button" className="secondary" onClick={onOpenStats}>Season stats and past games</button>}
-    {link && <Dialog title="Link to a different game" onClose={() => setLink(null)}>
+    {link && <Dialog title="Link to a different game" onClose={closeLink}>
       <p className="muted">Choose the team game this scheduled game should open.</p>
       {link.problem && <p className="error" role="alert">{link.problem}</p>}
       {link.rows === null ? <p className="muted" role="status">Loading games…</p>
