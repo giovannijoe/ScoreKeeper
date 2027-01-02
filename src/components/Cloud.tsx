@@ -172,11 +172,26 @@ export function useScorerRole(gateway: CloudGateway | null | undefined, teamId: 
 /** Who is scoring the open game, and what this user may do about it. Play buttons stay disabled unless this device holds it. */
 /** The reopen prompt in Game info and on the Game page (D-104 (2)). */
 export const REOPEN_CONFIRM = 'Reopen this Final game for the team? A scorer can then claim it and record corrections. The reopening is recorded with your name.';
-export function ScoringElsewhere({ game, role, isMe, scorerRole, busy, gateway = null, onBecome, onLoadNewer }: { game: GameSync; role: Role | null; isMe: boolean; scorerRole?: Role | null; busy: boolean; gateway?: CloudGateway | null; onBecome: (mode: 'claim' | 'take-over') => void; onLoadNewer: (() => void) | null }) {
+export function ScoringElsewhere({ game, role, isMe, scorerRole, busy, gateway = null, onBecome, onLoadNewer }: { game: GameSync; role: Role | null; isMe: boolean; scorerRole?: Role | null; busy: boolean; gateway?: CloudGateway | null; onBecome: (mode: 'claim' | 'take-over') => void | Promise<void>; onLoadNewer: (() => void) | null }) {
   const final = game.row?.status === 'complete';   // v0.9.4 (B-106): a Final game is never claimed or taken over
   const canClaim = !final && game.scorer === 'nobody' && hasRole(role, 'scorer');
   // The server allows a take-over by the Captain, or by the same person from another device (take_over_scoring).
   const canTake = !final && game.scorer === 'other-device' && hasRole(role, 'scorer') && (role === 'owner' || isMe);
+  // #148 review: the confirmation reads the last accepted play before asking. Hold one flow from the first tap until the
+  // authority change settles, so a second tap cannot open another read/confirmation. The ref covers same-tick double taps.
+  const [takeOverPending, setTakeOverPending] = useState(false);
+  const takeOverInFlight = useRef(false);
+  const takeOver = async () => {
+    if (takeOverInFlight.current) return;
+    takeOverInFlight.current = true;
+    setTakeOverPending(true);
+    try {
+      if (await confirmTakeOver(gateway, game.gameId)) await onBecome('take-over');
+    } finally {
+      takeOverInFlight.current = false;
+      setTakeOverPending(false);
+    }
+  };
   const follower = !hasRole(role, 'scorer');
   // v0.9.4 (B-104): say who is scoring, and why there is no take-over button when there is none.
   const why = follower ? 'Following only.'
@@ -187,7 +202,7 @@ export function ScoringElsewhere({ game, role, isMe, scorerRole, busy, gateway =
     <strong>Read-only · {game.scorer === 'nobody' ? 'Nobody is scoring this game.' : `Scoring: ${scorerName(isMe, scorerRole)}, on another device.`}</strong> {why}
     <div className="button-row">
       {canClaim && <button className="secondary small" disabled={busy} onClick={() => onBecome('claim')}>Score this game</button>}
-      {canTake && <button className="secondary small" disabled={busy} onClick={() => { void (async () => { if (await confirmTakeOver(gateway, game.gameId)) onBecome('take-over'); })(); }}>Take over scoring</button>}
+      {canTake && <button className="secondary small" disabled={busy || takeOverPending} onClick={() => { void takeOver(); }}>Take over scoring</button>}
       {onLoadNewer && <button className="secondary small" disabled={busy} onClick={onLoadNewer}>Load newer copy</button>}
     </div></div>;
 }
@@ -562,6 +577,10 @@ export function AccountSync({ cloud, teams, activeId, focusGame, busy, onBack, o
 }) {
   const { auth, session, snap, engine, gateway } = cloud;
   const [shown, setShown] = useState<{ where: string | null; text: string }>({ where: null, text: '' }); const [working, setWorking] = useState(false);
+  // #148 review: the Take over confirmation reads the last accepted play first. Hold one flow per account screen until the
+  // authority action settles so a second tap cannot start an overlapping read/confirmation. The ref covers same-tick double taps.
+  const [takeOverPending, setTakeOverPending] = useState<string | null>(null);
+  const takeOverInFlight = useRef<string | null>(null);
   // v0.9.1 fix 2: a result is shown beside the button that was pressed (the page is long and the top may be out of view on a phone).
   // The text and the item it belongs to are set together when the action finishes, so overlapping actions can never show a result under the wrong item.
   const run = async (fn: () => Promise<string | null | void>, where: string | null = null) => { setWorking(true); setShown({ where: null, text: '' }); try { const r = await fn(); if (r) setShown({ where, text: r }); } catch (e) { setShown({ where, text: commandFailure(e) }); } finally { setWorking(false); } };
@@ -647,6 +666,17 @@ export function AccountSync({ cloud, teams, activeId, focusGame, busy, onBack, o
     if ('reason' in r) return r.reason;
     return (await onOpenGame(r.state, r.source)) ? (r.c10 ? 'This device is the scorer. The cloud is missing plays this device had uploaded: see Conflicts.' : 'This device is now the scorer.') : 'Not opened.';
   }, g.gameId);
+  const requestTakeOver = async (g: GameSync) => {
+    if (takeOverInFlight.current) return;
+    takeOverInFlight.current = g.gameId;
+    setTakeOverPending(g.gameId);
+    try {
+      if (await confirmTakeOver(gateway, g.gameId)) await become(g, 'take-over');
+    } finally {
+      takeOverInFlight.current = null;
+      setTakeOverPending(current => current === g.gameId ? null : current);
+    }
+  };
   return <>
     <section className="panel account-panel" aria-label="Account and sync">{head}
       <p className="signed-in"><span className="muted">Signed in as </span><strong><EmailAddress address={session.email} /></strong></p>
@@ -695,7 +725,7 @@ export function AccountSync({ cloud, teams, activeId, focusGame, busy, onBack, o
             }, g.gameId)}>Download unsynced changes</button>}
             {g.scorer === 'this-device' && g.row && g.row.status !== 'complete' && g.unsynced === 0 && g.status === 'cloud-saved' && <button className="secondary small" disabled={working} onClick={() => void run(() => engine!.release(g.gameId).then(r => r ?? 'Scoring handed off. Another scorer can now score this game.'), g.gameId)}>Hand off scoring</button>}
             {g.scorer === 'nobody' && g.row?.status !== 'complete' && hasRole(engine?.role(g.teamId), 'scorer') && <button className="secondary small" disabled={working || busy} onClick={() => void become(g, 'claim')}>Score this game here</button>}
-            {g.scorer === 'other-device' && g.row?.status !== 'complete' && (engine?.role(g.teamId) === 'owner' || (hasRole(engine?.role(g.teamId), 'scorer') && g.row?.scorer_user_id === session.userId)) && <button className="secondary small" disabled={working || busy} onClick={() => { void (async () => { if (await confirmTakeOver(gateway, g.gameId)) void become(g, 'take-over'); })(); }}>Take over scoring</button>}
+            {g.scorer === 'other-device' && g.row?.status !== 'complete' && (engine?.role(g.teamId) === 'owner' || (hasRole(engine?.role(g.teamId), 'scorer') && g.row?.scorer_user_id === session.userId)) && <button className="secondary small" disabled={working || busy || takeOverPending !== null} onClick={() => { void requestTakeOver(g); }}>Take over scoring</button>}
           </div>{note(g.gameId)}</li>)}</ul>}
       <p className="muted">Plays are saved on this device first. Teammates see a game once its plays are Cloud Saved.</p>
     </section>
