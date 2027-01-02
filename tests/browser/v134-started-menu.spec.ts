@@ -137,15 +137,15 @@ test.describe('v1.3.4 Started scheduled-game menu', () => {
     try {
       await syncedCloudTeam(owner.page, ownerEmail, team);
       await schedulePlan(owner.page, team, 'Link Plan Owls', '2026-12-20');
-      const teamId = new URL(owner.page.url()).hash.match(/#\/teams\/([^/]+)/)?.[1];
+      const teamId = await openTeamFromHome(owner.page, team);
       expect(teamId).toBeTruthy();
       await startPreparedGame(owner.page, team, 'Link Plan Owls');
       await expect(pill(owner.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
       const sourceId = await activeId(owner.page);
       const other: Target = { id: `link-other-${nextSeq()}`, opponent: 'Other Date Owls', date: '2026-12-21' };
       const same: Target = { id: `link-same-${nextSeq()}`, opponent: 'Same Date Owls', date: '2026-12-20' };
-      await createCloudGame(owner.page, decodeURIComponent(teamId!), sourceId, other);
-      await createCloudGame(owner.page, decodeURIComponent(teamId!), sourceId, same);
+      await createCloudGame(owner.page, teamId, sourceId, other);
+      await createCloudGame(owner.page, teamId, sourceId, same);
 
       await openGames(owner.page, team);
       await openStartedMenu(owner.page, 'Link Plan Owls');
@@ -162,7 +162,7 @@ test.describe('v1.3.4 Started scheduled-game menu', () => {
 
       await targets.first().click();
       await expect(dialog).toHaveCount(0);
-      await expect.poll(() => scheduledRowPointsTo(owner.page, decodeURIComponent(teamId!), same.id)).toBe(true);
+      await expect.poll(() => scheduledRowPointsTo(owner.page, teamId, same.id)).toBe(true);
       await expect(started(owner.page)).toContainText('Link Plan Owls');
     } finally {
       await owner.context.close();
@@ -175,13 +175,13 @@ test.describe('v1.3.4 Started scheduled-game menu', () => {
     try {
       await syncedCloudTeam(owner.page, ownerEmail, team);
       await schedulePlan(owner.page, team, 'Retry Link Owls', '2026-12-20');
-      const teamId = new URL(owner.page.url()).hash.match(/#\/teams\/([^/]+)/)?.[1];
+      const teamId = await openTeamFromHome(owner.page, team);
       expect(teamId).toBeTruthy();
       await startPreparedGame(owner.page, team, 'Retry Link Owls');
       await expect(pill(owner.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
       const sourceId = await activeId(owner.page);
       const target: Target = { id: `retry-link-${nextSeq()}`, opponent: 'Retry Target Owls', date: '2026-12-20' };
-      await createCloudGame(owner.page, decodeURIComponent(teamId!), sourceId, target);
+      await createCloudGame(owner.page, teamId, sourceId, target);
 
       const mutationIds: unknown[] = [];
       let first = true;
@@ -204,7 +204,7 @@ test.describe('v1.3.4 Started scheduled-game menu', () => {
       const retried = owner.page.getByRole('dialog', { name: 'Link to a different game' });
       await retried.getByRole('button', { name: /Retry Target Owls/u }).click();
       await expect(retried).toHaveCount(0, { timeout: 30_000 });
-      await expect.poll(() => scheduledRowPointsTo(owner.page, decodeURIComponent(teamId!), target.id)).toBe(true);
+      await expect.poll(() => scheduledRowPointsTo(owner.page, teamId, target.id)).toBe(true);
       expect(mutationIds.length).toBeGreaterThanOrEqual(2);
       expect(mutationIds[0]).toMatch(/^[0-9a-f]{8}-[0-9a-f-]{27}$/u);
       expect(mutationIds[1]).toBe(mutationIds[0]);
@@ -220,13 +220,13 @@ test.describe('v1.3.4 Started scheduled-game menu', () => {
     try {
       await syncedCloudTeam(owner.page, ownerEmail, team);
       await schedulePlan(owner.page, team, 'Stale Link Owls', '2026-12-20');
-      const teamId = new URL(owner.page.url()).hash.match(/#\/teams\/([^/]+)/)?.[1];
+      const teamId = await openTeamFromHome(owner.page, team);
       expect(teamId).toBeTruthy();
       await startPreparedGame(owner.page, team, 'Stale Link Owls');
       await expect(pill(owner.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
       const sourceId = await activeId(owner.page);
       const target: Target = { id: `stale-link-${nextSeq()}`, opponent: 'Stale Target Owls', date: '2026-12-20' };
-      await createCloudGame(owner.page, decodeURIComponent(teamId!), sourceId, target);
+      await createCloudGame(owner.page, teamId, sourceId, target);
 
       await openGames(owner.page, team);
       await openStartedMenu(owner.page, 'Stale Link Owls');
