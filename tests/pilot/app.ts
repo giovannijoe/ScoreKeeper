@@ -228,7 +228,7 @@ export async function confirm(page: Page, action: () => Promise<void>, prompts: 
   }
 }
 
-export async function setRole(pilot: ScenarioContext, role: 'scorer' | 'viewer') {
+export async function setRole(pilot: ScenarioContext, role: 'scorer' | 'co_captain' | 'viewer') {
   const { a, team, scorer } = pilot;
   await teamSection(a.page, team, 'Access');
   const select = a.page.getByLabel(`Role of ${scorer}`, { exact: true });
