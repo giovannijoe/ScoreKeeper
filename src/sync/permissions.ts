@@ -23,6 +23,8 @@ export interface TeamCapabilities {
   editRoster: boolean;
   /** Schedule, edit and cancel games; prepare scheduled lineups (Co-Captain). */
   schedule: boolean;
+  /** Remove or repoint a started scheduled-game row through the audited Server action (Co-Captain; never a Device_Team, #125 D-110). */
+  manageStartedSchedule: boolean;
   /** Invite, change and remove Co-Captains, Scorers and Viewers (Captain). */
   manageMembers: boolean;
   /** Invite, promote, demote or remove a Captain (Owner only, Q-17). */
@@ -39,7 +41,7 @@ export interface TeamCapabilities {
 
 const NOTHING: TeamCapabilities = {
   view: false, score: false, editRoster: false, schedule: false, manageMembers: false,
-  assignCaptains: false, deleteTeam: false, transfer: false, access: false, restoreGames: false,
+  assignCaptains: false, deleteTeam: false, transfer: false, access: false, restoreGames: false, manageStartedSchedule: false,
 };
 
 /**
@@ -58,6 +60,7 @@ export function teamCapabilities({ role, isOwner = false, deviceOnly = false }: 
     score: hasRole(role, 'scorer'),
     editRoster: hasRole(role, 'co_captain'),
     schedule: hasRole(role, 'co_captain'),
+    manageStartedSchedule: hasRole(role, 'co_captain'),
     manageMembers: captain,
     // Owner powers come from ownership alone (the Server also keeps the Owner a Captain).
     assignCaptains: isOwner,

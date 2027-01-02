@@ -284,6 +284,7 @@ const capsArb: fc.Arbitrary<TeamCapabilities> = fc.oneof(
     transfer: fc.boolean(),
     access: fc.boolean(),
     restoreGames: fc.boolean(),
+    manageStartedSchedule: fc.boolean(),
   }),
 );
 

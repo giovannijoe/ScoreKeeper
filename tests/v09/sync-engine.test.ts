@@ -1374,3 +1374,50 @@ test('v1.3.3 review: a capability request that does not answer has no answer aft
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(d.engine.snapshot().canCreateTeams, false, 'the answer that arrives later still counts');
 });
+test('v1.3.4 (#125, Requirement 36): the engine removes and repoints a started scheduled game, and says when the cloud is needed', async () => {
+  const w = world();
+  const a = w.device(w.owner, 'ms-a'), b = w.device(w.mate, 'ms-b'), v = w.device(w.viewer, 'ms-v');
+  await a.engine.shareTeam(team('t-ms'));
+  await invite(w, a, 't-ms', w.mate, 'co_captain');
+  await invite(w, a, 't-ms', w.viewer, 'viewer');
+  await b.engine.syncNow(); await v.engine.syncNow();
+  const plan = { opponent: 'Owls', date: '2026-06-01', time: '', side: 'away' as const, profileId: 'seed-generic', profileVersion: 1, lineup: [], bench: [], notAttending: [] };
+  assert.ok((await a.ctx.gateway.saveScheduledGame('t-ms', 'plan-ms', 0, plan)).ok);
+  const oldConfig = { ...newGame('g-ms-old').config, id: 'g-ms-old', opponent: 'Owls', date: '2026-06-01', side: 'away' as const };
+  const started = await a.ctx.gateway.startScheduledGame('t-ms', 'plan-ms', 'dev-a', oldConfig);
+  assert.ok(started.ok);
+  const target = { ...newGame('g-ms-target').config, id: 'g-ms-target' };
+  assert.ok((await a.ctx.gateway.createGame('t-ms', target)).ok);
+  const oldBefore = w.cloud.games.get('g-ms-old');
+  const targetBefore = w.cloud.games.get('g-ms-target');
+
+  const repointed = await b.engine.manageStartedScheduledGame('t-ms', 'plan-ms', 2, 'repoint', 'g-ms-target', '12500000-0000-4000-8000-0000000000e1');
+  assert.ok(repointed.ok, repointed.ok ? undefined : repointed.reason);
+  assert.equal(repointed.ok && repointed.startedGameId, 'g-ms-target');
+  assert.equal(repointed.ok && repointed.rowVersion, 3);
+  assert.deepEqual(w.cloud.scheduled.get('t-ms')?.get('plan-ms')?.started_game_id, 'g-ms-target');
+  assert.deepEqual(w.cloud.games.get('g-ms-old'), oldBefore, 'the old game row is untouched');
+  assert.deepEqual(w.cloud.games.get('g-ms-target'), targetBefore, 'the target game row is untouched');
+  const retry = await b.engine.manageStartedScheduledGame('t-ms', 'plan-ms', 2, 'repoint', 'g-ms-target', '12500000-0000-4000-8000-0000000000e1');
+  assert.deepEqual(retry, repointed, 'the retry returns the first result');
+  assert.equal(w.cloud.scheduled.get('t-ms')?.get('plan-ms')?.row_version, 3, 'the retry made no second write');
+
+  assert.ok((await a.ctx.gateway.saveScheduledGame('t-ms', 'plan-ms-offline', 0, { ...plan })).ok);
+  const offlineGame = { ...newGame('g-ms-offline').config, id: 'g-ms-offline', opponent: 'Owls', date: '2026-06-01', side: 'away' as const };
+  assert.ok((await a.ctx.gateway.startScheduledGame('t-ms', 'plan-ms-offline', 'dev-a', offlineGame)).ok);
+  await b.engine.syncNow();
+  w.cloud.offline = true;
+  const offline = await b.engine.manageStartedScheduledGame('t-ms', 'plan-ms-offline', 2, 'remove', null, '12500000-0000-4000-8000-0000000000e2');
+  assert.equal(offline.ok, false);
+  assert.match(offline.ok ? '' : offline.reason, /cloud cannot be reached/i, 'offline says why the audited action is unavailable');
+  assert.equal(w.cloud.scheduled.get('t-ms')?.get('plan-ms-offline')?.deleted_at, null, 'offline wrote nothing');
+  w.cloud.offline = false;
+  const online = await b.engine.manageStartedScheduledGame('t-ms', 'plan-ms-offline', 2, 'remove', null, '12500000-0000-4000-8000-0000000000e2');
+  assert.ok(online.ok, online.ok ? undefined : online.reason);
+  assert.ok(w.cloud.scheduled.get('t-ms')?.get('plan-ms-offline')?.deleted_at, 'the same mutation succeeds once online');
+
+  const denied = await v.engine.manageStartedScheduledGame('t-ms', 'plan-ms', 3, 'remove', null);
+  assert.equal(denied.ok, false);
+  assert.match(denied.ok ? '' : denied.reason, /role/i, 'the Server refusal is put in plain words');
+  assert.equal(w.cloud.scheduled.get('t-ms')?.get('plan-ms')?.started_game_id, 'g-ms-target', 'a refused role changed nothing');
+});

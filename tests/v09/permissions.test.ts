@@ -7,11 +7,12 @@ import type { Role } from '../../src/sync/gateway.ts';
 
 const NONE: TeamCapabilities = {
   view: false, score: false, editRoster: false, schedule: false, manageMembers: false,
-  assignCaptains: false, deleteTeam: false, transfer: false, access: false, restoreGames: false,
+  assignCaptains: false, deleteTeam: false, transfer: false, access: false, restoreGames: false, manageStartedSchedule: false,
 };
 const VIEWER: TeamCapabilities = { ...NONE, view: true };
 const SCORER: TeamCapabilities = { ...VIEWER, score: true };
-const CO_CAPTAIN: TeamCapabilities = { ...SCORER, editRoster: true, schedule: true };
+// #125 (D-110): removing or repointing a started scheduled game is the same Co-Captain+ level as scheduling.
+const CO_CAPTAIN: TeamCapabilities = { ...SCORER, editRoster: true, schedule: true, manageStartedSchedule: true };
 // #85 (D-25, D-94 (4)): restoring a team-discarded game, and its preview, is a Captain action.
 const CAPTAIN: TeamCapabilities = { ...CO_CAPTAIN, manageMembers: true, access: true, restoreGames: true };
 const OWNER: TeamCapabilities = { ...CAPTAIN, assignCaptains: true, deleteTeam: true, transfer: true };

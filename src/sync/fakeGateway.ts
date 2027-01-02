@@ -7,7 +7,7 @@ import type { TeamType } from '../domain/teams.ts';
 import type { GameConfig, GameEvent } from '../domain/types.ts';
 import { canonicalJson, jsonbTextBytes, nextChainHash, sha256Hex } from './canonical.ts';
 import { GatewayError } from './gateway.ts';
-import type { CloudEvent, CloudGameRow, CloudGateway, CloudPlayer, CloudPreset, CloudProfile, CloudScheduledPlan, CloudTeam, AccountStatus, CaptainAccountRequest, CaptainAccountStatus, GameHead, GameSummary, LeagueAdmin, LeagueAdminRequest, LeagueAdminStatus, Member, PlayerWrite, Role, ScheduledPlanWrite, TeamOwnership, TeamRecords } from './gateway.ts';
+import type { CloudEvent, CloudGameRow, CloudGateway, CloudPlayer, CloudPreset, CloudProfile, CloudScheduledPlan, CloudTeam, AccountStatus, CaptainAccountRequest, CaptainAccountStatus, GameHead, GameSummary, LeagueAdmin, LeagueAdminRequest, LeagueAdminStatus, Member, PlayerWrite, Role, ScheduledPlanWrite, StartedScheduleOperation, StartedScheduleResult, TeamOwnership, TeamRecords } from './gateway.ts';
 
 const RANK: Record<Role, number> = { viewer: 1, scorer: 2, co_captain: 3, owner: 4 }; // v0.9.4: as private.role_rank
 const ACTION_TYPES = new Set(['play', 'runnerOut', 'opponentMode', 'opponentRun', 'opponentOut', 'opponentFence', 'quickScore', 'fenceReconcile', 'opponentRunsCorrection', 'endHalf', 'substitute', 'lineupMove', 'lineupAdd', 'courtesyRunner', 'availability', 'slotSkip', 'absentOut', 'coedChoice', 'declareFinal', 'timer', 'statResolve', 'endGame', 'group', 'undo']);
@@ -287,6 +287,43 @@ export class FakeGateway implements CloudGateway {
       const started: CloudScheduledPlan = { ...plan, status: 'started', started_game_id: config.id, row_version: plan.row_version + 1 };
       table.set(planId, started); this.s.scheduled.set(teamId, table);
       return { ...created, already_started: false, plan_id: planId, plan_row_version: started.row_version };
+    });
+  }
+  /** v1.3.4 (#125, D-110): the audited started scheduled-game action. Same order and checks as the SQL RPC. */
+  manageStartedScheduledGame(teamId: string, planId: string, expectedRowVersion: number, operation: StartedScheduleOperation, newGameId: string | null = null, mutationId?: string) {
+    return this.s.call(() => {
+      this.s.requireRole(teamId, this.userId, 'co_captain'); const uid = this.userId!;
+      const prior = this.s.remembered(uid, mutationId, 'manage_started_scheduled_game'); if (prior) return prior as { ok: true } & StartedScheduleResult;
+      if (!isId(planId)) throw invalid('plan id');
+      if (operation !== 'remove' && operation !== 'repoint') throw invalid('operation');
+      if (operation === 'repoint' && !isId(newGameId)) throw invalid('new game id');
+      const table = new Map(this.s.scheduled.get(teamId) ?? new Map<string, CloudScheduledPlan>());
+      const old = table.get(planId);
+      if (!old) return { ok: false as const, code: 'NOT_FOUND' as const };
+      if (old.row_version !== expectedRowVersion) return { ok: false as const, code: 'ROW_VERSION_CONFLICT' as const, row_version: old.row_version };
+      if (old.deleted_at) return { ok: false as const, code: 'ALREADY_REMOVED' as const, row_version: old.row_version };
+      if (old.status !== 'started' || !old.started_game_id) return { ok: false as const, code: 'NOT_STARTED' as const, row_version: old.row_version };
+      const oldGameId = old.started_game_id;
+      const now = this.s.nowIso();
+      let row: CloudScheduledPlan;
+      if (operation === 'remove') {
+        row = { ...old, deleted_at: now, row_version: old.row_version + 1 };
+      } else {
+        if (newGameId === oldGameId) return { ok: false as const, code: 'INVALID_TARGET' as const, row_version: old.row_version };
+        const target = this.s.games.get(newGameId!);
+        const usedByOther = [...this.s.scheduled.entries()].some(([tid, plans]) => [...plans.values()].some(p =>
+          p.started_game_id === newGameId && p.status === 'started' && !p.deleted_at && (tid !== teamId || p.plan_id !== planId)));
+        if (!target || target.team_id !== teamId || target.discarded_at || usedByOther) {
+          return { ok: false as const, code: 'INVALID_TARGET' as const, row_version: old.row_version };
+        }
+        row = { ...old, started_game_id: newGameId!, row_version: old.row_version + 1 };
+      }
+      table.set(planId, row); this.s.scheduled.set(teamId, table);
+      const result = {
+        ok: true as const, plan_id: planId, row_version: row.row_version, status: row.status,
+        started_game_id: row.started_game_id, deleted_at: row.deleted_at,
+      };
+      return this.s.remember(uid, mutationId, 'manage_started_scheduled_game', result);
     });
   }
   addProfileVersion(teamId: string, profile: LeagueProfile) {

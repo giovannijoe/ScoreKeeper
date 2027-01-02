@@ -7,7 +7,7 @@ import type { GameConfig, GameEvent } from '../domain/types.ts';
 import type { AuthClient, Fetch } from './auth.ts';
 import { canonicalJson, eventPayload } from './canonical.ts';
 import { GatewayError, isGatewayError } from './gateway.ts';
-import type { CloudEvent, CloudGameRow, CloudGateway, CloudPlayer, CloudPreset, CloudProfile, CloudScheduledPlan, CloudTeam, AccountStatus, CaptainAccountRequest, CaptainAccountStatus, GameHead, GameSummary, InvitationPreview, LeagueAdmin, LeagueAdminRequest, Member, PlayerWrite, Refusal, Result, Role, RuleTemplateAccess, ScheduledPlanWrite, TeamOwnership, TeamRecords } from './gateway.ts';
+import type { CloudEvent, CloudGameRow, CloudGateway, CloudPlayer, CloudPreset, CloudProfile, CloudScheduledPlan, CloudTeam, AccountStatus, CaptainAccountRequest, CaptainAccountStatus, GameHead, GameSummary, InvitationPreview, LeagueAdmin, LeagueAdminRequest, Member, PlayerWrite, Refusal, Result, Role, RuleTemplateAccess, ScheduledPlanWrite, StartedScheduleOperation, StartedScheduleResult, TeamOwnership, TeamRecords } from './gateway.ts';
 
 const PAGE = 1000; // supabase/config.toml max_rows
 const GAME_COLUMNS = 'id,team_id,config_hash,version,head_hash,status,us,them,result,game_date,opponent,side,scorer_user_id,scorer_device_id,authority_epoch,discarded_at,reopened_at,updated_at';
@@ -168,6 +168,12 @@ export class SupabaseGateway implements CloudGateway {
   }
   startScheduledGame(teamId: string, planId: string, deviceId: string, config: GameConfig) {
     return this.rpc<Result<{ created: boolean; config_hash: string; already_started?: boolean; plan_id?: string } & GameHead> | (Refusal & { plan_id?: string; started_game_id?: string })>('start_scheduled_game', { p_team_id: teamId, p_plan_id: planId, p_device_id: deviceId, p_config: config });
+  }
+  manageStartedScheduledGame(teamId: string, planId: string, expectedRowVersion: number, operation: StartedScheduleOperation, newGameId: string | null = null, mutationId?: string) {
+    return this.rpc<Result<StartedScheduleResult> | (Refusal & { row_version?: number })>('manage_started_scheduled_game', {
+      p_team_id: teamId, p_plan_id: planId, p_expected_row_version: expectedRowVersion,
+      p_operation: operation, p_new_game_id: newGameId, p_mutation_id: mutationId ?? null,
+    });
   }
 
   // ---- Membership and invitations ----

@@ -13,7 +13,7 @@ import type { ScheduledPlan, Team } from '../domain/teams.ts';
 import type { GameConfig, GameState } from '../domain/types.ts';
 import { canEditRoster, canScore, GatewayError, isGatewayError } from './gateway.ts';
 import { duplicateGames, inProgressElsewhere } from './gameIntegrity.ts';
-import type { CloudGameRow, CloudGateway, CloudTeam, Role } from './gateway.ts';
+import type { CloudGameRow, CloudGateway, CloudTeam, ConflictCode, Role, StartedScheduleOperation } from './gateway.ts';
 import { backupJson, importBackup } from '../domain/export.ts';
 import { replay } from '../domain/engine.ts';
 import { chainHashes, configHash, sha256Hex } from './canonical.ts';
@@ -1185,6 +1185,32 @@ export class SyncEngine {
     this.nudge(0);
     return null;
   }
+  /** #125 (D-110): remove or repoint a started scheduled game through the audited Server action. The Server decides; this maps its
+   *  answer for the Started card. Offline is never queued: the mutation id makes an online retry of the same action safe. */
+  async manageStartedScheduledGame(
+    teamId: string, planId: string, expectedRowVersion: number,
+    operation: StartedScheduleOperation, newGameId?: string | null, mutationId?: string,
+  ): Promise<StartedScheduleCommand> {
+    this.assertAccount();
+    try {
+      const r = await this.ctx.gateway.manageStartedScheduledGame(teamId, planId, expectedRowVersion, operation, newGameId ?? null, mutationId);
+      if (!r.ok) {
+        if (r.code === 'ROW_VERSION_CONFLICT') this.nudge(0);
+        return { ok: false, code: r.code, reason: STARTED_SCHEDULE_REFUSAL[r.code] ?? `Not changed (${r.code}).` };
+      }
+      // The cloud has the new row; refresh so every entry point reads the same Started card. A read failure after the write is
+      // not a failure of the action: the next sync reads it.
+      await this.refresh({}).catch(() => {});
+      this.nudge(0);
+      return {
+        ok: true, planId: r.plan_id, rowVersion: r.row_version, status: r.status,
+        startedGameId: r.started_game_id, deletedAt: r.deleted_at,
+      };
+    } catch (e) {
+      if (isGatewayError(e, 'unreachable')) return { ok: false, reason: STARTED_SCHEDULE_OFFLINE };
+      return { ok: false, reason: commandFailure(e) };
+    }
+  }
   /** C10: re-send this device's plays after the cloud was restored to an earlier point (owner or holder; explicit). */
   async resend(gameId: string, state: GameState): Promise<string | null> {
     let row = this.rows.get(gameId);
@@ -1558,6 +1584,19 @@ export class SyncEngine {
 }
 
 class OfflineSignal extends Error {}
+/** A refused or offline remove/repoint keeps the Started card unchanged; a success mirrors the audited Server row. */
+export type StartedScheduleCommand =
+  | { ok: true; planId: string; rowVersion: number; status: 'scheduled' | 'started'; startedGameId: string | null; deletedAt: string | null }
+  | { ok: false; code?: ConflictCode; reason: string };
+/** #125 (D-110): the audited Server action is required, so a started schedule change is never queued offline. */
+export const STARTED_SCHEDULE_OFFLINE = 'The cloud cannot be reached. Removing or linking a started scheduled game needs the team cloud, so try again when you are online.';
+const STARTED_SCHEDULE_REFUSAL: Partial<Record<ConflictCode, string>> = {
+  NOT_FOUND: 'This scheduled game is no longer available. Sync and try again.',
+  ROW_VERSION_CONFLICT: 'This scheduled game changed. Sync, then try again.',
+  NOT_STARTED: 'Only a started scheduled game can be removed or linked to a different game.',
+  ALREADY_REMOVED: 'This scheduled game has already been removed.',
+  INVALID_TARGET: 'Choose a game from this team that is not discarded and has not started another scheduled game.',
+};
 /** A command's failure in plain words (the command changed nothing on this device). */
 export function commandFailure(e: unknown): string {
   if (isGatewayError(e, 'forbidden')) return 'Your role in this team does not allow this.';

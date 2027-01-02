@@ -338,7 +338,8 @@ Every server rule ships in one task with its pgTAP tests, fake gateway (`src/syn
   - Prerequisite: the Wave 5 spec PR is merged (D-109 to D-114), `v1.3.3` is merged into `feature/v1.3.x`, and `v1.3.4` is created from it.
   - _Requirements: 34.3, 35.1 to 35.6_
 
-- [ ] **Task 3 (#125).** An RPC requiring `co_captain`, with the expected row version and a retry-safe mutation ID. Remove soft-deletes the started row. Repoint requires a target of the same team that is not discarded and not the started game of another live scheduled game. Write a `private.audit` entry with the old and new game IDs; games and events are untouched. Add the gateway method, the fake gateway rule, contract cases, an engine method and a `permissions.ts` capability with its mirror test. pgTAP covers the role refusals, invalid targets, the audit row and unchanged games.
+- [x] **Task 3 (#125).** An RPC requiring `co_captain`, with the expected row version and a retry-safe mutation ID. Remove soft-deletes the started row. Repoint requires a target of the same team that is not discarded and not the started game of another live scheduled game. Write a `private.audit` entry with the old and new game IDs; games and events are untouched. Add the gateway method, the fake gateway rule, contract cases, an engine method and a `permissions.ts` capability with its mirror test. pgTAP covers the role refusals, invalid targets, the audit row and unchanged games.
+  - Done. Migration `20270102000100_v134_started_schedule.sql`, fake gateway, one contract case, `engine.manageStartedScheduledGame`, the `manageStartedSchedule` mirror, and pgTAP `16_v134_started_schedule.test.sql` (36 cases). `npm test` 794/794, typecheck and build pass; pgTAP and the real-stack contract wait for the CI `database` job (D-108) because this sandbox has no Supabase CLI or running Docker.
   - Prerequisite: Task 2 on the same `v1.3.4` branch; D-110.
   - _Requirements: 34.3, 36.1 to 36.5_
 

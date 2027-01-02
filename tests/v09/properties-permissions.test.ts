@@ -18,12 +18,12 @@ import { makeConfig } from '../v05/helpers.ts';
 let seq = 0;
 const nextId = (prefix: string) => `${prefix}-${++seq}`;
 
-type Action = 'view' | 'score' | 'editRoster' | 'schedule' | 'manageMembers' | 'assignCaptains' | 'deleteTeam' | 'transfer' | 'access' | 'restoreGames';
+type Action = 'view' | 'score' | 'editRoster' | 'schedule' | 'manageMembers' | 'assignCaptains' | 'deleteTeam' | 'transfer' | 'access' | 'restoreGames' | 'manageStartedSchedule';
 type ActorKind = 'standard' | 'league' | 'revoked';
 
 const roleArb = fc.constantFrom<Role>('viewer', 'scorer', 'co_captain', 'owner');
 const actionArb = fc.constantFrom<Action>(
-  'view', 'score', 'editRoster', 'schedule', 'manageMembers', 'assignCaptains', 'deleteTeam', 'transfer', 'access', 'restoreGames',
+  'view', 'score', 'editRoster', 'schedule', 'manageMembers', 'assignCaptains', 'deleteTeam', 'transfer', 'access', 'restoreGames', 'manageStartedSchedule',
 );
 const maybeRoleArb = fc.option(roleArb, { nil: null });
 
@@ -164,6 +164,17 @@ async function checkCapabilityCase(generatedRole: Role, isOwner: boolean, action
       await serverDecision(caps.restoreGames, subjectGw.undiscardGame(gameId), what);
       break;
     }
+    case 'manageStartedSchedule': {
+      // #125 (D-110): the Owner/Captain fixture creates and starts one prepared game; the subject tries the audited action.
+      const planId = nextId('plan'), gameId = nextId('game');
+      assert.ok((await ownerGw.saveScheduledGame(team, planId, 0, scheduledPlan())).ok, 'setup: saveScheduledGame');
+      const started = await ownerGw.startScheduledGame(team, planId, nextId('device'), {
+        ...gameConfig(gameId), opponent: 'Owls', date: '2026-06-01', side: 'away' as const,
+      });
+      assert.ok(started.ok, 'setup: startScheduledGame');
+      await serverDecision(caps.manageStartedSchedule, subjectGw.manageStartedScheduledGame(team, planId, 2, 'remove', null), what);
+      break;
+    }
   }
 }
 
@@ -175,7 +186,7 @@ test('Property 5: client capabilities equal server decisions (Requirements 9.1-9
   // Deterministic sweep: every role x ownership x action combination at least once.
   for (const role of ['viewer', 'scorer', 'co_captain', 'owner'] as const) {
     for (const isOwner of [false, true]) {
-      for (const action of ['view', 'score', 'editRoster', 'schedule', 'manageMembers', 'assignCaptains', 'deleteTeam', 'transfer', 'access', 'restoreGames'] as const) {
+      for (const action of ['view', 'score', 'editRoster', 'schedule', 'manageMembers', 'assignCaptains', 'deleteTeam', 'transfer', 'access', 'restoreGames', 'manageStartedSchedule'] as const) {
         await checkCapabilityCase(role, isOwner, action);
       }
     }
@@ -189,6 +200,7 @@ test('Property 5: client capabilities equal server decisions (Requirements 9.1-9
       assert.deepEqual(caps, {
         view: true, score: true, editRoster: true, schedule: true,
         manageMembers: false, assignCaptains: false, deleteTeam: false, transfer: false, access: false, restoreGames: false,
+        manageStartedSchedule: false,
       });
       assert.equal(cloud.calls, 0, 'a Device_Team capability decision makes no Server call');
     }),
