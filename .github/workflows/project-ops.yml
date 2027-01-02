@@ -1,0 +1,51 @@
+name: Update Diamond Ledger Project
+
+on:
+  workflow_dispatch:
+    inputs:
+      updates:
+        description: JSON array of issue field updates
+        required: true
+        type: string
+      report_certificate:
+        description: PEM certificate for the encrypted readback report
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diamond-ledger-project-ops
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: >-
+      github.repository == 'giovannijoe/ScoreKeeper' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'giovannijoe' && github.triggering_actor == 'giovannijoe'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: project-ops
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify Project runner
+        run: node --test scripts/ops/project-ops.test.mjs
+      - name: Update and verify Project items
+        env:
+          GH_TOKEN: ${{ secrets.GH_PROJECT_TOKEN }}
+        run: node scripts/ops/project-ops.mjs "$GITHUB_EVENT_PATH" project-report.der
+      - name: Upload encrypted Project readback
+        if: ${{ always() && hashFiles('project-report.der') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: diamond-ledger-project-report
+          path: project-report.der
+          if-no-files-found: error
+          retention-days: 1
