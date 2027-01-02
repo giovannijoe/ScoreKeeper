@@ -55,6 +55,18 @@ export function planStartState(plan: ScheduledPlan, recorded: PlanStart | null |
   return null;
 }
 
+/** D-107 (#144): a team kept on this device records the starts of its kept games, as a device start does (`linkDevicePlan`): each
+ *  plan still scheduled that a kept game began from is Started with that game. A cancelled or started plan, or one another offline
+ *  start already claims, stays as it is. */
+export function startPlans(team: Team, starts: readonly { planId: string; gameId: string }[]): Team {
+  if (!starts.length || !team.scheduledGames?.length) return team;
+  return { ...team, scheduledGames: team.scheduledGames.map(plan => {
+    const start = plan.status === 'scheduled' && !plan.deletedAt ? starts.find(s => s.planId === plan.id) : undefined;
+    if (!start || (plan.pendingStartGameId && plan.pendingStartGameId !== start.gameId)) return plan;
+    const { pendingStartGameId: _marker, ...rest } = plan;
+    return { ...rest, status: 'started', startedGameId: start.gameId };
+  }) };
+}
 /** Why the team did not link the game, in plain words. */
 export function linkRefusalText(code: string | undefined): string {
   if (code === 'PLAN_CANCELLED') return 'The scheduled game was cancelled. This game was not shared with the team.';

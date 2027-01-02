@@ -112,7 +112,7 @@ function download(name: string, text: string, type: string): boolean {
 }
 type LegacyLoaded = ReadOnlyLoaded & { json: string; source: string };
 /** D-77 (WP-3b): a file of a game the team discarded is not opened or added back. */
-const DISCARDED_FILE = 'This game was discarded for the team, so it was not added back. A Captain can restore it under Access → Discarded games.';
+const DISCARDED_FILE = 'This game was discarded for the team, so it was not added back. A Captain can restore it under the team’s Games → Discarded games.';
 /** v1.2.2 (#60, D-82): this account's Setup drafts on this device (null when device storage is unavailable). */
 const draftsFor = (account: string | null) => { try { return setupDraftStore(window.localStorage, account); } catch { return null; } };
 const sortProfiles = (list: LeagueProfile[]) => [...list].sort((a, b) => a.name.localeCompare(b.name) || b.version - a.version);
@@ -174,7 +174,7 @@ export default function App() {
   const followOpenRef = useRef<(state: GameState, source: { userId: string; teamId: string }) => Promise<boolean>>(async () => false);
   /** D-77 (#47): the guarded close of an open game the team discarded (set below, once the slot's revision is known). */
   /** D-107 (#144): after the Server refused a new team and it was kept on this device (set below, where the screen's state is). */
-  const keptOnDeviceRef = useRef<(userId: string, name: string, gameIds: readonly string[]) => void>(() => {});
+  const keptOnDeviceRef = useRef<(userId: string, teamId: string, name: string, gameIds: readonly string[], planIds: readonly string[]) => void>(() => {});
   const [bindingStamp, setBindingStamp] = useState(0);
   const closeDiscardedRef = useRef<(gameId: string, expectedJson: string, source: { userId: string; teamId: string }, kept: boolean) => Promise<boolean>>(async () => false);
   const cloud = useCloud(CLOUD, (userId, isCurrent, store) => ({
@@ -199,7 +199,7 @@ export default function App() {
     keepTeamOnDevice: async teamId => {
       const kept = await keepTeamOnDevice(userId, teamId, await store.knownTeamIds(), isCurrent);
       if (!kept.kept) return null;
-      keptOnDeviceRef.current(userId, kept.name, kept.gameIds);
+      keptOnDeviceRef.current(userId, teamId, kept.name, kept.gameIds, kept.planIds);
       return kept.gameIds;
     },
     gameAssignments: () => gameTeamAssignments(userId),
@@ -716,7 +716,9 @@ export default function App() {
   const persist = async (state: GameState, source?: GameTeamBinding) => {
     setSaveStatus('saving');
     try {
-      const binding = source ?? (pendingGameLink.current?.id === state.config.id ? pendingGameLink.current.binding : undefined);
+      // The start this save belongs to, read once: D-107 can clear the pending link while the save runs (v1.3.3 review).
+      const initial = !source && pendingGameLink.current?.id === state.config.id ? pendingGameLink.current : null;
+      const binding = source ?? initial?.binding;
       const existing = await gameTeamBinding(state.config.id), linked = existing ?? binding;
       const scope = source || !linked ? await gameScope() : null;
       const allow = !source && linked ? await localGameWriteGuard(accountId, store, linked, isCurrentAccount, latestMembership) : () => !!scope && isCurrentAccess() && canReadGame(scope, state.config.id, linked) && (!linked || canReadScopedGameTeam(linked.teamId));
@@ -724,23 +726,27 @@ export default function App() {
       const deviceTeam = pendingDeviceTeam.current?.id === state.config.id ? pendingDeviceTeam.current : null;
       revision.current = source ? await saveCloudGame(state, revision.current, source, accountId, store, allow)
         : await saveGame(state, revision.current, binding ?? existing, allow, deviceTeam?.teamId);
+      // D-107 (#144, v1.3.3 review): when the team was kept on this device while this first save ran, saveGame saved the game as the
+      // team's device game (and Started its scheduled game) in its transaction. Read back what was stored; the screen follows it.
+      const keptHere = !!binding && !existing && !await gameTeamBinding(state.config.id).catch(() => binding);
       if (deviceTeam) pendingDeviceTeam.current = null;
+      else if (keptHere && pendingDeviceTeam.current?.id === state.config.id) pendingDeviceTeam.current = null;
       if (binding || deviceTeam) void refreshLibrary();
       if (binding) {
         // This is also the successful Retry-save path. The game and its schedule intent are
         // already durable before the UI projection, sync nudge, or any cloud request.
-        const initial = !source && pendingGameLink.current?.id === state.config.id ? pendingGameLink.current : null;
         if (initial?.setup && isCurrentAccount()) {
           remember(state.config, initial.setup);
           if (binding.prepared) {
-            recordPlanStart(binding.teamId, binding.prepared.planId, { gameId: state.config.id, link: 'pending' });
+            recordPlanStart(binding.teamId, binding.prepared.planId, keptHere ? null : { gameId: state.config.id, link: 'pending' });
             clearSetupSelection();
           }
         }
         pendingGameLink.current = null;
+        if (keptHere) { setGameLink({ id: state.config.id, stamp: liveAccessStamp.current, readable: true }); void refreshTeams().catch(() => {}); }
         // The stamp is read live: this save started from an earlier render, and membership can change while it runs (a team just created, a role arriving).
         // A stamp from that earlier render would hide the scorebook behind "Opening scorebook…" until something else changed.
-        setGameLink({ id: state.config.id, stamp: liveAccessStamp.current, binding: existing && binding.upload !== true ? existing : binding, readable: true });
+        else setGameLink({ id: state.config.id, stamp: liveAccessStamp.current, binding: existing && binding.upload !== true ? existing : binding, readable: true });
       }
       setSaveStatus('saved'); channel.current?.postMessage({ revision: revision.current }); nudge(); return true; }
     catch (e) {
@@ -770,9 +776,17 @@ export default function App() {
   /** D-77 (#47, WP-3b): sync found that the team discarded the open game. Close it only when the same game is still open, its saved
    *  copy is the one sync checked, nothing is saving and the binding matches; then empty the slot through persistence.ts (the
    *  revision check) and say why. Plays the cloud lacks were already kept as a Conflict (`kept`). Anything else: nothing changes. */
-  keptOnDeviceRef.current = (userId, name, gameIds) => {
+  keptOnDeviceRef.current = (userId, teamId, name, gameIds, planIds) => {
     if (!isCurrentAccount(userId)) return;
-    if (pendingGameLink.current && gameIds.includes(pendingGameLink.current.id)) pendingGameLink.current = null;
+    // A start for this team that has not saved yet (its first save failed) saves as the team's device game on Retry; a save already
+    // running resolves this in saveGame's transaction (v1.3.3 review).
+    const link = pendingGameLink.current;
+    if (link && (gameIds.includes(link.id) || (link.binding.userId === userId && link.binding.teamId === teamId))) {
+      pendingGameLink.current = null;
+      if (!gameIds.includes(link.id)) pendingDeviceTeam.current = { id: link.id, teamId };
+    }
+    // Its scheduled games are Started with their games now, as a device start records them, so their Setup receipts are done.
+    for (const planId of planIds) recordPlanStart(teamId, planId, null);
     setBindingStamp(n => n + 1);
     void refreshTeams().catch(() => {}); void refreshLibrary();
     setInfo(`${name} is saved on this device only. League Admins create cloud teams.`);
@@ -1222,7 +1236,7 @@ export default function App() {
       if (binding && (r.linked || discardedInCloud?.size)) nudge();
       const missed = games.length - (r.linked ?? 0) - r.skippedActive;
       setInfo([`Imported ${r.added} new game${r.added === 1 ? '' : 's'}, updated ${r.updated}, ${r.unchanged} already here.`,
-        discarded ? `Skipped ${discarded} ${discarded === 1 ? 'game because the team discarded its ID' : 'games because the team discarded their IDs'}. A corrected scorebook needs a new game ID. A Captain can restore the ${discarded === 1 ? 'original' : 'originals'} under Access → Discarded games.` : '',
+        discarded ? `Skipped ${discarded} ${discarded === 1 ? 'game because the team discarded its ID' : 'games because the team discarded their IDs'}. A corrected scorebook needs a new game ID. A Captain can restore the ${discarded === 1 ? 'original' : 'originals'} under the team’s Games → Discarded games.` : '',
         team ? `${r.linked ?? 0} added to ${team.name}; they upload to the cloud when it can be reached.` : '',
         team && missed > 0 ? `${missed} already belong to another team or account and were left as they are.` : '',
         r.kept ? `${r.kept} kept as they are: this device has plays the file does not.` : '', r.skippedActive ? 'The game in progress was left as it is (use Restore to replace it).' : ''].filter(Boolean).join(' '));
@@ -1247,7 +1261,7 @@ export default function App() {
     try {
       const discardedInCloud = await cloud?.engine?.discardedImportIds(target.team.teamId, [id]);
       if (!isCurrentAccount()) return;
-      if (discardedInCloud?.has(id) || teamDiscarded(id)) { setError(`${name} discarded this game's ID, so it was not added. A Captain can restore the original under Access → Discarded games.`); return; }
+      if (discardedInCloud?.has(id) || teamDiscarded(id)) { setError(`${name} discarded this game's ID, so it was not added. A Captain can restore the original under the team’s Games → Discarded games.`); return; }
       // #69 review: the link is written only while this account may still score for the team (the same guard as a game save), so a
       // role removed during the confirmation never hides the device game behind a team it can no longer read.
       const binding = { userId: accountId, teamId: target.team.teamId };
@@ -1408,7 +1422,7 @@ export default function App() {
     }
     if (!got.ok) {
       switch (got.reason) {
-        case 'discarded': setError('This game was discarded for the team, so it was not opened. A Captain can restore it under Access → Discarded games.'); break;
+        case 'discarded': setError('This game was discarded for the team, so it was not opened. A Captain can restore it under the team’s Games → Discarded games.'); break;
         case 'offline': setError('Connect to check whether this game is still available to download. You can open any copy already on this device from Stats → Games.'); break;
         case 'changed': setError('This game changed while downloading. Try opening it again.'); break;
         case 'hidden': setError('This game was removed from this device while it was opening. Open it again to download it.'); break;
@@ -1451,7 +1465,7 @@ export default function App() {
       const openPage = () => openGamePage(gameId);
       if (!cloud?.engine) { openPage(); return; }
       void cloud.engine.peekGame(gameId).then(r => {
-        if (!r.ok && r.reason === 'discarded') setError('This game was discarded for the team, so it was not opened. A Captain can restore it under Access → Discarded games.');
+        if (!r.ok && r.reason === 'discarded') setError('This game was discarded for the team, so it was not opened. A Captain can restore it under the team’s Games → Discarded games.');
         else openPage();
       }).catch(openPage);
       return;

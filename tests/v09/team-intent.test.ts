@@ -14,6 +14,7 @@ import type { LocalData } from '../../src/sync/engine.ts';
 import { FakeCloud } from '../../src/sync/fakeGateway.ts';
 import { GatewayError } from '../../src/sync/gateway.ts';
 import { readableGameTeam, SyncStore } from '../../src/sync/syncStore.ts';
+import { planStartState } from '../../src/domain/preparedGame.ts';
 import { makeConfig, play } from '../v05/helpers.ts';
 import { installFakeIndexedDb } from './fakeIndexedDb.ts';
 
@@ -992,4 +993,87 @@ test('D-107: a League Admin\'s refusal for its quota, a team known to the cloud,
   await disk.completeTeamCreate(plain.id, t.teamId);
   await disk.deleteTeam(t.teamId);
   assert.equal((await disk.keepTeamOnDevice(plain.id, t.teamId, new Set(), allow)).kept, false, 'not a pending creation');
+});
+
+// v1.3.3 review round 1 (#144): the conversion racing a save, a prepared game's scheduled entry, and an interrupted conversion.
+const keptPlan = { id: 'plan-kept', opponent: 'Owls', date: '2026-12-30', time: '', side: 'away' as const,
+  profileId: 'seed-generic', profileVersion: 1, lineup: ['player-1'], bench: [], notAttending: [], status: 'scheduled' as const };
+async function refusedTeam(name: string) {
+  const w = setup(), plain = w.cloud.addUser(`${name}@example.test`, { teamAdmin: false }), p = w.device(plain.id);
+  const t = { ...team(`${name}-team`), scheduledGames: [keptPlan] };
+  w.cloud.offline = true;
+  assert.ok(await disk.writeScopedTeam(t, { kind: 'create', userId: plain.id, allow }));
+  const convert = async (d = p) => { w.cloud.offline = false; await d.engine.syncNow(); };
+  const scheduled = (id: string) => {
+    const created = createGame({ ...makeConfig(), id, opponent: keptPlan.opponent, date: keptPlan.date, side: keptPlan.side });
+    assert.ok(created.ok); return play(created.state, 'K');
+  };
+  const keptTeam = async () => (await disk.listTeams()).find(x => x.teamId === t.teamId);
+  return { w, p, t, userId: plain.id, convert, scheduled, keptTeam };
+}
+test('v1.3.3 review: a play saved while its team is kept on this device saves as the team\'s device game, in either order (D-107)', async () => {
+  const { w, t, userId, convert } = await refusedTeam('race-open');
+  const game = startedGame('race-open-game'), binding = { userId, teamId: t.teamId };
+  const guard = () => localGameWriteGuard(userId, w.store, binding, allow, () => null);
+  // The save commits first, then the team is kept.
+  assert.equal(await disk.saveGame(game, 0, binding, await guard()), 1);
+  // The next play read the binding and its write guard before the conversion, and saves after it.
+  const stale = await disk.gameTeamBinding(game.config.id), second = await guard();
+  await convert();
+  assert.equal(await disk.gameTeamBinding(game.config.id), undefined, 'kept on this device');
+  const next = play(game, 'K');
+  assert.equal(await disk.saveGame(next, 1, stale, second), 2, 'the play is saved, not refused as an unattributed game');
+  assert.equal(await disk.gameTeamBinding(game.config.id), undefined, 'no cloud binding comes back');
+  const row = (await disk.listLibrary(await readGameScope(userId, w.store))).find(r => r.gameId === game.config.id);
+  assert.equal(row?.deviceTeamId, t.teamId, 'still the team\'s device game');
+  assert.equal(row?.json, backupJson(next), 'with the new play');
+});
+test('v1.3.3 review: a first save that runs after its team was kept on this device is that team\'s device game, and its scheduled entry is Started (D-107)', async () => {
+  const { w, t, userId, convert, scheduled, keptTeam } = await refusedTeam('race-first');
+  const game = scheduled('race-first-game'), binding = { userId, teamId: t.teamId, prepared: { planId: keptPlan.id, link: 'pending' as const } };
+  const guard = await localGameWriteGuard(userId, w.store, binding, allow, () => null);
+  await convert();
+  assert.equal(await disk.saveGame(game, 0, binding, guard), 1, 'the first save succeeds');
+  assert.equal(await disk.gameTeamBinding(game.config.id), undefined, 'it is not bound to a team the cloud never created');
+  assert.equal(await mayReadGame(userId, w.store, game.config.id, allow), true, 'the account still reads it');
+  assert.equal((await disk.listLibrary(await readGameScope(userId, w.store))).find(r => r.gameId === game.config.id)?.deviceTeamId, t.teamId, 'the scoped library lists it as the team\'s game');
+  assert.deepEqual((await keptTeam())?.scheduledGames, [{ ...keptPlan, status: 'started', startedGameId: game.config.id }], 'its scheduled game is Started with it');
+});
+test('v1.3.3 review: a prepared game kept on this device leaves its scheduled entry Started, with or without this account\'s receipt (D-107)', async () => {
+  const { t, userId, convert, scheduled, keptTeam } = await refusedTeam('kept-plan');
+  const game = scheduled('kept-plan-game');
+  await disk.saveGame(game, 0, { userId, teamId: t.teamId, prepared: { planId: keptPlan.id, link: 'pending' } });
+  await convert();
+  const plan = (await keptTeam())?.scheduledGames?.[0];
+  assert.deepEqual(plan, { ...keptPlan, status: 'started', startedGameId: game.config.id }, 'the schedule keeps the game');
+  assert.equal(planStartState(plan!, { gameId: game.config.id, link: 'pending' }, () => true), null, 'no "cloud link pending" with the receipt');
+  assert.equal(planStartState(plan!, null, () => true), null, 'no second start without it');
+});
+test('v1.3.3 review: an interrupted conversion never leaves a sync assignment that brings the cloud binding back (D-107)', async () => {
+  const { w, p, t, userId, convert } = await refusedTeam('interrupted');
+  const game = startedGame('interrupted-game');
+  await disk.saveGame(game, 0, { userId, teamId: t.teamId });
+  await p.engine.assign(game.config.id, t.teamId);   // a durable sync assignment (v0.9.0 "Playing for")
+  const readable = () => mayReadGame(userId, w.store, game.config.id, allow);
+  // The assignment cleanup fails (or the app closes) during the conversion.
+  const unassign = w.store.unassignTeam.bind(w.store);
+  w.store.unassignTeam = async () => { throw new Error('The app was closed.'); };
+  await convert();
+  w.store.unassignTeam = unassign;
+  assert.ok(await readable(), 'the game stays readable');
+  // The moving write fails (or the app closes) after the cleanup.
+  const keep = p.local.keepTeamOnDevice!;
+  p.local.keepTeamOnDevice = async () => { throw new Error('The app was closed.'); };
+  await p.engine.syncNow();
+  p.local.keepTeamOnDevice = keep;
+  assert.ok(await readable(), 'the game stays readable');
+  // Restart with the sync store reopened: the next round finishes the conversion.
+  await convert(w.device(userId, 'device-one', new SyncStore()));
+  assert.equal(await disk.gameTeamBinding(game.config.id), undefined, 'no cloud binding came back');
+  assert.ok(await readable(), 'the game is readable');
+  assert.equal((await disk.listLibrary(await readGameScope(userId, w.store))).find(r => r.gameId === game.config.id)?.deviceTeamId, t.teamId);
+  assert.deepEqual(await w.store.assignments(userId), new Map(), 'no assignment is left');
+  // A committed device association never adopts the old assignment as legacy provenance.
+  assert.equal(await disk.adoptLegacyGameBindings(new Map([[game.config.id, { userId, teamId: t.teamId }]]), allow), false);
+  assert.equal(await disk.gameTeamBinding(game.config.id), undefined);
 });
