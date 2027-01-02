@@ -22,7 +22,9 @@ At the start of a task, read:
 - .kiro/steering/cost-discipline.md
 - .kiro/steering/project-management.md
 - The GitHub issue for the task, with its latest handoff comment
-  (`gh issue view <n> --comments`)
+  (`gh issue view <n> --comments`; in Kiro Web use
+  `scripts/ops/web-gh.sh issue-view <n>` because its GraphQL-backed `gh issue`
+  commands are unavailable)
 
 Read the relevant additional instructions before working:
 

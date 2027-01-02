@@ -20,6 +20,6 @@ Release facts only: tags, merge commits, deploys and pending typed approvals. Up
 ## Environment notes
 - Giovanni's checkout is on Google Drive and may hold a stash: never switch branches, stash, clean or reset there. Do release work in a separate `git worktree` from a verified `origin/...` ref.
 - CI (`ci.yml`) runs only on ready-for-review PRs to `main` that change more than docs, and by hand; never on pushes, including `main` (D-55, README "When CI runs"). `deploy/development` is the live pilot: deploy only with `deploy-dev.sh`.
-- Local database stack installed (Colima, Docker CLI, Supabase CLI; no `psql`, scripts use the container's). `scripts/ops/local-db-test.sh --reset --contract` runs the database gates in about two minutes. System software installs are Giovanni's to run; Kiro blocks them.
+- Local database stack installed (Colima, Docker CLI, Supabase CLI; no `psql`, scripts use the container's). `scripts/ops/local-db-test.sh --reset --contract` runs the database gates in about two minutes. System software installs are Giovanni's to run; Kiro blocks them. Kiro Web has no container stack: its database gate is the CI `database` job (D-107, `.kiro/steering/web-environment.md`).
 - `docs/project/backlog.md` is archived in `docs/history/backlog-2026-12-23.md` (D-74); do not recreate it.
-- `gh` needs the `project` scope for Project fields (`gh auth refresh -s project`).
+- `gh` needs the `project` scope for Project fields (`gh auth refresh -s project`). In Kiro Web use `--repo giovannijoe/ScoreKeeper`; GraphQL-backed `gh issue`, `gh pr` and `gh project` commands are unavailable, so use `scripts/ops/web-gh.sh` and the GitHub UI.

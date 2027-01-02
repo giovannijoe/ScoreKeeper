@@ -21,8 +21,8 @@ Archived and no longer maintained: `docs/history/backlog-2026-12-23.md`, `docs/h
 - D- IDs continue in `decisions.md`; take the next free ID from its header.
 
 ## Session start
-1. Read the issue you are working on, with its comments: `gh issue view <n> --comments`. The latest handoff comment is the current state.
-2. To find work: `gh issue list --milestone vX.Y.Z`, `gh issue list --label gate:needs-decision`, or the Project board.
+1. Read the issue you are working on, with its comments: `gh issue view <n> --comments`. The latest handoff comment is the current state. In Kiro Web use `scripts/ops/web-gh.sh issue-view <n>` (REST); `gh issue view` is GraphQL-backed and unavailable there. Post handoffs with `scripts/ops/web-gh.sh issue-comment <n> --body-file <file>`.
+2. To find work: `gh issue list --milestone vX.Y.Z`, `gh issue list --label gate:needs-decision`, or the Project board. In Kiro Web use `gh api repos/giovannijoe/ScoreKeeper/issues?...`; Projects v2 and `gh project` are unavailable there.
 3. Read `project-state.md` for the release facts as before.
 `gh` needs the `repo` and `project` scopes to read or set Project fields. Without the `project` scope, labels and milestones still show type, gates and release; say so instead of guessing field values.
 

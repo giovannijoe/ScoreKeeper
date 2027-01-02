@@ -33,7 +33,7 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
       - name: Release script helpers (draft runs never count as tested)
-        run: bash scripts/ops/test-lib.sh
+        run: bash scripts/ops/test-lib.sh && bash scripts/ops/test-web-ops.sh
       - name: Engine and storage tests
         run: npm test
       - name: Production build
