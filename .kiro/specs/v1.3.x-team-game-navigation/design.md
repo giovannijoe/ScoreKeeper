@@ -2,9 +2,11 @@
 
 **Status: approved by Giovanni 2026-12-30 (D-101).** It implements `requirements.md` in this folder and was written without Kiro's spec workflow (D-101). Line numbers refer to `feature/v1.3.x` at `83090a8`.
 
+**Wave 5 amendment: recorded 2026-12-31 (D-109 to D-114); Giovanni approves this amendment by merging the docs-only PR.** Its code references were re-checked on `feature/v1.3.x` at `de70283`, which already contains the v1.3.3 merge (`55f5192`).
+
 ## Overview
 
-The release adds no Server rule, migration, RLS policy or persisted format, with one item still to verify: whether a Captain may read a team-discarded game's events (Requirement 14). Task D4 checks that against the real stack before building on it. If the Server refuses the read, that work stops and comes back to Giovanni.
+The original WP-4, WP-6 and WP-7 scope adds no Server rule, migration, RLS policy or persisted format, with one item still to verify: whether a Captain may read a team-discarded game's events (Requirement 14). Task D4 checks that against the real stack before building on it. If the Server refuses the read, that work stops and comes back to Giovanni. The Wave 5 amendment below adds its own additive migrations, RPC and event types (D-109 to D-114); it supersedes this paragraph only for that new work.
 
 Every change stays in its layer:
 - New pure functions go in `src/domain/` and `src/sync/`.
@@ -22,6 +24,9 @@ Statistics stay derived from plays. Library writes stay in `src/storage/persiste
 | `v1.3.1` (WP-6) | Game page, its entry points, launch landing, one game file | 6 to 13, 15 to 17 | G1 to G8, G10 to G12 (`v13x-game-page.spec.ts`) | none |
 | `v1.3.2` (WP-4) | The team's season from its cloud record, Last 5 order, labels and Add to team | 1 to 5 | written first on the branch (task C1) | `v1.3.1` merged (shared files `StatsViews.tsx`, `TeamDashboard.tsx`) |
 | `v1.3.3` (WP-7) | One team screen, Discarded games in Games, Return to scoring, Home sections, main action, Account links | 14, 18 to 29 | S1 to S8, G9 (`v13x-team-screen.spec.ts`), R1 to R6 (`v13x-return-to-scoring.spec.ts`) | `v1.3.1` merged (the Game page) |
+| `v1.3.4` (WP-9, WP-10) | Live-only schedule quota, audited Started-game remove/repoint, temporary Keep my game and last-play Take over text | 34 to 39 | QUOTA, SCHED, KEEP, TAKE | `v1.3.3` merged into `feature/v1.3.x`; Wave 5 spec approved |
+| `v1.3.5` (WP-8c during the game) | Auto-out credit, in-game player additions, Roster Call-up | 34, 40, 41 | AO, ADD | `v1.3.4` merged; the team-screen task also requires the `v1.3.3` merge |
+| `v1.3.6` (WP-8c at Setup) | Same-day Roll Previous Lineup and batting-order-only saved lineups | 34, 42, 43 | ROLL, SAVE | `v1.3.5` merged |
 
 WP-6 owns every entry point that opens the Game page, so its tests can pass on `v1.3.1` without WP-7. Those entry points are:
 - Home "In progress" (Follow) and "Recent scores" (View game) (D-103)
@@ -348,3 +353,157 @@ The three views:
 | Cloud-first, offline resilient | The cloud record decides the season (Team record and season); `peekGame` reads without writing; the Game page and the Return_Bar work offline from local copies; guests and Device_Teams stay local |
 | One entity, one consistent experience | One Game page address per game ID and one team screen per team ID from every entry point (Routes and Back, Team screen); actions come from one `gameActions` mirror |
 | Minimum user intervention | No prompt when viewing or returning; hidden sections explain themselves; Add to team is the one confirmed decision; coverage and the offline time are stated, not asked |
+
+## Wave 5 — WP-9, WP-10, WP-8c
+
+This section implements Requirements 34 to 43 and tasks 2 to 12. Code references were re-checked on `feature/v1.3.x` at `de70283` after the v1.3.3 merge. The WP-7 Started card and Roster paths live in `Teams.tsx` (`TeamGames`, `ScheduledGame`) and `TeamDashboard.tsx`; no task edits the `v1.3.3` branch.
+
+### Wave 5 architecture
+
+| Layer | File or object | Change |
+|---|---|---|
+| Migration | `supabase/migrations/<timestamp>_v134_schedule_quota.sql` | `create or replace public.save_scheduled_game` with the body from `20261214000100_v095_scheduling_admin.sql` and only the 200-limit predicate changed |
+| Migration | `supabase/migrations/<timestamp>_v134_started_schedule.sql` | New audited RPC `public.manage_started_scheduled_game(...)`; grants and privilege allowlist updated |
+| Migration | `supabase/migrations/<timestamp>_v135_participation_events.sql` | `create or replace public.append_game_events` with the body from `20261230000100_v127_late_arrival_events.sql` and three new `c_types` entries |
+| Domain | `src/domain/types.ts` | New `ControlAction` shapes; derived `addedPlayers`, per-slot turns and resolved-credit markers on `ViewState`; `Player` remains the identity snapshot |
+| Domain | `src/domain/engine.ts` | Replay for `autoOutCredit`, `playerAdd`, `lineupInsert`; shared credit application with `statResolve`; game-roster lookups |
+| Domain | `src/domain/lineup.ts` | `allowedInsertPositions`, `everySlotHasTurn`, `gameRoster`, shared roster-name matching; existing D-86 move rules stay separate |
+| Domain | `src/domain/rollingLineup.ts` | `previousFinals` returns all eligible same-day candidates; `previousFinal` remains a first-candidate wrapper for existing callers |
+| Domain | `src/domain/teams.ts` | Saved-lineup resolution returns an empty bench; `keepInactive` preserves only batting-order places |
+| Sync | `src/sync/permissions.ts` | `manageStartedSchedule` and `keepMyGame` capabilities; no new role rule for scoring-only or saved-lineup work |
+| Sync | `src/sync/gateway.ts`, `supabaseGateway.ts`, `fakeGateway.ts` | Started-schedule RPC, last-accepted-play read, new event pass-through, saved-lineup payload with `bench: []` |
+| Sync | `src/sync/engine.ts`, `operations.ts`, `syncStore.ts` | Started-schedule engine method, Keep my game retry record and sync retry, last-play helper |
+| Components | `Teams.tsx`, `TeamRoster.tsx`, `LineupManager.tsx`, `Panels.tsx`, `Cloud.tsx`, `GamePage.tsx`, `Setup.tsx`, `RollPreviousLineup.tsx` | Started ⋯ menu, Roster Call-up, Add a player, auto-out credit, Keep my game, Take over text, same-day source and saved-lineup behaviour |
+| Docs | `docs/project/domain-rules.md`, `docs/ux/design-system.md` | Auto-out credit and same-day Roll rules; new lineup, schedule and conflict controls |
+
+### Additive migrations, replacement objects and locks
+
+**v1.3.4 schedule quota (task 2).**
+- The only replaced object is `public.save_scheduled_game(text, text, bigint, text, text, text, text, text, integer, jsonb, jsonb, jsonb, boolean, uuid)`. No trigger, table, grant or event row is replaced or rewritten.
+- The replacement copies the latest body from `20261214000100_v095_scheduling_admin.sql`. Its only functional change is the `v_current = 0` quota predicate: `status = 'scheduled' and deleted_at is null`.
+- Rollback restores the previous function body. It does not remove any scheduled game or event.
+
+**v1.3.4 started-schedule RPC (task 3).**
+
+```sql
+public.manage_started_scheduled_game(
+  p_team_id text,
+  p_plan_id text,
+  p_expected_row_version bigint,
+  p_operation text,          -- 'remove' | 'repoint'
+  p_new_game_id text,        -- required for 'repoint', null for 'remove'
+  p_mutation_id uuid default null
+) returns jsonb
+```
+
+- `private.require_role(p_team_id, 'co_captain')` runs first, then `private.mutation_result(v_uid, p_mutation_id, 'manage_started_scheduled_game')`; results are remembered with `private.remember_mutation`.
+- It locks the team, then the started, non-deleted scheduled-game row, checks `row_version`, and performs only one of these writes:
+  - `remove`: set `deleted_at`, `updated_at`, `updated_by` and increment `row_version`;
+  - `repoint`: require a different target game with `games.team_id = p_team_id`, `discarded_at is null`, and no other live started scheduled row pointing at it; set `started_game_id`, `updated_at`, `updated_by` and increment `row_version`.
+- `private.audit(p_team_id, 'schedule.remove_started' | 'schedule.repoint_started', p_plan_id, jsonb_build_object('old_game_id', ..., 'new_game_id', ...))` records both IDs (new is null for remove). Neither operation updates `games` or `game_events`.
+- The result is `{ ok, plan_id, row_version, status, started_game_id, deleted_at }`. Refusals cover role, stale row version, non-started or already removed rows, and an invalid target.
+- Revoke from `public`, `anon` and `service_role`; grant EXECUTE to `authenticated`. Add the function to `01_privileges.test.sql` and `tests/cloud-sim/server.ts`.
+- Rollback drops this new function and restores the privilege expectation. No existing row needs rollback.
+
+**v1.3.5 participation events (tasks 7 and 8).**
+- The only replaced object is `public.append_game_events`. Its body stays the latest `20261230000100_v127_late_arrival_events.sql` body except `c_types` gains `autoOutCredit`, `playerAdd` and `lineupInsert`.
+- The Server still validates the envelope, authority, hash chain and event IDs. The engine validates action payloads. New actions are top-level events only; group children remain plays and coed choices.
+- Rollback restores the previous `c_types` body. Existing accepted events stay append-only, but older clients cannot replay them.
+
+**Lock order.** The new RPC uses the existing schedule order: `teams` → `scheduled_games` → (repoint only) target `games` row `FOR KEY SHARE`. This matches `save_scheduled_game` and `start_scheduled_game`, which lock the team then the plan. `append_game_events`, `claim_scoring`, `take_over_scoring`, `discard_game`, `undiscard_game` and `reopen_game` lock only the game row. No path locks a schedule after a game, so no reverse-order lock is introduced. `01_privileges.test.sql`, pgTAP and the real-stack contract run in the same tasks.
+
+### Permissions and capability mirror
+
+| Capability | Rule | Consumers and tests |
+|---|---|---|
+| `manageStartedSchedule` | True only for a cloud team with role `co_captain` or above. False for Device_Teams: there is no Server-audited scheduled row. Offline, the engine/UI disables the actions with a reason | Started ⋯ menu; `permissions.test.ts` and `properties-permissions.test.ts` compare it with the fake Server |
+| `keepMyGame` | True only for a cloud team with role `co_captain` or above. It is not a Server security rule; `append_game_events` and `create_game` still allow a Scorer | Cloud.tsx action and C7 line, `engine.keepMyGame` refusal, role and retry tests |
+| Existing `score` / scoring authority | Auto-out credit and in-game additions use the scorer's existing path. A Final cloud game must be reopened first (D-27, D-104). The Server checks scorer role and authority for every appended event | Scorebook and Manage lineup tests |
+| Existing `editRoster` | Roster → Add player adds an existing game-added player as a Call-up with the same ID; `save_players` remains Co-Captain+ | Roster tests |
+| Existing `editRoster` for saved lineups | Saving a default or named lineup remains Co-Captain+; no new permission | Saved-lineup tests |
+
+### Event shapes and replay
+
+```ts
+// Credit one team-only absent auto-out. targetId is the absentOut event/unit ID.
+{ type: 'autoOutCredit'; targetId: string; playerId: string; note?: string }
+
+// Add a player to the game roster/bench. id is the verified roster ID for a roster match,
+// or a new ID for a typed player. The full snapshot makes replay self-contained.
+{ type: 'playerAdd'; player: Player }
+
+// Insert a slot at a 1-based position in the resulting batting order.
+// The bottom of an n-slot order is position n + 1.
+{ type: 'lineupInsert'; slotId: string; playerId: string; position: number; note?: string }
+```
+
+- `Player` carries `id`, `name`, `number` and, for coed, `category`. For a roster match the snapshot comes from the roster; for a typed player the app supplies a new ID. `config.roster` stays the frozen Setup snapshot and is never edited.
+- Manage lineup and Setup share `matchRosterPlayer(name, roster)`: a case-insensitive full-name match wins first, then a first-name match. If several roster players share that first name, the app offers the matches instead of guessing. A typed player keeps a new ID and requires a coed category when the game is coed.
+- `ViewState.addedPlayers` is derived from active `playerAdd` events. `gameRoster(config, view)` returns `config.roster` plus added players. Player lookup, box score, Scorebook, game files and season replay use it; stats and activity start at zero for a newly added player.
+- `lineupInsert` requires a player already in `gameRoster`, a new unique `slotId`, an allowed position, no duplicate active identity and the existing re-entry checks. It writes `view.order`, `membership` and `everInLineup`. Existing `lineupAdd` remains unchanged for the cases it already accepts. The new insert event is used for a non-bottom spot, a roster/typed player not in the frozen game roster, or any addition after the lineup has turned over.
+- `allowedInsertPositions(config, view)` returns positions `cursor + 1` through `order.length + 1` before every slot has had a turn, and only `order.length + 1` afterwards. A 10-slot order with slot 5 due therefore offers insertion before slots 5–10 and last, never before slots 1–4.
+- `ViewState.turns` records slot IDs that have had a plate appearance, skip or auto-out. `everySlotHasTurn(view)` checks the current order, so the post-turnover note cannot appear merely because one batter has had several turns. Existing D-86 `lineupTurnedOver` behaviour for moving a slot stays unchanged.
+- `autoOutCredit` requires an active `absentOut` unit for the same player, no pending fields and no earlier credit or resolution. A derived `creditResolved` marker on `PlateAppearanceRecord` prevents a `statResolve` of 0/0 or a prior correction from being charged twice. It reuses the `statResolve` credit application for stats, inning snapshots and official stats, with PA 1, AB 1 and H 0, leaving outs, bases, score and fence counts untouched.
+- All three actions are normal append-only units. Existing LIFO `undo` applies, and an older engine rejects them because they are absent from its known-action list.
+
+### Keep my game retry
+
+- `SyncStore` keeps retry records under `meta` key `keep-game-retry:<userId>`, so the IndexedDB schema does not change. A record holds `{ conflictId, gameId, teamId, createdAt }`; it is read and written only for the current account.
+- `engine.keepMyGame` first checks `teamCapabilities({ role: this.role(teamId) }).keepMyGame`. It returns a refusal string without uploading or changing anything when false.
+- For an allowed caller, the original game is discarded through the existing `discard_game` RPC. On success or if it is already discarded, the retry record is cleared. On failure, a record is written and the returned message says the app will retry; the conflict is still resolved locally as before.
+- After team roles and game rows are refreshed in `syncNow`, the engine retries each current-account record with the row's current version. It clears the record when discard succeeds, the game is already discarded, or the Server refuses because the role was lost. Offline and other failures leave it for the next sync. Another account never reads it.
+- Cloud.tsx uses `caps.keepMyGame` for both the button and the C7 explanatory line. A Scorer sees the exact Requirement 38.2 message and still has Download my version plus Use the cloud game whenever a usable cloud game exists. The old "season totals can count both" suffix is deleted.
+
+### Last accepted play and Take over
+
+- `CloudGateway.lastAcceptedPlayAt(gameId)` reads the newest `game_events` row by `seq desc` and returns its `received_at`. Supabase adds `received_at` to `CloudEvent`; the fake gateway returns the same fact. RLS is the existing team-member read policy, so no migration or new permission is needed.
+- `src/sync/takeOver.ts` exports one helper that builds and shows the confirmation. It uses `lastAcceptedPlayAt`, formats the local time, and omits the time sentence on null, offline or read failure. It never substitutes `games.updated_at`, which changes on claim, release, take-over, discard and reopen.
+- All existing call sites use it: `ScoringElsewhere` in Score and Account & sync, the Account & sync → Games in the cloud row, and `GamePage`. The helper always says that later plays will not be added and stay on the scoring device, available to download. When the time is known, it starts with the exact NEW-14 sentence: "The scoring device's last play reached the team at <time>." When the time is unknown, only that sentence is omitted; the rest of the explanation stays.
+
+### Same-day Roll Previous Lineup
+
+- `previousFinals(records, team, date, bindings, options)` returns ordered candidates, not one game. `options` carries the D-105 `copies`, `lifecycleOf`, the target's scheduled time and an injected `now` for tests.
+- A candidate must have `state.config.date === date`, be Final in replay, belong to `team.teamId` through the binding/device-team/scheduled-start facts, and be Final in the D-105 record when that record knows it. `copies` is filtered to the team ID by the caller exactly as today. Same-name and previous-day games are excluded.
+- "Earlier" means the accepted log's final active event time is at or before the target's scheduled start, or before `now` when the target has no time. The final active event time is the end-time fact; `received_at`, save time and import time are not used.
+- Ordering is deterministic: if every candidate has a scheduled time, scheduled time descending is primary, then end time descending, then game ID ascending. Otherwise end time descending then game ID ascending is used. For exactly two candidates this gives the D-114 rule: both timed compares scheduled time; otherwise end time.
+- `PreviousGame` context returns the candidate list. `RollPreviousLineup` defaults to the first, shows `Source: <opponent>, <score>` and, with at least two, a labelled "Use a different game from today" choice. No candidate disables Roll and says "No game finished earlier today." Selecting another source rebuilds the existing carried/dropped/added preview.
+- `rollPreview` continues to read `view.order` and each slot's final occupant, so substitutes, late arrivals and call-ups who batted carry with their IDs. A source bench player who never occupied a slot is not in that order and is dropped. The score uses the official final score where a reverted ending has one.
+
+### Saved lineups
+
+- `resolveLineup(team, spec)` keeps the saved batting order and returns `bench: []`. `spec.bench` is ignored when loading a default or named lineup, so an old saved bench is neither applied nor written back until the next save.
+- `keepInactive` preserves inactive players only in `lineup`; it never restores an old saved bench. `specFromPlayers(team, lineup, [])` (or an equivalent lineup-only helper) saves only roster players in the order, with `bench: []`. The save text changes to "Saves the batting order. Today's bench is not saved."
+- Setup's existing `away` derivation then puts every other active roster player under "Not attending today". The away-row action becomes "Add to bench" (accessible name "Add <player> to the bench"), alongside the existing "Bat" action.
+- Scheduled games bypass this path: `initial.scheduledPlanId` loads the plan's prepared `lineup`, `bench` and `notAttending` as before. Selecting a default or named saved lineup is a separate explicit action.
+- `presetShape`, `savePreset`, `lineup_presets.bench` and the Server stay unchanged. Sync sends `bench: []`, and `teamFromCloud` can still read old non-empty benches without applying them. `teams.default_lineup` also keeps its JSON shape and saves `bench: []`.
+
+### Wave 5 UI roles, states and visual changes
+
+| Screen | Change | Roles and states | Baselines to inspect at 360x800 and 390x844, normal text |
+|---|---|---|---|
+| Team Games → Started card | ⋯ menu: Remove from schedule, Link to a different game; offline disabled reasons | Co-Captain+, cloud team, live/Final started game; hidden below Co-Captain | `team-overview` if the captured state contains a Started card |
+| Account & sync → Conflicts | Keep my game visibility and C7 text; Scorer explanation; retry message | Captain, Co-Captain, Scorer; C7 and other conflicts | `cloud-conflict` |
+| Score, Account & sync, Game page | One Take over confirmation with last-play time | Captain or eligible scorer, known/unknown time | Native confirmation; no screenshot baseline |
+| Scorebook | Auto-out credit action and confirmation/note | Scoring holder, team-only or pending auto-out, active or reopened Final | `scorebook` only when the fixture has an auto-out |
+| Manage lineup | Add a player, roster match, bottom default, Choose a spot, turnover note, Bench/Call-up candidates | Scorer+, before/after every slot has a turn, coed, typed/roster | No captured baseline; functional and touch-target tests |
+| Setup | Add a player anywhere; saved-lineup bench empty; Not attending today and Add to bench; Roll source choice | Scorer+, scheduled and unscheduled, saved default/preset, same-day games | `setup`; scheduled-game baselines when a prepared bench exists |
+| Roster | Game-added players and Add to roster as Call-up | Co-Captain+ only | No captured baseline; functional and accessibility tests |
+
+- The existing accessibility, touch-target and 200% suites keep running. New controls use 48px targets (44px minimum), accessible names, keyboard paths and existing tokens/components. No new 200% suite is added without an observed failure (D-58).
+- Update `docs/ux/design-system.md`: Navigation contexts and Screens (Team Games/Started, Manage lineup, Setup, Roster, Account & sync, Scorebook, Roll Previous Lineup), Copy states and Discard, Large text, and Visual changes. Visual baselines change only after Giovanni's typed approval.
+
+### Wave 5 testing strategy
+
+- **Server:** `supabase/tests/database/15_v134_schedule_lifecycle.test.sql` covers quota, role refusals, idempotent mutation, invalid repoint targets, audit and unchanged games/events. `supabase/tests/database/16_v135_participation_events.test.sql` covers the three event types in the envelope, older-body rejection and no game/event rewrite. `01_privileges.test.sql` gains the new RPC.
+- **Contract/fake:** `tests/v09/contract.ts`, `contract-fake.test.ts`, `contract-supabase.test.ts` and `tests/cloud-sim/server.ts` cover the same quota, RPC, event acceptance and empty-bench preset behaviour. `tests/v09/properties-permissions.test.ts` covers both capabilities.
+- **Domain/engine:** new tests in `tests/v09/` for auto-out credit (including 54 later plays), insertion positions, every-slot turns, typed/roster players, coed, undo and replay; `rolling-lineup.test.ts` for same-day ordering and candidates; saved-lineup tests for old benches and empty-bench saves.
+- **UI:** `cloud-conflict.spec.ts`, Scorebook cases, `lineup-moves.spec.ts`/`lineup.spec.ts`, Setup `lineups.spec.ts`, `rolling-lineup.spec.ts`, scheduled-game Started-card cases and Roster cases. Update existing D-12 (F3) tests with #77 and D-114.
+- **Live:** v1.3.5 runs the audit's check 12 (doubleheader with a late arrival). The existing pilot implementation also calls its season scenario check 12 (#123); Task 10 must record the WP-8c scenario under the then-current pilot ID rather than silently replacing the season scenario.
+
+## D-84 compliance — Wave 5 design
+
+| Principle | Design |
+|---|---|
+| Cloud-first, offline resilient | The Server owns schedule writes and event acceptance. Local plays still save first; in-game additions and scoring work offline. Schedule remove/repoint needs the Server and says so offline. A failed Keep my game discard retries automatically at each sync from an account-scoped record. Cloud event history is never purged |
+| One entity, one consistent experience | Team ID selects both schedule records and Roll sources. The same capability and confirmation helper drive every Started card, Conflict and Take over entry point. `gameRoster` keeps one player identity across replay, box score, files, season and the later Call-up action |
+| Minimum user intervention | Retry is automatic. A post-turnover addition is recorded with one explanatory line, not blocked. Prompts are limited to meaningful choices: schedule remove/repoint, Keep my game, auto-out credit, insertion spot and same-day source |
