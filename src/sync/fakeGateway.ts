@@ -250,7 +250,7 @@ export class FakeGateway implements CloudGateway {
       if (current !== expectedRowVersion) return { ok: false as const, code: 'ROW_VERSION_CONFLICT' as const, row_version: current };
       if (old?.status === 'started') return { ok: false as const, code: 'ALREADY_STARTED' as const, row_version: current, started_game_id: old.started_game_id ?? undefined };
       if (current === 0 && deleted) throw invalid('a new scheduled game cannot start deleted');
-      if (current === 0 && table.size >= 200) return { ok: false as const, code: 'QUOTA' as const, detail: 'At most 200 scheduled games per team' };
+      if (current === 0 && [...table.values()].filter(p => p.status === 'scheduled' && p.deleted_at === null).length >= 200) return { ok: false as const, code: 'QUOTA' as const, detail: 'At most 200 scheduled games per team' };
       const now = this.s.nowIso();
       const row: CloudScheduledPlan = {
         plan_id: planId, opponent: plan.opponent.trim(), game_date: plan.date, game_time: plan.time, side: plan.side,

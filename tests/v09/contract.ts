@@ -495,6 +495,28 @@ export function runContract(env: ContractEnv): void {
     assert.equal(edit.ok, false); assert.equal(edit.code, 'ALREADY_STARTED');
   });
 
+  t('v1.3.4 (#147, Requirement 35): the 200-per-team schedule limit counts only live, unstarted scheduled games', async () => {
+    const owner = await env.newUser('owner'); const go = owner.device('o1'); const team = uniq('team');
+    assert.ok((await go.createTeam(team, 'Schedule limit')).ok);
+    const plan = { opponent: 'Owls', date: '2026-06-01', time: '', side: 'away' as const, profileId: 'seed-generic', profileVersion: 1, lineup: [], bench: [], notAttending: [] };
+    const ids = Array.from({ length: 200 }, (_, i) => `limit-${i}`);
+    for (const id of ids) assert.ok((await go.saveScheduledGame(team, id, 0, plan)).ok, `${id} is accepted`);
+    const refused = await go.saveScheduledGame(team, 'limit-extra', 0, plan);
+    assert.equal(refused.ok, false); assert.equal(refused.ok === false && refused.code, 'QUOTA', '200 live rows refuse a 201st');
+    const edit = await go.saveScheduledGame(team, ids[0], 1, { ...plan, opponent: 'Edited' });
+    assert.ok(edit.ok, 'editing an existing scheduled game at the limit is unaffected');
+    assert.ok((await go.saveScheduledGame(team, ids[1], 1, plan, true)).ok, 'cancelling at the limit is unaffected');
+    assert.ok((await go.saveScheduledGame(team, 'limit-extra', 0, plan)).ok, 'a cancelled row no longer counts');
+    const again = await go.saveScheduledGame(team, 'limit-extra-2', 0, plan);
+    assert.equal(again.ok === false && again.code, 'QUOTA', 'the limit applies again at 200 live rows');
+    const base = realGame(uniq('game'), 1).config;
+    const started = await go.startScheduledGame(team, ids[2], 'dev-o', { ...base, id: uniq('game'), opponent: 'Owls', date: '2026-06-01', side: 'away' as const });
+    assert.ok(started.ok, 'the owner starts one scheduled game');
+    assert.ok((await go.saveScheduledGame(team, 'limit-extra-2', 0, plan)).ok, 'a Started row no longer counts');
+    const last = await go.saveScheduledGame(team, 'limit-extra-3', 0, plan);
+    assert.equal(last.ok === false && last.code, 'QUOTA');
+  });
+
   // ---- v0.9.6 (B-205): account status, League Admin requests, quotas and accountable ownership ----
 
   t('v0.9.6 account_status and League Admin request/approval: a Standard User requests, an App Admin approves, quota counts owned teams', async () => {
