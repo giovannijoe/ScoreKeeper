@@ -67,7 +67,7 @@ import { mayReopen } from './sync/gameIntegrity.ts';
 import { gamePageCloudTeam, gamePageSource } from './sync/gamePage.ts';
 import { reopenedCopy, shownLifecycle, shownSummary } from './sync/gameIndex.ts';
 import { canEditRoster, canScore } from './sync/gateway.ts';
-import type { CloudGameRow } from './sync/gateway.ts';
+import type { CloudGameRow, StartedScheduleOperation } from './sync/gateway.ts';
 import { confirmTakeOver } from './sync/takeOver.ts';
 import { keepsHistory } from './sync/history.ts';
 import { summaryOf } from './domain/teamActions.ts';
@@ -1792,7 +1792,17 @@ export default function App() {
           onImportGames={file => void importAll(file, teamCopy(dashboardTeam.teamId) ? { teamId: dashboardTeam.teamId } : 'device')}
           gateway={cloud?.gateway ?? null}
           myId={accountId ?? ''}
-          onRestoreGame={cloud?.engine ? id => cloud.engine!.restoreGame(id) : undefined} />
+          onRestoreGame={cloud?.engine ? id => cloud.engine!.restoreGame(id) : undefined}
+          online={(typeof navigator === 'undefined' || navigator.onLine !== false) && cloud?.snap?.phase !== 'offline'}
+          onManageStarted={cloud?.engine ? async (plan, operation: StartedScheduleOperation, newGameId) => {
+            const engine = cloud.engine!;
+            try {
+              const result = await engine.manageStartedSchedule(dashboardTeam.teamId, plan.id, operation, newGameId);
+              return result.ok ? null : result.reason;
+            } catch (e) {
+              return e instanceof Error ? e.message : String(e);
+            }
+          } : undefined} />
     : null;
   /** #116: after joining (Account or Home), open the team only for the sign-in that joined, and only once its team record is here. */
   const onJoined = async (teamId: string, message: (teamOnDevice: boolean) => string): Promise<boolean> => {

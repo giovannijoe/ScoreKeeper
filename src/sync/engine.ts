@@ -1225,6 +1225,17 @@ export class SyncEngine {
     this.nudge(0);
     return null;
   }
+  /** #125 (D-110): the Started card's audited action. The expected row version comes only from this account's sync records:
+   *  a row the Server has not confirmed is never guessed. Offline and Server refusals keep the existing plain reasons. */
+  async manageStartedSchedule(
+    teamId: string, planId: string,
+    operation: StartedScheduleOperation, newGameId?: string | null, mutationId?: string,
+  ): Promise<StartedScheduleCommand> {
+    this.assertAccount();
+    const expectedRowVersion = (await this.ctx.store.getRecords(this.ctx.userId, teamId)).get(`plan:${planId}`)?.rowVersion;
+    if (expectedRowVersion === undefined) return { ok: false, reason: 'Sync first: this scheduled game is not available yet.' };
+    return this.manageStartedScheduledGame(teamId, planId, expectedRowVersion, operation, newGameId, mutationId);
+  }
   /** #125 (D-110): remove or repoint a started scheduled game through the audited Server action. The Server decides; this maps its
    *  answer for the Started card. Offline is never queued: the mutation id makes an online retry of the same action safe. */
   async manageStartedScheduledGame(

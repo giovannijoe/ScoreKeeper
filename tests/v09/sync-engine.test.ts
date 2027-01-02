@@ -1422,6 +1422,28 @@ test('v1.3.4 (#125, Requirement 36): the engine removes and repoints a started s
   assert.equal(w.cloud.scheduled.get('t-ms')?.get('plan-ms')?.started_game_id, 'g-ms-target', 'a refused role changed nothing');
 });
 
+test('v1.3.4 (#125): the Started-card convenience action uses the synced scheduled-game row version', async () => {
+  const w = world();
+  const a = w.device(w.owner, 'ms-ui-a'), b = w.device(w.mate, 'ms-ui-b');
+  await a.engine.shareTeam(team('t-ms-ui'));
+  await invite(w, a, 't-ms-ui', w.mate, 'co_captain');
+  const plan = { opponent: 'Menu Owls', date: '2026-06-01', time: '', side: 'away' as const, profileId: 'seed-generic', profileVersion: 1, lineup: [], bench: [], notAttending: [] };
+  assert.ok((await a.ctx.gateway.saveScheduledGame('t-ms-ui', 'plan-ui', 0, plan)).ok);
+  const config = { ...newGame('g-ms-ui').config, id: 'g-ms-ui', opponent: 'Menu Owls', date: '2026-06-01', side: 'away' as const };
+  assert.ok((await a.ctx.gateway.startScheduledGame('t-ms-ui', 'plan-ui', 'dev-a', config)).ok);
+  await b.engine.syncNow();
+  assert.equal((await b.ctx.store.getRecords(b.ctx.userId, 't-ms-ui')).get('plan:plan-ui')?.rowVersion, 2, 'the started row version is confirmed by sync');
+
+  const missing = await b.engine.manageStartedSchedule('t-ms-ui', 'plan-not-synced', 'remove');
+  assert.deepEqual(missing, { ok: false, reason: 'Sync first: this scheduled game is not available yet.' });
+  assert.equal(w.cloud.scheduled.get('t-ms-ui')?.get('plan-not-synced'), undefined, 'the missing local row never reaches the Server');
+
+  const removed = await b.engine.manageStartedSchedule('t-ms-ui', 'plan-ui', 'remove', null, '12500000-0000-4000-8000-0000000000e3');
+  assert.ok(removed.ok, removed.ok ? undefined : removed.reason);
+  assert.equal(removed.ok && removed.rowVersion, 3);
+  assert.ok(w.cloud.scheduled.get('t-ms-ui')?.get('plan-ui')?.deleted_at, 'the convenience action delegates the audited remove');
+});
+
 // #149 (WP-10, D-111): Keep my game authority and automatic discard retry.
 const KEEP_SCORER_MESSAGE = 'Only a Captain or Co-Captain can keep this version as a separate game. Your version stays on this device, and you can download it.';
 
