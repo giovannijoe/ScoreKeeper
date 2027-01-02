@@ -2,7 +2,7 @@
 inclusion: always
 ---
 # Kiro Web environment
-These rules apply only when the session runs in Kiro Web. The IDE on Giovanni's Mac keeps the local toolchain in `project-state.md`. The Web sandbox has no Docker, Colima, Supabase CLI or `psql`, and its default Node may be 24. Both are covered here and in D-107.
+These rules apply only when the session runs in Kiro Web. The IDE on Giovanni's Mac keeps the local toolchain in `project-state.md`. The Web sandbox has no Docker, Colima, Supabase CLI or `psql`, and its default Node may be 24. Both are covered here and in D-108.
 
 ## Start a session
 1. Select the repository's Node 22 and install dependencies once:
@@ -22,7 +22,7 @@ GraphQL pass-through is unavailable. `gh issue view`, `gh project`, `gh pr view`
 Set `GH_REPO=giovannijoe/ScoreKeeper` or pass `--repo giovannijoe/ScoreKeeper` to other `gh` commands. `gh run list/view`, `gh workflow run`, milestones and labels use REST and remain available. Projects v2 fields, marking a PR ready and merging stay in the GitHub UI or the IDE. `scripts/ops/gh-set-status.sh`, `merge-release.sh` and the Project migration scripts do not run in Web. Typed approvals for merge, tag, deploy and baselines are unchanged; Web must never use its repository token to bypass them.
 
 ## Database work in Web
-There is no local database gate in Web. For a migration, RLS policy, trigger, database function or rollback change, push the branch and dispatch `ci.yml` with `scripts/ops/web-gh.sh ci-dispatch --ref <branch>`. The CI `database` job, including pgTAP, real-stack contract tests, the rollback proof and the clean migration apply, is the gate (D-107). Do not request review or call the work validated until that job is green. Read its result once with `scripts/ops/ci-status.sh` or the Actions log. The IDE still runs `scripts/ops/local-db-test.sh --reset --contract` before review.
+There is no local database gate in Web. For a migration, RLS policy, trigger, database function or rollback change, push the branch and dispatch `ci.yml` with `scripts/ops/web-gh.sh ci-dispatch --ref <branch>`. The CI `database` job, including pgTAP, real-stack contract tests, the rollback proof and the clean migration apply, is the gate (D-108). Do not request review or call the work validated until that job is green. Read its result once with `scripts/ops/ci-status.sh` or the Actions log. The IDE still runs `scripts/ops/local-db-test.sh --reset --contract` before review.
 
 ## Secrets and state
 - Never ask for or paste a database URL, Cloudflare token, service-role key or other credential into chat or a repository file. Cloud and database credentials stay in GitHub Actions secrets.
