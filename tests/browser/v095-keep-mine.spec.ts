@@ -65,7 +65,7 @@ test.describe('Keep my game', () => {
     await a.context.close(); await b.context.close();
   });
 
-  test('a Scorer can keep their game, leaving the old cloud game for a Captain', async ({ browser }) => {
+  test('a Scorer gets no Keep my game, sees why, and keeps Download and Use the cloud game', async ({ browser }) => {
     const ownerEmail = email('owner'), scorerEmail = email('scorer'), team = 'Scorer Keep Team';
     const owner = await device(browser), scorer = await device(browser);
     await allow(owner.page, ownerEmail);
@@ -102,15 +102,18 @@ test.describe('Keep my game', () => {
     await openAccount(scorer.page);
     const conflicts = scorer.page.getByRole('region', { name: 'Conflicts' });
     await expect(conflicts).toBeVisible();
+    await expect(conflicts.getByRole('button', { name: 'Keep my game' })).toHaveCount(0);
+    await expect(conflicts).toContainText('Only a Captain or Co-Captain can keep this version as a separate game. Your version stays on this device, and you can download it.');
+    const download = conflicts.getByRole('button', { name: 'Download my version' });
+    await expect(download).toBeVisible();
+    await expect(conflicts.getByRole('button', { name: 'Use the cloud game' })).toBeVisible();
     const downloads: string[] = [];
     scorer.page.on('download', d => downloads.push(d.suggestedFilename()));
     scorer.page.on('dialog', d => void d.accept());
-    await conflicts.getByRole('button', { name: 'Keep my game' }).click();
-    await expect.poll(() => downloads.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
-    await expect.poll(() => activeId(scorer.page), { timeout: 30_000 }).not.toBe(oldId);
+    await download.click();
+    await expect.poll(() => downloads.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
     const after = await gameRow(owner.page, oldId);
     expect(after?.discarded_at).toBeNull();
-    await expect(pill(scorer.page)).toHaveText('Cloud Saved', { timeout: 30_000 });
     await owner.context.close(); await scorer.context.close();
   });
 });

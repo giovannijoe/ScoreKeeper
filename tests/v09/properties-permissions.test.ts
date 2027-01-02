@@ -200,7 +200,7 @@ test('Property 5: client capabilities equal server decisions (Requirements 9.1-9
       assert.deepEqual(caps, {
         view: true, score: true, editRoster: true, schedule: true,
         manageMembers: false, assignCaptains: false, deleteTeam: false, transfer: false, access: false, restoreGames: false,
-        manageStartedSchedule: false,
+        manageStartedSchedule: false, keepMyGame: false,
       });
       assert.equal(cloud.calls, 0, 'a Device_Team capability decision makes no Server call');
     }),

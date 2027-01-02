@@ -5,6 +5,9 @@
 import { hasRole } from './gateway.ts';
 import type { CloudGameRow, Role } from './gateway.ts';
 
+/** #149 (D-111): the exact Scorer explanation used by Account & sync and the engine refusal. */
+export const KEEP_MY_GAME_SCORER_MESSAGE = 'Only a Captain or Co-Captain can keep this version as a separate game. Your version stays on this device, and you can download it.';
+
 export interface TeamCapabilityInput {
   /** The account's Team_Role in this team; null for a non-member or a Device_Team. */
   role?: Role | null;
@@ -25,6 +28,9 @@ export interface TeamCapabilities {
   schedule: boolean;
   /** Remove or repoint a started scheduled-game row through the audited Server action (Co-Captain; never a Device_Team, #125 D-110). */
   manageStartedSchedule: boolean;
+  /** Keep a Conflict's local log as a separate cloud game, then discard the original for the team (Captain or Co-Captain).
+   *  #149 (D-111): an app rule only, not a Server permission boundary: the Server still lets a Scorer create games. */
+  keepMyGame: boolean;
   /** Invite, change and remove Co-Captains, Scorers and Viewers (Captain). */
   manageMembers: boolean;
   /** Invite, promote, demote or remove a Captain (Owner only, Q-17). */
@@ -42,6 +48,7 @@ export interface TeamCapabilities {
 const NOTHING: TeamCapabilities = {
   view: false, score: false, editRoster: false, schedule: false, manageMembers: false,
   assignCaptains: false, deleteTeam: false, transfer: false, access: false, restoreGames: false, manageStartedSchedule: false,
+  keepMyGame: false,
 };
 
 /**
@@ -61,6 +68,8 @@ export function teamCapabilities({ role, isOwner = false, deviceOnly = false }: 
     editRoster: hasRole(role, 'co_captain'),
     schedule: hasRole(role, 'co_captain'),
     manageStartedSchedule: hasRole(role, 'co_captain'),
+    // #149 (D-111): app rule for Keep my game; the Server's create_game still allows a Scorer, so this is not a security boundary.
+    keepMyGame: hasRole(role, 'co_captain'),
     manageMembers: captain,
     // Owner powers come from ownership alone (the Server also keeps the Owner a Captain).
     assignCaptains: isOwner,

@@ -25,7 +25,7 @@ import type { GameState } from '../domain/types.ts';
 import { backupJson } from '../domain/export.ts';
 import type { GameTeamBinding } from '../storage/persistence.ts';
 import { conflictExportJson, mayExportSharedTeam } from '../storage/scopedAccess.ts';
-import { teamCapabilities } from '../sync/permissions.ts';
+import { KEEP_MY_GAME_SCORER_MESSAGE, teamCapabilities } from '../sync/permissions.ts';
 import { roleLinkRefusal } from '../domain/preparedGame.ts';
 import { Dialog } from './Dialog.tsx';
 import { SyncDetails } from './SyncDetails.tsx';
@@ -659,14 +659,15 @@ export function AccountSync({ cloud, teams, activeId, focusGame, busy, onBack, o
     {gateway && <LeagueAdminPanel gateway={gateway} busy={working || busy} teams={snap?.teams ?? []} onOpenTeam={onOpenTeam} onChanged={() => engine?.nudge(0)} />}
     {snap && visibleConflicts.length > 0 && <section className="panel" aria-label="Conflicts"><h3>Conflicts</h3>
       <p className="muted">Nothing was overwritten. Choose what to keep; you can download your version while you have team access.{visibleConflicts.some(c => !c.gameId && c.teamId) ? ` ${KEEP_HELP}` : ''}</p>
-      <ul className="summary-list">{visibleConflicts.map(c => { const localId = conflictLocalGameId(c) ?? c.gameId; const g = visibleGames.find(x => x.gameId === localId) ?? visibleGames.find(x => x.gameId === c.gameId); const t = snap.teams.find(x => x.teamId === c.teamId); return <li key={c.id}>
+      <ul className="summary-list">{visibleConflicts.map(c => { const localId = conflictLocalGameId(c) ?? c.gameId; const g = visibleGames.find(x => x.gameId === localId) ?? visibleGames.find(x => x.gameId === c.gameId); const t = snap.teams.find(x => x.teamId === c.teamId); const caps = teamCapabilities({ role: gameTeamRole(c.teamId) }); return <li key={c.id}>
         <strong>{c.gameId ? (g?.label ?? conflictGameLabel(c) ?? 'A game') : `Team ${t?.name ?? ''}`}</strong> · {CASE_TEXT[c.case] ?? c.case}
-        {c.case === 'C7' && hasRole(gameTeamRole(c.teamId), 'scorer') && ' Keep my game publishes this scorebook as a new team game.'}
+        {c.case === 'C7' && caps.keepMyGame && ' Keep my game publishes this scorebook as a new team game.'}
+        {c.gameId && caps.score && !caps.keepMyGame && ` ${KEEP_MY_GAME_SCORER_MESSAGE}`}
         <div className="button-row">
           <button className="secondary small" onClick={() => void run(async () => await downloadConflict(c, g?.label ?? t?.name ?? 'conflict') ? 'Your version was saved as a file. Nothing else changed: the Conflict is still open.' : noAccess, c.id)}>Download my version</button>
           {/* D-77: a game discarded for the team has no team copy to use; Download my version and Keep my game stay. */}
           {c.gameId && snap.index?.get(c.gameId)?.lifecycle !== 'discarded' && <button className="secondary small" disabled={working || busy} onClick={() => { if (window.confirm('Use the cloud game on this device? Your version is downloaded first.')) void resolveGame(c); }}>Use the cloud game</button>}
-          {c.gameId && hasRole(gameTeamRole(c.teamId), 'scorer') && <button className="secondary small" disabled={working || busy} onClick={() => void keepMyGame(c)}>Keep my game</button>}
+          {c.gameId && caps.keepMyGame && <button className="secondary small" disabled={working || busy} onClick={() => void keepMyGame(c)}>Keep my game</button>}
           {c.case === 'C10' && c.gameId && g && hasRole(gameTeamRole(c.teamId), 'scorer') && (gameTeamRole(c.teamId) === 'owner' || g.scorer === 'this-device') && <button className="secondary small" disabled={working} onClick={() => { if (window.confirm('Re-send this device\'s plays to the cloud? Only plays after the point the cloud still has are sent.')) void run(async () => { const s = await engineGame(cloud, c.gameId!); return s ? (await engine!.resend(c.gameId!, s.state)) ?? 'Re-sent. The game is Cloud Saved.' : 'This game is no longer on this device.'; }, c.id); }}>Re-send from this device</button>}
           {!c.gameId && c.teamId && <button className="secondary small" disabled={working || !engine} onClick={() => void run(async () => await downloadConflict(c, t?.name ?? 'team') ? engine!.useCloudTeam(c.teamId!) : noAccess, c.id)}>Use the cloud team</button>}
           {!c.gameId && c.teamId && canEditRoster(t?.role) && <button className="secondary small" disabled={working || !engine} onClick={() => { if (window.confirm(KEEP_CONFIRM)) void keepMine(c.teamId!, t?.name ?? 'team', c.id); }}>Keep my team</button>}

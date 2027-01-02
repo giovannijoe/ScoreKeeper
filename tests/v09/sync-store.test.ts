@@ -52,6 +52,20 @@ test('record sync state, conflict copies and the cloud cache are kept per user; 
 });
 
 
+test('#149: Keep my game retry records are account-scoped and cleared only for their account', async () => {
+  const retryStore = new SyncStore('keep-game-retry-account-scope');
+  const retry = { conflictId: 'c1', gameId: 'g1', teamId: 't1', createdAt: '2027-01-02T00:00:00.000Z' };
+  assert.equal(await retryStore.getKeepGameRetry('account-a'), null);
+  await retryStore.setKeepGameRetry('account-a', retry);
+  assert.deepEqual(await retryStore.getKeepGameRetry('account-a'), retry);
+  assert.equal(await retryStore.getKeepGameRetry('account-b'), null, 'another account never reads the record');
+  await retryStore.clearKeepGameRetry('account-b');
+  assert.deepEqual(await retryStore.getKeepGameRetry('account-a'), retry, 'another account cannot clear it');
+  await retryStore.clearKeepGameRetry('account-a');
+  assert.equal(await retryStore.getKeepGameRetry('account-a'), null);
+  assert.equal(await retryStore.getKeepGameRetry('account-b'), null);
+});
+
 test('a slower older membership response cannot undo a known downgrade or omission', async () => {
   const store = new SyncStore('offline-roster-role-order');
   const old = await store.beginRosterRoleCheck('a'), latest = await store.beginRosterRoleCheck('a');

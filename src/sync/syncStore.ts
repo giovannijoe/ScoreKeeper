@@ -19,6 +19,13 @@ export interface ConflictCopy {
   /** The local version that could not be uploaded, as a normal game backup (or record JSON) the existing Restore can open. */
   json: string;
 }
+/** #149 (D-111): a failed Keep my game discard, retried automatically at each sync. Account-scoped through its meta key. */
+export interface KeepGameRetry {
+  conflictId: string;
+  gameId: string;
+  teamId: string;
+  createdAt: string;
+}
 /** The local game id inside a conflict backup. A scheduling-race Conflict points at the other cloud game, so this can differ from gameId. */
 export function conflictLocalGameId(c: Pick<ConflictCopy, 'json'>): string | null {
   try { const id = JSON.parse(c.json)?.config?.id; return typeof id === 'string' && id ? id : null; }
@@ -241,6 +248,18 @@ export class SyncStore {
   }
   async listConflicts(userId: string): Promise<ConflictCopy[]> { return (await this.all<ConflictCopy>('conflicts')).filter(c => c.userId === userId).sort((a, b) => a.createdAt.localeCompare(b.createdAt)); }
   removeConflict(id: string): Promise<void> { return this.del('conflicts', id); }
+
+  // ---- Keep my game retry (#149, D-111): one account-scoped meta record; the IndexedDB schema is unchanged ----
+  /** Read only this account's key. Another account's retry record is never visible here. */
+  async getKeepGameRetry(userId: string): Promise<KeepGameRetry | null> {
+    return (await this.get<KeepGameRetry>('meta', `keep-game-retry:${userId}`)) ?? null;
+  }
+  setKeepGameRetry(userId: string, retry: KeepGameRetry): Promise<void> {
+    return this.put('meta', `keep-game-retry:${userId}`, retry);
+  }
+  clearKeepGameRetry(userId: string): Promise<void> {
+    return this.del('meta', `keep-game-retry:${userId}`);
+  }
 
   /** Legacy ownership uses only durable per-account acknowledgements and assignments. Cache IDs identify protected, unattributed copies. */
   async legacyGameRefs(): Promise<{ known: Set<string>; owners: Map<string, { userId: string; teamId: string } | null> }> {

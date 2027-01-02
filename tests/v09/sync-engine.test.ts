@@ -1421,3 +1421,160 @@ test('v1.3.4 (#125, Requirement 36): the engine removes and repoints a started s
   assert.match(denied.ok ? '' : denied.reason, /role/i, 'the Server refusal is put in plain words');
   assert.equal(w.cloud.scheduled.get('t-ms')?.get('plan-ms')?.started_game_id, 'g-ms-target', 'a refused role changed nothing');
 });
+
+// #149 (WP-10, D-111): Keep my game authority and automatic discard retry.
+const KEEP_SCORER_MESSAGE = 'Only a Captain or Co-Captain can keep this version as a separate game. Your version stays on this device, and you can download it.';
+
+/** A Scorer or Co-Captain loses a prepared-start race to the Captain's device, exactly as schedulingRace does for the Owner. */
+async function keepConflictFor(role: 'scorer' | 'co_captain') {
+  const w = world();
+  const a = w.device(w.mate, `keep-${role}-a`), b = w.device(w.owner, `keep-${role}-b`);
+  const teamId = `t-keep-${role}`, localId = `g-local-keep-${role}`, cloudId = `g-cloud-keep-${role}`;
+  const plan = { id: `plan-keep-${role}`, opponent: 'Owls', date: '2026-06-01', time: '18:30', side: 'away' as const, profileId: 'seed-generic', profileVersion: 1, lineup: ['p1'], bench: [], notAttending: [], status: 'scheduled' as const };
+  const t = { ...team(teamId), scheduledGames: [plan] };
+  await b.local.saveTeam(t);
+  assert.equal(await b.engine.shareTeam(t), null);
+  await invite(w, b, teamId, w.mate, role);
+  await a.engine.syncNow();
+  assert.equal(a.engine.role(teamId), role);
+
+  const localBase = scoreMore(newGame(localId), 2);
+  const local = { ...localBase, config: { ...localBase.config, opponent: 'Owls', date: '2026-06-01', side: 'away' as const } };
+  a.local.score(local);
+  await a.engine.assign(localId, teamId);
+  w.cloud.offline = true;
+  assert.deepEqual(await a.engine.startScheduledGame(teamId, plan.id, local.config), { kind: 'offline' });
+  w.cloud.offline = false;
+
+  const cloudBase = scoreMore(newGame(cloudId), 3);
+  const cloud = { ...cloudBase, config: { ...cloudBase.config, opponent: 'Owls', date: '2026-06-01', side: 'away' as const } };
+  b.local.score(cloud);
+  assert.deepEqual(await b.engine.startScheduledGame(teamId, plan.id, cloud.config), { kind: 'cloud-saved' });
+  await a.engine.syncNow();
+  const conflict = a.engine.snapshot().conflicts.find(c => c.case === 'C6');
+  assert.ok(conflict, 'the losing device keeps a Conflict');
+  assert.equal(conflict.gameId, cloudId);
+  assert.equal(conflictLocalGameId(conflict), localId);
+  return { w, a, b, teamId, localId, cloudId, conflict, local };
+}
+
+test('#149: engine.keepMyGame refuses a Scorer with no upload, Conflict change or discard', async () => {
+  const { w, a, localId, cloudId, conflict, local } = await keepConflictFor('scorer');
+  const mine = await a.engine.conflictGameFile(conflict.id);
+  const theirs = await a.engine.cloudGameFile(cloudId);
+  assert.ok(mine && theirs);
+  const gameIds = [...w.cloud.games.keys()].sort();
+  const calls = w.cloud.calls;
+  const refused = await a.engine.keepMyGame(conflict.id, mine, theirs, false);
+  assert.equal(refused, KEEP_SCORER_MESSAGE);
+  assert.equal(w.cloud.calls, calls, 'the refusal makes no cloud call');
+  assert.deepEqual([...w.cloud.games.keys()].sort(), gameIds, 'no new game was uploaded');
+  assert.deepEqual(await a.ctx.store.getConflict(a.ctx.userId, conflict.id), conflict, 'the Conflict is untouched');
+  assert.equal(w.cloud.games.get(cloudId)!.discarded_at, null, 'the original is not discarded');
+  assert.equal(a.local.game(localId)?.events.length, local.events.length, 'the local game is untouched');
+});
+
+test('#149: a Co-Captain may keep the game and discard the original through the app rule', async () => {
+  const { w, a, cloudId, conflict, local } = await keepConflictFor('co_captain');
+  const mine = await a.engine.conflictGameFile(conflict.id);
+  const theirs = await a.engine.cloudGameFile(cloudId);
+  assert.ok(mine && theirs);
+  const before = w.cloud.games.get(cloudId)!;
+  const kept = await a.engine.keepMyGame(conflict.id, mine, theirs, false, async state => { a.local.score(state); return true; });
+  if (typeof kept === 'string') assert.fail(kept);
+  assert.match(kept.state.config.id, /^kept-/);
+  assert.deepEqual(cloudState(w, kept.state.config.id).events.map(e => e.id), local.events.map(e => e.id));
+  assert.equal(w.cloud.games.get(cloudId)!.version, before.version, 'the original log is unchanged');
+  assert.equal(w.cloud.games.get(cloudId)!.head_hash, before.head_hash);
+  assert.ok(w.cloud.games.get(cloudId)!.discarded_at, 'the original is discarded for the team');
+  assert.equal(await a.ctx.store.getConflict(a.ctx.userId, conflict.id), null);
+  assert.equal(await a.ctx.store.getKeepGameRetry(a.ctx.userId), null, 'a successful discard needs no retry');
+});
+
+test('#149: a failed Keep my game discard writes an account retry that the next sync completes without user action', async () => {
+  const { w, a } = await schedulingRace();
+  const selected = a.engine.snapshot().conflicts.find(c => c.case === 'C6')!;
+  const mine = await a.engine.conflictGameFile(selected.id);
+  const theirs = await a.engine.cloudGameFile('g-other-race');
+  assert.ok(mine && theirs);
+  const discard = a.ctx.gateway.discardGame.bind(a.ctx.gateway);
+  let fail = true;
+  a.ctx.gateway.discardGame = async (...args) => {
+    if (fail) { fail = false; throw new GatewayError('unreachable', 'The cloud cannot be reached.'); }
+    return discard(...args);
+  };
+  const kept = await a.engine.keepMyGame(selected.id, mine, theirs, false, async state => { a.local.score(state); return true; });
+  if (typeof kept === 'string') assert.fail(kept);
+  assert.match(kept.message, /retry/i, 'the message says the app will retry');
+  assert.equal(w.cloud.games.get('g-other-race')!.discarded_at, null);
+  const retry = await a.ctx.store.getKeepGameRetry(a.ctx.userId);
+  assert.ok(retry);
+  assert.deepEqual(
+    { conflictId: retry.conflictId, gameId: retry.gameId, teamId: retry.teamId },
+    { conflictId: selected.id, gameId: 'g-other-race', teamId: 't-race' },
+  );
+  assert.equal(typeof retry.createdAt, 'string');
+
+  a.ctx.gateway.discardGame = discard;
+  await a.engine.syncNow();
+  assert.ok(w.cloud.games.get('g-other-race')!.discarded_at, 'the next sync discards the original');
+  assert.equal(await a.ctx.store.getKeepGameRetry(a.ctx.userId), null, 'success clears the retry record');
+  assert.equal(a.engine.snapshot().index?.get('g-other-race')?.lifecycle, 'discarded', 'the in-memory row reflects the discard now');
+});
+
+test('#149: no account reads or retries another account\'s Keep my game retry record', async () => {
+  const w = world();
+  const a = w.device(w.owner, 'keep-isolation-a');
+  await a.engine.shareTeam(team('t-keep-isolation'));
+  const s = scoreMore(newGame('g-keep-isolation'), 2);
+  a.local.score(s);
+  await a.engine.assign('g-keep-isolation', 't-keep-isolation');
+  await a.engine.syncNow();
+  const other = { conflictId: 'other-conflict', gameId: 'g-keep-isolation', teamId: 't-keep-isolation', createdAt: NOW };
+  await a.ctx.store.setKeepGameRetry(w.mate.id, other);
+  const discard = a.ctx.gateway.discardGame.bind(a.ctx.gateway);
+  let calls = 0;
+  a.ctx.gateway.discardGame = async (...args) => { calls++; return discard(...args); };
+  await a.engine.syncNow();
+  assert.equal(calls, 0, 'this engine never retries another account\'s record');
+  assert.deepEqual(await a.ctx.store.getKeepGameRetry(w.mate.id), other, 'the other account\'s record is untouched');
+  assert.equal(await a.ctx.store.getKeepGameRetry(a.ctx.userId), null);
+  assert.equal(w.cloud.games.get('g-keep-isolation')!.discarded_at, null);
+});
+
+test('#149: a Keep my game retry clears when the original is already discarded', async () => {
+  const w = world();
+  const a = w.device(w.owner, 'keep-discarded-a');
+  await a.engine.shareTeam(team('t-keep-discarded'));
+  const s = scoreMore(newGame('g-keep-discarded'), 2);
+  a.local.score(s);
+  await a.engine.assign('g-keep-discarded', 't-keep-discarded');
+  await a.engine.syncNow();
+  const version = w.cloud.games.get('g-keep-discarded')!.version;
+  assert.ok((await a.ctx.gateway.discardGame('g-keep-discarded', version)).ok);
+  await a.ctx.store.setKeepGameRetry(a.ctx.userId, { conflictId: 'c-discarded', gameId: 'g-keep-discarded', teamId: 't-keep-discarded', createdAt: NOW });
+  await a.engine.syncNow();
+  assert.equal(await a.ctx.store.getKeepGameRetry(a.ctx.userId), null);
+});
+
+test('#149: a Keep my game retry clears when the role/capability is lost or the Server refuses FORBIDDEN', async () => {
+  const scorer = await keepConflictFor('scorer');
+  await scorer.a.ctx.store.setKeepGameRetry(scorer.a.ctx.userId, {
+    conflictId: scorer.conflict.id, gameId: scorer.cloudId, teamId: scorer.teamId, createdAt: NOW,
+  });
+  const scorerDiscard = scorer.a.ctx.gateway.discardGame.bind(scorer.a.ctx.gateway);
+  let scorerCalls = 0;
+  scorer.a.ctx.gateway.discardGame = async (...args) => { scorerCalls++; return scorerDiscard(...args); };
+  await scorer.a.engine.syncNow();
+  assert.equal(scorerCalls, 0, 'a Scorer has no capability, so there is nothing to retry');
+  assert.equal(await scorer.a.ctx.store.getKeepGameRetry(scorer.a.ctx.userId), null, 'the lost capability clears the record');
+
+  const co = await keepConflictFor('co_captain');
+  await co.a.ctx.store.setKeepGameRetry(co.a.ctx.userId, {
+    conflictId: co.conflict.id, gameId: co.cloudId, teamId: co.teamId, createdAt: NOW,
+  });
+  co.a.ctx.gateway.discardGame = async () => { throw new GatewayError('forbidden', 'FORBIDDEN', 403); };
+  await co.a.engine.syncNow();
+  assert.equal(await co.a.ctx.store.getKeepGameRetry(co.a.ctx.userId), null, 'a Server FORBIDDEN clears the record');
+  assert.equal(co.w.cloud.games.get(co.cloudId)!.discarded_at, null, 'the refused discard changed nothing');
+});

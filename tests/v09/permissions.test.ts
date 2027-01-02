@@ -8,11 +8,13 @@ import type { Role } from '../../src/sync/gateway.ts';
 const NONE: TeamCapabilities = {
   view: false, score: false, editRoster: false, schedule: false, manageMembers: false,
   assignCaptains: false, deleteTeam: false, transfer: false, access: false, restoreGames: false, manageStartedSchedule: false,
+  keepMyGame: false,
 };
 const VIEWER: TeamCapabilities = { ...NONE, view: true };
 const SCORER: TeamCapabilities = { ...VIEWER, score: true };
 // #125 (D-110): removing or repointing a started scheduled game is the same Co-Captain+ level as scheduling.
-const CO_CAPTAIN: TeamCapabilities = { ...SCORER, editRoster: true, schedule: true, manageStartedSchedule: true };
+// #149 (D-111): Keep my game is an app rule for Captain/Co-Captain only, not a Server permission boundary.
+const CO_CAPTAIN: TeamCapabilities = { ...SCORER, editRoster: true, schedule: true, manageStartedSchedule: true, keepMyGame: true };
 // #85 (D-25, D-94 (4)): restoring a team-discarded game, and its preview, is a Captain action.
 const CAPTAIN: TeamCapabilities = { ...CO_CAPTAIN, manageMembers: true, access: true, restoreGames: true };
 const OWNER: TeamCapabilities = { ...CAPTAIN, assignCaptains: true, deleteTeam: true, transfer: true };
@@ -64,6 +66,16 @@ test('a Device_Team offers every local roster, lineup, scheduling and scoring ac
   // The role is irrelevant for a team that exists only on this device.
   assert.deepEqual(teamCapabilities({ deviceOnly: true }), expected);
   assert.deepEqual(teamCapabilities({ role: 'owner', isOwner: true, deviceOnly: true }), expected);
+});
+// #149 (D-111): Keep my game is an app rule, not a Server permission boundary. A Scorer keeps Download/Use cloud.
+test('#149: Keep my game is offered only to a cloud Captain or Co-Captain', () => {
+  assert.equal(teamCapabilities({}).keepMyGame, false);
+  assert.equal(teamCapabilities({ role: null }).keepMyGame, false);
+  assert.equal(teamCapabilities({ role: 'viewer' }).keepMyGame, false);
+  assert.equal(teamCapabilities({ role: 'scorer' }).keepMyGame, false);
+  assert.equal(teamCapabilities({ role: 'co_captain' }).keepMyGame, true);
+  assert.equal(teamCapabilities({ role: 'owner' }).keepMyGame, true);
+  assert.equal(teamCapabilities({ deviceOnly: true }).keepMyGame, false, 'a Device_Team has no cloud original to discard');
 });
 // #84 (WP-3b): one discard capability for every path (Stats → Games, the post-game box score, Game ⋯). Each path renders
 // gameDiscard's answer, so the same role and copy state always get the same action, or the same reason it is unavailable.
