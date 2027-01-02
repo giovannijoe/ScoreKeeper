@@ -2,13 +2,16 @@
 
 **Status: approved by Giovanni 2026-12-30 (D-101). Requirements, design and tasks approved.** Written directly, without Kiro's spec workflow, so the folder has no `.config.kiro` (D-101). See `design.md` and `tasks.md`.
 
+**Wave 5 amendment: recorded 2026-12-31 (D-109 to D-114); Giovanni approves this amendment by merging the docs-only PR.** It adds WP-9, WP-10 and WP-8c in `v1.3.4` to `v1.3.6`.
+
 ## Introduction
 
-v1.3.x carries reconciliation Waves 4 and 5 (D-83, D-85). It has three parts:
+v1.3.x carries reconciliation Waves 4 and 5 (D-83, D-85). It has three original parts plus the Wave 5 amendment:
 
 - **WP-4:** a cloud team's games and season come from its cloud record.
 - **WP-6:** one read-only Game page per game.
 - **WP-7:** one team screen, predictable Back, and a reliable return to scoring.
+- **Wave 5:** WP-9 and WP-10 ship in `v1.3.4`, WP-8c during a game ships in `v1.3.5`, and WP-8c at Setup ships in `v1.3.6`, in number order after `v1.3.3` (D-109).
 
 The release lives on `feature/v1.3.x`, with versioned sub-branches (D-90). The navigation choices were decided on 2026-12-30 (D-91 to D-96), and every layout change follows the design guidelines (D-96). Screen text never says "plan" (D-97), and Last 5 follows the date played and the optional scheduled-game time (D-98, D-99).
 
@@ -45,13 +48,22 @@ Each test names its requirement. WP-4 tests, unit tests and property tests are w
 | [#71](https://github.com/giovannijoe/ScoreKeeper/issues/71) | | WP-7 | Remove the duplicate Quick links panel. Requirement 23 |
 | [#131](https://github.com/giovannijoe/ScoreKeeper/issues/131) | | WP-7 | A signed-in account without League Admin creates a team on this device (NEW-12). Requirement 25 |
 | [#133](https://github.com/giovannijoe/ScoreKeeper/issues/133) | | Any | Screen text says "scheduled game", never "plan" (D-97). Requirement 33 |
+| [#147](https://github.com/giovannijoe/ScoreKeeper/issues/147) | NEW-13 | WP-9 | Only live, unstarted scheduled games count toward the 200 limit (D-110). Requirement 35 |
+| [#125](https://github.com/giovannijoe/ScoreKeeper/issues/125) | | WP-9 | Remove or repoint a started scheduled game through an audited Co-Captain+ action (D-110). Requirement 36 |
+| [#86](https://github.com/giovannijoe/ScoreKeeper/issues/86) | | WP-9 | Cloud game events are never purged; Discarded games stay restorable (D-110, D-94 (4)). Requirement 37 |
+| [#149](https://github.com/giovannijoe/ScoreKeeper/issues/149) | NEW-15 | WP-10 | Temporary PD-8 rule: Keep my game for Captains and Co-Captains, with automatic retry of a failed discard (D-111). Requirement 38 |
+| [#148](https://github.com/giovannijoe/ScoreKeeper/issues/148) | NEW-14 | WP-10 | Every Take over confirmation says when the last play reached the team (D-111). Requirement 39 |
+| [#50](https://github.com/giovannijoe/ScoreKeeper/issues/50) | B-226 | WP-8c | Charge a team-only absent auto-out as PA 1, AB 1, H 0, credit only (D-112). Requirement 40 |
+| [#57](https://github.com/giovannijoe/ScoreKeeper/issues/57) | B-232 | WP-8c | Add a roster or typed player during a game, including roster-name matching and allowed batting spots (D-113). Requirement 41 |
+| [#127](https://github.com/giovannijoe/ScoreKeeper/issues/127) | | WP-8c | Same-day Roll Previous Lineup source, choice and final-order carry-forward (D-114). Requirement 42 |
+| [#77](https://github.com/giovannijoe/ScoreKeeper/issues/77) | | WP-8c | Saved lineups keep the batting order only; today's bench is chosen at Setup (D-114). Requirement 43 |
 
 **Deferred, with the decision that defers each:**
 - A member list for every role, and invitation history: WP-5b, #44 and #75, which wait for PD-7 (D-94 (3)).
 - The team screen for guests: a later spec (D-94 (1)).
-- Permanent deletion of discarded games: #86 (D-77, D-94 (4)).
-- Removing or repointing a started scheduled game: WP-9, #125 (D-88).
-- Lineup carry-forward and in-game additions: WP-8c (#57, #50, #77, #127). Player identity: WP-8b (#58, #56). Conflict authority: WP-10. All later, per D-85.
+- Player identity and call-up statistics: WP-8b (#56's duplicate-ID alias action, #58 and D-73). #56's roster-name matching moves into #57 (D-113); only the alias action stays in WP-8b.
+- Keep my game alternates: #150, with no milestone and Status Deferred. The temporary D-111 rule ships in v1.3.4; the later design adds at most one badge and one optional decision.
+- Changing a past auto-out to a hit: #151, with no milestone and Status Deferred (D-112).
 - Team-defined seasons: #88.
 
 ### Decisions implemented
@@ -71,6 +83,12 @@ Each test names its requirement. WP-4 tests, unit tests and property tests are w
 | D-106 | Unfinished games read "In progress" everywhere; the team's Games list is "In progress", not "Live" |
 | D-98, D-99 | Last 5 and the team's game order follow the date played, newest first; only the optional scheduled-game time breaks a tie; recorded timestamps are never used |
 | D-100 | #69: the "On this device only" label and the confirmed "Add this game to <team>" |
+| D-109 | Wave 5 scope: WP-9 and WP-10 in v1.3.4, WP-8c in v1.3.5 and v1.3.6, in number order after v1.3.3; amends D-83's scope and the Deferred list |
+| D-110 | PD-12 option A: the 200 limit counts only live, unstarted scheduled games; audited remove/repoint for a started scheduled game; no cloud event purge; no Upcoming date cut-off |
+| D-111 | Temporary PD-8: Keep my game for Captains and Co-Captains, automatic discard retry, Scorer keeps Download/Use cloud; NEW-14 last-play time in every Take over confirmation |
+| D-112 | #50 auto-out credit: PA 1, AB 1, H 0 only, appended and undone in order; pending credit uses `statResolve`; auto-out to a hit stays deferred |
+| D-113 | #57 in-game and Setup additions, allowed spots, roster matching, same-ID Call-up, new event types; amends D-86 for additions; WP-8b keeps aliases and D-73 |
+| D-114 | #127 same-day Roll Previous Lineup source, choice and final-order carry-forward; #77 saved lineups keep batting order only, replacing D-12 (F3) |
 | D-25, D-27, D-40, D-61, D-77 | Unchanged unless the rows above say otherwise |
 
 ### Open points for review before approval
@@ -496,6 +514,136 @@ Source: #133; D-97.
 1. User-visible text and accessible names SHALL say "scheduled game" and never use the word "plan". Setup's button SHALL read "Edit the scheduled game", and the mismatch message SHALL end "or edit the scheduled game." [W1]
 2. New text in this release SHALL follow the same rule. Internal names in code, decisions and audits SHALL be unchanged.
 
+### Part E. Wave 5: schedule lifecycle, conflict authority and participation (WP-9, WP-10, WP-8c)
+
+### Requirement 34: Wave 5 scope, order and release gates
+
+Source: D-109, D-90, D-85, D-83, D-108; NEW-16; `release-process.md`.
+
+#### Acceptance Criteria
+
+1. `v1.3.4` SHALL contain WP-9 and WP-10; `v1.3.5` SHALL contain WP-8c's during-game work; `v1.3.6` SHALL contain WP-8c's Setup work. Each SHALL merge into `feature/v1.3.x` in number order after `v1.3.3` (D-90). [REL1]
+2. Tasks that touch the team screen (Games → Started card, Roster) SHALL wait until `v1.3.3` has merged into `feature/v1.3.x`. That merge SHALL be brought in by a merge commit, never by rebase. [REL2]
+3. Every server rule SHALL ship in one task with its pgTAP tests, fake gateway, contract cases and `permissions.ts` mirror, with tests first, and SHALL pass `scripts/ops/local-db-test.sh --reset --contract` before review. In Kiro Web, the CI `database` job is that gate (D-108). [REL3]
+4. Each sub-release SHALL close with CI through `scripts/ops`, an independent review of at most two rounds, Giovanni's typed visual approval (D-58, D-96), `deploy-dev.sh`, `project-state.md` and issue handoffs. [REL4]
+5. New event types SHALL be added to `append_game_events` and SHALL have an older-build refusal test (NEW-16). No task in this amendment starts before the amended spec is approved by merge. [REL5]
+
+### Requirement 35: The schedule limit counts only live, unstarted scheduled games
+
+Source: #147 (NEW-13); D-110 (PD-12 option A).
+
+#### Acceptance Criteria
+
+1. The 200-per-team count in `save_scheduled_game` SHALL include only rows with `status = 'scheduled'` and `deleted_at is null`. The function signature and all other behaviour SHALL stay unchanged. [QUOTA1]
+2. 200 started or soft-deleted rows SHALL still allow a new scheduled game. [QUOTA2]
+3. 200 live, unstarted rows SHALL refuse a 201st with `QUOTA`. [QUOTA3]
+4. Editing an existing scheduled game SHALL remain unaffected by the count. [QUOTA4]
+5. The fake gateway SHALL apply the same rule, with pgTAP and contract cases run against the real stack or the Web CI database job. [QUOTA5]
+6. Upcoming SHALL get no date cut-off: D-95 (2) already marks past-dated scheduled games "Not started". [QUOTA6]
+
+### Requirement 36: Remove or repoint a started scheduled game through an audited action
+
+Source: #125; D-110; `authorization.md`.
+
+#### Acceptance Criteria
+
+1. The RPC SHALL require Co-Captain or above, the expected scheduled-game row version and a retry-safe mutation ID. A retry of the same mutation SHALL return its original result without a second write. [SCHED1]
+2. "Remove" SHALL soft-delete only the started scheduled-game row. The linked game, its plays and every other scheduled game SHALL remain untouched. [SCHED2]
+3. "Repoint" SHALL require a target game of the same team that is not discarded and is not the started game of another live scheduled game. The old and new game IDs SHALL be written to `private.audit`. [SCHED3]
+4. Scorer, Viewer and non-member calls SHALL be refused. pgTAP SHALL cover role refusals, invalid targets, the audit row and unchanged games and events. [SCHED4]
+5. The gateway method, fake gateway rule, contract cases, engine method and `permissions.ts` capability SHALL mirror the Server. Offline, both actions SHALL be unavailable with a plain reason because the audited Server action is required. [SCHED5]
+6. For Co-Captains and above, the Started card SHALL offer a ⋯ menu with "Remove from schedule" and "Link to a different game". Remove SHALL confirm "The game and its plays stay in the team's games." Link SHALL list that date's games first. All wording SHALL follow D-97, and `docs/ux/design-system.md` SHALL be updated. [SCHED6]
+
+### Requirement 37: Cloud game events are never purged
+
+Source: #86; D-110; D-94 (4); D-77.
+
+#### Acceptance Criteria
+
+1. No Wave 5 task SHALL add a purge or automatic deletion of cloud games or game events. Append-only event rows and hash chains SHALL remain unchanged. [RET1]
+2. Discarded games SHALL stay retained and restorable by a Captain under the team's Games, as D-94 (4) requires. #86 SHALL close with the v1.3.x release rather than introduce a delete path. [RET2]
+
+### Requirement 38: Temporary Keep my game authority and automatic retry
+
+Source: #149 (NEW-15); D-111 (PD-8, temporary), changing D-36 for Scorers.
+
+#### Acceptance Criteria
+
+1. `permissions.ts` SHALL expose a Keep my game capability that is true only for a Captain (role `owner`) or Co-Captain. Cloud.tsx SHALL use it for both the action and the C7 explanation. This is an app rule, not a Server permission boundary. [KEEP1]
+2. A Scorer SHALL keep Download my version and Use the cloud game where a usable cloud game exists, and SHALL see: "Only a Captain or Co-Captain can keep this version as a separate game. Your version stays on this device, and you can download it." The C7 discarded-game exception in D-77 remains. [KEEP2]
+3. `engine.keepMyGame` SHALL refuse without the capability. For an allowed caller it SHALL discard the original game for the team. A failed discard SHALL write an account-scoped local retry record; each sync SHALL retry and clear it when the original is discarded or the role is lost. [KEEP3]
+4. No account SHALL retry another account's record. The "season totals can count both" message SHALL be removed. [KEEP4]
+5. Tests SHALL prove a Scorer gets no Keep my game, a Co-Captain does, a failed discard succeeds at the next sync without user action, and retry records are account-scoped. [KEEP5]
+6. The deferred alternate design (#150) SHALL add at most one badge and one optional decision, with no approval queues, push notifications, automatic merging or comparison screens. [KEEP6]
+
+### Requirement 39: Every Take over confirmation names the last play the team received
+
+Source: #148 (NEW-14); D-111.
+
+#### Acceptance Criteria
+
+1. Every Take over confirmation SHALL use one shared helper and include: "The scoring device's last play reached the team at <time>. Plays it recorded after that will not be added. They stay on that device, where they can be downloaded." [TAKE1]
+2. The time SHALL be the last accepted event's `game_events.received_at`. `games.updated_at` SHALL NOT be used unless it changes only when plays are accepted; authority changes, discard and reopen currently change it too. [TAKE2]
+3. When the time is unknown, including offline without the fact, the time sentence SHALL be omitted without inventing a time. [TAKE3]
+4. Tests SHALL cover the Score/Scoring elsewhere, Account & sync and Game page confirmation paths, known and unknown times, and an authority change that must not alter the displayed play time. [TAKE4]
+
+### Requirement 40: Charge a past team-only absent auto-out to the player
+
+Source: #50; D-112; D-72; D-57; `domain-rules.md`.
+
+#### Acceptance Criteria
+
+1. The league's auto-out SHALL remain the default with no prompt, and "He's here · bat now" SHALL override it before the out. [AO1]
+2. After later plays, the auto-out's Scorebook line SHALL offer one confirmed action, with an optional note, that appends a correction charging that player PA 1, AB 1, H 0. Outs, bases, score, fence counts and every other player's line SHALL remain unchanged. [AO2]
+3. The correction SHALL be available only through the scoring holder's scoring path. A Final cloud game SHALL be reopened first, as in D-72. The new event type SHALL be refused by an older build. [AO3]
+4. The correction SHALL be undone in order through the existing LIFO `undo`, and the game SHALL remain Final when it was Final. [AO4]
+5. For an auto-out with pending credit, the same Scorebook action SHALL resolve the existing pending fields through `statResolve`; it SHALL NOT append a second credit. [AO5]
+6. Changing an auto-out to a hit SHALL remain deferred to #151. [AO6]
+7. `docs/project/domain-rules.md` SHALL state the credit rule with D-112. [AO7]
+8. Tests SHALL include a team-only auto-out followed by 54 plays where only the player's line changes, undo, a pending auto-out resolved through `statResolve`, and an older build refusing the game. [AO8]
+
+### Requirement 41: Add a player during a game or at Setup
+
+Source: #57; D-113, amending D-86 for additions; #56's matching; SK-08, D-70; NEW-16.
+
+#### Acceptance Criteria
+
+1. "Add a player" during a game SHALL accept a roster player not in today's game or a typed name. A typed name SHALL offer a roster match first, ignoring case and then using a first-name match. A roster match SHALL keep that roster player ID. [ADD1]
+2. The default insertion spot SHALL be the bottom. Before every slot has had a turn, the scorer MAY instead insert at any position from the due batter through the bottom, so no slot that has batted changes place. With slots 1 to 4 batted and slot 5 due in a 10-slot order, positions before slots 5 through 10, or last, SHALL be offered; a position between slots 2 and 3 SHALL NOT. [ADD2]
+3. Once every slot has actually had a turn, only the bottom SHALL be offered, with one line: "This depends on the league rule; the umpire decides." A plate appearance, a skip or an auto-out counts as a turn (D-86). The addition SHALL be recorded, never blocked, and the note SHALL NOT appear before every current slot has had a turn. [ADD3]
+4. The added player SHALL NOT be added to the team roster automatically. Roster → Add player SHALL later let a Co-Captain or above add that same player ID as a Call-up (SK-08, D-70). [ADD4]
+5. At Setup, before the game starts, a new player SHALL be placeable anywhere, including leadoff. Setup SHALL use the same roster-name matching for typed players. [ADD5]
+6. A late arrival already in the order SHALL still move only as D-86 allows: down one spot, or to the bottom. [ADD6]
+7. New event types SHALL add a player to the game's bench and insert a batting slot at a position. The game roster, box score, game files and season SHALL include added players, grouped by player ID per D-70. Older builds SHALL refuse games containing the new events. [ADD7]
+8. Tests SHALL cover the slot example, after-turnover bottom-only behaviour and note, an unfinished plate appearance, coed category, undo and identical replay. [ADD8]
+9. Duplicate-ID merging (#56's alias action) and call-up statistics (#58, D-73) SHALL stay in WP-8b. [ADD9]
+10. Manage lineup, Setup and Roster changes SHALL follow the touch-target and accessibility rules and update `docs/ux/design-system.md`. [ADD10]
+
+### Requirement 42: Roll Previous Lineup uses only an earlier same-day game
+
+Source: #127; D-114, a same-day exception to D-99; D-105; D-70; `domain-rules.md`.
+
+#### Acceptance Criteria
+
+1. The source candidates SHALL be Final games on the target game's date only, from the team's record by team ID, whether this device or another device scored them, using the D-105 sync cache plus this device's games. A previous day's game SHALL never be offered. [ROLL1]
+2. The default source SHALL be the most recently finished eligible game. For two candidates that both have a scheduled time, the later scheduled time SHALL win. Otherwise the later game-end time SHALL win, with game ID breaking a tie. The end time SHALL come from the accepted log's final active event timestamp. For three or more candidates, scheduled time SHALL be primary only when every candidate has one; otherwise end time SHALL be primary, giving a deterministic order. [ROLL2]
+3. The preview SHALL name the source game's opponent and score. With two or more eligible finished games that day, it SHALL offer "Use a different game from today". With no finished game earlier that day, Roll SHALL not be offered and the screen SHALL say why. [ROLL3]
+4. The source's final order SHALL carry forward substitutes who finished in a slot and late arrivals and call-ups who batted. Bench players who never played SHALL be dropped. A call-up SHALL keep the same player ID (#56). [ROLL4]
+5. Tests SHALL cover a doubleheader with and without times, a tripleheader, a previous-day game never offered, game 1 scored on another device, and an unfinished game 1. [ROLL5]
+6. `docs/project/domain-rules.md` SHALL state the same-day source and carry-forward rule with D-114. [ROLL6]
+
+### Requirement 43: Saved lineups keep the batting order only
+
+Source: #77; D-114, replacing D-12 (F3) for saved lineups.
+
+#### Acceptance Criteria
+
+1. Saving a default or named lineup SHALL save its batting order and an empty bench. Existing saved lineups SHALL load without their old bench. [SAVE1]
+2. Applying a saved lineup SHALL put roster players who are not in that order under "Not attending today"; they SHALL NOT be added to the bench automatically. Setup SHALL offer "Add to bench" for them. [SAVE2]
+3. A scheduled game SHALL keep its prepared bench from the scheduled game, unchanged by this rule. [SAVE3]
+4. No server change SHALL be needed: `lineup_presets` keeps its `bench` column, `teams.default_lineup` keeps its JSON shape, and the client saves both benches empty. [SAVE4]
+5. Existing D-12 (F3) tests SHALL be updated with this issue and cite D-114, keeping every unrelated assertion. [SAVE5]
+
 ## D-84 compliance
 
 
@@ -504,6 +652,14 @@ Source: #133; D-97.
 | Cloud-first, offline resilient | The cloud record is authoritative for team seasons (1.1 to 1.4, 3.1, 3.2). Local saves come first, and scoring never waits: viewing never writes the Scoring_Slot (8.1), and Return to scoring works offline (26.3). The Game_Page works offline for held games (13.2). Guest and device-only games stay local (2.1, 12.1, 25.3) | [Game page](design.md#game-page-requirements-6-to-8-10-to-13-15-16), [Team record and season](design.md#team-record-and-season-wp-4-requirements-1-to-5), [Return to scoring and Home](design.md#return-to-scoring-and-home-requirements-26-to-29) | G1, G4, G7, G8, R1; pilot check 12 (#123); tasks [B4, B5](tasks.md#b-v131-wp-6-game-page-82-55), [C2, C3, C8](tasks.md#c-v132-wp-4-team-season-68-69-121-122-123-124-132), [D7](tasks.md#d-v133-wp-7-team-screen-home-and-return-to-scoring-70-72-85-71-131) |
 | One entity, one consistent experience | One Game_Page per game ID from every entry point (7.1, 7.2). One Team_Screen from every signed-in path (18.1, 21.1). One game file (15.1). The same actions for the same role from the Capability_Mirror (10.1). The same season on every device (1.3). Back returns to the origin (9.1, 20.1) | [Routes and Back](design.md#routes-and-back-requirements-6-9-17-20), [Game page](design.md#game-page-requirements-6-to-8-10-to-13-15-16), [Team screen](design.md#team-screen-requirements-18-to-25-14), [Authorization and the capability mirror](design.md#authorization-and-the-capability-mirror) | G2, G5, G10, S1, S4, R4; tasks [B2, B3, B6, B8](tasks.md#b-v131-wp-6-game-page-82-55), [C2](tasks.md#c-v132-wp-4-team-season-68-69-121-122-123-124-132), [D2, D3, D6, D9](tasks.md#d-v133-wp-7-team-screen-home-and-return-to-scoring-70-72-85-71-131) |
 | Minimum user intervention | Plain screen words, with no internal terms (33.1). No prompt when viewing or returning (13.4, 26.3). Hidden sections explain themselves (19.1). A removed download stays removed (13.1). Adding a device-only game is the one meaningful decision, confirmed in plain language (4.3) | [Game page](design.md#game-page-requirements-6-to-8-10-to-13-15-16), [Team screen](design.md#team-screen-requirements-18-to-25-14), [Team record and season](design.md#team-record-and-season-wp-4-requirements-1-to-5) | G8, S2, R1, W1; tasks [A2](tasks.md#a-featurev13x-direct-commits), [B4](tasks.md#b-v131-wp-6-game-page-82-55), [C5](tasks.md#c-v132-wp-4-team-season-68-69-121-122-123-124-132), [D5, D7](tasks.md#d-v133-wp-7-team-screen-home-and-return-to-scoring-70-72-85-71-131) |
+
+### Wave 5 amendment (D-109 to D-114)
+
+| Principle | Acceptance | Design | Verification |
+|---|---|---|---|
+| Cloud-first, offline resilient | The Server owns schedule writes, acceptance and permissions (35.1, 36.1 to 36.5, 38.3). Local scoring still saves first and works offline; schedule lifecycle actions explain why they need the Server (36.5), and a failed discard retries without asking (38.3). Device-only and guest games are unchanged | [Wave 5 design](design.md#wave-5--wp-9-wp-10-wp-8c) | QUOTA1 to QUOTA5, SCHED1 to SCHED5, KEEP2 to KEEP5, TAKE2 to TAKE4; tasks 2 to 5 |
+| One entity, one consistent experience | The schedule and Roll source use the team ID and the team's record (36.3, 42.1). Keep my game, Take over and the Started card use the same capabilities and text from every entry point (36.6, 38.1, 39.1). Player IDs stay stable across game, roster and season (41.4, 41.7) | [Wave 5 design](design.md#wave-5--wp-9-wp-10-wp-8c) | SCHED3, SCHED6, KEEP1, TAKE1, ADD1, ADD4, ROLL1, ROLL4; tasks 3 to 6, 8 to 11 |
+| Minimum user intervention | A failed discard retries at each sync (38.3). Additions are recorded rather than blocked (41.3), and only meaningful choices ask: remove/repoint confirmation, Keep my game, auto-out credit, spot choice and same-day source choice | [Wave 5 design](design.md#wave-5--wp-9-wp-10-wp-8c) | KEEP3, KEEP4, ADD2, ADD3, AO2, ROLL3; tasks 4, 6 to 12 |
 
 ## Verification map: red-first browser tests
 
@@ -538,3 +694,20 @@ Source: #133; D-97.
 | R6 | 29 | `v13x-return-to-scoring.spec.ts` | Rule profiles is reachable only from Setup; Join a team only on Account |
 
 G4 (property test), the criteria marked "with the design", and the WP-4 tests are written with `design.md` and `tasks.md`.
+
+## Wave 5 verification map
+
+Tests are written first in the named task. Unit and property tests are local; browser and visual suites run in CI.
+
+| Test IDs | Requirement | Tests and task |
+|---|---|---|
+| REL1 to REL5 | 34 | Task prerequisites and release gates; `scripts/ops/local-db-test.sh --reset --contract` or the Web CI `database` job |
+| QUOTA1 to QUOTA6 | 35 | `supabase/tests/database/15_v134_schedule_lifecycle.test.sql`, fake gateway and `tests/v09/contract.ts`; task 2 |
+| SCHED1 to SCHED6 | 36 | The same pgTAP/contract files, `tests/v09/permissions.test.ts`, `properties-permissions.test.ts`, and the Started-card browser cases; tasks 3 and 6 |
+| RET1, RET2 | 37 | Migration review and Discarded-games regression cases; tasks 2, 3 and 6 |
+| KEEP1 to KEEP6 | 38 | `tests/v09/permissions.test.ts`, `properties-permissions.test.ts`, `sync-engine.test.ts`, and `cloud-conflict.spec.ts`; task 4 |
+| TAKE1 to TAKE4 | 39 | Shared confirmation helper unit tests and `cloud-conflict.spec.ts` / Game page browser cases; task 5 |
+| AO1 to AO8 | 40 | `tests/v09/b221-lineup-changes.test.ts` or a new auto-out credit test, pgTAP/contract cases, Scorebook browser cases and an older-build replay check; task 7 |
+| ADD1 to ADD10 | 41 | Lineup engine tests, pgTAP/contract cases, Manage lineup/Setup/Roster browser cases; tasks 8 to 10 |
+| ROLL1 to ROLL6 | 42 | `tests/v09/rolling-lineup.test.ts` and `rolling-lineup.spec.ts`; task 11 |
+| SAVE1 to SAVE5 | 43 | Saved-lineup unit and Setup browser cases, including the cloud `save_preset` payload with an empty bench; task 12 |

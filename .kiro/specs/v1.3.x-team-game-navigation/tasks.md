@@ -2,6 +2,8 @@
 
 **Status: approved by Giovanni 2026-12-30 (D-101).** Implements `requirements.md` and `design.md` in this folder (D-101).
 
+**Wave 5 amendment: recorded 2026-12-31 (D-109 to D-114); Giovanni approves this amendment by merging the docs-only PR.** Tasks 2 to 12 are planned, not started.
+
 ## Conventions
 
 - Each task names the tests it adds or changes and the acceptance criteria it satisfies (`_Requirements: 6.1, 9.2_`). Tests come before or with the code, never after the PR.
@@ -326,3 +328,54 @@ Each sub-branch releases in this order. The exact approval phrases are in `relea
     - update `project-state.md` and record any decisions;
     - set the issues to Done and close the `v1.3.x` milestone.
   - _Requirements: 32.2_
+
+## Wave 5 — `v1.3.4` to `v1.3.6` (Tasks 2 to 12; not started)
+
+Every server rule ships in one task with its pgTAP tests, fake gateway (`src/sync/fakeGateway.ts`), contract cases and a `permissions.ts` mirror, and passes `scripts/ops/local-db-test.sh --reset --contract` before review. In Kiro Web, the CI `database` job is the gate (D-108). Write tests first. Tasks that touch the team screen (Games → Started card, Roster) wait until `v1.3.3` has merged into `feature/v1.3.x`; bring it in by merge commit, never by rebase. Each sub-release closes per `release-process.md`: CI through `scripts/ops`, independent review (at most two rounds), Giovanni's typed visual approval (D-58, D-96), `deploy-dev.sh`, `project-state.md`, handoffs.
+
+- [ ] **Task 2 (`v1.3.4`, NEW-13, #147).** In a new migration, create or replace the latest `save_scheduled_game` with the same body, except that the 200-limit count uses `status = 'scheduled'` and `deleted_at is null`. Apply the same rule in the fake gateway. pgTAP: 200 started or deleted rows still accept a new scheduled game; 200 live rows are refused with `QUOTA`; editing an existing scheduled game is unaffected.
+  - Prerequisite: the Wave 5 spec PR is merged (D-109 to D-114), `v1.3.3` is merged into `feature/v1.3.x`, and `v1.3.4` is created from it.
+  - _Requirements: 34.3, 35.1 to 35.6_
+
+- [ ] **Task 3 (#125).** An RPC requiring `co_captain`, with the expected row version and a retry-safe mutation ID. Remove soft-deletes the started row. Repoint requires a target of the same team that is not discarded and not the started game of another live scheduled game. Write a `private.audit` entry with the old and new game IDs; games and events are untouched. Add the gateway method, the fake gateway rule, contract cases, an engine method and a `permissions.ts` capability with its mirror test. pgTAP covers the role refusals, invalid targets, the audit row and unchanged games.
+  - Prerequisite: Task 2 on the same `v1.3.4` branch; D-110.
+  - _Requirements: 34.3, 36.1 to 36.5_
+
+- [ ] **Task 4 (WP-10, #149).** A `permissions.ts` capability for Captain (role `owner`) or Co-Captain. Cloud.tsx uses it for Keep my game and the C7 line. A Scorer sees: "Only a Captain or Co-Captain can keep this version as a separate game. Your version stays on this device, and you can download it." `engine.keepMyGame` refuses without the capability. A failed discard writes an account-scoped local retry record, retried at each sync and cleared when the original is discarded or the role is lost. Remove the "season totals can count both" message. Tests: a Scorer gets no Keep my game; a Co-Captain does; a failed discard succeeds at the next sync; no account retries another account's record.
+  - Prerequisite: Task 2 on the `v1.3.4` branch; D-111. No Server migration; this is an app rule and local retry.
+  - _Requirements: 38.1 to 38.6_
+
+- [ ] **Task 5 (NEW-14, #148).** One shared helper for every Take over confirmation (both in Account & sync, and the Game page): "The scoring device's last play reached the team at <time>. Plays it recorded after that will not be added. They stay on that device, where they can be downloaded." Use `updated_at` only if it changes solely when plays are accepted; otherwise use the last accepted event's time. Leave out the time sentence when the time is unknown.
+  - Prerequisite: Task 2 on the `v1.3.4` branch; D-111. Use the last accepted event's `received_at`, as `games.updated_at` also changes on authority, discard and reopen actions.
+  - _Requirements: 39.1 to 39.4_
+
+- [ ] **Task 6 (after `v1.3.3` merges; closes `v1.3.4`).** A ⋯ menu on the Started card for Co-Captains and above, from the capability. "Remove from schedule" confirms with "The game and its plays stay in the team's games." "Link to a different game" lists that date's games first. Offline, both items are disabled with a reason. Wording follows D-97 ("scheduled game", never "plan"). Update `docs/ux/design-system.md`.
+  - Prerequisite: Tasks 2 to 5, and `v1.3.3` merged into `feature/v1.3.x` by merge commit, never rebase.
+  - Close `v1.3.4`: PR and CI, independent review (maximum two rounds), typed visual approval, `deploy-dev.sh`, device acceptance, exact "Merge v1.3.4" approval and merge, then `project-state.md` and handoffs.
+  - _Requirements: 30.1 to 30.8, 34.2, 34.4, 36.5, 36.6_
+
+- [ ] **Task 7 (`v1.3.5`, #50).** A new event type that charges one auto-out as PA 1, AB 1, H 0, allowed for the scoring holder (a Final cloud game is reopened first, as in D-72). Add the button to the auto-out's Scorebook line (`Panels.tsx`). A migration adds the type to `c_types` in `append_game_events`. Add the D-112 row to `docs/project/domain-rules.md` (recorded with this amendment; verify it against the implementation). Tests: a team-only auto-out followed by 54 plays, where only the player's line changes, undo works and the game stays Final; a pending auto-out resolves through `statResolve`; an older build refuses the game.
+  - Prerequisite: Task 6 and the `v1.3.4` merge; create `v1.3.5`; D-112.
+  - _Requirements: 34.3, 34.5, 40.1 to 40.8_
+
+- [ ] **Task 8 (#57, engine and server).** New event types to add a player to the game's bench (a roster ID, or a typed player with a new ID, name, number and category) and to insert a slot at a position. Keep `lineupAdd` as is and use the new insert event for every addition `lineupAdd` would refuse. Allowed spots follow Decision 5 (D-113). The game roster, box score, files and season include added players, grouped per D-70. Extend the `v1.3.5` migration. Tests: the slot example, the after-turnover bottom-only case with its note, an unfinished plate appearance, coed category, undo, identical replay.
+  - Prerequisite: Task 7 on the `v1.3.5` branch; it extends the same migration; D-113.
+  - _Requirements: 34.3, 34.5, 41.1 to 41.4, 41.6 to 41.9_
+
+- [ ] **Task 9 (#57, UI).** "Add a player" in Manage lineup, with roster players not in the game and a typed name (roster match first, ignoring case, first-name match). "Bat at the bottom" is the default and "Choose a spot" shows only allowed spots. Setup uses the same matching for players typed in for today. Follow the touch-target and accessibility rules; update `docs/ux/design-system.md`.
+  - Prerequisite: Task 8 on the `v1.3.5` branch, so the new engine events and replay are available.
+  - _Requirements: 30.1 to 30.8, 41.1 to 41.3, 41.5, 41.10_
+
+- [ ] **Task 10 (after `v1.3.3` merges; closes `v1.3.5`).** Roster → Add player shows Co-Captains and above the players added in the team's games who are not on the roster. "Add to roster" adds them as a Call-up with the same ID. Then run live pilot check 12 (doubleheader with a late arrival).
+  - Prerequisite: Task 9, and `v1.3.3` merged into `feature/v1.3.x` by merge commit, never rebase. Record the WP-8c pilot scenario separately from the existing season scenario also numbered 12 in `tests/pilot/plan.ts`.
+  - Close `v1.3.5`: PR and CI, independent review (maximum two rounds), typed visual approval, `deploy-dev.sh`, device acceptance, exact "Merge v1.3.5" approval and merge, then `project-state.md` and handoffs.
+  - _Requirements: 34.2, 34.4, 41.4, 41.10_
+
+- [ ] **Task 11 (`v1.3.6`, #127).** Change `previousFinal` (or its v1.3.x replacement) to follow Decision 6 (D-114), using the team's record by team ID (the D-105 sync cache plus this device's games) and returning every candidate. Build the preview and the choice. Add a `domain-rules.md` row (recorded with this amendment; verify it against the implementation). Tests: doubleheader with and without times, a tripleheader, the previous day never offered, game 1 scored on another device, an unfinished game 1.
+  - Prerequisite: Task 10 and the `v1.3.5` merge; create `v1.3.6`; D-114.
+  - _Requirements: 42.1 to 42.6_
+
+- [ ] **Task 12 (closes `v1.3.6`, #77).** Apply Decision 6's saved-lineup rule (D-114). Tests: a saved lineup with a bench loads with an empty bench; roster players not in the order go under Not attending today; the cloud save sends an empty bench. Update the existing D-12 (F3) tests with this issue and cite the new D- row.
+  - Prerequisite: Task 11 on the `v1.3.6` branch.
+  - Close `v1.3.6`: PR and CI, independent review (maximum two rounds), typed visual approval, `deploy-dev.sh`, device acceptance, exact "Merge v1.3.6" approval and merge, then `project-state.md` and handoffs. Leave the final `feature/v1.3.x` → `main` release to R-main.
+  - _Requirements: 34.4, 43.1 to 43.5_
