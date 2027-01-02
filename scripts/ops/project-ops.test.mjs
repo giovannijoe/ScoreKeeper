@@ -24,11 +24,21 @@ const [domain, command] = args;
 const value = flag => args[args.indexOf(flag) + 1];
 const write = data => console.log(JSON.stringify(data));
 const save = () => fs.writeFileSync(file, JSON.stringify(state));
+if (domain === 'project' && args.includes('--owner') && value('--owner') !== '@me') {
+  console.error('Expected the authenticated user as the Project owner');
+  process.exit(1);
+}
 if (domain === 'auth') {
   console.error("  - Token scopes: '" + state.scope + "'");
+} else if (domain === 'api') {
+  console.log(state.viewer ?? 'giovannijoe');
 } else if (domain === 'issue') {
   write({ url: args[2] });
 } else if (command === 'view') {
+  if (state.viewError) {
+    console.error(state.viewError);
+    process.exit(1);
+  }
   write({ title: 'Diamond Ledger', id: 'project-test' });
 } else if (command === 'field-list') {
   if (args.includes('--jq')) {
@@ -153,5 +163,24 @@ test('stops when the credential only has read scope', () => {
   assert.equal(result.status, 1);
   assert.equal(result.report.phase, 'preflight');
   assert.match(result.report.error, /does not list the project scope/);
+  assert.deepEqual(result.state.writes, []);
+});
+
+test('rejects another token owner before writing', () => {
+  const state = fixture();
+  state.viewer = 'other-account';
+  const result = execute(state);
+  assert.equal(result.status, 1);
+  assert.match(result.report.error, /must belong to giovannijoe/);
+  assert.deepEqual(result.state.writes, []);
+});
+
+test('preserves the reason for a lookup failure only in the encrypted report', () => {
+  const state = fixture();
+  state.viewError = 'Private lookup error, credential: test-token';
+  const result = execute(state);
+  assert.equal(result.status, 1);
+  assert.match(result.report.error, /Private lookup error, credential: \[redacted\]/);
+  assert.doesNotMatch(result.report.error, /test-token/);
   assert.deepEqual(result.state.writes, []);
 });

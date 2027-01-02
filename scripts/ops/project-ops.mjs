@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const repo = 'giovannijoe/ScoreKeeper';
-const projectArgs = ['1', '--owner', 'giovannijoe', '--format', 'json'];
+const owner = 'giovannijoe';
+const projectArgs = ['1', '--owner', '@me', '--format', 'json'];
 const fieldTypes = new Map([
   ['Status', 'ProjectV2SingleSelectField'],
   ['Priority', 'ProjectV2SingleSelectField'],
@@ -20,7 +21,12 @@ const issueUrl = issue => `https://github.com/${repo}/issues/${issue}`;
 // Never pass private API output, CLI arguments, or tool diagnostics into public CI logs.
 function run(command, args, failure, input) {
   const result = spawnSync(command, args, { input, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
-  if (result.status !== 0) throw new Error(failure);
+  if (result.status !== 0) {
+    // Capture CLI errors for the encrypted report only. The public error names the phase.
+    let details = result.stderr?.trim() || result.error?.message || '';
+    if (process.env.GH_TOKEN) details = details.replaceAll(process.env.GH_TOKEN, '[redacted]');
+    throw new Error(details ? `${failure}\n${details.slice(0, 1500)}` : failure);
+  }
   return result.stdout + (command === 'gh' && args[0] === 'auth' ? result.stderr : '');
 }
 
@@ -110,6 +116,9 @@ function updateProject(input, report) {
   const auth = run('gh', ['auth', 'status', '--hostname', 'github.com'], 'GitHub rejected the Project credential.');
   const scopes = auth.match(/Token scopes:\s*([^\n]+)/)?.[1].split(',').map(scope => scope.trim().replace(/^'|'$/g, ''));
   if (!scopes?.includes('project')) throw new Error('gh auth status does not list the project scope.');
+  const viewer = run('gh', ['api', '--hostname', 'github.com', 'user', '--jq', '.login'], 'Could not verify the Project credential owner.').trim();
+  if (viewer !== owner) throw new Error(`The Project credential must belong to ${owner}.`);
+  process.env.SK_PROJECT_OWNER = '@me';
   const project = ghJson(['project', 'view', ...projectArgs]);
   if (project.title !== 'Diamond Ledger' || !project.id) throw new Error('Could not identify the Diamond Ledger Project.');
   const { fields, totalCount } = ghJson(['project', 'field-list', ...projectArgs, '--limit', '500']);
