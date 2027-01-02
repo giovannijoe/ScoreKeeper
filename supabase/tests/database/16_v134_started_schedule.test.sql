@@ -85,7 +85,8 @@ select is(public.manage_started_scheduled_game('t125', 'plan-remove', 2, 'remove
           'true', '9 a Co-Captain removes a started scheduled game');
 select is((select row_version from public.scheduled_games where team_id = 't125' and plan_id = 'plan-remove'),
           3::bigint, '10 remove increments the row version once');
-select is((select concat_ws('|', status, started_game_id, deleted_at is not null) from public.scheduled_games where team_id = 't125' and plan_id = 'plan-remove'),
+select is((select concat_ws('|', status, started_game_id, (deleted_at is not null)::text)
+             from public.scheduled_games where team_id = 't125' and plan_id = 'plan-remove'),
           'started|g-remove|true', '11 only the started row is soft-deleted; its game link stays');
 select is(
   public.manage_started_scheduled_game('t125', 'plan-remove', 2, 'remove', null, '12500000-0000-4000-8000-0000000000a1'::uuid),
