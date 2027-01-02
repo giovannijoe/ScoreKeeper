@@ -164,6 +164,8 @@ export class SyncEngine {
   private listeners = new Set<(s: SyncSnapshot) => void>();
   private failures = 0; private timer: ReturnType<typeof setTimeout> | null = null; private timerAt = 0; private running: Promise<void> | null = null; private again = false;
   private stopped = true; private inFlight = new Set<string>(); private problems = new Map<string, string>();
+  /** #125 review: one logical Started action in flight per account/mutation, so a duplicate submit cannot miss the Server's replay. */
+  private startedScheduleInFlight = new Map<string, Promise<StartedScheduleCommand>>();
   private rows = new Map<string, CloudGameRow>(); private roles = new Map<string, { name: string; role: Role; isOwner: boolean }>();
   private roleCheckedAt = -Infinity;
   /** #99: true once a pull has read the team lists in this session; before that the index reads the cached lists. */
@@ -1243,12 +1245,32 @@ export class SyncEngine {
     return this.manageStartedScheduledGame(teamId, planId, expectedRowVersion, operation, newGameId, retryMutationId);
   }
   /** #125 (D-110): remove or repoint a started scheduled game through the audited Server action. The Server decides; this maps its
-   *  answer for the Started card. Offline is never queued: the mutation id makes an online retry of the same action safe. */
+   *  answer for the Started card. Offline is never queued: the mutation id makes an online retry of the same action safe.
+   *  #125 review: a duplicate submit while the first request is in flight shares its promise. The Server's replay row is only
+   *  visible after the first commits, so letting both callers reach it can make the second read the new row version and report a
+   *  false conflict. */
   async manageStartedScheduledGame(
     teamId: string, planId: string, expectedRowVersion: number,
     operation: StartedScheduleOperation, newGameId?: string | null, mutationId?: string,
   ): Promise<StartedScheduleCommand> {
     this.assertAccount();
+    const id = mutationId ?? stableMutationId(
+      this.ctx.userId, 'manage_started_scheduled_game', teamId, planId, operation, newGameId ?? '',
+    );
+    const key = `${this.ctx.userId}|${id}`;
+    const existing = this.startedScheduleInFlight.get(key);
+    if (existing) return existing;
+    const pending = this.sendStartedSchedule(teamId, planId, expectedRowVersion, operation, newGameId, mutationId);
+    this.startedScheduleInFlight.set(key, pending);
+    try { return await pending; }
+    finally {
+      if (this.startedScheduleInFlight.get(key) === pending) this.startedScheduleInFlight.delete(key);
+    }
+  }
+  private async sendStartedSchedule(
+    teamId: string, planId: string, expectedRowVersion: number,
+    operation: StartedScheduleOperation, newGameId?: string | null, mutationId?: string,
+  ): Promise<StartedScheduleCommand> {
     try {
       const r = await this.ctx.gateway.manageStartedScheduledGame(teamId, planId, expectedRowVersion, operation, newGameId ?? null, mutationId);
       if (!r.ok) {

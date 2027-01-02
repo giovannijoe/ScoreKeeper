@@ -418,6 +418,9 @@ export function TeamGames({ team, games, teamOf = () => null, timeOf, onOpenStat
   const [manageNote, setManageNote] = useState('');
   const [link, setLink] = useState<{ plan: ScheduledPlan; rows: CloudGameRow[] | null; problem: string } | null>(null);
   const [linkBusy, setLinkBusy] = useState(false);
+  // #125 review: Remove waits for its Server answer before another submission for the same scheduled game can start.
+  const [removing, setRemoving] = useState<ReadonlySet<string>>(new Set());
+  const removeInFlight = useRef(new Set<string>());
   const linkRequest = useRef(0);
   const offlineReasonId = useId();
   const apply = (next: Team, done?: () => void) => {
@@ -431,11 +434,18 @@ export function TeamGames({ team, games, teamOf = () => null, timeOf, onOpenStat
     catch (e) { return commandFailure(e); }
   };
   const removeStarted = async (p: ScheduledPlan) => {
-    if (!online) return;
-    setManageNote('');
-    if (!window.confirm("Remove this started scheduled game from the schedule? The game and its plays stay in the team's games.")) return;
-    const why = await manage(p, 'remove');
-    if (why) setManageNote(why);
+    if (!online || removeInFlight.current.has(p.id)) return;
+    removeInFlight.current.add(p.id);
+    setRemoving(current => new Set(current).add(p.id));
+    try {
+      setManageNote('');
+      if (!window.confirm("Remove this started scheduled game from the schedule? The game and its plays stay in the team's games.")) return;
+      const why = await manage(p, 'remove');
+      if (why) setManageNote(why);
+    } finally {
+      removeInFlight.current.delete(p.id);
+      setRemoving(current => { const next = new Set(current); next.delete(p.id); return next; });
+    }
   };
   const openLink = (p: ScheduledPlan) => {
     if (!online) return;
@@ -534,7 +544,7 @@ export function TeamGames({ team, games, teamOf = () => null, timeOf, onOpenStat
           ? <button type="button" className="secondary" onClick={() => onOpenGame(p.startedGameId!)}>{canResumeGame?.(p.startedGameId) ? 'Open game' : 'Follow'}</button>
           : canStart && onStartPlan && <button type="button" className="secondary" onClick={() => onStartPlan(p)}>Open game</button>}
         {canManageStarted && <RowMenu label={`Manage started game against ${p.opponent}`} icon="⋯">
-          <button type="button" className="menu-danger" disabled={!online} aria-describedby={online ? undefined : `${offlineReasonId}-${i}`} onClick={() => void removeStarted(p)}>Remove from schedule</button>
+          <button type="button" className="menu-danger" disabled={!online || removing.has(p.id)} aria-describedby={online ? undefined : `${offlineReasonId}-${i}`} onClick={() => void removeStarted(p)}>Remove from schedule</button>
           <button type="button" disabled={!online} aria-describedby={online ? undefined : `${offlineReasonId}-${i}`} onClick={() => openLink(p)}>Link to a different game</button>
           {!online && <p id={`${offlineReasonId}-${i}`} className="muted">{STARTED_SCHEDULE_OFFLINE}</p>}
         </RowMenu>}

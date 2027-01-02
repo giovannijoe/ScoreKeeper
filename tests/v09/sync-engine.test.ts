@@ -1422,6 +1422,40 @@ test('v1.3.4 (#125, Requirement 36): the engine removes and repoints a started s
   assert.equal(w.cloud.scheduled.get('t-ms')?.get('plan-ms')?.started_game_id, 'g-ms-target', 'a refused role changed nothing');
 });
 
+test('v1.3.4 review: overlapping Started removals with one mutation ID share one Server call', async () => {
+  const w = world();
+  const a = w.device(w.owner, 'ms-overlap-a'), b = w.device(w.mate, 'ms-overlap-b');
+  await a.engine.shareTeam(team('t-ms-overlap'));
+  await invite(w, a, 't-ms-overlap', w.mate, 'co_captain');
+  const plan = { opponent: 'Owls', date: '2026-06-01', time: '', side: 'away' as const, profileId: 'seed-generic', profileVersion: 1, lineup: [], bench: [], notAttending: [] };
+  assert.ok((await a.ctx.gateway.saveScheduledGame('t-ms-overlap', 'plan-ms-overlap', 0, plan)).ok);
+  const config = { ...newGame('g-ms-overlap').config, id: 'g-ms-overlap', opponent: 'Owls', date: '2026-06-01', side: 'away' as const };
+  assert.ok((await a.ctx.gateway.startScheduledGame('t-ms-overlap', 'plan-ms-overlap', 'dev-a', config)).ok);
+  await b.engine.syncNow();
+
+  const gateway = b.ctx.gateway, real = gateway.manageStartedScheduledGame.bind(gateway);
+  let calls = 0;
+  let release = () => {};
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let entered = () => {};
+  const firstCall = new Promise<void>(resolve => { entered = resolve; });
+  gateway.manageStartedScheduledGame = async (teamId, planId, expectedRowVersion, operation, newGameId, mutation) => {
+    calls++;
+    if (calls === 1) entered();
+    await gate;
+    return real(teamId, planId, expectedRowVersion, operation, newGameId, mutation);
+  };
+  const mutationId = '12500000-0000-4000-8000-0000000000f1';
+  const first = b.engine.manageStartedScheduledGame('t-ms-overlap', 'plan-ms-overlap', 2, 'remove', null, mutationId);
+  await firstCall;
+  const second = b.engine.manageStartedScheduledGame('t-ms-overlap', 'plan-ms-overlap', 2, 'remove', null, mutationId);
+  release();
+  const [one, two] = await Promise.all([first, second]);
+  assert.equal(calls, 1, 'the overlapping submission shares the in-flight Server call');
+  assert.deepEqual(two, one, 'both callers see the same confirmed result');
+  assert.ok(one.ok, one.ok ? undefined : one.reason);
+});
+
 test('v1.3.4 (#125): the Started-card convenience action uses the synced scheduled-game row version', async () => {
   const w = world();
   const a = w.device(w.owner, 'ms-ui-a'), b = w.device(w.mate, 'ms-ui-b');
