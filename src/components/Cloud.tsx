@@ -30,6 +30,7 @@ import { roleLinkRefusal } from '../domain/preparedGame.ts';
 import { Dialog } from './Dialog.tsx';
 import { SyncDetails } from './SyncDetails.tsx';
 import { JoinTeam } from './JoinTeam.tsx';
+import { confirmTakeOver } from '../sync/takeOver.ts';
 
 export interface CloudApi { auth: AuthClient; store: SyncStore; session: Session | null; membership: RosterRoleSnapshot | null; snap: SyncSnapshot | null; engine: SyncEngine | null; gateway: CloudGateway | null }
 
@@ -169,11 +170,9 @@ export function useScorerRole(gateway: CloudGateway | null | undefined, teamId: 
 }
 
 /** Who is scoring the open game, and what this user may do about it. Play buttons stay disabled unless this device holds it. */
-/** The take-over prompt in Score and on the Game page (one wording for one action). */
 /** The reopen prompt in Game info and on the Game page (D-104 (2)). */
 export const REOPEN_CONFIRM = 'Reopen this Final game for the team? A scorer can then claim it and record corrections. The reopening is recorded with your name.';
-export const TAKE_OVER_CONFIRM = 'Take over scoring on this device? Plays the other device has not uploaded yet will not be added automatically; they stay on that device as a conflict copy.';
-export function ScoringElsewhere({ game, role, isMe, scorerRole, busy, onBecome, onLoadNewer }: { game: GameSync; role: Role | null; isMe: boolean; scorerRole?: Role | null; busy: boolean; onBecome: (mode: 'claim' | 'take-over') => void; onLoadNewer: (() => void) | null }) {
+export function ScoringElsewhere({ game, role, isMe, scorerRole, busy, gateway = null, onBecome, onLoadNewer }: { game: GameSync; role: Role | null; isMe: boolean; scorerRole?: Role | null; busy: boolean; gateway?: CloudGateway | null; onBecome: (mode: 'claim' | 'take-over') => void; onLoadNewer: (() => void) | null }) {
   const final = game.row?.status === 'complete';   // v0.9.4 (B-106): a Final game is never claimed or taken over
   const canClaim = !final && game.scorer === 'nobody' && hasRole(role, 'scorer');
   // The server allows a take-over by the Captain, or by the same person from another device (take_over_scoring).
@@ -188,7 +187,7 @@ export function ScoringElsewhere({ game, role, isMe, scorerRole, busy, onBecome,
     <strong>Read-only · {game.scorer === 'nobody' ? 'Nobody is scoring this game.' : `Scoring: ${scorerName(isMe, scorerRole)}, on another device.`}</strong> {why}
     <div className="button-row">
       {canClaim && <button className="secondary small" disabled={busy} onClick={() => onBecome('claim')}>Score this game</button>}
-      {canTake && <button className="secondary small" disabled={busy} onClick={() => { if (window.confirm(TAKE_OVER_CONFIRM)) onBecome('take-over'); }}>Take over scoring</button>}
+      {canTake && <button className="secondary small" disabled={busy} onClick={() => { void (async () => { if (await confirmTakeOver(gateway, game.gameId)) onBecome('take-over'); })(); }}>Take over scoring</button>}
       {onLoadNewer && <button className="secondary small" disabled={busy} onClick={onLoadNewer}>Load newer copy</button>}
     </div></div>;
 }
@@ -696,7 +695,7 @@ export function AccountSync({ cloud, teams, activeId, focusGame, busy, onBack, o
             }, g.gameId)}>Download unsynced changes</button>}
             {g.scorer === 'this-device' && g.row && g.row.status !== 'complete' && g.unsynced === 0 && g.status === 'cloud-saved' && <button className="secondary small" disabled={working} onClick={() => void run(() => engine!.release(g.gameId).then(r => r ?? 'Scoring handed off. Another scorer can now score this game.'), g.gameId)}>Hand off scoring</button>}
             {g.scorer === 'nobody' && g.row?.status !== 'complete' && hasRole(engine?.role(g.teamId), 'scorer') && <button className="secondary small" disabled={working || busy} onClick={() => void become(g, 'claim')}>Score this game here</button>}
-            {g.scorer === 'other-device' && g.row?.status !== 'complete' && (engine?.role(g.teamId) === 'owner' || (hasRole(engine?.role(g.teamId), 'scorer') && g.row?.scorer_user_id === session.userId)) && <button className="secondary small" disabled={working || busy} onClick={() => { if (window.confirm('Take over scoring on this device? Plays the other device has not uploaded yet will not be added automatically.')) void become(g, 'take-over'); }}>Take over scoring</button>}
+            {g.scorer === 'other-device' && g.row?.status !== 'complete' && (engine?.role(g.teamId) === 'owner' || (hasRole(engine?.role(g.teamId), 'scorer') && g.row?.scorer_user_id === session.userId)) && <button className="secondary small" disabled={working || busy} onClick={() => { void (async () => { if (await confirmTakeOver(gateway, g.gameId)) void become(g, 'take-over'); })(); }}>Take over scoring</button>}
           </div>{note(g.gameId)}</li>)}</ul>}
       <p className="muted">Plays are saved on this device first. Teammates see a game once its plays are Cloud Saved.</p>
     </section>

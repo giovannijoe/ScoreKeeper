@@ -336,8 +336,10 @@ test.describe('v1.3.x Game page for team games (signed in)', () => {
       await expect(inList(a.page, 'Final games')).toHaveCount(0);
       await a2.page.goto(gamePageHref(id));
       // Red before the fix: Take over moved scoring but left the person on the Game page.
-      a2.page.once('dialog', d => void d.accept());
+      let takeOverAsked = '';
+      a2.page.once('dialog', d => { takeOverAsked = d.message(); void d.accept(); });
       await gamePage(a2.page).getByRole('button', { name: 'Take over scoring' }).click();
+      expect(takeOverAsked).toMatch(/^The scoring device's last play reached the team at .+\. Plays it recorded after that will not be added\. They stay on that device, where they can be downloaded\. Take over scoring on this device\?$/u);
       await expect(scoreRegion(a2.page)).toBeVisible({ timeout: 30_000 });
       expect(await activeId(a2.page)).toBe(id);
       // The plays are still Final: undo the ending in the Scorebook, then end the game again.

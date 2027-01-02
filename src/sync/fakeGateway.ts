@@ -148,6 +148,13 @@ export class FakeGateway implements CloudGateway {
   gameEvents(gameId: string, afterSeq: number): Promise<CloudEvent[]> {
     return this.s.call(() => { const uid = this.s.uid(this.userId); const g = this.s.games.get(gameId); return g && this.s.roleOf(g.team_id, uid) ? g.events.filter(e => e.seq > afterSeq) : []; });
   }
+  lastAcceptedPlayAt(gameId: string): Promise<string | null> {
+    return this.s.call(() => {
+      const uid = this.s.uid(this.userId); const g = this.s.games.get(gameId);
+      if (!g || !this.s.roleOf(g.team_id, uid)) return null; // RLS: no visible row, like gameEvents
+      return g.events.length ? g.events[g.events.length - 1].received_at ?? null : null;
+    });
+  }
 
   createTeam(teamId: string, name: string) {
     return this.s.call(() => {
@@ -749,6 +756,7 @@ export class FakeGateway implements CloudGateway {
       const base = expectedVersion === 0 ? g.config_hash : g.events[expectedVersion - 1].chain_hash;
       if (baseHash !== base) return conflict('DIVERGED');
       let chain = base, stack = [...g.active_stack], skipped = 0; const batchIds = new Set<string>(); const fresh: CloudEvent[] = []; const freshIds: string[] = [];
+      const receivedAt = this.s.nowIso(); // one server acceptance time for the batch, like Postgres now() in one transaction
       for (let n = 0; n < events.length; n++) {
         const e = events[n] as unknown as { id: unknown; at: unknown; action: unknown }; const pos = expectedVersion + n + 1;
         if (!e || typeof e !== 'object' || jsonbTextBytes(e) > 16384) throw invalid(`event ${n + 1} is not an object of at most 16 KB`);
@@ -779,7 +787,7 @@ export class FakeGateway implements CloudGateway {
           stack.pop();
         } else stack.push(e.id as string);
         chain = nextChainHash(chain, payload);
-        fresh.push({ seq: pos, event_id: e.id as string, at: e.at, action: clone(action) as GameEvent['action'], payload_hash: payload, chain_hash: chain }); freshIds.push(...ids);
+        fresh.push({ seq: pos, event_id: e.id as string, at: e.at, action: clone(action) as GameEvent['action'], payload_hash: payload, chain_hash: chain, received_at: receivedAt }); freshIds.push(...ids);
       }
       const reached = expectedVersion + events.length;
       if (!fresh.length) return { ok: true as const, appended: 0, skipped, reached_version: reached, reached_hash: chain, ...this.s.head(g) };

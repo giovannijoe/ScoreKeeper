@@ -59,7 +59,10 @@ async function read(table: string, q: URLSearchParams, userId: string): Promise<
     }
     case 'game_events': {
       const after = Number((q.get('seq') ?? 'gt.0').slice(3));
-      return (await rows(() => g.gameEvents(eq(q, 'game_id')!, after))).slice(0, Number(q.get('limit') ?? 1000));
+      const events = await rows(() => g.gameEvents(eq(q, 'game_id')!, after));
+      // PostgREST honours order before limit. The app's last-accepted-play read asks for seq.desc&limit=1.
+      if (q.get('order') === 'seq.desc') events.sort((a, b) => b.seq - a.seq);
+      return events.slice(0, Number(q.get('limit') ?? 1000));
     }
     default: throw new GatewayError('forbidden', 'FORBIDDEN', 403);
   }

@@ -7,7 +7,7 @@ import { hasRole } from '../sync/gateway.ts';
 import type { Role } from '../sync/gateway.ts';
 import type { GameActions, GameHolder, GameLifecycle } from '../sync/permissions.ts';
 import { BoxScore, dateText } from './BoxScore.tsx';
-import { REOPEN_CONFIRM, TAKE_OVER_CONFIRM } from './Cloud.tsx';
+import { REOPEN_CONFIRM } from './Cloud.tsx';
 import { Scorebook } from './Panels.tsx';
 
 export interface GamePageProps {
@@ -30,6 +30,8 @@ export interface GamePageProps {
   onClaim?: () => void;
   /** Take over scoring after the confirmation; it then opens in Score. */
   onTakeOver?: () => void;
+  /** Shows the shared last-accepted-play confirmation (#148, D-111) and resolves to the person's choice. */
+  confirmTakeOver: () => Promise<boolean>;
   onReopen?: () => void;
   onDiscardTeam?: () => void;
   onDiscardDevice?: () => void;
@@ -83,7 +85,7 @@ export function GamePage(props: GamePageProps) {
       <div className="button-row">
         {actions.resume.allowed && <button type="button" className="primary" disabled={props.busy} onClick={props.onResume}>Resume</button>}
         {actions.claim.allowed && <button type="button" className="secondary" disabled={props.busy} onClick={props.onClaim}>Score this game</button>}
-        {takeOverOffered && <button type="button" className="secondary" disabled={props.busy || disabled(actions.takeOver)} aria-describedby={describedBy(actions.takeOver)} onClick={() => { if (window.confirm(TAKE_OVER_CONFIRM)) props.onTakeOver?.(); }}>Take over scoring</button>}
+        {takeOverOffered && <button type="button" className="secondary" disabled={props.busy || disabled(actions.takeOver)} aria-describedby={describedBy(actions.takeOver)} onClick={() => { void (async () => { if (await props.confirmTakeOver()) props.onTakeOver?.(); })(); }}>Take over scoring</button>}
         {reopenOffered && <button type="button" className="secondary" disabled={props.busy || disabled(actions.reopen)} aria-describedby={describedBy(actions.reopen)} onClick={() => { if (window.confirm(REOPEN_CONFIRM)) props.onReopen?.(); }}>Reopen this game</button>}
         {teamGame && <button type="button" className="danger" disabled={props.busy || disabled(actions.discardTeam)} aria-describedby={describedBy(actions.discardTeam)} onClick={props.onDiscardTeam}>Discard for the team</button>}
         {!teamGame && actions.discardDevice.allowed && <button type="button" className="danger" disabled={props.busy} onClick={props.onDiscardDevice}>Discard from this device</button>}

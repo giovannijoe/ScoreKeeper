@@ -130,11 +130,15 @@ export class SupabaseGateway implements CloudGateway {
   async gameEvents(gameId: string, afterSeq: number): Promise<CloudEvent[]> {
     const out: CloudEvent[] = [];
     for (let after = afterSeq; ;) {
-      const page = (await this.request('GET', `/game_events?select=seq,event_id,at,action,payload_hash,chain_hash&game_id=${this.eq(gameId)}&seq=gt.${after}&order=seq.asc&limit=${PAGE}`)) as CloudEvent[] | null;
+      const page = (await this.request('GET', `/game_events?select=seq,event_id,at,action,payload_hash,chain_hash,received_at&game_id=${this.eq(gameId)}&seq=gt.${after}&order=seq.asc&limit=${PAGE}`)) as CloudEvent[] | null;
       out.push(...(page ?? []));
       if (!page || page.length < PAGE) return out;
       after = page[page.length - 1].seq;
     }
+  }
+  async lastAcceptedPlayAt(gameId: string): Promise<string | null> {
+    const rows = (await this.request('GET', `/game_events?select=received_at&game_id=${this.eq(gameId)}&order=seq.desc&limit=1`)) as Pick<CloudEvent, 'received_at'>[] | null;
+    return rows?.[0]?.received_at ?? null;
   }
 
   // ---- Teams, rosters, presets, league profiles ----

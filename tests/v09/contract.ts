@@ -100,6 +100,7 @@ export function runContract(env: ContractEnv): void {
     assert.deepEqual(await gx.listGames(team), []);
     assert.equal(await gx.gameConfig(g.config.id), null);
     assert.deepEqual(await gx.gameEvents(g.config.id, 0), []);
+    assert.equal(await gx.lastAcceptedPlayAt(g.config.id), null, 'an outsider has no last-play fact, like other game reads');
     await forbidden(gx.savePlayers(team, players(['p9'])), 'outsider roster write');
     await forbidden(gx.updateTeam(team, 1, 'Hacked', [], null), 'outsider team update');
     await forbidden(gx.savePreset(team, 'x', 0, 'X', [], []), 'outsider preset');
@@ -436,6 +437,24 @@ export function runContract(env: ContractEnv): void {
     const plays = await o.gameEvents(id, 0);
     assert.deepEqual(plays.map(p => p.seq), [1, 2, 3], 'and every play, in order');
     assert.deepEqual(plays.map(p => p.chain_hash), h.slice(1, 4), 'with the chain the Server accepted');
+  });
+
+  t('the last accepted play time is the newest game_events.received_at and an authority change does not alter it', async () => {
+    const owner = await env.newUser('last-play-owner');
+    const go = owner.device('last-play-phone');
+    const team = uniq('team');
+    assert.ok((await go.createTeam(team, 'Last Play')).ok);
+    const s = realGame(uniq('game'), 2), id = s.config.id, h = chainHashes(s.config, s.events);
+    assert.ok((await go.createGame(team, s.config)).ok);
+    assert.equal(await go.lastAcceptedPlayAt(id), null, 'a game with no accepted events has no time');
+    assert.ok((await go.appendEvents(id, 0, h[0], 1, s.events, null)).ok);
+    const rows = await go.gameEvents(id, 0);
+    assert.ok(rows.length > 0);
+    const lastPlay = await go.lastAcceptedPlayAt(id);
+    assert.equal(lastPlay, rows[rows.length - 1].received_at);
+    const took = await go.takeOverScoring(id, 1);
+    assert.ok(took.ok);
+    assert.equal(await go.lastAcceptedPlayAt(id), lastPlay, 'the authority action changed the game row, not the accepted event');
   });
 
   t('definition of done 1, 2, 3, 5 and 6: a roster and a scored game reach an authorized teammate intact; an outsider sees nothing', async () => {

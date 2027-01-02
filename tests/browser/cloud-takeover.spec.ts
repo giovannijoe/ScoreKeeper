@@ -42,7 +42,7 @@ test.describe('Take over scoring with a separate copy on this browser', () => {
     expect(JSON.parse(await (await file.createReadStream()).toArray().then(c => Buffer.concat(c).toString('utf8'))).events).toHaveLength(1);
     await expect(b.page.getByRole('region', { name: 'Score', exact: true })).toBeVisible({ timeout: 20_000 });
     expect(messages.length).toBe(2);
-    expect(messages[0]).toContain('Take over scoring on this device?');
+    expect(messages[0]).toMatch(/^The scoring device's last play reached the team at .+\. Plays it recorded after that will not be added\. They stay on that device, where they can be downloaded\. Take over scoring on this device\?$/u);
     expect(messages[1]).toContain('separate copy of this game (1 play)');
     expect(messages[1]).toContain('downloaded first');
     expect(await archived(b.page)).toEqual([saved.json]); // the replaced copy is kept inside the browser, byte for byte

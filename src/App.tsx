@@ -68,6 +68,7 @@ import { gamePageCloudTeam, gamePageSource } from './sync/gamePage.ts';
 import { reopenedCopy, shownLifecycle, shownSummary } from './sync/gameIndex.ts';
 import { canEditRoster, canScore } from './sync/gateway.ts';
 import type { CloudGameRow } from './sync/gateway.ts';
+import { confirmTakeOver } from './sync/takeOver.ts';
 import { keepsHistory } from './sync/history.ts';
 import { summaryOf } from './domain/teamActions.ts';
 import type { DeviceGame, HomeTeamInput, TeamGameFact } from './domain/teamActions.ts';
@@ -1823,6 +1824,7 @@ export default function App() {
               onDownloadCsv={downloadCsv} onResume={() => { if (gamePageSlot) setTab('score'); else if (gamePageId) void resumeGameId(gamePageId); }}
               onClaim={() => { if (gamePageId && gamePageTeamGame) void become('claim', gamePageId, gamePageState).catch(e => setError(e instanceof Error ? e.message : 'Not claimed.')); }}
               onTakeOver={() => { if (gamePageId && gamePageTeamGame) void become('take-over', gamePageId, gamePageState).catch(e => setError(e instanceof Error ? e.message : 'Not taken over.')); }}
+              confirmTakeOver={() => confirmTakeOver(cloud?.gateway ?? null, gamePageId)}
               onReopen={() => { if (gamePageId) void cloud?.engine?.reopen(gamePageId).then(why => why ? setError(why) : setInfo('Reopened. A scorer can now claim it.')).catch(e => setError(e instanceof Error ? e.message : 'Not reopened.')); }}
               onDiscardTeam={() => { if (gamePageState) void discard(gamePageState.config.id, matchup(gamePageState.config)).then(ok => { if (ok && route === 'game-page') gamePageBack(); }); }}
               onDiscardDevice={() => { if (gamePageState) void discard(gamePageState.config.id, matchup(gamePageState.config), 'device').then(ok => { if (ok && route === 'game-page') gamePageBack(); }); }}
@@ -1876,7 +1878,7 @@ export default function App() {
           onBox={() => setTab('box-score')} onBook={() => setTab('book')} onMore={() => setTab('more')}
           onGames={() => { setShowGames(true); go('game/stats'); window.history.replaceState({ ...window.history.state, statsTab: 'games' }, ''); }} />}
         {tab === 'score' && !opponentLive && savedPlay && latest?.id === savedPlay && game.units[savedPlay] && <div className="saved-play-bar" role="status"><span>{game.units[savedPlay].text}</span><span className="saved-actions">{latest.action.type === 'play' && !['K', 'BB', 'HR'].includes(latest.action.outcome) && <button className="secondary small" disabled={scoringDisabled} onClick={() => editSaved(savedPlay)}>Edit</button>}{!stopped && <button className="secondary small" disabled={scoringDisabled} onClick={() => void run({ type: 'undo', targetId: savedPlay })}>↶ Undo</button>}</span></div>}
-        {tab === 'score' && notScorer && !wrongGameAccount && cloudGame && <ScoringElsewhere game={cloudGame} role={cloud?.engine?.role(cloudGame.teamId) ?? null} isMe={cloudGame.row?.scorer_user_id === cloud?.session?.userId} scorerRole={scorerRole} busy={disabled} onBecome={mode => void become(mode)} onLoadNewer={cloudGame.row && cloudGame.row.version > game.events.length && cloudGame.unsynced === 0 && !cloudGame.conflict ? () => void openLatest(game.config.id, 'The newer cloud copy was not loaded.').catch(e => setError(e instanceof Error ? e.message : 'The newer cloud copy was not loaded.')) : null} />}
+        {tab === 'score' && notScorer && !wrongGameAccount && cloudGame && <ScoringElsewhere game={cloudGame} role={cloud?.engine?.role(cloudGame.teamId) ?? null} isMe={cloudGame.row?.scorer_user_id === cloud?.session?.userId} scorerRole={scorerRole} busy={disabled} gateway={cloud?.gateway ?? null} onBecome={mode => void become(mode)} onLoadNewer={cloudGame.row && cloudGame.row.version > game.events.length && cloudGame.unsynced === 0 && !cloudGame.conflict ? () => void openLatest(game.config.id, 'The newer cloud copy was not loaded.').catch(e => setError(e instanceof Error ? e.message : 'The newer cloud copy was not loaded.')) : null} />}
         {tab === 'score' && activeGame && stopped && <CompletionPanel state={game} disabled={scoringDisabled}
           onConfirm={() => void run({ type: 'endHalf', reason: suggestedEndReason(game) })}
           onUndo={() => latest && void run({ type: 'undo', targetId: latest.id })}

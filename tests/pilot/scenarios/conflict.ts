@@ -27,7 +27,7 @@ async function createConflict(pilot: ScenarioContext, opponent: string) {
   await play(b.page);
   const local = (await snapshot(b.page))!.events;
   await sync(a.page);
-  const takeoverPrompts = [/^Take over scoring on this device\?/iu];
+  const takeoverPrompts = [/^The scoring device's last play reached the team at .+\. Plays it recorded after that will not be added\. They stay on that device, where they can be downloaded\. Take over scoring on this device\?$/iu];
   const captainGame = await snapshot(a.page);
   if (captainGame && captainGame.config.id !== id) takeoverPrompts.push(openGamePrompt);
   await confirm(a.page, () => button(gameRow(a.page, opponent), 'Take over scoring').click(), takeoverPrompts);

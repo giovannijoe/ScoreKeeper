@@ -108,7 +108,7 @@ export interface CloudGameRow {
   scorer_user_id: string | null; scorer_device_id: string | null; authority_epoch: number; discarded_at: string | null; updated_at: string;
   /** v0.9.4: when a Captain or Co-Captain last reopened this Final game. */ reopened_at?: string | null;
 }
-export interface CloudEvent { seq: number; event_id: string; at: string; action: GameEvent['action']; payload_hash: string; chain_hash: string }
+export interface CloudEvent { seq: number; event_id: string; at: string; action: GameEvent['action']; payload_hash: string; chain_hash: string; /** When the Server accepted this event. Never the device's own `at`. */ received_at: string }
 export interface Member { user_id: string; role: Role; joined_at: string; email: string | null }
 export interface PlayerWrite { player_id: string; name: string; number: string; category: 'M' | 'F' | null; active: boolean; /** v0.9.2; absent for a player that never had one (the server then derives it from `active`). */ roster_status?: RosterStatus; removed: boolean; expected_row_version: number }
 /** What an invited person sees before accepting: the team and the role they would get. */
@@ -135,6 +135,8 @@ export interface CloudGateway {
   gameConfig(gameId: string): Promise<GameConfig | null>;
   /** Events with seq > afterSeq, in order. */
   gameEvents(gameId: string, afterSeq: number): Promise<CloudEvent[]>;
+  /** #148 (D-111): when the Server accepted the newest event, or null when the game has no accepted event. */
+  lastAcceptedPlayAt(gameId: string): Promise<string | null>;
 
   // Teams, rosters, presets, league profiles.
   createTeam(teamId: string, name: string): Promise<Result<{ created: boolean; team_id: string; row_version: number }>>;
