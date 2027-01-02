@@ -1511,6 +1511,47 @@ test('#125: the Started-card convenience path reuses one mutation ID after a los
   assert.equal(mutationIds[1], mutationIds[0], 'the retry reuses the same ID');
 });
 
+test('#125 review: a retained repoint ID cannot replay after sync advances to another game', async () => {
+  const w = world();
+  const a = w.device(w.owner, 'ms-life-a'), b = w.device(w.mate, 'ms-life-b');
+  await a.engine.shareTeam(team('t-ms-life'));
+  await invite(w, a, 't-ms-life', w.mate, 'co_captain');
+  const plan = { opponent: 'Lifetime Owls', date: '2026-06-01', time: '', side: 'away' as const, profileId: 'seed-generic', profileVersion: 1, lineup: [], bench: [], notAttending: [] };
+  assert.ok((await a.ctx.gateway.saveScheduledGame('t-ms-life', 'plan-life', 0, plan)).ok);
+  const oldConfig = { ...newGame('g-ms-life-old').config, id: 'g-ms-life-old', opponent: 'Lifetime Owls', date: '2026-06-01', side: 'away' as const };
+  assert.ok((await a.ctx.gateway.startScheduledGame('t-ms-life', 'plan-life', 'dev-a', oldConfig)).ok);
+  for (const target of ['a', 'b']) {
+    const config = { ...newGame(`g-ms-life-${target}`).config, id: `g-ms-life-${target}` };
+    assert.ok((await a.ctx.gateway.createGame('t-ms-life', config)).ok);
+  }
+  await b.engine.syncNow();
+  const mutationIds: (string | undefined)[] = [];
+  const manage = b.ctx.gateway.manageStartedScheduledGame.bind(b.ctx.gateway);
+  b.ctx.gateway.manageStartedScheduledGame = async (...args) => { mutationIds.push(args[5]); return manage(...args); };
+  const retained = '12500000-0000-4000-8000-0000000000f2';
+
+  // The first repoint commits on the Server, but its response is lost. The App retains this ID for its immediate retry.
+  w.cloud.loseNextResponse = true;
+  const lost = await b.engine.manageStartedSchedule('t-ms-life', 'plan-life', 'repoint', 'g-ms-life-a', retained);
+  assert.equal(lost.ok, false);
+  assert.equal(w.cloud.scheduled.get('t-ms-life')?.get('plan-life')?.started_game_id, 'g-ms-life-a');
+  await b.engine.syncNow();
+  assert.equal((await b.ctx.store.getRecords(b.ctx.userId, 't-ms-life')).get('plan:plan-life')?.rowVersion, 3);
+
+  // A later action advances the same row to B. The retained A ID belongs to the old row generation, not this new B-to-A action.
+  const toB = await b.engine.manageStartedSchedule('t-ms-life', 'plan-life', 'repoint', 'g-ms-life-b', '12500000-0000-4000-8000-0000000000f3');
+  assert.ok(toB.ok, toB.ok ? undefined : toB.reason);
+  assert.equal(w.cloud.scheduled.get('t-ms-life')?.get('plan-life')?.row_version, 4);
+  await b.engine.syncNow();
+  assert.equal((await b.ctx.store.getRecords(b.ctx.userId, 't-ms-life')).get('plan:plan-life')?.rowVersion, 4);
+  const toA = await b.engine.manageStartedSchedule('t-ms-life', 'plan-life', 'repoint', 'g-ms-life-a', retained);
+  assert.ok(toA.ok, toA.ok ? undefined : toA.reason);
+  assert.equal(toA.rowVersion, 5, 'the new B-to-A action writes a new row generation');
+  assert.equal(w.cloud.scheduled.get('t-ms-life')?.get('plan-life')?.started_game_id, 'g-ms-life-a', 'the Server performs the requested B-to-A repoint');
+  assert.equal(w.cloud.scheduled.get('t-ms-life')?.get('plan-life')?.row_version, 5);
+  assert.notEqual(mutationIds[2], mutationIds[0], 'a new row generation never reuses the retained mutation ID');
+});
+
 // #149 (WP-10, D-111): Keep my game authority and automatic discard retry.
 const KEEP_SCORER_MESSAGE = 'Only a Captain or Co-Captain can keep this version as a separate game. Your version stays on this device, and you can download it.';
 

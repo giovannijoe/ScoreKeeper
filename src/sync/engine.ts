@@ -1231,7 +1231,8 @@ export class SyncEngine {
   }
   /** #125 (D-110): the Started card's audited action. The expected row version comes only from this account's sync records:
    *  a row the Server has not confirmed is never guessed. Offline and Server refusals keep the existing plain reasons.
-   *  Callers pass the stable ID of this logical action; a caller that omits it gets a deterministic ID for that action. */
+   *  Callers pass the stable ID of this logical action; it is scoped to the confirmed row generation so a retained ID cannot
+   *  replay an earlier action after sync has advanced the scheduled row. A caller that omits it gets a deterministic ID. */
   async manageStartedSchedule(
     teamId: string, planId: string,
     operation: StartedScheduleOperation, newGameId?: string | null, mutationId?: string,
@@ -1239,8 +1240,11 @@ export class SyncEngine {
     this.assertAccount();
     const expectedRowVersion = (await this.ctx.store.getRecords(this.ctx.userId, teamId)).get(`plan:${planId}`)?.rowVersion;
     if (expectedRowVersion === undefined) return { ok: false, reason: 'Sync first: this scheduled game is not available yet.' };
-    const retryMutationId = mutationId ?? stableMutationId(
+    const actionId = mutationId ?? stableMutationId(
       this.ctx.userId, 'manage_started_scheduled_game', teamId, planId, operation, newGameId ?? '',
+    );
+    const retryMutationId = stableMutationId(
+      this.ctx.userId, 'manage_started_scheduled_game_row', actionId, expectedRowVersion,
     );
     return this.manageStartedScheduledGame(teamId, planId, expectedRowVersion, operation, newGameId, retryMutationId);
   }
