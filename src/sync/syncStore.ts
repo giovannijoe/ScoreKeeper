@@ -112,6 +112,18 @@ export class SyncStore {
   async assignments(userId: string): Promise<Map<string, string>> {
     return new Map(Object.entries((await this.get<Record<string, string>>('meta', key('assign', userId))) ?? {}));
   }
+  /** D-107 (#144): forget this account's game assignments to a team the Server refused to create. Returns the game IDs. */
+  unassignTeam(userId: string, teamId: string): Promise<string[]> {
+    let removed: string[] = [];
+    return this.tx<void>('meta', 'readwrite', s => {
+      const k = key('assign', userId), r = s.get(k);
+      r.onsuccess = () => {
+        const all = (r.result ?? {}) as Record<string, string>;
+        removed = Object.keys(all).filter(id => all[id] === teamId);
+        if (removed.length) s.put(Object.fromEntries(Object.entries(all).filter(([, t]) => t !== teamId)), k);
+      };
+    }).then(() => removed);
+  }
   assignGame(userId: string, gameId: string, teamId: string): Promise<void> {
     return this.tx<void>('meta', 'readwrite', s => { const k = key('assign', userId), r = s.get(k); r.onsuccess = () => s.put({ ...(r.result ?? {}), [gameId]: teamId }, k); });
   }

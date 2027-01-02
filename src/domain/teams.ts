@@ -178,10 +178,15 @@ export function draftChanges(baseline: Team | null, draft: Team): string[] {
   for (const x of draft.presets ?? []) { const old = was.get(x.id); if (old && JSON.stringify([old.name.trim(), old.lineup, old.bench]) !== JSON.stringify([x.name.trim(), x.lineup, x.bench])) out.push(`Changed lineup “${x.name.trim()}”`); }
   return out;
 }
-/** Prepared games to show: cancelled and started-pending records stay out of the Upcoming list. */
-export const upcomingPlans = (team: Pick<Team, 'scheduledGames'>): ScheduledPlan[] =>
+/** Prepared games to show: cancelled and started-pending records stay out of the Upcoming list. With `today` (YYYY-MM-DD, the
+ *  device's calendar day), scheduled games whose date has passed list after today's and future ones (D-95 (2), D-102): they stay
+ *  startable and are never removed automatically. */
+export const upcomingPlans = (team: Pick<Team, 'scheduledGames'>, today?: string): ScheduledPlan[] =>
   (team.scheduledGames ?? []).filter(p => !p.deletedAt && p.status === 'scheduled')
-    .sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time) || a.opponent.localeCompare(b.opponent) || a.id.localeCompare(b.id));
+    .sort((a, b) => Number(isPastPlan(a, today)) - Number(isPastPlan(b, today))
+      || a.date.localeCompare(b.date) || a.time.localeCompare(b.time) || a.opponent.localeCompare(b.opponent) || a.id.localeCompare(b.id));
+/** A scheduled game whose date is before `today` (and was not started): shown as "Not started · <date>". */
+export const isPastPlan = (plan: Pick<ScheduledPlan, 'date'>, today?: string): boolean => !!today && plan.date < today;
 export function withoutPreset(team: Team, presetId: string, now: string): Team {
   const { presets, ...rest } = team, left = (presets ?? []).filter(x => x.id !== presetId);
   return { ...rest, ...(left.length ? { presets: left } : {}), updatedAt: now };

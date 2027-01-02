@@ -25,7 +25,8 @@ export class FakeTx {
       getAll: () => op((s, r) => { r.result = structuredClone([...s.values()]); r.onsuccess?.(); }),
       getAllKeys: () => op((s, r) => { r.result = [...s.keys()]; r.onsuccess?.(); }),
       put: (value: unknown, key: string | string[]) => write((s, r) => { s.set(dbKey(key), structuredClone(value)); r.onsuccess?.(); }),
-      delete: (key: string) => write((s, r) => { s.delete(key); r.onsuccess?.(); }),
+      // Array keys delete as real IndexedDB does (D-107 deletes an account team copy, whose key is an array).
+      delete: (key: string | string[]) => write((s, r) => { s.delete(dbKey(key)); r.onsuccess?.(); }),
     };
   }
   step() { if (this.aborted) return; const op = this.ops.shift(); if (op) { op(); queueMicrotask(() => this.step()); } else { if (this.mode === 'readwrite') this.db.stores = this.staged; this.oncomplete?.(); this.db.finish(); } }

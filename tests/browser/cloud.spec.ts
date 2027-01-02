@@ -68,9 +68,11 @@ test.describe('Two devices', () => {
     await tap(b.page, 'Manage teams & rosters');
     await expect(b.page.getByRole('button', { name: `Edit ${team}` })).toHaveCount(0);
     await expect(b.page.getByRole('button', { name: `Delete ${team}` })).toHaveCount(0);
-    await tap(b.page, 'View roster');
+    // D-94 (1): signed in, the row opens the one team screen by name; a Viewer's roster there is read-only.
+    await tap(b.page, `Open ${team}`);
     await b.page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Roster', exact: true }).click();
     await expect(b.page.getByRole('list', { name: `${team} roster` })).toContainText('Ann');
+    await expect(b.page.getByRole('button', { name: '+ Add player' })).toHaveCount(0);
     // 3. A scorer creates a game; every play is saved on the device first, then in the cloud.
     await startFor(a.page, team);
     const gameId = await activeId(a.page);
@@ -232,7 +234,11 @@ test.describe('Two devices', () => {
     const b = await device(browser); await signIn(b.page, owner);
     await expect(b.page.getByRole('region', { name: 'Teams in the cloud' })).toContainText(`${team} · In the cloud · Captain`);
     await openTeams(b.page);
-    await expect(b.page.getByRole('button', { name: `Edit ${team}` })).toHaveCount(1);
+    // D-94 (1): signed in, TEAMS opens the team screen by name, where the Captain edits the roster.
+    await expect(b.page.getByRole('button', { name: `Open ${team}` })).toHaveCount(1);
+    await tap(b.page, `Open ${team}`);
+    await b.page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Roster', exact: true }).click();
+    await expect(b.page.getByRole('button', { name: '+ Add player' })).toBeVisible();
     await a.context.close(); await b.context.close();
   });
 
@@ -260,7 +266,11 @@ test.describe('Two devices', () => {
       await tap(b.page, 'Next · lineup →'); await tap(b.page, 'Next · confirm league rules →');
       await b.page.getByRole('button', { name: 'ROE OFF', exact: true }).click(); await tap(b.page, 'Start game →');
       await strikeout(b.page); await expect(pill(b.page)).toHaveText('● Saved on this device');
-      await gameTab(b.page, 'Teams').click(); await tap(b.page, 'View roster');
+      // D-94 (2): in-game Teams shows the game's own team (the device team); the shared roster is on its team screen from TEAMS.
+      await gameTab(b.page, 'Teams').click();
+      await expect(b.page.getByRole('heading', { name: localTeam, exact: true })).toBeVisible();
+      await b.page.locator('a.brand').click(); await openTeams(b.page); await tap(b.page, `Open ${team}`);
+      await b.page.getByRole('group', { name: 'Team sections' }).getByRole('button', { name: 'Roster', exact: true }).click();
       await expect(b.page.getByRole('list', { name: `${team} roster` })).toContainText('Ann');
 
       const peer = await b.context.newPage();
@@ -270,7 +280,8 @@ test.describe('Two devices', () => {
       await peer.getByLabel('Team and season').selectOption({ label: `${team} · 2026 (1 game)` });
       const gamesTab = peer.getByRole('group', { name: 'Stats views' }).getByRole('button', { name: 'Games', exact: true });
       const sharedGame = peer.getByRole('heading', { name: /Northside Owls/, level: 1 });
-      const localGame = peer.getByRole('button', { name: /Local Foxes/ });
+      // The game list's row (this tab also shows the Return to scoring bar for the game scored here, D-95 (1)).
+      const localGame = peer.locator('.game-list').getByRole('button', { name: /Local Foxes/ });
       await gamesTab.click(); await tap(peer, /Northside Owls/);
       await expect(sharedGame).toBeVisible();
       await b.page.bringToFront(); await openAccount(b.page);
@@ -292,8 +303,9 @@ test.describe('Two devices', () => {
       await gamesTab.click();
       await expect(localGame).toBeVisible();
       await expect(peer.getByRole('button', { name: /Northside Owls/ })).toHaveCount(0);
-      await back(b.page); await gameTab(b.page, 'Teams').click();
-      const rosters = b.page.getByRole('list', { name: 'Saved teams' });
+      // The signed-in TEAMS list shows the rosters this device still holds (in-game Teams shows the game's own team, D-94 (2)).
+      await back(b.page); await b.page.locator('a.brand').click(); await openTeams(b.page);
+      const rosters = b.page.getByRole('region', { name: 'Teams and rosters' });
       await expect(rosters).toContainText(localTeam); await expect(rosters).not.toContainText(team);
 
       // Keep the app origin available for reload (the browser harness blocks service workers).
@@ -306,6 +318,7 @@ test.describe('Two devices', () => {
         const [download] = await Promise.all([page.waitForEvent('download', { timeout: 10_000 }), tap(page, button, { exact: true })]);
         return Buffer.concat(await (await download.createReadStream()).toArray()).toString('utf8');
       };
+      await openAccount(b.page); // D-94 (5): signed in, the team files are on Account
       const rosterBackup = JSON.parse(await downloadJson(b.page, 'Export teams (JSON)')) as { teams: { name: string }[] };
       expect(rosterBackup.teams.map(t => t.name)).toEqual([localTeam]);
       const gamesBackup = JSON.parse(await downloadJson(peer, 'Back up all games')) as { games: { json: string }[] };

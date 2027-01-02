@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { LeagueProfile } from '../domain/profiles.ts';
 import type { PlanStart } from '../domain/preparedGame.ts';
 import type { ScheduledPlan } from '../domain/teams.ts';
@@ -28,6 +29,13 @@ export interface HomeProps {
   onOpenGame?: (gameId: string) => void;
   /** D-103: whether this device controls the game (it scores it, or the game exists only on this device). Only those get Resume. */
   canResumeGame?: (gameId: string) => boolean;
+  /** D-95 (2): this device's calendar day (YYYY-MM-DD), so a scheduled game whose date has passed lists last as Not started. */
+  today?: string;
+  /** Requirement 27.4: a scheduled game stays startable by a Scorer or above (the App asks the capability mirror). */
+  canStartPlan?: (teamId: string, plan: ScheduledPlan) => boolean;
+  onStartPlan?: (teamId: string, plan: ScheduledPlan) => void;
+  /** D-95 (4): the Join a team form, as on Account. */
+  joinTeam?: ReactNode;
 }
 
 const resultLabel = (result: 'W' | 'L' | 'T' | 'live'): string =>
@@ -37,8 +45,8 @@ const resultLabel = (result: 'W' | 'L' | 'T' | 'live'): string =>
  * Requirement 17 (B-206): the signed-in landing screen. All four lists come from the
  * pure homeSections selector; App supplies local data, so this never waits on the cloud.
  */
-export function Home({ profiles = [], onOpenSchedule, planStart, teams = [], games = [], gameTeamIds = {}, busy = false, onQuickGame, onResume, onOpenTeam, onOpenGame, canResumeGame = () => false }: HomeProps) {
-  const sections = homeSections({ teams, games });
+export function Home({ profiles = [], onOpenSchedule, planStart, teams = [], games = [], gameTeamIds = {}, busy = false, onQuickGame, onResume, onOpenTeam, onOpenGame, canResumeGame = () => false, today, canStartPlan = () => false, onStartPlan, joinTeam }: HomeProps) {
+  const sections = homeSections({ teams, games, today });
   const canResume = (game: DeviceGame): boolean => canResumeGame(summaryOf(game).gameId);
   const gameLabel = (game: DeviceGame): string => {
     const s = summaryOf(game);
@@ -48,20 +56,9 @@ export function Home({ profiles = [], onOpenSchedule, planStart, teams = [], gam
   return <>
     <section className="section-heading home-heading" aria-labelledby="home-heading">
       <h1 id="home-heading">Home</h1>
-      <button type="button" className="primary" onClick={onQuickGame}>Start Quick Game</button>
     </section>
 
-    <section className="panel home-upcoming" aria-labelledby="home-upcoming-heading">
-      <div className="section-heading"><h2 id="home-upcoming-heading">Scheduled games</h2></div>
-      {sections.empty.upcoming ? <p className="muted">No scheduled games.</p>
-        : <ul className="plan-list" aria-label="Scheduled games">{sections.upcoming.map(({ teamId, teamName, plan }) =>
-          <li key={`${teamId}:${plan.id}`}>
-            <ScheduledGame teamName={teamName} plan={plan} profiles={profiles} start={planStart?.({ teamId }, plan)}>
-              {onOpenSchedule && <button type="button" className="secondary small" onClick={() => onOpenSchedule(teamId)}>View schedule</button>}
-            </ScheduledGame>
-          </li>)}</ul>}
-    </section>
-
+    {/* D-103: In progress, Scheduled games, Recent scores, My Teams, Join a team, Quick game, in that order. */}
     <section className="panel" aria-labelledby="home-progress-heading">
       <div className="section-heading"><h2 id="home-progress-heading">In progress</h2></div>
       {sections.empty.unfinished ? <p className="muted">No games in progress.</p>
@@ -79,6 +76,21 @@ export function Home({ profiles = [], onOpenSchedule, planStart, teams = [], gam
           </li>;
         })}</ul>}
     </section>
+
+    <section className="panel home-upcoming" aria-labelledby="home-upcoming-heading">
+      <div className="section-heading"><h2 id="home-upcoming-heading">Scheduled games</h2></div>
+      {sections.empty.upcoming ? <p className="muted">No scheduled games.</p>
+        : <ul className="plan-list" aria-label="Scheduled games">{sections.upcoming.map(({ teamId, teamName, plan, past }) => {
+          const started = planStart?.({ teamId }, plan) ?? null;
+          return <li key={`${teamId}:${plan.id}`}>
+            <ScheduledGame teamName={teamName} plan={plan} profiles={profiles} start={started} notStarted={past}>
+              {onStartPlan && !started && !plan.pendingStartGameId && canStartPlan(teamId, plan) && <button type="button" className="primary small" disabled={busy} onClick={() => onStartPlan(teamId, plan)}>Start scoring</button>}
+              {onOpenSchedule && <button type="button" className="secondary small" onClick={() => onOpenSchedule(teamId)}>View schedule</button>}
+            </ScheduledGame>
+          </li>;
+        })}</ul>}
+    </section>
+
     <section className="panel" aria-labelledby="home-recent-heading">
       <div className="section-heading"><h2 id="home-recent-heading">Recent scores</h2></div>
       {sections.empty.recent ? <p className="muted">No Final games yet.</p>
@@ -100,10 +112,22 @@ export function Home({ profiles = [], onOpenSchedule, planStart, teams = [], gam
       {sections.empty.myTeams ? <p className="muted">No teams yet.</p>
         : <ul className="home-list" aria-label="My Teams">{sections.myTeams.map(entry =>
           <li key={entry.team.teamId}>
-            <div className="team-card home-team-name"><Monogram name={entry.team.name} /><div><strong>{entry.team.name}</strong></div></div>
+            {/* Requirement 18.1 (audit m2): the team's name is the button that opens its team screen. */}
+            <div className="team-card home-team-name"><Monogram name={entry.team.name} /><div>{onOpenTeam
+              ? <button type="button" className="team-open" aria-label={`Open ${entry.team.name}`} onClick={() => onOpenTeam(entry.team.teamId)}><strong>{entry.team.name}</strong><span className="team-open-go" aria-hidden="true">›</span></button>
+              : <strong>{entry.team.name}</strong>}</div></div>
             {entry.badge && <span className="badge">{entry.badge}</span>}
-            {onOpenTeam && <button type="button" className="secondary small" aria-label={`Open ${entry.team.name}`} onClick={() => onOpenTeam(entry.team.teamId)}>Open</button>}
           </li>)}</ul>}
+    </section>
+
+    {joinTeam && <section className="panel" aria-labelledby="home-join-heading">
+      <div className="section-heading"><h2 id="home-join-heading">Join a team</h2></div>
+      {joinTeam}
+    </section>}
+
+    <section className="panel" aria-labelledby="home-quick-heading">
+      <div className="section-heading"><h2 id="home-quick-heading">Quick game</h2></div>
+      <button type="button" className="primary full" onClick={onQuickGame}>Start Quick Game</button>
     </section>
   </>;
 }

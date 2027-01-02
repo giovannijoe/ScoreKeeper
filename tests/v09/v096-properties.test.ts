@@ -18,6 +18,7 @@ import type {
   HomeTeamInput,
   PrimaryActionResult,
   PrimaryTeamActionInput,
+  TeamGameFact,
 } from '../../src/domain/teamActions.ts';
 import { orderGames } from '../../src/domain/library.ts';
 import type { LibraryGame, LibrarySummary } from '../../src/domain/library.ts';
@@ -282,6 +283,7 @@ const capsArb: fc.Arbitrary<TeamCapabilities> = fc.oneof(
     deleteTeam: fc.boolean(),
     transfer: fc.boolean(),
     access: fc.boolean(),
+    restoreGames: fc.boolean(),
   }),
 );
 
@@ -466,4 +468,24 @@ test('Property 8: Landing and navigation choice (Requirements 15.1, 15.2, 15.3, 
     }),
     { numRuns: 200 },
   );
+});
+// v1.3.3 D9 (D-95 (3), D-102, D-103, Requirement 28): with copy facts by team ID, Resume is only for a live game this device controls,
+// and Follow only for a live game another device scores; each returned action still has its capability.
+const factArb: fc.Arbitrary<TeamGameFact> = fc.record({
+  gameId: fc.constantFrom('g1', 'g2', 'g3', 'g4'),
+  copy: fc.constantFrom('not-here', 'scoring-here', 'following', 'device-only', 'needs-review', 'unknown'),
+  holder: fc.constantFrom('this-device', 'other-device', 'nobody', 'unknown'),
+  lifecycle: fc.constantFrom('live', 'final', 'discarded'),
+});
+test('v1.3.3: the main action from copy facts never resumes a followed game and never follows without a live game elsewhere', () => {
+  fc.assert(fc.property(fc.array(factArb, { maxLength: 6 }), capsArb, fc.array(planSpecArb, { maxLength: 3 }), fc.boolean(), (facts, caps, planSpecs, hasFinalGame) => {
+    const plans = planSpecs.map((spec, i) => makePlan(spec, `fact-plan-${i}`));
+    const action = primaryTeamAction({ facts, plans, hasFinalGame }, caps);
+    const controlled = facts.some(f => f.lifecycle === 'live' && (f.copy === 'scoring-here' || f.copy === 'device-only'));
+    const elsewhere = facts.some(f => f.lifecycle === 'live' && f.copy !== 'scoring-here' && f.copy !== 'device-only' && f.holder === 'other-device');
+    if (action === 'resume') assert.ok(controlled && caps.score, 'Resume needs a live game this device controls');
+    if (!controlled) assert.notEqual(action, 'resume', 'a followed or listed copy never resumes');
+    if (action === 'follow') assert.ok(elsewhere && caps.view, 'Follow needs a live game another device scores');
+    if (action !== null) assert.equal(caps[PRIMARY_ACTION_CAPABILITY[action]], true, `${action} has its capability`);
+  }), { numRuns: 300 });
 });

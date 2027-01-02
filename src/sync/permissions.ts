@@ -33,11 +33,13 @@ export interface TeamCapabilities {
   transfer: boolean;
   /** Show the team's Access section (Captain or Owner; never for a Device_Team). */
   access: boolean;
+  /** Restore (undiscard) a game discarded for the team, and preview it first (Captain, D-25; #85, D-94 (4)). Never a Device_Team. */
+  restoreGames: boolean;
 }
 
 const NOTHING: TeamCapabilities = {
   view: false, score: false, editRoster: false, schedule: false, manageMembers: false,
-  assignCaptains: false, deleteTeam: false, transfer: false, access: false,
+  assignCaptains: false, deleteTeam: false, transfer: false, access: false, restoreGames: false,
 };
 
 /**
@@ -62,8 +64,15 @@ export function teamCapabilities({ role, isOwner = false, deviceOnly = false }: 
     deleteTeam: isOwner,
     transfer: isOwner,
     access: captain || isOwner,
+    // The Server's undiscard_game requires the Captain role (`owner`); the Owner always holds it.
+    restoreGames: captain,
   };
 }
+
+/** #131 (audit B1): a team created while signed in is a Device_Team when the Server has said this account may not create cloud teams
+ *  (a Standard User), also when that answer is fetched at creation because it had not loaded yet. With no answer at all (offline), the
+ *  team keeps its cloud intent, so a League Admin's team uploads on reconnect (D-84 principle 1); the Server still decides. */
+export const newTeamInCloud = (canCreateTeams: boolean | null | undefined): boolean => canCreateTeams !== false;
 
 /** D-25: Captain, Co-Captain, or the person who holds the game's scoring may discard it for the whole team. The Server decides
  *  (discard_game); this only chooses what to offer. Moved here from gameIntegrity.ts (#84), which re-exports it. */

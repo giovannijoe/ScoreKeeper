@@ -4,7 +4,7 @@
 import { expect, test } from '@playwright/test';
 import type { Dialog, Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { activeId, allow, device, email, LOCAL_URL, nextSeq, phone, pill, signIn, startFor, strikeout } from './cloud-support.ts';
+import { activeId, allow, device, email, LOCAL_URL, nextSeq, openAccount, phone, pill, signIn, startFor, strikeout } from './cloud-support.ts';
 import { backup, fixture, play, SEASON_GAMES, seasonGame } from './fixtures.ts';
 import { dialog, freezeClock, gameTab, openGame, openGameStats, openWithLibrary, storedActiveId, storedGame, tap } from './support.ts';
 import { withBases } from '../v05/helpers.ts';
@@ -502,12 +502,14 @@ test.describe('v1.3.x Game page review fixes (#82)', () => {
     try {
       await syncedCloudTeam(page, ownerEmail, team);
       // A device team with the cloud team's name (teams imported signed in stay on this device).
-      await appLink(page, 'TEAMS').click();
+      // D-94 (5): signed in, the team files are on Account; the imported team is then listed in TEAMS.
+      await openAccount(page);
       const now = '2026-11-20T12:00:00.000Z';
       await page.getByLabel('Import teams (JSON)').setInputFiles({ name: 'teams.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({
         format: 'diamond-ledger-teams', schema: 1, exportedAt: now,
         teams: [{ teamId: `device-${nextSeq()}-${Date.now().toString(36)}`, name: team, players: [{ id: 'p1', name: 'Ann', number: '7', active: true }], createdAt: now, updatedAt: now }],
       })) });
+      await appLink(page, 'TEAMS').click();
       await expect(page.getByRole('list', { name: 'On this device only' }).getByRole('listitem').filter({ hasText: team })).toBeVisible();
       // Score a game for the device team and end it.
       await goHome(page);

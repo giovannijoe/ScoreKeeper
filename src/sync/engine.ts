@@ -47,6 +47,9 @@ export interface LocalData {
   saveCloudTeam?(team: Team, expected?: Team | null): Promise<boolean>;
   beginTeamShare?(team: Team): Promise<boolean>;
   completeTeamCreate?(teamId: string): Promise<void>;
+  /** D-107 (#144): the Server refused to create this new team (NOT_TEAM_ADMIN): keep it, and its games, on this device. Returns the
+   *  game IDs that became its device games, or null when nothing was changed. */
+  keepTeamOnDevice?(teamId: string): Promise<string[] | null>;
   gameAssignments?(): Promise<Map<string, string>>;
   canOpenGame?(gameId: string, teamId: string): Promise<boolean>;
   /** v0.9.1: what this browser holds for a game (read-only), and the explicit replacement of a copy that is not linked to this account:
@@ -122,6 +125,8 @@ export type LatestGame = { ok: true; state: GameState; source: GameTeamBinding }
 export type PeekGame = { ok: true; state: GameState; source: GameTeamBinding }
   | { ok: false; reason: 'unavailable' | 'discarded' | 'offline' | 'changed' };
 export const RETRY_MIN_MS = 2_000, RETRY_MAX_MS = 300_000, POLL_MS = 30_000;
+/** The longest Create team waits for the account's capability answer before saving the team (v1.3.3 review). */
+export const CAPABILITY_WAIT_MS = 4_000;
 export const retryDelay = (failures: number, random: () => number): number => {
   const base = Math.min(RETRY_MAX_MS, RETRY_MIN_MS * 2 ** Math.max(0, failures - 1));
   return Math.round(base / 2 + random() * (base / 2)); // "equal jitter": between half and all of the step
@@ -244,6 +249,18 @@ export class SyncEngine {
     } finally { this.inFlight.clear(); }
   }
 
+  /** #131 (audit B1): the Server's answer to "may this account create cloud teams?", asked now when this sign-in has none yet.
+   *  Null when the cloud cannot be reached (offline): there is no answer to act on. v1.3.3 review: Create team waits at most
+   *  `waitMs` for it; a request still open then also gives null (the team keeps its cloud intent and D-107 applies at the next
+   *  sync), and its late answer still updates the snapshot. */
+  async canCreateTeamsNow(waitMs = CAPABILITY_WAIT_MS): Promise<boolean | null> {
+    if (this.snap.canCreateTeams == null) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const deadline = new Promise<void>(resolve => { timer = setTimeout(resolve, waitMs); });
+      try { await Promise.race([this.readCapabilities(), deadline]); } finally { clearTimeout(timer); }
+    }
+    return this.snap.canCreateTeams ?? null;
+  }
   // ---- Push ----
   /** v0.9.6: may this account create teams, and what is its League Admin allocation? Any failure keeps the last answer: this must never stop a sync round. */
   private async readCapabilities(): Promise<void> {
@@ -343,6 +360,22 @@ export class SyncEngine {
       try { r = await pushTeam(this.ctx, team, createName ?? null); }
       catch (e) { if (!isGatewayError(e, 'forbidden')) throw e; this.problems.set(key, ROSTER_ROLE); continue; }
       if (r.kind === 'offline') throw r.reason === 'signed-out' ? signedOut() : new OfflineSignal();
+      // D-107 (#144): a team this account started here, never in the cloud, that the Server refuses because the account may not create
+      // cloud teams stays on this device as a Device_Team with its games; the person is told once, and nothing is asked.
+      if (r.kind === 'refused' && r.code === 'NOT_TEAM_ADMIN' && createName && !synced.size && this.o.local.keepTeamOnDevice
+        && !(await this.ctx.store.knownTeamIds()).has(team.teamId)) {
+        this.assertAccount();
+        // The sync assignments go first (v1.3.3 review): once the team is on this device no assignment to it may remain, or a restart
+        // in between would read it as legacy provenance and bind the game to the team again. If the move then fails or the app
+        // closes, the games keep their bindings (adopted at the start of every round) and the next round moves them.
+        const unassigned = await this.ctx.store.unassignTeam(this.ctx.userId, team.teamId);
+        const kept = await this.o.local.keepTeamOnDevice(team.teamId);
+        if (kept) {
+          for (const id of new Set([...kept, ...unassigned])) this.problems.delete(id);
+          this.problems.delete(key);
+          continue;
+        }
+      }
       if (r.kind === 'refused' || r.kind === 'invalid') this.problems.set(key, r.kind === 'refused' ? teamRefusal(r.code, r.detail) : r.message);
       else this.problems.delete(key);
       if (r.kind === 'cloud-saved' && createName) created.push(team.teamId);

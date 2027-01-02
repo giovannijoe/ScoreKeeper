@@ -42,7 +42,7 @@ test.describe('League Admin account and ownership', () => {
 
     // The same Standard User keeps device teams; the Teams screen explains League Admin creation without the old term.
     await openTeams(applicant.page);
-    await expect(applicant.page.getByText('League Admins create cloud teams, and your teams on this device still work.')).toBeVisible();
+    await expect(applicant.page.getByText('Teams you create here are saved on this device only. League Admins create cloud teams.')).toBeVisible(); // #131
     await expect(applicant.page.locator('body')).not.toContainText(/Captain account/i);
 
     await owner.context.close(); await applicant.context.close();

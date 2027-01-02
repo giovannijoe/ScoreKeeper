@@ -13,7 +13,9 @@ import type {
   DeviceGame,
   HomeTeamInput,
   PrimaryTeamActionInput,
+  TeamGameFact,
 } from '../../src/domain/teamActions.ts';
+import { upcomingPlans } from '../../src/domain/teams.ts';
 import type { LibraryGame, LibrarySummary } from '../../src/domain/library.ts';
 import type { ScheduledPlan } from '../../src/domain/teams.ts';
 import type { TeamCapabilities } from '../../src/sync/permissions.ts';
@@ -304,4 +306,61 @@ test('primaryTeamAction: the returned action always has its capability', () => {
       if (action) assert.equal(caps[PRIMARY_ACTION_CAPABILITY[action]], true, `${label}: ${action}`);
     }
   }
+});
+// ---------------------------------------------------------------------------
+// v1.3.3 D8 (D-95 (2), D-103, Requirement 27.4): scheduled games whose date has passed
+// ---------------------------------------------------------------------------
+test('upcomingPlans(team, today): today\'s and future scheduled games first, then past-dated ones, none removed', () => {
+  const past = plan({ date: '2026-05-01', opponent: 'Past' }), today = plan({ date: '2026-06-10', time: '', opponent: 'Today' });
+  const future = plan({ date: '2026-07-01', opponent: 'Future' }), older = plan({ date: '2026-04-01', opponent: 'Older' });
+  const scheduledGames = [past, future, older, today];
+  assert.deepEqual(upcomingPlans({ scheduledGames }, '2026-06-10').map(p => p.opponent), ['Today', 'Future', 'Older', 'Past']);
+  // Without a day the order is the date order, as before.
+  assert.deepEqual(upcomingPlans({ scheduledGames }).map(p => p.opponent), ['Older', 'Past', 'Today', 'Future']);
+});
+test('homeSections with today: a past-dated scheduled game lists after future ones across teams and is marked past', () => {
+  const sections = homeSections({
+    today: '2026-06-10',
+    teams: [
+      team('t1', 'Alpha', [plan({ date: '2020-05-01', opponent: 'Past Owls' })]),
+      team('t2', 'Beta', [plan({ date: '2099-05-01', opponent: 'Future Owls' }), plan({ date: '2026-06-10', opponent: 'Today Owls' })]),
+    ],
+  });
+  assert.deepEqual(sections.upcoming.map(u => [u.plan.opponent, !!u.past]), [['Today Owls', false], ['Future Owls', false], ['Past Owls', true]]);
+  // Without today, nothing is marked and the order is by date, as before.
+  assert.ok(homeSections({ teams: [team('t1', 'Alpha', [plan({ date: '2020-05-01' })])] }).upcoming.every(u => u.past === undefined));
+});
+
+// ---------------------------------------------------------------------------
+// v1.3.3 D9 (D-95 (3), D-102, Requirement 28): the main action reads copy facts by team ID
+// ---------------------------------------------------------------------------
+const fact = (over: Partial<TeamGameFact> = {}): TeamGameFact => ({ gameId: nextId('f'), copy: 'scoring-here', holder: 'this-device', lifecycle: 'live', ...over });
+const followed = (over: Partial<TeamGameFact> = {}) => fact({ copy: 'following', holder: 'other-device', ...over });
+test('primaryTeamAction with facts: Resume only for a live game this device controls; Follow for one another device scores', () => {
+  assert.equal(primaryTeamAction({ facts: [fact()] }, SCORER), 'resume', 'scoring here');
+  assert.equal(primaryTeamAction({ facts: [fact({ copy: 'device-only' })] }, DEVICE), 'resume', 'a Device_Team game');
+  for (const caps of [VIEWER, SCORER, CO_CAPTAIN, CAPTAIN, OWNER]) {
+    assert.notEqual(primaryTeamAction({ facts: [followed()] }, caps), 'resume', 'a followed copy never resumes');
+  }
+  assert.equal(primaryTeamAction({ facts: [followed()] }, VIEWER), 'follow', 'a Viewer follows');
+  assert.equal(primaryTeamAction({ facts: [followed()] }, CAPTAIN), 'follow', 'follow comes before Schedule Game');
+  assert.equal(primaryTeamAction({ facts: [followed({ lifecycle: 'final' })] }, CAPTAIN), 'schedule', 'a Final is not followed');
+  assert.equal(primaryTeamAction({ facts: [fact({ copy: 'following', holder: 'nobody' })] }, CAPTAIN), 'schedule', 'nobody scores it: nothing to follow');
+  assert.equal(primaryTeamAction({ facts: [followed()] }, NONE), null, 'no capability, no action');
+});
+test('primaryTeamAction with facts: a same-name device game never resumes', () => {
+  // The caller selects games by team ID; the same-name device game of no team is in the device list but not in this team's facts.
+  const sameName = game({ teamName: 'Mavs' });
+  assert.equal(primaryTeamAction({ games: [sameName], facts: [] }, CAPTAIN), 'schedule');
+  assert.equal(primaryTeamAction({ openGame: sameName, facts: [] }, SCORER), null);
+  assert.equal(primaryTeamAction({ games: [sameName], facts: [followed()] }, CAPTAIN), 'follow');
+});
+test('primaryTeamAction with facts: order is resume, start or prepare, follow, schedule, summary', () => {
+  const ready = plan(), empty = plan({ lineup: [] });
+  assert.equal(primaryTeamAction({ facts: [fact(), followed()], plans: [ready] }, CAPTAIN), 'resume');
+  assert.equal(primaryTeamAction({ facts: [followed()], plans: [ready] }, SCORER), 'start');
+  assert.equal(primaryTeamAction({ facts: [followed()], plans: [empty] }, CO_CAPTAIN), 'prepare');
+  assert.equal(primaryTeamAction({ facts: [followed()], plans: [ready] }, VIEWER), 'follow');
+  assert.equal(primaryTeamAction({ facts: [], plans: [], hasFinalGame: true }, VIEWER), 'summary');
+  assert.equal(PRIMARY_ACTION_CAPABILITY.follow, 'view');
 });

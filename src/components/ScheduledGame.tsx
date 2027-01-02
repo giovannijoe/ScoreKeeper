@@ -10,8 +10,10 @@ const calendarDate = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'nu
 
 /** Summarize the actual plan. A non-empty batting order alone cannot certify game readiness.
  *  v1.2.2 (#94): `start` is a game already started from this plan on this device; a refused team link stays shown until repaired. */
-export function ScheduledGame({ plan, profiles, teamName, start = null, children }: {
-  plan: ScheduledPlan; profiles: readonly LeagueProfile[]; teamName?: string; start?: PlanStart | null; children?: ReactNode;
+export function ScheduledGame({ plan, profiles, teamName, start = null, notStarted = false, children }: {
+  plan: ScheduledPlan; profiles: readonly LeagueProfile[]; teamName?: string; start?: PlanStart | null;
+  /** D-95 (2): a scheduled game whose date has passed reads "Not started · <date>". */
+  notStarted?: boolean; children?: ReactNode;
 }) {
   const profile = profiles.find(p => profileKey(p) === `${plan.profileId}@${plan.profileVersion}`);
   const day = Date.parse(plan.date);
@@ -27,7 +29,10 @@ export function ScheduledGame({ plan, profiles, teamName, start = null, children
         </svg>
         {Number.isNaN(day) ? plan.date : calendarDate.format(day)}{plan.time && ` · ${plan.time}`}
       </time>
-      {!pending && !refused && <span className={`team-tag ${started ? 'started' : plan.lineup.length ? 'scheduled' : 'empty-order'}`}>
+      {!pending && !refused && notStarted && !started && <span className="team-tag empty-order">
+        Not started · {Number.isNaN(day) ? plan.date : calendarDate.format(day)}
+      </span>}
+      {!pending && !refused && !(notStarted && !started) && <span className={`team-tag ${started ? 'started' : plan.lineup.length ? 'scheduled' : 'empty-order'}`}>
         {started ? 'Started' : plan.lineup.length ? 'Scheduled' : 'Needs lineup'}
       </span>}
       {refused && <span className="team-tag empty-order">Not linked</span>}

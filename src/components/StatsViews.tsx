@@ -63,6 +63,8 @@ interface Props {
   discardFor: (gameId: string) => GameDiscard;
   /** v0.8.1: one backup file for every saved game, and importing one. */
   onExportAll?: () => void; onImportAll?: (file: File | undefined) => void;
+  /** D-94 (5): signed in, "Open a game file" restores one game file here, as Restore does (it moved from signed-in TEAMS). */
+  onOpenFile?: (file: File | undefined) => void;
   /** v0.8.1: downloads a CSV the Stats views built (the season stats). */
   onDownloadCsv?: (name: string, csv: string) => void;
   /** v0.9.2: the storage sentence for the games list, worked out from the real sync state (never "this browser only" for a cloud game). */
@@ -99,7 +101,7 @@ export function DiscardGame({ offer, busy, onDiscard, children }: { offer: GameD
   </>;
 }
 
-export function StatsScreen({ initialTab, seasons: source = SIGNED_OUT, game, records, teams, gameTeamIds, busy, onRemove, onDownload, discardFor, onExportAll, onImportAll, onDownloadCsv, libraryNote, onOpenGame, onTabChange }: Props) {
+export function StatsScreen({ initialTab, seasons: source = SIGNED_OUT, game, records, teams, gameTeamIds, busy, onRemove, onDownload, discardFor, onExportAll, onImportAll, onOpenFile, onDownloadCsv, libraryNote, onOpenGame, onTabChange }: Props) {
   const [tab, setTab] = useState<StatsTab | null>(initialTab ?? null);
   const [openId, setOpenId] = useState<string | null>(null);
   /** Replay each saved game once. The game in the active slot always comes from memory, so it is never behind the screen. */
@@ -147,7 +149,7 @@ export function StatsScreen({ initialTab, seasons: source = SIGNED_OUT, game, re
       : <section className="panel" aria-label="Season"><h2>Season</h2><p className="muted">{choice || !source.signedIn ? noSeasonSentence(source.signedIn) : 'No saved games yet. Every game you score is kept here.'}</p></section>)}
     {shownTab === 'games' && records !== null && <>
       {choice && choice.kind !== 'cloud' && <p className="muted">{noSeasonSentence(source.signedIn)}</p>}
-      <Games games={games.filter(g => list.length < 2 || !!choice?.gameIds.includes(g.summary.gameId))} deviceOnly={deviceOnly} timeOf={source.timeOf} busy={busy} onOpen={onOpenGame ?? setOpenId} onExportAll={onExportAll} onImportAll={onImportAll} libraryNote={libraryNote} />
+      <Games games={games.filter(g => list.length < 2 || !!choice?.gameIds.includes(g.summary.gameId))} deviceOnly={deviceOnly} timeOf={source.timeOf} busy={busy} onOpen={onOpenGame ?? setOpenId} onExportAll={onExportAll} onImportAll={onImportAll} onOpenFile={onOpenFile} libraryNote={libraryNote} />
     </>}
   </div>;
 }
@@ -234,7 +236,7 @@ function Season({ games, scope, asOf, onDownloadCsv }: { games: LibraryGame[]; s
   </>;
 }
 
-function Games({ games, deviceOnly, timeOf, busy, onOpen, onExportAll, onImportAll, libraryNote }: { games: LibraryGame[]; deviceOnly: ReadonlySet<string>; timeOf: TimeOf; busy: boolean; onOpen: (id: string) => void; onExportAll?: () => void; onImportAll?: (file: File | undefined) => void; libraryNote?: string }) {
+function Games({ games, deviceOnly, timeOf, busy, onOpen, onExportAll, onImportAll, onOpenFile, libraryNote }: { games: LibraryGame[]; deviceOnly: ReadonlySet<string>; timeOf: TimeOf; busy: boolean; onOpen: (id: string) => void; onExportAll?: () => void; onImportAll?: (file: File | undefined) => void; onOpenFile?: (file: File | undefined) => void; libraryNote?: string }) {
   const [search, setSearch] = useState(''), [filter, setFilter] = useState<GamesFilter>('all');
   const [opponent, setOpponent] = useState(''), [from, setFrom] = useState(''), [to, setTo] = useState('');
   const opponents = useMemo(() => opponentsOf(games), [games]);
@@ -253,6 +255,8 @@ function Games({ games, deviceOnly, timeOf, busy, onOpen, onExportAll, onImportA
     {shown.length ? <ul className="game-list">{shown.map(g => <GameRow key={g.summary.gameId} g={g} deviceOnly={deviceOnly.has(g.summary.gameId)} onOpen={() => onOpen(g.summary.gameId)} />)}</ul> : <p className="muted">No game matches.</p>}
     {(onExportAll || onImportAll) && <div className="library-file"><h3>All games</h3><p className="muted">{libraryNote ?? 'Games are saved on this device only. Back them up to one file now and then, and keep it somewhere safe.'}</p>
       <div className="button-row">{onExportAll && <button className="secondary" disabled={busy || games.length === 0} onClick={onExportAll}>Back up all games</button>}
-        {onImportAll && <label className="secondary file-picker">Import games (JSON)<input type="file" accept="application/json,.json" disabled={busy} onChange={e => { onImportAll(e.target.files?.[0]); e.target.value = ''; }} /></label>}</div></div>}
+        {onImportAll && <label className="secondary file-picker">Import games (JSON)<input type="file" accept="application/json,.json" disabled={busy} onChange={e => { onImportAll(e.target.files?.[0]); e.target.value = ''; }} /></label>}
+        {onOpenFile && <label className="secondary file-picker">Open a game file<input type="file" accept="application/json,.json" disabled={busy} onChange={e => { onOpenFile(e.target.files?.[0]); e.target.value = ''; }} /></label>}</div>
+      {onOpenFile && <p className="muted">Open a game file opens one game saved from this app. Files from versions before v0.5 open read-only.</p>}</div>}
   </section>;
 }

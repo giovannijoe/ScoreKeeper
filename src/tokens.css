@@ -98,6 +98,8 @@
   --page-width: 1040px;
   --nav-width: 640px;
   --nav-item: 56px;
+  /* v1.3.3 Return to scoring bar: one line, so its height is known and the sticky bars can sit above it (audit B2). */
+  --return-bar: max(var(--tap), calc(1.5rem + 2 * var(--space-2)));
   --brand-height: 2rem;
   --brand-tracking: .04em;
   --icon: 24px;

@@ -117,11 +117,11 @@ export async function join(page: Page, address: string, code: string, team: stri
   await tap(page, 'Join this team');
   await expect(page.getByText(`You joined ${team} as ${role}.`)).toBeVisible({ timeout: 30_000 });
 }
-/** Discards the named Final for the whole team from Stats → Games (the path that exists today), accepting the team prompt. */
+/** Discards the named Final for the whole team from Stats → Games, whose row opens the Game page (D-91), accepting the team prompt. */
 export async function discardForTeam(page: Page, opponent: string) {
   await page.getByRole('group', { name: 'Stats views' }).getByRole('button', { name: 'Games', exact: true }).click();
   await page.getByRole('button', { name: new RegExp(opponent) }).first().click();
-  const discard = page.getByRole('button', { name: 'Discard game', exact: true });
+  const discard = gamePage(page).getByRole('button', { name: 'Discard for the team', exact: true });
   await expect(discard).toBeEnabled();
   page.once('dialog', d => { void d.accept(); });
   await discard.click();

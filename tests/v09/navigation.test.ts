@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { appDestinationFor, navFor, resolveAppRoute, routeFromHash, routeHref, teamHref, teamRouteFromHash, TEAM_SECTIONS } from '../../src/appRoute.ts';
+import { appDestinationFor, backTarget, navFor, resolveAppRoute, routeFromHash, routeHref, teamHref, teamRouteFromHash, TEAM_SECTIONS } from '../../src/appRoute.ts';
 
 const noData = { hasGame: false, hasBasics: false, hasAccount: false, signedIn: false, scoringHere: false };
 const established = { ...noData, hasGame: true, scoringHere: true };
@@ -91,4 +91,14 @@ test('appDestinationFor marks Home, Teams, Stats and Account, with team dashboar
     assert.equal(appDestinationFor(route), null, route);
   }
   assert.equal(appDestinationFor(null), null);
+});test('v1.3.3 (Requirement 20): the team screen\'s Back follows history to Home, TEAMS or Account, and opens TEAMS from a link with no origin', () => {
+  const fallback = routeHref('teams');
+  for (const origin of [routeHref('home'), routeHref('teams'), routeHref('account'), teamHref('t 1', 'games'), '#/games/g%201/summary'] as const) {
+    assert.equal(backTarget(origin, fallback), 'history', origin);
+  }
+  for (const origin of [undefined, null, '', 'home', 'https://example.com/#/home'] as const) {
+    assert.equal(backTarget(origin, fallback), '#/teams', String(origin));
+  }
+  // A section change replaces the address and keeps the entry's origin, so the section never becomes the origin.
+  assert.equal(routeFromHash(teamHref('t 1', 'access')), 'team');
 });

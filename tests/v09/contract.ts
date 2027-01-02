@@ -420,6 +420,24 @@ export function runContract(env: ContractEnv): void {
     assert.ok((await o.appendEvents(id, 1, h[1], 1, s.events.slice(1, 2), null)).ok);
   });
 
+  t('v1.3.3 (Requirement 14, D-91 (5)): a Captain reads a team-discarded game\'s row, scorebook and plays for the preview before Restore', async () => {
+    const owner = await env.newUser('owner'); const team = uniq('team');
+    const o = owner.device('o1');
+    assert.ok((await o.createTeam(team, 'Preview')).ok);
+    const s = realGame(uniq('game'), 3), id = s.config.id, h = chainHashes(s.config, s.events);
+    assert.ok((await o.createGame(team, s.config)).ok);
+    assert.ok((await o.appendEvents(id, 0, h[0], 1, s.events.slice(0, 3), { status: 'complete', us: 1, them: 0, result: 'W' })).ok);
+    assert.ok((await o.discardGame(id, 3)).ok);
+    const row = (await o.listGames(team)).find(r => r.id === id);
+    assert.ok(row?.discarded_at, 'the team list still holds the discarded row');
+    const head = await o.gameDisposition(team, id);
+    assert.ok(head?.discarded_at, 'its disposition says discarded'); assert.equal(head?.version, 3);
+    assert.equal((await o.gameConfig(id))?.id, id, 'the Captain reads its scorebook');
+    const plays = await o.gameEvents(id, 0);
+    assert.deepEqual(plays.map(p => p.seq), [1, 2, 3], 'and every play, in order');
+    assert.deepEqual(plays.map(p => p.chain_hash), h.slice(1, 4), 'with the chain the Server accepted');
+  });
+
   t('definition of done 1, 2, 3, 5 and 6: a roster and a scored game reach an authorized teammate intact; an outsider sees nothing', async () => {
     const owner = await env.newUser('owner'), mate = await env.newUser('viewer'), outsider = await env.newUser('outsider');
     const { installed } = await syncStores();

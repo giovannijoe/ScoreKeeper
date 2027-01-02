@@ -270,6 +270,9 @@ async function signedInWithTeam(browser: Browser, viewport: { width: number; hei
     await d.page.getByLabel(`Player ${i + 1} number`).fill(number);
   }
   await tap(d.page, 'Save team');
+  // D-94 (1): signed in, Create team opens the team screen; the saved roster is then listed in TEAMS.
+  await expect(d.page.getByText('3 active of 3')).toBeVisible();
+  await appLink(d.page, 'TEAMS').click();
   await expect(d.page.getByRole('region', { name: 'Teams and rosters' })).toBeVisible();
   await expect(d.page.getByRole('listitem').filter({ hasText: team }).first()).toContainText('Cloud Saved', { timeout: 30_000 });
   return d;
@@ -321,7 +324,8 @@ for (const viewport of NEW_SCREEN_VIEWPORTS) {
         await expectStructural(page, `Team Overview ${viewport.width}x${viewport.height}`);
         await expectContrast(page, `Team Overview ${viewport.width}x${viewport.height}`, 'main, .app-nav, .app-header, .status-strip');
         const teamHits = await expectTouchable(page, 'main');
-        for (const name of ['Schedule Game', 'All games', 'Roster', 'Schedule a game']) {
+        // #71: the Quick links panel and its "Schedule a game" are gone; Roster is the Team sections button, and Back is new (D-94).
+        for (const name of ['Schedule Game', 'All games', 'Roster', '← Back']) {
           expect(teamHits.some(h => h.label.includes(name)), `Team Overview action ${name}`).toBe(true);
         }
         await expectAppNavTouchable(page);

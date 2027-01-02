@@ -33,6 +33,12 @@ export function gamePageFromHash(hash: string): GamePageRoute | null {
   }
 }
 
+/**
+ * Requirements 9 and 20: where a screen's "← Back" goes. With an in-app origin (the address the entry was opened from, kept in
+ * history state by goHref) it follows history; opened from a link with no origin, it opens the fallback address.
+ */
+export const backTarget = (originHash: string | null | undefined, fallbackHref: string): 'history' | string =>
+  typeof originHash === 'string' && originHash.startsWith('#/') ? 'history' : fallbackHref;
 /** A Team_Dashboard link. The id is encoded so it stays one path segment. */
 export const teamHref = (id: string, section: TeamSection = 'overview'): string =>
   `#/teams/${encodeURIComponent(id)}/${section}`;

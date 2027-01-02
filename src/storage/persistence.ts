@@ -8,6 +8,7 @@ import { QUICK_PREFS_KEY, readQuickPrefs } from '../domain/quickSetup.ts';
 import type { QuickPrefs } from '../domain/quickSetup.ts';
 import type { MergePlan, Team } from '../domain/teams.ts';
 import type { GameState } from '../domain/types.ts';
+import { startPlans } from '../domain/preparedGame.ts';
 import type { PreparedStart } from '../domain/preparedGame.ts';
 import { importDecision, libraryKey, libraryRecord, readLibraryRecord } from '../domain/library.ts';
 import type { LibraryImportResult, LibraryRecord, ParsedLibraryGame } from '../domain/library.ts';
@@ -82,7 +83,10 @@ export async function adoptLegacyGameBindings(bindings: ReadonlyMap<string, Game
       for (const [gameId, binding] of bindings) {
         const record = store.get(libraryKey(gameId));
         record.onsuccess = () => {
-          if (gameId !== id && !readLibraryRecord(record.result)) return;
+          const saved = readLibraryRecord(record.result);
+          if (gameId !== id && !saved) return;
+          // D-107 (#144): a game kept on this device as that team's device game never takes an old assignment back as provenance.
+          if (saved?.deviceTeamId === binding.teamId) return;
           const old = store.get(gameTeamKey(gameId));
           old.onsuccess = () => { if (!old.result && allow(binding)) { store.put(storedGameBinding(gameId, binding), gameTeamKey(gameId)); changed = true; } };
         };
@@ -257,7 +261,8 @@ function savedDeviceTeamId(raw: unknown, state: GameState): string | undefined {
 export async function saveGame(state: GameState, expectedRevision: number, binding?: GameTeamBinding, allow = () => true, deviceTeamId?: string): Promise<number> {
   const db = await database(); const json = backupJson(state);
   return new Promise((resolve, reject) => {
-    const tx = db.transaction('snapshots', 'readwrite'); const store = tx.objectStore('snapshots'); const request = store.get('active');
+    // D-107 (#144): a bound save also reads the teams, so a team kept on this device after the caller read the binding is seen here.
+    const tx = db.transaction(binding ? ['snapshots', 'teams'] : 'snapshots', 'readwrite'); const store = tx.objectStore('snapshots'); const request = store.get('active');
     let failure: Error | undefined;
     request.onsuccess = () => {
       try {
@@ -265,7 +270,7 @@ export async function saveGame(state: GameState, expectedRevision: number, bindi
         const before = previous !== undefined && previous.json !== null ? validateStored(previous) : undefined;
         if ((previous?.revision ?? 0) !== expectedRevision) throw new StaleStorageError();
         const savedAt = new Date().toISOString();
-        const write = () => {
+        const write = (selectedTeamId = binding ? undefined : deviceTeamId) => {
           const putGame = (game: GameState, snapshot: string, selectedTeamId?: string) => {
             const key = libraryKey(game.config.id), prior = store.get(key);
             prior.onsuccess = () => {
@@ -275,7 +280,7 @@ export async function saveGame(state: GameState, expectedRevision: number, bindi
             };
           };
           if (before && previous?.json && before.config.id !== state.config.id) putGame(before, previous.json);
-          putGame(state, json, binding ? undefined : deviceTeamId);
+          putGame(state, json, selectedTeamId);
           store.put({ revision: expectedRevision + 1, json } satisfies Stored, 'active');
         };
         if (binding) {
@@ -287,8 +292,20 @@ export async function saveGame(state: GameState, expectedRevision: number, bindi
               else { if (binding.upload === true && old.upload === false) store.put({ ...old, upload: true }, key); write(); }
               return;
             }
-            const prior = store.get(libraryKey(state.config.id));
-            prior.onsuccess = () => {
+            const prior = store.get(libraryKey(state.config.id)), teams = tx.objectStore('teams'), teamRows = teams.getAll();
+            teamRows.onsuccess = () => {
+              // D-107 (#144): the team was kept on this device after the caller read the binding. The game is that team's device game:
+              // the play is saved, the cloud binding is not written again, and a first save from a scheduled game marks it Started.
+              const kept = keptDeviceTeam(teamRows.result as unknown[], binding.teamId);
+              if (kept && (!prior.result || readLibraryRecord(prior.result)?.deviceTeamId === binding.teamId)) {
+                const prepared = binding.prepared;
+                if (!prior.result && before?.config.id !== state.config.id && prepared && prepared.link !== 'detached') {
+                  const started = readTeam(startPlans(kept, [{ planId: prepared.planId, gameId: state.config.id }]));
+                  if (started) teams.put(started, binding.teamId);
+                }
+                write(binding.teamId);
+                return;
+              }
               if (before?.config.id === state.config.id || prior.result) { failure = new Error('An unattributed game with this ID is already on this device.'); tx.abort(); }
               else {
                 const commit = () => { store.put(storedGameBinding(state.config.id, binding), key); write(); };
@@ -586,6 +603,51 @@ export function writeScopedTeam(team: Team, mutation: TeamMutation, historicalCl
     };
     tx.oncomplete = () => resolve(changed); tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('Team not saved.'));
   }));
+}
+
+/**
+ * D-107 (#144): the Server refused to create this account's new team because the account may not create cloud teams. Keep it on this
+ * device, in one transaction: the account copy (still marked for creation, never in the cloud) becomes the Device_Team with the same ID
+ * and content, and each game bound to it for this account loses that binding and becomes the team's device game (its library copy
+ * names the team), with every play kept; a scheduled game one of them began from is Started with it (`planIds`, so the caller can
+ * forget its Setup receipts). Nothing changes, and `kept` is false, when the copy is not a pending creation, a device team
+ * already uses the ID, `historicalCloudIds` knows the ID from the Server, or `allow` fails.
+ */
+export function keepTeamOnDevice(userId: string, teamId: string, historicalCloudIds: ReadonlySet<string>, allow: () => boolean): Promise<{ kept: boolean; name: string; gameIds: string[]; planIds: string[] }> {
+  return database().then(db => new Promise((resolve, reject) => {
+    const tx = db.transaction(['teams', 'snapshots'], 'readwrite'), teams = tx.objectStore('teams'), snapshots = tx.objectStore('snapshots');
+    const result = { kept: false, name: '', gameIds: [] as string[], planIds: [] as string[] };
+    const copyKey = accountTeamKey(userId, teamId), copy = teams.get(copyKey), device = teams.get(teamId), bound = snapshots.getAll(gameTeamRange());
+    bound.onsuccess = () => {
+      const row = parseAccountTeam(copy.result);
+      if (!row || row.userId !== userId || !row.createName || readTeam(device.result) || historicalCloudIds.has(teamId) || !allow()) return;
+      const games = (bound.result as (GameTeamBinding & { kind?: string; gameId: string })[])
+        .filter(b => b.kind === 'cloud-team-1' && b.userId === userId && b.teamId === teamId);
+      // A scheduled game a kept game began from is Started with it in this same write, as a device start records it (v1.3.3 review).
+      const starts = games.flatMap(b => b.prepared && b.prepared.link !== 'detached' ? [{ planId: b.prepared.planId, gameId: b.gameId }] : []);
+      teams.put(readTeam(startPlans(row.team, starts)) ?? row.team, teamId);
+      teams.delete(copyKey);
+      result.kept = true; result.name = row.team.name; result.planIds = starts.map(s => s.planId);
+      for (const b of games) {
+        snapshots.delete(gameTeamKey(b.gameId));
+        result.gameIds.push(b.gameId);
+        const record = snapshots.get(libraryKey(b.gameId));
+        record.onsuccess = () => {
+          const rec = readLibraryRecord(record.result);
+          if (rec) snapshots.put({ ...(record.result as object), deviceTeamId: teamId }, libraryKey(b.gameId));
+        };
+      }
+    };
+    tx.oncomplete = () => resolve(result);
+    tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('The team was not kept on this device.'));
+  }));
+}
+
+/** D-107 (#144): the Device_Team a team became when it was kept on this device: a device team with the ID and no account copy of
+ *  it for any account (sharing a device team keeps the device row next to the sharer's account copy, so that is never matched). */
+function keptDeviceTeam(rows: readonly unknown[], teamId: string): Team | null {
+  if (rows.some(r => parseAccountTeam(r)?.team.teamId === teamId)) return null;
+  return rows.map(readTeam).find(t => t?.teamId === teamId) ?? null;
 }
 
 export function completeTeamCreate(userId: string, teamId: string): Promise<void> {
